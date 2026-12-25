@@ -1,8 +1,15 @@
 package com.yawave.app.network
 
+import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.components.extractSloplessArtistId
+import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
+import com.yawave.app.ui.components.isCardHiddenBySlopless
+import com.yawave.app.ui.components.isTrackHiddenBySlopless
+import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.SloplessMode
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -361,5 +368,263 @@ class SloplessServiceTest {
         assertEquals(listOf("/api/artist/ai-artist-uncached"), artistRequests)
         assertEquals(listOf("/api/track/t-clean-score"), trackRequests, "Track verdict should remain cached")
         assertEquals(setOf("t-clean-score"), balancedDetected)
+    }
+
+    @Test
+    fun checkArtistsAndEvaluateCachedAiArtistIdsAcrossModes() = runTest {
+        val artistRequests = mutableListOf<String>()
+        val client = HttpClient(
+            MockEngine { req ->
+                val path = req.url.encodedPath
+                artistRequests += path
+                when {
+                    path.endsWith("/artist/a-mid") -> respond(
+                        content = """{"aiRatio":0.15,"clean":false}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    path.endsWith("/artist/a-clean") -> respond(
+                        content = """{"aiRatio":0.0,"clean":true}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    path.endsWith("/artist/a-high") -> respond(
+                        content = """{"aiRatio":0.6,"clean":false}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    else -> respond("{}", HttpStatusCode.NotFound)
+                }
+            },
+        )
+
+        val ids = listOf("a-mid", "a-clean", "a-high", "a-mid", " ")
+
+        // TrackOnly never fetches or flags artists
+        val trackOnlyDetected = SloplessService.checkArtists(
+            artistIds = ids,
+            mode = SloplessMode.TrackOnly,
+            thresholdPercent = 10,
+            client = client,
+        )
+        assertTrue(trackOnlyDetected.isEmpty())
+        assertTrue(artistRequests.isEmpty())
+
+        // Balanced(25%): fetches each distinct artist once, only a-high (60% >= 25%) is flagged
+        val callbackHits = LinkedHashSet<String>()
+        val balanced25 = SloplessService.checkArtists(
+            artistIds = ids,
+            mode = SloplessMode.Balanced,
+            thresholdPercent = 25,
+            client = client,
+            onAiArtistsDetected = { callbackHits += it },
+        )
+        assertEquals(3, artistRequests.size)
+        assertEquals(setOf("a-high"), balanced25)
+        assertEquals(setOf("a-high"), callbackHits)
+
+        // Cached evaluation across thresholds and modes without additional HTTP requests
+        assertEquals(
+            setOf("a-mid", "a-high"),
+            SloplessService.evaluateCachedAiArtistIds(ids, SloplessMode.Balanced, 10),
+        )
+        assertEquals(
+            setOf("a-high"),
+            SloplessService.evaluateCachedAiArtistIds(ids, SloplessMode.Balanced, 25),
+        )
+        assertEquals(
+            setOf("a-mid", "a-high"),
+            SloplessService.evaluateCachedAiArtistIds(ids, SloplessMode.Paranoid, 50),
+        )
+        assertTrue(
+            SloplessService.evaluateCachedAiArtistIds(ids, SloplessMode.TrackOnly, 5).isEmpty(),
+        )
+
+        // Second checkArtists call uses cache and emits cached hits immediately without network calls
+        val cachedCallbackHits = LinkedHashSet<String>()
+        val balanced10 = SloplessService.checkArtists(
+            artistIds = ids,
+            mode = SloplessMode.Balanced,
+            thresholdPercent = 10,
+            client = client,
+            onAiArtistsDetected = { cachedCallbackHits += it },
+        )
+        assertEquals(3, artistRequests.size)
+        assertEquals(setOf("a-mid", "a-high"), balanced10)
+        assertEquals(setOf("a-mid", "a-high"), cachedCallbackHits)
+    }
+
+    @Test
+    fun appStoreHideFromListsGatingResetAndPersistence() = runTest {
+        val testDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val dummyApiClient = HttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    dispatcher = testDispatcher
+                    addHandler { respond("{}", HttpStatusCode.NotFound) }
+                },
+            ),
+        )
+        var savedSettings = PersistedSettings()
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = savedSettings
+            override fun save(settings: PersistedSettings) {
+                savedSettings = settings
+            }
+        }
+
+        val store = AppStore(
+            api = YaMusicApi(client = dummyApiClient),
+            scope = backgroundScope,
+            settingsStorage = storage,
+        )
+
+        // Gated while sloplessEnabled == false
+        store.setSloplessHideFromLists(true)
+        assertFalse(store.state.value.sloplessHideFromLists)
+        assertFalse(savedSettings.sloplessHideFromLists)
+
+        // Enabling Slopless allows enabling hide-from-lists and persists it
+        store.setSloplessEnabled(true)
+        store.setSloplessHideFromLists(true)
+        assertTrue(store.state.value.sloplessHideFromLists)
+        assertTrue(savedSettings.sloplessHideFromLists)
+
+        // JSON roundtrip preserves sloplessHideFromLists
+        val encoded = PersistedSettings.encode(savedSettings)
+        val decoded = PersistedSettings.decodeOrDefault(encoded)
+        assertTrue(decoded.sloplessHideFromLists)
+
+        // Restoring into a fresh AppStore preserves sloplessHideFromLists
+        val restoredStore = AppStore(
+            api = YaMusicApi(client = dummyApiClient),
+            scope = backgroundScope,
+            settingsStorage = storage,
+        )
+        assertTrue(restoredStore.state.value.sloplessEnabled)
+        assertTrue(restoredStore.state.value.sloplessHideFromLists)
+
+        // Disabling Slopless resets sloplessHideFromLists to false and persists it
+        restoredStore.setSloplessEnabled(false)
+        assertFalse(restoredStore.state.value.sloplessHideFromLists)
+        assertFalse(savedSettings.sloplessHideFromLists)
+
+        store.release()
+        restoredStore.release()
+    }
+
+    @Test
+    fun appStoreObserveArtistIdPopulatesAndRecomputesOnSettingsChange() = runTest {
+        val testDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val sloplessClient = HttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    dispatcher = testDispatcher
+                    addHandler { req ->
+                        val path = req.url.encodedPath
+                        when {
+                            path.endsWith("/artist/123") -> respond(
+                                content = """{"aiRatio":0.15,"clean":false}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                            )
+                            path.endsWith("/artist/456") -> respond(
+                                content = """{"aiRatio":0.0,"clean":true}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                            )
+                            else -> respond("{}", HttpStatusCode.NotFound)
+                        }
+                    }
+                },
+            ),
+        )
+        val dummyApiClient = HttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    dispatcher = testDispatcher
+                    addHandler { respond("{}", HttpStatusCode.NotFound) }
+                },
+            ),
+        )
+        val store = AppStore(
+            api = YaMusicApi(client = dummyApiClient),
+            scope = backgroundScope,
+            sloplessClient = sloplessClient,
+        )
+
+        store.setSloplessEnabled(true)
+        store.setSloplessMode(SloplessMode.Balanced)
+        store.setSloplessArtistThreshold(10)
+
+        // Supports raw IDs and "artist:<id>/..." navigation targets
+        store.observeArtistIdForSlopless("artist:123/tracks")
+        store.observeArtistIdForSlopless("456")
+        advanceTimeBy(300)
+        advanceUntilIdle()
+        assertEquals(setOf("123"), store.state.value.sloplessAiArtistIds)
+
+        // Raising threshold to 25% clears 123 (15% < 25%)
+        store.setSloplessArtistThreshold(25)
+        advanceTimeBy(300)
+        advanceUntilIdle()
+        assertTrue(store.state.value.sloplessAiArtistIds.isEmpty())
+
+        // Paranoid flags 123 again from cache
+        store.setSloplessMode(SloplessMode.Paranoid)
+        advanceTimeBy(300)
+        advanceUntilIdle()
+        assertEquals(setOf("123"), store.state.value.sloplessAiArtistIds)
+
+        // TrackOnly clears artist AI set
+        store.setSloplessMode(SloplessMode.TrackOnly)
+        advanceTimeBy(300)
+        advanceUntilIdle()
+        assertTrue(store.state.value.sloplessAiArtistIds.isEmpty())
+
+        // Re-enabling Balanced(10%) restores 123, and disabling Slopless clears it
+        store.setSloplessMode(SloplessMode.Balanced)
+        store.setSloplessArtistThreshold(10)
+        advanceTimeBy(300)
+        advanceUntilIdle()
+        assertEquals(setOf("123"), store.state.value.sloplessAiArtistIds)
+
+        store.setSloplessEnabled(false)
+        assertTrue(store.state.value.sloplessAiArtistIds.isEmpty())
+
+        store.release()
+    }
+
+    @Test
+    fun sloplessListFilterHelpersEvaluateTracksArtistsAndCards() {
+        assertEquals("42", extractSloplessArtistId("artist:42"))
+        assertEquals("42", extractSloplessArtistId("artist:42/albums?sort=year"))
+        assertNull(extractSloplessArtistId("album:42"))
+        assertNull(extractSloplessArtistId("artist:"))
+
+        val aiTrack = track("t-ai", "a-clean")
+        val aiArtistTrack = track("t-clean", "a-ai")
+        val cleanTrack = track("t-clean", "a-clean")
+        val aiTracks = setOf("t-ai")
+        val aiArtists = setOf("a-ai")
+
+        assertFalse(isTrackHiddenBySlopless(aiTrack, hideFromLists = false, aiTrackIds = aiTracks, aiArtistIds = aiArtists))
+        assertTrue(isTrackHiddenBySlopless(aiTrack, hideFromLists = true, aiTrackIds = aiTracks, aiArtistIds = aiArtists))
+        assertTrue(isTrackHiddenBySlopless(aiArtistTrack, hideFromLists = true, aiTrackIds = aiTracks, aiArtistIds = aiArtists))
+        assertFalse(isTrackHiddenBySlopless(cleanTrack, hideFromLists = true, aiTrackIds = aiTracks, aiArtistIds = aiArtists))
+
+        assertFalse(isArtistIdHiddenBySlopless("a-ai", hideFromLists = false, aiArtistIds = aiArtists))
+        assertTrue(isArtistIdHiddenBySlopless("a-ai", hideFromLists = true, aiArtistIds = aiArtists))
+        assertFalse(isArtistIdHiddenBySlopless("a-clean", hideFromLists = true, aiArtistIds = aiArtists))
+        assertFalse(isArtistIdHiddenBySlopless(" ", hideFromLists = true, aiArtistIds = aiArtists))
+
+        val aiArtistCard = Card(title = "AI Artist", target = "artist:a-ai")
+        val cleanArtistCard = Card(title = "Clean Artist", target = "artist:a-clean")
+        val albumCard = Card(title = "Album", target = "album:123")
+
+        assertFalse(isCardHiddenBySlopless(aiArtistCard, hideFromLists = false, aiArtistIds = aiArtists))
+        assertTrue(isCardHiddenBySlopless(aiArtistCard, hideFromLists = true, aiArtistIds = aiArtists))
+        assertFalse(isCardHiddenBySlopless(cleanArtistCard, hideFromLists = true, aiArtistIds = aiArtists))
+        assertFalse(isCardHiddenBySlopless(albumCard, hideFromLists = true, aiArtistIds = aiArtists))
     }
 }

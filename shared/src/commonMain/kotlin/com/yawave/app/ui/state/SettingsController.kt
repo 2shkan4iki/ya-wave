@@ -482,7 +482,9 @@ internal class SettingsController(
             it.copy(
                 sloplessEnabled = enabled,
                 sloplessBlockEnabled = if (!enabled) false else it.sloplessBlockEnabled,
+                sloplessHideFromLists = if (!enabled) false else it.sloplessHideFromLists,
                 sloplessAiTrackIds = if (enabled) it.sloplessAiTrackIds else emptySet(),
+                sloplessAiArtistIds = if (enabled) it.sloplessAiArtistIds else emptySet(),
             )
         }
         store.persistSettingsNow()
@@ -499,6 +501,16 @@ internal class SettingsController(
         store.persistSettingsNow()
         if (enabled && store._state.value.sloplessEnabled) {
             store.checkCurrentTrackSlopless()
+        }
+    }
+
+    fun setSloplessHideFromLists(enabled: Boolean) {
+        store._state.update {
+            if (!it.sloplessEnabled && enabled) it else it.copy(sloplessHideFromLists = enabled)
+        }
+        store.persistSettingsNow()
+        if (enabled && store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
         }
     }
 

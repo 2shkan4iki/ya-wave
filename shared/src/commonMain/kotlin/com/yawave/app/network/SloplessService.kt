@@ -113,6 +113,20 @@ object SloplessService {
         }
     }
 
+    private fun evaluateArtist(
+        mode: SloplessMode,
+        thresholdPercent: Int,
+        verdict: ArtistVerdict?,
+    ): Boolean {
+        if (verdict == null || !verdict.ok) return false
+        val threshold = (thresholdPercent.coerceIn(1, 100) / 100f).coerceIn(0.01f, 1.0f)
+        return when (mode) {
+            SloplessMode.TrackOnly -> false
+            SloplessMode.Paranoid -> verdict.aiRatio > 0f
+            SloplessMode.Balanced -> verdict.aiRatio >= threshold
+        }
+    }
+
     /**
      * Checks if a track is AI-generated using cached/remote verdicts from `slopless.art`.
      * Uses the fast-path from `slopless.rs`: in Balanced/Paranoid modes, checks artists first
@@ -294,6 +308,100 @@ object SloplessService {
         if (finalBatch != null) {
             onAiTracksDetected(finalBatch)
         }
+    }
+
+    /**
+     * Evaluates the given artist IDs against currently cached verdicts within TTL for the given mode & threshold.
+     */
+    fun evaluateCachedAiArtistIds(
+        artistIds: Collection<String>,
+        mode: SloplessMode,
+        thresholdPercent: Int,
+    ): Set<String> {
+        if (mode == SloplessMode.TrackOnly || artistIds.isEmpty()) return emptySet()
+        val artistsSnapshot = artistCache
+        val now = currentEpochMillis()
+        val result = LinkedHashSet<String>()
+        for (rawId in artistIds) {
+            val cleanId = rawId.trim()
+            if (cleanId.isEmpty()) continue
+            val verdict = artistsSnapshot[cleanId]?.takeIf { it.expiresAtMs > now }
+            if (evaluateArtist(mode, thresholdPercent, verdict)) {
+                result.add(cleanId)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Checks a batch of artist IDs against `slopless.art`, emitting cached AI hits immediately
+     * and fetching uncached artists concurrently with bounded concurrency.
+     */
+    suspend fun checkArtists(
+        artistIds: Collection<String>,
+        mode: SloplessMode,
+        thresholdPercent: Int,
+        client: HttpClient = plainClient,
+        maxConcurrency: Int = 4,
+        onAiArtistsDetected: ((Set<String>) -> Unit)? = null,
+    ): Set<String> {
+        if (mode == SloplessMode.TrackOnly || artistIds.isEmpty()) return emptySet()
+
+        val uniqueIds = LinkedHashSet<String>(artistIds.size)
+        for (rawId in artistIds) {
+            val cleanId = rawId.trim()
+            if (cleanId.isNotEmpty()) uniqueIds.add(cleanId)
+        }
+        if (uniqueIds.isEmpty()) return emptySet()
+
+        val now = currentEpochMillis()
+        val (cachedAiHits, uncachedIds) = mutex.withLock {
+            val hits = LinkedHashSet<String>()
+            val missing = ArrayList<String>()
+            val artistsSnapshot = artistCache
+            for (id in uniqueIds) {
+                val verdict = artistsSnapshot[id]?.takeIf { it.expiresAtMs > now }
+                if (verdict != null) {
+                    if (evaluateArtist(mode, thresholdPercent, verdict)) {
+                        hits.add(id)
+                    }
+                } else {
+                    missing.add(id)
+                }
+            }
+            hits to missing
+        }
+
+        val detected = LinkedHashSet<String>(cachedAiHits)
+        if (cachedAiHits.isNotEmpty()) {
+            onAiArtistsDetected?.invoke(cachedAiHits)
+        }
+        if (uncachedIds.isEmpty() || HttpClientFactory.offlineMode) {
+            return detected
+        }
+
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        val fetchedPairs = coroutineScope {
+            uncachedIds.map { artistId ->
+                async {
+                    semaphore.withPermit {
+                        artistId to fetchArtist(artistId, client)
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val newlyDetected = LinkedHashSet<String>()
+        for ((artistId, verdict) in fetchedPairs) {
+            if (evaluateArtist(mode, thresholdPercent, verdict)) {
+                newlyDetected.add(artistId)
+            }
+        }
+        if (newlyDetected.isNotEmpty()) {
+            detected.addAll(newlyDetected)
+            onAiArtistsDetected?.invoke(newlyDetected)
+        }
+        return detected
     }
 
     /**

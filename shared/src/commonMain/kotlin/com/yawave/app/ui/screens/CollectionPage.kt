@@ -49,7 +49,12 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.formatPlaylistSubtitle
@@ -287,7 +292,7 @@ fun CollectionPage(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    val mobilePreview = data.likesPreview.take(12)
+                    val mobilePreview = rememberSloplessFilteredTracks(data.likesPreview).take(12)
                     MobileTrackColumnsGrid(
                         tracks = mobilePreview,
                         rowsPerColumn = 3,
@@ -336,7 +341,7 @@ fun CollectionPage(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    val preview = data.likesPreview.take(8)
+                    val preview = rememberSloplessFilteredTracks(data.likesPreview).take(8)
                     if (preview.size <= 4) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             preview.forEachIndexed { idx, track ->
@@ -759,17 +764,27 @@ internal fun FavoriteArtistsShelf(
     store: AppStore,
     modifier: Modifier = Modifier,
 ) {
-    if (topArtists.isEmpty()) return
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleTopArtists = remember(topArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            topArtists
+        } else {
+            topArtists.filterNot { isArtistIdHiddenBySlopless(it.artist.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
+    if (visibleTopArtists.isEmpty()) return
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
 
     Shelf(
         title = strings.favoriteArtists,
-        items = topArtists,
+        items = visibleTopArtists,
         onMoreClick = { store.navigate(AppRoute.Artists) },
         modifier = modifier,
     ) { idx, top ->
+        ObserveSloplessArtist(top.artist.id)
         val rank = if (top.position > 0) top.position else idx + 1
         val isTopOne = idx == 0 || rank == 1
 

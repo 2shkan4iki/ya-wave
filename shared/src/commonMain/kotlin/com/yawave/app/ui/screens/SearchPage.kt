@@ -46,7 +46,13 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.extractSloplessArtistId
+import com.yawave.app.ui.components.rememberSloplessFilteredArtists
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
+import com.yawave.app.ui.components.rememberSloplessFilteredChartTracks
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.albumFromTargetOrNull
@@ -174,6 +180,14 @@ fun SearchPage(
         } else {
             rememberRestorableLazyListState("search:results:${search.query.trim()}")
         }
+        val landing = search.landing
+        val histTracks = rememberSloplessFilteredTracks(search.historyTracks)
+        val histCards = rememberSloplessFilteredCards(search.historyCards.ifEmpty { landing?.history.orEmpty() })
+        val visibleMixes = rememberSloplessFilteredCards(landing?.mixes.orEmpty())
+        val visibleChart = rememberSloplessFilteredChartTracks(landing?.chart.orEmpty())
+        val visibleNewPlaylists = rememberSloplessFilteredCards(landing?.newPlaylists.orEmpty())
+        val visibleTracks = rememberSloplessFilteredTracks(search.result?.tracks.orEmpty())
+        val visibleArtists = rememberSloplessFilteredArtists(search.result?.artists.orEmpty())
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -190,10 +204,7 @@ fun SearchPage(
                     )
                 }
 
-                val landing = search.landing
                 if (search.selectedTab == 1) {
-                    val histTracks = search.historyTracks
-                    val histCards = search.historyCards.ifEmpty { landing?.history.orEmpty() }
                     when {
                         search.historyLoading && histTracks.isEmpty() && histCards.isEmpty() -> {
                             item {
@@ -237,6 +248,7 @@ fun SearchPage(
                                         title = if (histTracks.isEmpty()) strings.searchHistoryTitle else strings.searchRecentlySearched,
                                         items = histCards,
                                     ) { _, card ->
+                                        ObserveSloplessArtist(extractSloplessArtistId(card.target))
                                         val isLikesCard = isLikesTarget(card.target)
                                         val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                                         val album = albumFromTargetOrNull(
@@ -307,13 +319,14 @@ fun SearchPage(
                         }
                     }
                 } else if (landing != null) {
-                    if (landing.mixes.isNotEmpty()) {
+                    if (visibleMixes.isNotEmpty()) {
                             item {
                                 Shelf(
                                     title = strings.searchCollections,
-                                    items = landing.mixes,
-                                    onMoreClick = { store.openGrid(strings.searchCollections, landing.mixes) },
+                                    items = visibleMixes,
+                                    onMoreClick = { store.openGrid(strings.searchCollections, visibleMixes) },
                                 ) { _, card ->
+                                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                                     val isLikesCard = isLikesTarget(card.target)
                                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                                     val album = albumFromTargetOrNull(
@@ -371,10 +384,10 @@ fun SearchPage(
                                 }
                             }
                         }
-                        if (landing.chart.isNotEmpty()) {
+                        if (visibleChart.isNotEmpty()) {
                             item {
                                 if (narrow) {
-                                    val chartEntries = landing.chart.take(12)
+                                    val chartEntries = visibleChart.take(12)
                                     val chartTracks = chartEntries.map { it.track }
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         BlockHeader(
@@ -407,7 +420,7 @@ fun SearchPage(
                                             onMoreClick = { store.navigate(AppRoute.Chart) },
                                         )
                                         Spacer(Modifier.height(12.dp))
-                                        val top10 = landing.chart.take(10)
+                                        val top10 = visibleChart.take(10)
                                         val chartTracks = top10.map { it.track }
                                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -443,13 +456,14 @@ fun SearchPage(
                                 }
                             }
                         }
-                        if (landing.newPlaylists.isNotEmpty()) {
+                        if (visibleNewPlaylists.isNotEmpty()) {
                             item {
                                 Shelf(
                                     title = strings.searchNewPlaylists,
-                                    items = landing.newPlaylists,
-                                    onMoreClick = { store.openGrid(strings.searchNewPlaylists, landing.newPlaylists) },
+                                    items = visibleNewPlaylists,
+                                    onMoreClick = { store.openGrid(strings.searchNewPlaylists, visibleNewPlaylists) },
                                 ) { _, card ->
+                                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                                     val album = albumFromTargetOrNull(
                                         target = card.target,
                                         title = card.title,
@@ -506,7 +520,7 @@ fun SearchPage(
                         }
                     }
                 } else if (res != null) {
-                    if (res.tracks.isNotEmpty()) {
+                    if (visibleTracks.isNotEmpty()) {
                         item {
                             if (narrow) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -516,7 +530,7 @@ fun SearchPage(
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     MobileTrackColumnsGrid(
-                                        tracks = res.tracks,
+                                        tracks = visibleTracks,
                                         rowsPerColumn = 4,
                                         maxColumns = 3,
                                     ) { idx, track ->
@@ -537,7 +551,7 @@ fun SearchPage(
                                                         track = track,
                                                     )
                                                 }
-                                                store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                             },
                                             onLike = {
                                                 store.recordSearchClick(
@@ -559,7 +573,7 @@ fun SearchPage(
                                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                     BlockHeader(title = strings.tracks)
                                     Spacer(Modifier.height(10.dp))
-                                    val preview = res.tracks.take(8)
+                                    val preview = visibleTracks.take(8)
                                     if (preview.size <= 4) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             preview.forEachIndexed { idx, track ->
@@ -580,7 +594,7 @@ fun SearchPage(
                                                                 track = track,
                                                             )
                                                         }
-                                                        store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                        store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                                     },
                                                     onLike = {
                                                         store.recordSearchClick(
@@ -623,7 +637,7 @@ fun SearchPage(
                                                                     track = track,
                                                                 )
                                                             }
-                                                            store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                            store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                                         },
                                                         onLike = {
                                                             store.recordSearchClick(
@@ -662,7 +676,7 @@ fun SearchPage(
                                                                     track = track,
                                                                 )
                                                             }
-                                                            store.playOrToggleQueueTrack(res.tracks, idx + 4, strings.searchTitle(search.query))
+                                                            store.playOrToggleQueueTrack(visibleTracks, idx + 4, strings.searchTitle(search.query))
                                                         },
                                                         onLike = {
                                                             store.recordSearchClick(
@@ -686,9 +700,10 @@ fun SearchPage(
                             }
                         }
                     }
-                    if (res.artists.isNotEmpty()) {
+                    if (visibleArtists.isNotEmpty()) {
                         item {
-                            Shelf(title = strings.artists, items = res.artists) { idx, artist ->
+                            Shelf(title = strings.artists, items = visibleArtists) { idx, artist ->
+                                ObserveSloplessArtist(artist.id)
                                 val artistCard = Card(
                                     title = artist.name,
                                     covers = listOfNotNull(artist.cover),
@@ -844,7 +859,7 @@ fun SearchPage(
                             }
                         }
                     }
-                    if (res.tracks.isEmpty() && res.artists.isEmpty() && res.albums.isEmpty() && res.playlists.isEmpty()) {
+                    if (visibleTracks.isEmpty() && visibleArtists.isEmpty() && res.albums.isEmpty() && res.playlists.isEmpty()) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                                 Text(strings.searchNothingFound, color = colors.controlsColorPrimaryTextEnabled)

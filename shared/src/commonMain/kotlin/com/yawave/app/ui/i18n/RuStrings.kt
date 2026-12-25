@@ -583,6 +583,8 @@ object RuStrings : AppStrings {
     override val settingsSloplessDetectAiDesc: String = "Проверять треки и исполнителей через базу slopless.art и показывать метку AI"
     override val settingsSloplessBlockAi: String = "Блокировка ИИ-треков"
     override val settingsSloplessBlockAiDesc: String = "Автоматически пропускать треки, помеченные как ИИ"
+    override val settingsSloplessHideFromLists: String = "Скрывать из списков"
+    override val settingsSloplessHideFromListsDesc: String = "Скрывать обнаруженные ИИ-треки и исполнителей в списках, поиске и рекомендациях"
     override val settingsSloplessMode: String = "Режим проверки"
     override val settingsSloplessModeBalanced: String = "Баланс"
     override val settingsSloplessModeBalancedDesc: String = "Пропускать ИИ-трек, а если доля ИИ-треков у исполнителя выше порога — пропускать все его треки"
@@ -603,6 +605,8 @@ object RuStrings : AppStrings {
     override val settingsExportLocalReplacementsDesc: String = "Сохранить локально подменённые треки в ZIP-архив"
     override val settingsImportLocalReplacements: String = "Импорт локальных замен"
     override val settingsImportLocalReplacementsDesc: String = "Загрузить локальные замены треков из ZIP-архива"
+    override val settingsCensorshipAddTrackToDb: String = "Добавить трек в базу"
+    override val settingsCensorshipAddTrackToDbDesc: String = "Открыть GitHub FckCensorData для отправки трека"
     override val exportLocalNone: String = "Нет локальных замен для экспорта"
     override fun exportLocalSuccess(count: Int): String = "Экспортировано треков: $count"
     override fun importLocalSuccess(count: Int, hasMetadata: Boolean): String = when {

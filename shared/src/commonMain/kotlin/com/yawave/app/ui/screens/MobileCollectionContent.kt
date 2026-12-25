@@ -35,6 +35,7 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
@@ -156,7 +157,7 @@ fun MobileCollectionContent(
         return
     }
 
-    val likesPreview = data?.likesPreview.orEmpty().take(12)
+    val likesPreview = rememberSloplessFilteredTracks(data?.likesPreview.orEmpty()).take(12)
     val likesCoverUrl = state.resolvedLikesCover ?: data?.likesCover?.takeIf { it.isNotBlank() }
     val listState = rememberRestorableLazyListState("mobile_collection")
 

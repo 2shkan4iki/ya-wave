@@ -120,6 +120,7 @@ data class PersistedSettings(
     val waveTrackCover: Boolean = false,
     val sloplessEnabled: Boolean = false,
     val sloplessBlockEnabled: Boolean = false,
+    val sloplessHideFromLists: Boolean = false,
     val sloplessMode: String = SloplessMode.Balanced.name,
     val sloplessArtistThreshold: Int = 10,
     val uncensoredTracks: Boolean = true,

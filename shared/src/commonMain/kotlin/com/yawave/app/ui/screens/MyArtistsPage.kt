@@ -42,6 +42,11 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.ObserveSloplessArtist
+import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
+import com.yawave.app.ui.components.rememberSloplessFilteredArtists
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.NavArrows
@@ -95,26 +100,36 @@ fun MyArtistsPage(
     val typo = YaWaveTheme.typography
     val page = state.myArtists
     val topArtists = state.collection.data?.topArtists.orEmpty()
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleTopArtists = remember(topArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            topArtists
+        } else {
+            topArtists.filterNot { isArtistIdHiddenBySlopless(it.artist.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
+    val visibleLikedArtists = rememberSloplessFilteredArtists(page.artists)
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     if (narrow) {
         when {
-            page.loading && topArtists.isEmpty() -> Box(
+            page.loading && visibleTopArtists.isEmpty() -> Box(
                 modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
                 contentAlignment = Alignment.Center,
             ) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
             }
-            page.artists.isEmpty() && topArtists.isEmpty() -> Box(
+            visibleLikedArtists.isEmpty() && visibleTopArtists.isEmpty() -> Box(
                 modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
             else -> {
-                val split = remember(topArtists, page.artists) {
-                    splitMobileMyArtists(topArtists = topArtists, likedArtists = page.artists)
+                val split = remember(visibleTopArtists, visibleLikedArtists) {
+                    splitMobileMyArtists(topArtists = visibleTopArtists, likedArtists = visibleLikedArtists)
                 }
                 val listState = rememberRestorableLazyListState("my_artists_mobile")
                 LazyColumn(
@@ -146,6 +161,7 @@ fun MyArtistsPage(
                             ) {
                                 items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }) { idx ->
                                     val top = split.topFive[idx]
+                                    ObserveSloplessArtist(top.artist.id)
                                     val rank = if (top.position > 0) top.position else idx + 1
                                     val isTopOne = idx == 0 || rank == 1
                                     val badgeIcon = when {
@@ -236,6 +252,7 @@ fun MyArtistsPage(
                             Spacer(Modifier.height(10.dp))
                         }
                         items(split.remaining, key = { "mobile_liked_${it.id}" }) { artist ->
+                            ObserveSloplessArtist(artist.id)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -305,10 +322,10 @@ fun MyArtistsPage(
         )
         Spacer(Modifier.height(20.dp))
         when {
-            page.loading && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            page.loading && visibleTopArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
             }
-            page.artists.isEmpty() && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            visibleLikedArtists.isEmpty() && visibleTopArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
             else -> {
@@ -320,9 +337,10 @@ fun MyArtistsPage(
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
             ) {
-                if (topArtists.isNotEmpty()) {
-                    items(topArtists.size, key = { "top_${topArtists[it].artist.id}_$it" }) { idx ->
-                        val top = topArtists[idx]
+                if (visibleTopArtists.isNotEmpty()) {
+                    items(visibleTopArtists.size, key = { "top_${visibleTopArtists[it].artist.id}_$it" }) { idx ->
+                        val top = visibleTopArtists[idx]
+                        ObserveSloplessArtist(top.artist.id)
                         val rank = if (top.position > 0) top.position else idx + 1
                         val isTopOne = idx == 0 || rank == 1
 
@@ -401,8 +419,9 @@ fun MyArtistsPage(
                         }
                     }
                 }
-                val topIds = topArtists.mapTo(mutableSetOf()) { it.artist.id }
-                items(page.artists.filterNot { it.id in topIds }, key = { it.id }) { artist ->
+                val topIds = visibleTopArtists.mapTo(mutableSetOf()) { it.artist.id }
+                items(visibleLikedArtists.filterNot { it.id in topIds }, key = { it.id }) { artist ->
+                    ObserveSloplessArtist(artist.id)
                     CardTile(
                         title = artist.name,
                         covers = listOfNotNull(artist.cover),

@@ -24,10 +24,13 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.albumFromTargetOrNull
+import com.yawave.app.ui.components.extractSloplessArtistId
 import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
 import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -55,6 +58,7 @@ fun CollectionSectionPage(
         0
     }
     val cards = section.tabs.getOrNull(selectedTab)?.second.orEmpty()
+    val visibleCards = rememberSloplessFilteredCards(cards)
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
@@ -103,11 +107,11 @@ fun CollectionSectionPage(
             )
         }
         Spacer(Modifier.height(20.dp))
-        if (section.loading && cards.isEmpty()) {
+        if (section.loading && visibleCards.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
             }
-        } else if (cards.isEmpty()) {
+        } else if (visibleCards.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = section.error ?: strings.emptyHere,
@@ -123,7 +127,8 @@ fun CollectionSectionPage(
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
             ) {
-                items(cards) { card ->
+                items(visibleCards) { card ->
+                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                     val isLikesCard = isLikesTarget(card.target)
                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                     val album = albumFromTargetOrNull(

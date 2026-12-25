@@ -51,7 +51,10 @@ import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
 import com.yawave.app.ui.components.LocalAppIconVariant
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessArtistObserver
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.isLikesTarget
@@ -990,11 +993,17 @@ fun App(
                             val sloplessObserver = remember(uiState.sloplessEnabled, appStore) {
                                 if (uiState.sloplessEnabled) appStore::observeTrackForSlopless else null
                             }
+                            val sloplessArtistObserver = remember(uiState.sloplessEnabled, appStore) {
+                                if (uiState.sloplessEnabled) appStore::observeArtistIdForSlopless else null
+                            }
 
                             CompositionLocalProvider(
                                 LocalStrings provides strings,
                                 LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
+                                LocalSloplessAiArtistIds provides if (uiState.sloplessEnabled) uiState.sloplessAiArtistIds else emptySet(),
+                                LocalSloplessHideFromLists provides (uiState.sloplessEnabled && uiState.sloplessHideFromLists),
                                 LocalSloplessTrackObserver provides sloplessObserver,
+                                LocalSloplessArtistObserver provides sloplessArtistObserver,
                                 LocalRouteScrollRegistry provides scrollRegistry,
                                 LocalAppIconVariant provides uiState.effectiveAppIcon,
                                 LocalLightMode provides uiState.effectiveLightMode,

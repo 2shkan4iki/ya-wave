@@ -58,7 +58,11 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.extractSloplessArtistId
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.albumFromTargetOrNull
@@ -694,7 +698,20 @@ private fun LandingBlockView(
         else -> {
             var selectedBlockTab by remember(def.id) { mutableStateOf(0) }
             val cards: List<LCard> = resolveLandingBlockCards(block, selectedBlockTab)
-            val asGridCards = cards.map { c ->
+            val hideSlopless = LocalSloplessHideFromLists.current
+            val sloplessArtistIds = LocalSloplessAiArtistIds.current
+            val visibleCards = remember(cards, hideSlopless, sloplessArtistIds) {
+                if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+                    cards
+                } else {
+                    cards.filterNot { c ->
+                        val artistId = extractSloplessArtistId(c.target)
+                        artistId != null && artistId in sloplessArtistIds
+                    }
+                }
+            }
+            if (visibleCards.isEmpty() && block.tabs.size <= 1) return
+            val asGridCards = visibleCards.map { c ->
                 Card(
                     title = c.title,
                     subtitle = c.subtitle,
@@ -724,7 +741,7 @@ private fun LandingBlockView(
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                (def.more || !moreTarget.isNullOrBlank()) && cards.isNotEmpty() -> {
+                (def.more || !moreTarget.isNullOrBlank()) && visibleCards.isNotEmpty() -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
@@ -732,7 +749,7 @@ private fun LandingBlockView(
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                cards.size > 6 && !isWaveLandingBlock(def, cards.first()) && !isDonations -> {
+                visibleCards.size > 6 && !isWaveLandingBlock(def, visibleCards.first()) && !isDonations -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
@@ -764,11 +781,12 @@ private fun LandingBlockView(
             Shelf(
                 title = resolvedTitle,
                 subtitle = def.desc,
-                items = cards,
+                items = visibleCards,
                 onMoreClick = onMoreClick,
                 itemSpacing = if (isNewReleases) 20.dp else 16.dp,
                 headerContent = headerTabs,
             ) { _, c ->
+                ObserveSloplessArtist(extractSloplessArtistId(c.target))
                 when {
                     isDonations -> {
                         DonationCard(

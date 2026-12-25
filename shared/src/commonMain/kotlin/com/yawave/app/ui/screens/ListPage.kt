@@ -77,6 +77,7 @@ import com.yawave.app.ui.components.MobileHeroActionBar
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCollage
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
@@ -217,12 +218,13 @@ fun ListPage(
     val isLikes = isLikesListPage(page.target, page.playlist?.kind)
     val isOwnLikes = isOwnLikesListPage(page.target, page.playlist?.uid, page.playlist?.kind, state.uid)
     var selectedArtistChip by remember(page.target) { mutableStateOf<String?>(null) }
-    val quickArtistChips = remember(isLikes, page.tracks) {
-        if (isLikes) extractQuickArtistFilters(page.tracks) else emptyList()
+    val visibleTracks = rememberSloplessFilteredTracks(page.tracks)
+    val quickArtistChips = remember(isLikes, visibleTracks) {
+        if (isLikes) extractQuickArtistFilters(visibleTracks) else emptyList()
     }
     val effectiveArtistChip = selectedArtistChip?.takeIf { it in quickArtistChips }
-    val filtered = remember(page.tracks, q, narrow, isLikes, effectiveArtistChip) {
-        val queryFiltered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
+    val filtered = remember(visibleTracks, q, narrow, isLikes, effectiveArtistChip) {
+        val queryFiltered = if (q.isEmpty()) visibleTracks else visibleTracks.filter { it.matches(q) }
         if (narrow && isLikes && effectiveArtistChip != null) {
             queryFiltered.filter { track -> matchesQuickArtistFilter(track, effectiveArtistChip) }
         } else {
@@ -1484,7 +1486,7 @@ fun ListPage(
                     modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 0.dp),
                 )
             }
-        } else if (page.tracks.isNotEmpty() && filtered.isEmpty()) {
+        } else if (visibleTracks.isNotEmpty() && filtered.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier

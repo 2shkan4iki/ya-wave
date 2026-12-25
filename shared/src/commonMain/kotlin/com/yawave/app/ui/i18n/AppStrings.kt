@@ -477,6 +477,8 @@ interface AppStrings {
     val settingsSloplessDetectAiDesc: String
     val settingsSloplessBlockAi: String
     val settingsSloplessBlockAiDesc: String
+    val settingsSloplessHideFromLists: String
+    val settingsSloplessHideFromListsDesc: String
     val settingsSloplessMode: String
     val settingsSloplessModeBalanced: String
     val settingsSloplessModeBalancedDesc: String
@@ -497,6 +499,8 @@ interface AppStrings {
     val settingsExportLocalReplacementsDesc: String
     val settingsImportLocalReplacements: String
     val settingsImportLocalReplacementsDesc: String
+    val settingsCensorshipAddTrackToDb: String
+    val settingsCensorshipAddTrackToDbDesc: String
     val exportLocalNone: String
     fun exportLocalSuccess(count: Int): String
     fun importLocalSuccess(count: Int, hasMetadata: Boolean): String

@@ -59,7 +59,11 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.MobileTrackColumnsGrid
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -189,11 +193,29 @@ internal fun TracksLandingBlock(
     narrow: Boolean,
 ) {
     var pageIndex by remember(def.id) { mutableStateOf(0) }
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessTrackIds = LocalSloplessAiTrackIds.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleIndexed = remember(block.tracks, hideSlopless, sloplessTrackIds, sloplessArtistIds) {
+        if (!hideSlopless || (sloplessTrackIds.isEmpty() && sloplessArtistIds.isEmpty())) {
+            block.tracks.mapIndexed { idx, track -> idx to track }
+        } else {
+            block.tracks.mapIndexedNotNull { origIdx, track ->
+                if (isTrackHiddenBySlopless(track, hideSlopless, sloplessTrackIds, sloplessArtistIds)) {
+                    null
+                } else {
+                    origIdx to track
+                }
+            }
+        }
+    }
+    val visibleTracks = remember(visibleIndexed) { visibleIndexed.map { it.second } }
+    if (visibleTracks.isEmpty()) return
     val pageSize = 8
-    val totalPages = ((block.tracks.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    val totalPages = ((visibleTracks.size + pageSize - 1) / pageSize).coerceAtLeast(1)
     val safePage = pageIndex.coerceIn(0, totalPages - 1)
     val startOffset = safePage * pageSize
-    val pageTracks = block.tracks.drop(startOffset).take(pageSize)
+    val pageTracks = visibleTracks.drop(startOffset).take(pageSize)
     val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() }
     val internalBlockTarget = block.target?.takeIf { it.isNotBlank() && !it.startsWith("url:") }
     val openTarget = when {
@@ -229,11 +251,12 @@ internal fun TracksLandingBlock(
             )
             Spacer(Modifier.height(12.dp))
             MobileTrackColumnsGrid(
-                tracks = block.tracks,
+                tracks = visibleTracks,
                 rowsPerColumn = 4,
                 maxColumns = 3,
             ) { idx, track ->
-                val chartEntry = block.chart.getOrNull(idx)
+                val origIdx = visibleIndexed.getOrNull(idx)?.first ?: idx
+                val chartEntry = block.chart.getOrNull(origIdx)
                 TrackRow(
                     track = track,
                     isCurrent = state.player.currentTrack?.id == track.id,
@@ -242,7 +265,7 @@ internal fun TracksLandingBlock(
                     compact = true,
                     leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                     chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                    onPlay = { store.playOrTogglePreviewQueueTrack(block.tracks, idx, def.title, sourceTarget = openTarget.orEmpty()) },
+                    onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, idx, def.title, sourceTarget = openTarget.orEmpty()) },
                     onLike = { store.toggleLike(track) },
                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -301,7 +324,8 @@ internal fun TracksLandingBlock(
         if (narrow || pageTracks.size <= 4) {
             pageTracks.forEachIndexed { localIdx, track ->
                 val globalIdx = startOffset + localIdx
-                val chartEntry = block.chart.getOrNull(globalIdx)
+                val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                val chartEntry = block.chart.getOrNull(origIdx)
                 TrackRow(
                     track = track,
                     isCurrent = state.player.currentTrack?.id == track.id,
@@ -310,7 +334,7 @@ internal fun TracksLandingBlock(
                     compact = narrow,
                     leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                     chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                    onPlay = { store.playOrTogglePreviewQueueTrack(block.tracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
+                    onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                     onLike = { store.toggleLike(track) },
                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -323,7 +347,8 @@ internal fun TracksLandingBlock(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     left.forEachIndexed { localIdx, track ->
                         val globalIdx = startOffset + localIdx
-                        val chartEntry = block.chart.getOrNull(globalIdx)
+                        val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                        val chartEntry = block.chart.getOrNull(origIdx)
                         TrackRow(
                             track = track,
                             isCurrent = state.player.currentTrack?.id == track.id,
@@ -331,7 +356,7 @@ internal fun TracksLandingBlock(
                             isLiked = track.id in state.likedTrackIds,
                             leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                             chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                            onPlay = { store.playOrTogglePreviewQueueTrack(block.tracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
+                            onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -341,7 +366,8 @@ internal fun TracksLandingBlock(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     right.forEachIndexed { localIdx, track ->
                         val globalIdx = startOffset + 4 + localIdx
-                        val chartEntry = block.chart.getOrNull(globalIdx)
+                        val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                        val chartEntry = block.chart.getOrNull(origIdx)
                         TrackRow(
                             track = track,
                             isCurrent = state.player.currentTrack?.id == track.id,
@@ -349,7 +375,7 @@ internal fun TracksLandingBlock(
                             isLiked = track.id in state.likedTrackIds,
                             leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                             chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                            onPlay = { store.playOrTogglePreviewQueueTrack(block.tracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
+                            onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { store.navigate(AppRoute.Artist(it)) },

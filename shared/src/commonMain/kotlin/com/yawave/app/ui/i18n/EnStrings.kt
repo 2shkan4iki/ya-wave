@@ -583,6 +583,8 @@ object EnStrings : AppStrings {
     override val settingsSloplessDetectAiDesc: String = "Check tracks and artists against the slopless.art database and show an AI badge"
     override val settingsSloplessBlockAi: String = "Block AI tracks"
     override val settingsSloplessBlockAiDesc: String = "Automatically skip tracks flagged as AI-generated"
+    override val settingsSloplessHideFromLists: String = "Hide from lists"
+    override val settingsSloplessHideFromListsDesc: String = "Hide detected AI tracks and artists in lists, search, and recommendations"
     override val settingsSloplessMode: String = "Detection mode"
     override val settingsSloplessModeBalanced: String = "Balanced"
     override val settingsSloplessModeBalancedDesc: String = "Skip AI tracks, and if the artist's AI ratio exceeds the threshold, skip all their tracks"
@@ -603,6 +605,8 @@ object EnStrings : AppStrings {
     override val settingsExportLocalReplacementsDesc: String = "Save locally replaced tracks to a ZIP archive"
     override val settingsImportLocalReplacements: String = "Import local replacements"
     override val settingsImportLocalReplacementsDesc: String = "Load local track replacements from a ZIP archive"
+    override val settingsCensorshipAddTrackToDb: String = "Add track to database"
+    override val settingsCensorshipAddTrackToDbDesc: String = "Open FckCensorData on GitHub to submit a track"
     override val exportLocalNone: String = "No local replacements to export"
     override fun exportLocalSuccess(count: Int): String = "Exported tracks: $count"
     override fun importLocalSuccess(count: Int, hasMetadata: Boolean): String = when {

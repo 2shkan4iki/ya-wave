@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,9 @@ import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
@@ -98,6 +101,7 @@ fun TrackInfoSidePanel(
     val albumCover = panel.album?.cover ?: track.cover
     val firstArtistId = track.artistList.firstOrNull()?.id?.takeIf { it.isNotBlank() }
 
+    val visibleSimilarTracks = rememberSloplessFilteredTracks(panel.similarTracks)
     val panelBgInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
@@ -378,7 +382,7 @@ fun TrackInfoSidePanel(
                 }
             }
 
-            if (panel.similarTracks.isNotEmpty()) {
+            if (visibleSimilarTracks.isNotEmpty()) {
                 item(key = "similar_header") {
                     Text(
                         text = strings.similarTracks,
@@ -389,7 +393,7 @@ fun TrackInfoSidePanel(
                     )
                 }
                 itemsIndexed(
-                    items = panel.similarTracks.take(10),
+                    items = visibleSimilarTracks.take(10),
                     key = { idx, t -> "sim_${t.id}_$idx" },
                 ) { idx, sim ->
                     SimilarTrackCompactRow(
@@ -397,7 +401,7 @@ fun TrackInfoSidePanel(
                         isCurrent = sim.id == currentTrackId,
                         isPlaying = isPlaying,
                         isLiked = sim.id in likedTrackIds,
-                        onPlay = { onPlaySimilar(panel.similarTracks, idx) },
+                        onPlay = { onPlaySimilar(visibleSimilarTracks, idx) },
                         onToggleLike = { onToggleLike(sim) },
                     )
                 }
@@ -461,6 +465,10 @@ private fun SimilarTrackCompactRow(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val sloplessObserver = LocalSloplessTrackObserver.current
+    LaunchedEffect(track.id, sloplessObserver) {
+        sloplessObserver?.invoke(track)
+    }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 

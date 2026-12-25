@@ -70,7 +70,11 @@ import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.extractSloplessArtistId
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
@@ -103,6 +107,8 @@ fun ArtistPage(
     val typo = YaWaveTheme.typography
     val page = state.artistPage
     val artist = page.data
+    val visiblePopular = rememberSloplessFilteredTracks(artist?.popular.orEmpty())
+    val visibleSimilar = rememberSloplessFilteredCards(artist?.similar.orEmpty())
     val savedArtistMeta = remember(artist?.id, state.downloadedArtistMetas) {
         artist?.id?.let { id -> state.downloadedArtistMetas.firstOrNull { it.id == id } }
     }
@@ -488,7 +494,7 @@ fun ArtistPage(
                                             headerTitle = strings.trailerArtist,
                                             entityTitle = artist.name,
                                             coverUrl = artist.cover,
-                                            fullTracks = artist.popular,
+                                            fullTracks = visiblePopular,
                                             fullSourceTitle = artist.name,
                                             fullSourceHeader = strings.artist,
                                         )
@@ -498,7 +504,7 @@ fun ArtistPage(
                                     icon = YaIconId.Play,
                                     label = strings.listen,
                                     primary = true,
-                                    enabled = artist.popular.isNotEmpty(),
+                                    enabled = visiblePopular.isNotEmpty(),
                                     onClick = { store.playArtist(artist.id, artist.name) },
                                 ),
                             ),
@@ -574,7 +580,7 @@ fun ArtistPage(
                             text = strings.listen,
                             icon = YaIconId.PlaySmall,
                             primary = true,
-                            enabled = artist.popular.isNotEmpty(),
+                            enabled = visiblePopular.isNotEmpty(),
                             onClick = { store.playArtist(artist.id, artist.name) },
                         )
                         YaPillButton(
@@ -687,7 +693,7 @@ fun ArtistPage(
         }
 
         // 60% / 40% split: Popular tracks + New release
-        if (artist.popular.isNotEmpty() || artist.release != null) {
+        if (visiblePopular.isNotEmpty() || artist.release != null) {
             item {
                 if (narrow) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -754,7 +760,7 @@ fun ArtistPage(
                             }
                             Spacer(Modifier.height(24.dp))
                         }
-                        if (artist.popular.isNotEmpty()) {
+                        if (visiblePopular.isNotEmpty()) {
                             BlockHeader(
                                 title = strings.popularTracks,
                                 onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
@@ -762,7 +768,7 @@ fun ArtistPage(
                             )
                             Spacer(Modifier.height(10.dp))
                             MobileTrackColumnsGrid(
-                                tracks = artist.popular,
+                                tracks = visiblePopular,
                                 rowsPerColumn = 3,
                                 maxColumns = 4,
                             ) { idx, track ->
@@ -775,7 +781,7 @@ fun ArtistPage(
                                     showBestMark = true,
                                     onPlay = {
                                         store.playOrTogglePreviewQueueTrack(
-                                            previewTracks = artist.popular,
+                                            previewTracks = visiblePopular,
                                             startIndex = idx,
                                             sourceTitle = artist.name,
                                             sourceHeader = strings.artist,
@@ -840,7 +846,7 @@ fun ArtistPage(
                             onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                         )
                         Spacer(Modifier.height(10.dp))
-                        artist.popular.take(5).forEachIndexed { idx, track ->
+                        visiblePopular.take(5).forEachIndexed { idx, track ->
                             TrackRow(
                                 track = track,
                                 isCurrent = state.player.currentTrack?.id == track.id,
@@ -850,7 +856,7 @@ fun ArtistPage(
                                 showBestMark = true,
                                 onPlay = {
                                     store.playOrTogglePreviewQueueTrack(
-                                        previewTracks = artist.popular,
+                                        previewTracks = visiblePopular,
                                         startIndex = idx,
                                         sourceTitle = artist.name,
                                         sourceHeader = strings.artist,
@@ -870,31 +876,33 @@ fun ArtistPage(
                         verticalAlignment = Alignment.Top,
                     ) {
                         Column(modifier = Modifier.weight(0.6f)) {
-                            BlockHeader(
-                                title = strings.popularTracks,
-                                onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            artist.popular.take(5).forEachIndexed { idx, track ->
-                                TrackRow(
-                                    track = track,
-                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                    isPlaying = state.player.isPlaying,
-                                    isLiked = track.id in state.likedTrackIds,
-                                    showBestMark = true,
-                                    onPlay = {
-                                        store.playOrTogglePreviewQueueTrack(
-                                            previewTracks = artist.popular,
-                                            startIndex = idx,
-                                            sourceTitle = artist.name,
-                                            sourceHeader = strings.artist,
-                                            sourceTarget = "artist-tracks:${artist.id}",
-                                        )
-                                    },
-                                    onLike = { store.toggleLike(track) },
-                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                            if (visiblePopular.isNotEmpty()) {
+                                BlockHeader(
+                                    title = strings.popularTracks,
+                                    onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                                 )
+                                Spacer(Modifier.height(10.dp))
+                                visiblePopular.take(5).forEachIndexed { idx, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                        isPlaying = state.player.isPlaying,
+                                        isLiked = track.id in state.likedTrackIds,
+                                        showBestMark = true,
+                                        onPlay = {
+                                            store.playOrTogglePreviewQueueTrack(
+                                                previewTracks = visiblePopular,
+                                                startIndex = idx,
+                                                sourceTitle = artist.name,
+                                                sourceHeader = strings.artist,
+                                                sourceTarget = "artist-tracks:${artist.id}",
+                                            )
+                                        },
+                                        onLike = { store.toggleLike(track) },
+                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                    )
+                                }
                             }
                         }
                         Column(modifier = Modifier.weight(0.4f)) {
@@ -1005,9 +1013,10 @@ fun ArtistPage(
             }
         }
 
-        if (artist.similar.isNotEmpty()) {
+        if (visibleSimilar.isNotEmpty()) {
             item {
-                Shelf(title = strings.similarArtists, items = artist.similar) { _, card ->
+                Shelf(title = strings.similarArtists, items = visibleSimilar) { _, card ->
+                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                     CardTile(
                         title = card.title,
                         covers = card.covers,

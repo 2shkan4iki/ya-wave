@@ -21,6 +21,7 @@ import com.yawave.app.ui.components.ChartRow
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.rememberSloplessFilteredChartTracks
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -41,7 +42,8 @@ fun ChartPage(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val chart = state.chart
-    val allTracks = chart.tracks.map { it.track }
+    val visibleEntries = rememberSloplessFilteredChartTracks(chart.tracks)
+    val allTracks = visibleEntries.map { it.track }
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val listState = rememberRestorableLazyListState("chart")
@@ -109,7 +111,7 @@ fun ChartPage(
                 }
             }
         } else {
-            itemsIndexed(chart.tracks, key = { idx, ct -> "${ct.track.id}_$idx" }) { idx, ct ->
+            itemsIndexed(visibleEntries, key = { idx, ct -> "${ct.track.id}_$idx" }) { idx, ct ->
                 ChartRow(
                     chartTrack = ct,
                     isCurrent = state.player.currentTrack?.id == ct.track.id,

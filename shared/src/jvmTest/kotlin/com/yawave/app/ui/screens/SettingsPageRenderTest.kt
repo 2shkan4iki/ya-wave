@@ -587,6 +587,14 @@ class SettingsPageRenderTest {
                         val img = scene.render()
                         assertEquals(1024, img.width)
                         assertEquals(800, img.height)
+                        if (section == SettingsSection.Slopless) {
+                            val expectedStrings = com.yawave.app.ui.i18n.stringsForLang(lang)
+                            val texts = collectSemanticsTexts(scene)
+                            assertTrue(
+                                expectedStrings.settingsSloplessHideFromLists in texts,
+                                "Slopless section should render hide-from-lists toggle ($lang)",
+                            )
+                        }
                     } finally {
                         scene.close()
                     }
@@ -631,9 +639,17 @@ class SettingsPageRenderTest {
 
         store.setSloplessEnabled(true)
         store.setSloplessBlockEnabled(true)
+        store.setSloplessHideFromLists(true)
         assertTrue(store.state.value.sloplessBlockEnabled)
+        assertTrue(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(false)
+        assertFalse(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(true)
         store.setSloplessEnabled(false)
         assertFalse(store.state.value.sloplessBlockEnabled)
+        assertFalse(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(true)
+        assertFalse(store.state.value.sloplessHideFromLists)
 
         store.setWaveLiveAura(true)
         assertFalse(store.state.value.waveLiveAura, "Wave aura has been removed from the Wave screen")

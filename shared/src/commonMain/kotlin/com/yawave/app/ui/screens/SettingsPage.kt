@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1285,6 +1286,15 @@ internal fun SloplessSettingsContent(
         onClick = { store.setSloplessBlockEnabled(!state.sloplessBlockEnabled) },
     )
 
+    SettingItemRow(
+        title = strings.settingsSloplessHideFromLists,
+        description = strings.settingsSloplessHideFromListsDesc,
+        toggle = true,
+        checked = state.sloplessHideFromLists,
+        enabled = state.sloplessEnabled,
+        onClick = { store.setSloplessHideFromLists(!state.sloplessHideFromLists) },
+    )
+
     AnimatedVisibility(
         visible = state.sloplessEnabled,
         enter = expandVertically(tween(220)) + fadeIn(tween(220)),
@@ -1335,12 +1345,15 @@ internal fun SloplessSettingsContent(
     }
 }
 
+private const val FCK_CENSOR_SUBMIT_TRACK_URL = "https://github.com/Kajitsy/FckCensorData/issues/new/choose"
+
 @Composable
 internal fun CensorshipSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val uriHandler = LocalUriHandler.current
 
     SettingItemRow(
         title = strings.settingsAllowExplicit,
@@ -1356,6 +1369,12 @@ internal fun CensorshipSettingsContent(
         toggle = true,
         checked = state.uncensoredTracks,
         onClick = { store.setUncensoredTracks(!state.uncensoredTracks) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsCensorshipAddTrackToDb,
+        description = strings.settingsCensorshipAddTrackToDbDesc,
+        onClick = { runCatching { uriHandler.openUri(FCK_CENSOR_SUBMIT_TRACK_URL) } },
     )
 
     SettingItemRow(

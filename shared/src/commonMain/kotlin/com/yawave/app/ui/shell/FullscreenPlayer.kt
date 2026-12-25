@@ -118,8 +118,12 @@ import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.computeBeatCoverScale
@@ -1554,10 +1558,20 @@ internal fun FullscreenQueuePanel(
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
     val current = player.currentTrack
-    val upcoming = remember(player.queue, player.index) {
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessTrackIds = LocalSloplessAiTrackIds.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val upcoming = remember(player.queue, player.index, hideSlopless, sloplessTrackIds, sloplessArtistIds) {
         if (player.index >= 0 && player.index < player.queue.lastIndex) {
             player.queue.subList(player.index + 1, player.queue.size)
-                .mapIndexed { offset, t -> (player.index + 1 + offset) to t }
+                .mapIndexedNotNull { offset, t ->
+                    val origIdx = player.index + 1 + offset
+                    if (isTrackHiddenBySlopless(t, hideSlopless, sloplessTrackIds, sloplessArtistIds)) {
+                        null
+                    } else {
+                        origIdx to t
+                    }
+                }
         } else {
             emptyList()
         }
@@ -1636,6 +1650,10 @@ private fun FullscreenQueueRow(
     onLike: () -> Unit,
 ) {
     val typo = YaWaveTheme.typography
+    val sloplessObserver = LocalSloplessTrackObserver.current
+    LaunchedEffect(track.id, sloplessObserver) {
+        sloplessObserver?.invoke(track)
+    }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 

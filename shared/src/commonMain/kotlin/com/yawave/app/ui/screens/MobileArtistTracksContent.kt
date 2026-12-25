@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
@@ -97,8 +98,9 @@ fun MobileArtistTracksContent(
     var sort by rememberSaveable(page.target) { mutableStateOf(ArtistTracksSort.Rating) }
     var sortMenuOpen by remember { mutableStateOf(false) }
 
-    val sortedTracks = remember(page.tracks, sort) {
-        sortArtistTracks(page.tracks, sort)
+    val visibleTracks = rememberSloplessFilteredTracks(page.tracks)
+    val sortedTracks = remember(visibleTracks, sort) {
+        sortArtistTracks(visibleTracks, sort)
     }
     val q = page.filterQuery.trim().lowercase()
     val displayTracks = remember(sortedTracks, q) {

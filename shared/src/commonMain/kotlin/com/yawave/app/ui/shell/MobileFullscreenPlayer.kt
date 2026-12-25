@@ -101,6 +101,8 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.ObserveSloplessArtist
+import com.yawave.app.ui.components.rememberSloplessFilteredNamedArtists
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
@@ -987,9 +989,12 @@ internal fun MobileFullscreenPlayerView(
 
                             // 7. Artist Cards (full-width single card or full-width horizontal carousel)
                             if (trackArtists.isNotEmpty()) {
+                                val filteredTrackArtists = rememberSloplessFilteredNamedArtists(trackArtists)
+                                val displayTrackArtists = filteredTrackArtists.ifEmpty { trackArtists }
                                 Spacer(Modifier.height(22.dp))
-                                if (trackArtists.size == 1) {
-                                    val artist = trackArtists.first()
+                                if (displayTrackArtists.size == 1) {
+                                    val artist = displayTrackArtists.first()
+                                    ObserveSloplessArtist(artist.id)
                                     val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
                                     MobilePlayerArtistCard(
                                         artist = artist,
@@ -1007,7 +1012,8 @@ internal fun MobileFullscreenPlayerView(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        items(trackArtists, key = { it.id }) { artist ->
+                                        items(displayTrackArtists, key = { it.id }) { artist ->
+                                            ObserveSloplessArtist(artist.id)
                                             val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
                                             MobilePlayerArtistCard(
                                                 artist = artist,

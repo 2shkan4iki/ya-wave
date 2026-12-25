@@ -18,10 +18,13 @@ import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.albumFromTargetOrNull
+import com.yawave.app.ui.components.extractSloplessArtistId
 import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
 import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -43,6 +46,7 @@ fun GridPage(
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val gridTarget = (state.route as? AppRoute.Grid)?.target?.takeIf { it.isNotBlank() } ?: title
     val gridState = rememberRestorableLazyGridState("grid:$gridTarget")
+    val visibleCards = rememberSloplessFilteredCards(cards)
 
     Column(
         modifier = modifier
@@ -73,7 +77,8 @@ fun GridPage(
             horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
         ) {
-            items(cards) { card ->
+            items(visibleCards) { card ->
+                ObserveSloplessArtist(extractSloplessArtistId(card.target))
                 val isLikesCard = isLikesTarget(card.target)
                 val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                 val isNonMusicAlbum = isNonMusicAlbumCard(card.target, card.kind)

@@ -19,6 +19,7 @@ import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -96,6 +97,8 @@ fun HistoryPage(
         ) {
             day.groups.forEachIndexed { gIdx, group ->
                 item(key = "${day.date}_$gIdx") {
+                    val visibleTracks = rememberSloplessFilteredTracks(group.tracks)
+                    if (visibleTracks.isEmpty()) return@item
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         BlockHeader(
                             title = group.title.ifEmpty { strings.listeningSessionFallback },
@@ -107,7 +110,7 @@ fun HistoryPage(
                             },
                         )
                         Spacer(Modifier.height(6.dp))
-                        group.tracks.forEachIndexed { tIdx, track ->
+                        visibleTracks.forEachIndexed { tIdx, track ->
                             TrackRow(
                                 track = track,
                                 isCurrent = state.player.currentTrack?.id == track.id,
@@ -116,7 +119,7 @@ fun HistoryPage(
                                 compact = narrow,
                                 onPlay = {
                                     store.playOrTogglePreviewQueueTrack(
-                                        group.tracks,
+                                        visibleTracks,
                                         tIdx,
                                         group.title,
                                         sourceTarget = group.target,
