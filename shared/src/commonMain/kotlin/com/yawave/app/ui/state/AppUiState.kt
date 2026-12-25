@@ -283,7 +283,9 @@ internal fun resolveEffectiveLightMode(
 data class AppUiState(
     val offlineWaveSettings: com.yawave.app.offline.OfflineWaveSettings = com.yawave.app.offline.OfflineWaveSettings(),
     val route: AppRoute = AppRoute.Wave,
+    val routeEntryId: Long = 1L,
     val previousRoute: AppRoute? = null,
+    val previousRouteEntryId: Long? = null,
     val navDirection: NavDirection = NavDirection.Tab,
     val skipNextRouteAnimation: Boolean = false,
     val canBack: Boolean = false,
@@ -328,6 +330,7 @@ data class AppUiState(
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
     val waveTrackCover: Boolean = false,
+    val waveFps: Int = DEFAULT_WAVE_FPS,
     val sloplessEnabled: Boolean = false,
     val sloplessBlockEnabled: Boolean = false,
     val sloplessHideFromLists: Boolean = false,

@@ -223,6 +223,8 @@ class AppStore(
 
     internal val _state = MutableStateFlow(
         AppUiState(
+            routeEntryId = router.currentEntryId,
+            previousRouteEntryId = router.previousEntryId,
             darkTheme = initialSettings.darkTheme,
             themeMode = initialSettings.parsedThemeMode(),
             customAccent = initialSettings.customAccent,
@@ -250,15 +252,16 @@ class AppStore(
             appIconUserSelected = initialSettings.appIconUserSelected,
             newYearThemeEnabled = initialSettings.newYearThemeEnabled,
             isNewYearSeason = initialIsNewYearSeason,
-            playerBlurredBg = initialSettings.playerBlurredBg,
+            playerBlurredBg = if (getPlatform().isMobile) true else initialSettings.playerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
-            playerCoverShake = initialSettings.playerCoverShake,
+            playerCoverShake = if (getPlatform().isMobile) false else initialSettings.playerCoverShake,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
             mixTransitionAnimation = initialSettings.mixTransitionAnimation,
             waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
             waveTrackCover = initialSettings.waveTrackCover,
+            waveFps = normalizeWaveFps(initialSettings.waveFps),
             sloplessEnabled = initialSettings.sloplessEnabled,
             sloplessBlockEnabled = initialSettings.sloplessBlockEnabled,
             sloplessHideFromLists = initialSettings.sloplessHideFromLists,
@@ -725,15 +728,16 @@ class AppStore(
             appIcon = st.appIcon.id,
             appIconUserSelected = st.appIconUserSelected,
             newYearThemeEnabled = st.newYearThemeEnabled,
-            playerBlurredBg = st.playerBlurredBg,
+            playerBlurredBg = if (getPlatform().isMobile) true else st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
-            playerCoverShake = st.playerCoverShake,
+            playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
             playerPulseSharpness = st.playerPulseSharpness,
             mixTransitionAnimation = st.mixTransitionAnimation,
             waveLiveAura = st.waveLiveAura,
             waveAuraPulse = st.waveAuraPulse,
             waveVideoClips = st.waveVideoClips,
             waveTrackCover = st.waveTrackCover,
+            waveFps = normalizeWaveFps(st.waveFps),
             sloplessEnabled = st.sloplessEnabled,
             sloplessBlockEnabled = st.sloplessBlockEnabled,
             sloplessHideFromLists = st.sloplessHideFromLists,
@@ -1458,6 +1462,10 @@ class AppStore(
         router.forward()?.let { applyRoute(it, NavDirection.Forward) }
     }
 
+    fun drainEvictedRouteEntryIds(): List<Long> = router.drainDroppedEntryIds()
+
+    fun activeRouteEntryIds(): Set<Long> = router.activeEntryIds
+
     private fun applyRoute(
         route: AppRoute,
         direction: NavDirection = NavDirection.Tab,
@@ -1469,7 +1477,9 @@ class AppStore(
         _state.update {
             it.copy(
                 route = route,
+                routeEntryId = router.currentEntryId,
                 previousRoute = router.previousRoute,
+                previousRouteEntryId = router.previousEntryId,
                 navDirection = direction,
                 skipNextRouteAnimation = skipAnimation,
                 canBack = router.canBack,
@@ -1752,6 +1762,7 @@ class AppStore(
     fun setWaveAuraPulse(enabled: Boolean) = settingsController.setWaveAuraPulse(enabled)
     fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
     fun setWaveTrackCover(enabled: Boolean) = settingsController.setWaveTrackCover(enabled)
+    fun setWaveFps(fps: Int) = settingsController.setWaveFps(fps)
     fun setSloplessEnabled(enabled: Boolean) = settingsController.setSloplessEnabled(enabled)
     fun setSloplessBlockEnabled(enabled: Boolean) = settingsController.setSloplessBlockEnabled(enabled)
     fun setSloplessHideFromLists(enabled: Boolean) = settingsController.setSloplessHideFromLists(enabled)

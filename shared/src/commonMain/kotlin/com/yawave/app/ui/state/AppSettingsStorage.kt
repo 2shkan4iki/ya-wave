@@ -75,6 +75,13 @@ data class PersistedTrack(
     }
 }
 
+const val WAVE_FPS_VSYNC = 0
+const val DEFAULT_WAVE_FPS = 30
+val WAVE_FPS_OPTIONS = listOf(15, 30, 60, 90, 120, 144, WAVE_FPS_VSYNC)
+
+fun normalizeWaveFps(fps: Int): Int =
+    if (fps in WAVE_FPS_OPTIONS) fps else DEFAULT_WAVE_FPS
+
 @Serializable
 data class PersistedSettings(
     val volume: Float = 0.8f,
@@ -118,6 +125,7 @@ data class PersistedSettings(
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
     val waveTrackCover: Boolean = false,
+    val waveFps: Int = DEFAULT_WAVE_FPS,
     val sloplessEnabled: Boolean = false,
     val sloplessBlockEnabled: Boolean = false,
     val sloplessHideFromLists: Boolean = false,
@@ -171,6 +179,7 @@ data class PersistedSettings(
             }
         },
         playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
+        waveFps = normalizeWaveFps(waveFps),
         appIcon = parsedAppIcon().id,
         appIconUserSelected = appIconUserSelected || (parsedAppIcon() != AppIconVariant.Default && parsedAppIcon() != AppIconVariant.Winter),
         sloplessMode = parsedSloplessMode().name,

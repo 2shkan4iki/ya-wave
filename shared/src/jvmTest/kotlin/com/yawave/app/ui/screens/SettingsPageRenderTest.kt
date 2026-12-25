@@ -671,6 +671,22 @@ class SettingsPageRenderTest {
         store.setPlayerBeatPulse(false)
         assertFalse(store.state.value.playerCoverShake)
 
+        assertEquals(com.yawave.app.ui.state.DEFAULT_WAVE_FPS, store.state.value.waveFps)
+        for (fps in com.yawave.app.ui.state.WAVE_FPS_OPTIONS) {
+            store.setWaveFps(fps)
+            assertEquals(fps, store.state.value.waveFps)
+        }
+        store.setWaveFps(77)
+        assertEquals(com.yawave.app.ui.state.DEFAULT_WAVE_FPS, store.state.value.waveFps)
+        assertEquals(
+            com.yawave.app.ui.state.DEFAULT_WAVE_FPS,
+            com.yawave.app.ui.state.PersistedSettings(waveFps = -5).normalized().waveFps,
+        )
+        assertEquals(
+            com.yawave.app.ui.state.WAVE_FPS_VSYNC,
+            com.yawave.app.ui.state.PersistedSettings(waveFps = 0).normalized().waveFps,
+        )
+
         store.setSloplessMode(SloplessMode.Paranoid)
         assertEquals(SloplessMode.Paranoid, store.state.value.sloplessMode)
         store.setSloplessArtistThreshold(25)
@@ -1576,6 +1592,60 @@ class SettingsPageRenderTest {
         } finally {
             scene.close()
         }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun appearanceSettingsHidesDesktopPlayerTogglesOnMobileAndShowsWaveFps() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        fun renderAppearanceTexts(isMobile: Boolean): List<String> {
+            val scene = ImageComposeScene(width = if (isMobile) 420 else 1024, height = 2400, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides isMobile,
+                    ) {
+                        androidx.compose.foundation.layout.Column {
+                            AppearanceSettingsContent(
+                                state = AppUiState(
+                                    route = AppRoute.SettingsDetail(SettingsSection.Appearance),
+                                    playerBeatPulse = true,
+                                    waveFps = 60,
+                                ),
+                                store = store,
+                            )
+                        }
+                    }
+                }
+            }
+            return try {
+                scene.render(nanoTime = 0L).close()
+                collectSemanticsTexts(scene)
+            } finally {
+                scene.close()
+            }
+        }
+
+        val mobileTexts = renderAppearanceTexts(isMobile = true)
+        assertFalse(ruStrings.settingsPlayerBlurredBg in mobileTexts, "Mobile appearance must hide blurred player background toggle")
+        assertFalse(ruStrings.settingsPlayerCoverShake in mobileTexts, "Mobile appearance must hide cover shake toggle")
+        assertTrue(ruStrings.settingsPlayerBeatPulse in mobileTexts, "Mobile appearance must keep beat pulse toggle")
+        assertTrue(ruStrings.settingsWaveFps in mobileTexts, "Mobile appearance must show wave FPS selector")
+        assertTrue(ruStrings.settingsWaveFpsVsync in mobileTexts, "Mobile appearance must show V-Sync option")
+
+        val desktopTexts = renderAppearanceTexts(isMobile = false)
+        assertTrue(ruStrings.settingsPlayerBlurredBg in desktopTexts, "Desktop appearance must show blurred player background toggle")
+        assertTrue(ruStrings.settingsPlayerCoverShake in desktopTexts, "Desktop appearance must show cover shake toggle")
+        assertTrue(ruStrings.settingsWaveFps in desktopTexts, "Desktop appearance must show wave FPS selector")
 
         store.release()
         scope.cancel()

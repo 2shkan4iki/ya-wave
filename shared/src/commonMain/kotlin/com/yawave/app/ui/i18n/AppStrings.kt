@@ -473,6 +473,9 @@ interface AppStrings {
     val settingsWaveVideoClipsDesc: String
     val settingsWaveTrackCover: String
     val settingsWaveTrackCoverDesc: String
+    val settingsWaveFps: String
+    val settingsWaveFpsDesc: String
+    val settingsWaveFpsVsync: String
     val settingsSloplessDetectAi: String
     val settingsSloplessDetectAiDesc: String
     val settingsSloplessBlockAi: String

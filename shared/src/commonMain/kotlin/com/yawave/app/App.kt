@@ -88,6 +88,7 @@ import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.shell.Bypass451StartupDialog
 import com.yawave.app.ui.shell.LocalRouteScrollReadOnly
 import com.yawave.app.ui.shell.LocalRouteScrollRegistry
+import com.yawave.app.ui.shell.LocalRouteScrollScopeId
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.shell.RouteScrollRegistry
 import com.yawave.app.ui.shell.SplashScreenHost
@@ -1050,6 +1051,12 @@ fun App(
                             }
 
                             val scrollRegistry = remember { RouteScrollRegistry() }
+                            LaunchedEffect(uiState.routeEntryId) {
+                                val evicted = appStore.drainEvictedRouteEntryIds()
+                                if (evicted.isNotEmpty()) {
+                                    evicted.forEach(scrollRegistry::evictScope)
+                                }
+                            }
                             val sloplessObserver = remember(uiState.sloplessEnabled, appStore) {
                                 if (uiState.sloplessEnabled) appStore::observeTrackForSlopless else null
                             }
@@ -1091,8 +1098,13 @@ fun App(
                                                     direction = uiState.navDirection,
                                                     skipAnimation = uiState.skipNextRouteAnimation || uiState.effectiveLightMode,
                                                 ) { route ->
-                                                    val routeState = if (route == uiState.route) uiState else uiState.stateForRoute(route)
-                                                    CompositionLocalProvider(LocalRouteScrollReadOnly provides (route != uiState.route)) {
+                                                    val isCurrent = route == uiState.route
+                                                    val routeState = if (isCurrent) uiState else uiState.stateForRoute(route)
+                                                    val scopeId = if (isCurrent) uiState.routeEntryId else (uiState.previousRouteEntryId ?: 0L)
+                                                    CompositionLocalProvider(
+                                                        LocalRouteScrollReadOnly provides !isCurrent,
+                                                        LocalRouteScrollScopeId provides scopeId,
+                                                    ) {
                                                         RenderRoute(
                                                             route = route,
                                                             uiState = routeState,
@@ -1105,7 +1117,10 @@ fun App(
                                             },
                                             previousPageContent = uiState.previousRoute?.let { prev ->
                                                 {
-                                                    CompositionLocalProvider(LocalRouteScrollReadOnly provides true) {
+                                                    CompositionLocalProvider(
+                                                        LocalRouteScrollReadOnly provides true,
+                                                        LocalRouteScrollScopeId provides (uiState.previousRouteEntryId ?: 0L),
+                                                    ) {
                                                         RenderRoute(
                                                             route = prev,
                                                             uiState = uiState.stateForRoute(prev),

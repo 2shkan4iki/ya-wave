@@ -104,8 +104,11 @@ import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
+import com.yawave.app.ui.state.WAVE_FPS_OPTIONS
+import com.yawave.app.ui.state.WAVE_FPS_VSYNC
 import com.yawave.app.ui.state.computeStorageBarSegments
 import com.yawave.app.ui.state.formatStorageSizeBytes
+import com.yawave.app.ui.state.normalizeWaveFps
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
@@ -1061,14 +1064,18 @@ internal fun AppearanceSettingsContent(
         }
     }
 
+    val isMobilePlatform = remember { getPlatform().isMobile }
+    val showDesktopPlayerToggles = !isMobile && !isMobilePlatform
     SettingSectionGroup(title = strings.settingsFullscreenPlayerGroup) {
-        SettingItemRow(
-            title = strings.settingsPlayerBlurredBg,
-            description = strings.settingsPlayerBlurredBgDesc,
-            toggle = true,
-            checked = state.playerBlurredBg,
-            onClick = { store.setPlayerBlurredBg(!state.playerBlurredBg) },
-        )
+        if (showDesktopPlayerToggles) {
+            SettingItemRow(
+                title = strings.settingsPlayerBlurredBg,
+                description = strings.settingsPlayerBlurredBgDesc,
+                toggle = true,
+                checked = state.playerBlurredBg,
+                onClick = { store.setPlayerBlurredBg(!state.playerBlurredBg) },
+            )
+        }
 
         SettingItemRow(
             title = strings.settingsPlayerBeatPulse,
@@ -1078,14 +1085,16 @@ internal fun AppearanceSettingsContent(
             onClick = { store.setPlayerBeatPulse(!state.playerBeatPulse) },
         )
 
-        SettingItemRow(
-            title = strings.settingsPlayerCoverShake,
-            description = strings.settingsPlayerCoverShakeDesc,
-            toggle = true,
-            checked = state.playerCoverShake,
-            enabled = state.playerBeatPulse,
-            onClick = { store.setPlayerCoverShake(!state.playerCoverShake) },
-        )
+        if (showDesktopPlayerToggles) {
+            SettingItemRow(
+                title = strings.settingsPlayerCoverShake,
+                description = strings.settingsPlayerCoverShakeDesc,
+                toggle = true,
+                checked = state.playerCoverShake,
+                enabled = state.playerBeatPulse,
+                onClick = { store.setPlayerCoverShake(!state.playerCoverShake) },
+            )
+        }
 
         AnimatedVisibility(
             visible = state.playerBeatPulse,
@@ -1145,6 +1154,19 @@ internal fun AppearanceSettingsContent(
             toggle = true,
             checked = state.waveTrackCover,
             onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
+        )
+
+        val selectedWaveFpsIndex = WAVE_FPS_OPTIONS.indexOf(normalizeWaveFps(state.waveFps))
+        SettingChipRow(
+            title = strings.settingsWaveFps,
+            description = strings.settingsWaveFpsDesc,
+            options = WAVE_FPS_OPTIONS.map { fps ->
+                if (fps == WAVE_FPS_VSYNC) strings.settingsWaveFpsVsync else "$fps"
+            },
+            selectedIndex = selectedWaveFpsIndex,
+            onSelect = { idx ->
+                WAVE_FPS_OPTIONS.getOrNull(idx)?.let(store::setWaveFps)
+            },
         )
     }
 }

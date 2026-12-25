@@ -49,43 +49,72 @@ internal fun AppRoute.isSettingsDestination(): Boolean =
     this == AppRoute.Settings || this is AppRoute.SettingsDetail
 
 class AppRouter(initial: AppRoute = AppRoute.Wave) {
-    private val history = mutableListOf(initial)
-    private var cursor = 0
+    private data class HistoryEntry(
+        val id: Long,
+        val route: AppRoute,
+    )
 
-    val current: AppRoute get() = history[cursor]
-    val previousRoute: AppRoute? get() = if (cursor > 0) history[cursor - 1] else null
+    private var nextEntryId = 1L
+    private val history = mutableListOf(HistoryEntry(id = nextEntryId++, route = initial))
+    private var cursor = 0
+    private val droppedEntryIds = mutableListOf<Long>()
+
+    var onEntriesEvicted: ((List<Long>) -> Unit)? = null
+
+    val current: AppRoute get() = history[cursor].route
+    val previousRoute: AppRoute? get() = if (cursor > 0) history[cursor - 1].route else null
+    val currentEntryId: Long get() = history[cursor].id
+    val previousEntryId: Long? get() = if (cursor > 0) history[cursor - 1].id else null
+    val activeEntryIds: Set<Long> get() = history.mapTo(mutableSetOf()) { it.id }
     val canBack: Boolean get() = cursor > 0
     val canForward: Boolean get() = cursor < history.lastIndex
 
+    fun drainDroppedEntryIds(): List<Long> {
+        if (droppedEntryIds.isEmpty()) return emptyList()
+        val result = droppedEntryIds.toList()
+        droppedEntryIds.clear()
+        return result
+    }
+
     fun navigate(route: AppRoute): AppRoute {
-        if (history[cursor] == route) return route
+        if (history[cursor].route == route) return route
+        val dropped = mutableListOf<Long>()
         while (history.lastIndex > cursor) {
-            history.removeAt(history.lastIndex)
+            dropped.add(history.removeAt(history.lastIndex).id)
         }
-        history.add(route)
+        history.add(HistoryEntry(id = nextEntryId++, route = route))
         while (history.size > MAX_HISTORY) {
-            history.removeAt(0)
+            dropped.add(history.removeAt(0).id)
         }
         cursor = history.lastIndex
+        if (dropped.isNotEmpty()) {
+            droppedEntryIds.addAll(dropped)
+            onEntriesEvicted?.invoke(dropped)
+        }
         return route
     }
 
     fun back(): AppRoute? {
         if (!canBack) return null
         cursor -= 1
-        return history[cursor]
+        return history[cursor].route
     }
 
     fun forward(): AppRoute? {
         if (!canForward) return null
         cursor += 1
-        return history[cursor]
+        return history[cursor].route
     }
 
     fun reset(route: AppRoute = AppRoute.Wave): AppRoute {
+        val dropped = history.map { it.id }
         history.clear()
-        history.add(route)
+        history.add(HistoryEntry(id = nextEntryId++, route = route))
         cursor = 0
+        if (dropped.isNotEmpty()) {
+            droppedEntryIds.addAll(dropped)
+            onEntriesEvicted?.invoke(dropped)
+        }
         return route
     }
 

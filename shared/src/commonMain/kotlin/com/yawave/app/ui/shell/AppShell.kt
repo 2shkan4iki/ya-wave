@@ -129,6 +129,11 @@ internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
 internal val DESKTOP_NAVBAR_WIDTH = 204.dp
 internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
 
+internal fun isMobileSwipeBackEnabled(
+    route: AppRoute,
+    noOverlayOpen: Boolean,
+): Boolean = noOverlayOpen && !isMobileTopLevelRoute(route)
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppShell(
@@ -528,17 +533,20 @@ fun AppShell(
                         !state.trailerSheet.open &&
                         !state.player.fullscreenOpen &&
                         state.trackInfoPanel == null
+                    val swipeBackEnabled = isMobileSwipeBackEnabled(state.route, noOverlayOpen)
                     MobileSwipeBackContainer(
-                        enabled = noOverlayOpen && (state.canBack || !isMobileTopLevelRoute(state.route)),
+                        enabled = swipeBackEnabled,
                         onBack = handleSwipeBack,
                         routeKey = state.route,
-                        previousContent = if (noOverlayOpen && state.canBack && prevRoute != null && prevTopBarController != null && previousPageContent != null) {
+                        previousContent = if (swipeBackEnabled && state.canBack && prevRoute != null && prevTopBarController != null && previousPageContent != null) {
                             {
                                 val prevIsWave = prevRoute is AppRoute.Wave
                                 val prevRouteState = remember(prevRoute, state) { state.stateForRoute(prevRoute) }
                                 CompositionLocalProvider(
                                     LocalMobileTopBarController provides prevTopBarController,
                                     LocalMobileBottomOverlayPadding provides prevBottomOverlayPadding,
+                                    LocalRouteScrollScopeId provides (state.previousRouteEntryId ?: 0L),
+                                    LocalRouteScrollReadOnly provides true,
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -645,7 +653,9 @@ fun AppShell(
                                     },
                                 ),
                         ) {
-                            pageContent(true)
+                            CompositionLocalProvider(LocalRouteScrollScopeId provides state.routeEntryId) {
+                                pageContent(true)
+                            }
                             if (!state.player.fullscreenOpen) {
                                 Box(
                                     modifier = Modifier
@@ -790,7 +800,9 @@ fun AppShell(
                                     },
                                 ),
                         ) {
-                            pageContent(false)
+                            CompositionLocalProvider(LocalRouteScrollScopeId provides state.routeEntryId) {
+                                pageContent(false)
+                            }
                         }
                         androidx.compose.animation.AnimatedVisibility(
                             visible = trackPanel != null,
@@ -935,9 +947,9 @@ fun AppShell(
                 dislikedTrackIds = state.dislikedTrackIds,
                 likedArtistIds = state.likedArtistIds,
                 ownPlaylists = ownPlaylists,
-                blurredBg = state.playerBlurredBg && !state.effectiveLightMode,
+                blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
                 beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
-                coverShake = state.playerCoverShake && !state.effectiveLightMode,
+                coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
                 pulseSharpness = state.playerPulseSharpness,
                 activeMixVisual = state.activeMixVisual,
                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,

@@ -394,7 +394,8 @@ internal class SettingsController(
     }
 
     fun setPlayerBlurredBg(enabled: Boolean) {
-        store._state.update { it.copy(playerBlurredBg = enabled) }
+        val effectiveEnabled = if (getPlatform().isMobile) true else enabled
+        store._state.update { it.copy(playerBlurredBg = effectiveEnabled) }
         store.persistSettingsNow()
     }
 
@@ -405,7 +406,7 @@ internal class SettingsController(
         store._state.update {
             it.copy(
                 playerBeatPulse = enabled,
-                playerCoverShake = if (!enabled) false else it.playerCoverShake,
+                playerCoverShake = if (getPlatform().isMobile || !enabled) false else it.playerCoverShake,
             )
         }
         syncBeatCaptureEnabled()
@@ -413,8 +414,9 @@ internal class SettingsController(
     }
 
     fun setPlayerCoverShake(enabled: Boolean) {
+        val effectiveEnabled = if (getPlatform().isMobile) false else enabled
         store._state.update {
-            if (!it.playerBeatPulse && enabled) it else it.copy(playerCoverShake = enabled)
+            if (!it.playerBeatPulse && effectiveEnabled) it else it.copy(playerCoverShake = effectiveEnabled)
         }
         store.persistSettingsNow()
     }
@@ -480,6 +482,13 @@ internal class SettingsController(
                 waveAuraPulse = if (enabled) false else it.waveAuraPulse,
             )
         }
+        store.persistSettingsNow()
+    }
+
+    fun setWaveFps(fps: Int) {
+        val normalized = normalizeWaveFps(fps)
+        if (store._state.value.waveFps == normalized) return
+        store._state.update { it.copy(waveFps = normalized) }
         store.persistSettingsNow()
     }
 
