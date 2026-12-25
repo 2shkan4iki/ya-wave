@@ -39,6 +39,10 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
     func clearState() {
         manager.clearActiveState()
     }
+
+    func clearCache() -> Int32 {
+        Int32(clamping: manager.clearCache())
+    }
 }
 
 private final class OfflineReserveBackgroundRun: NSObject, IosOfflineReserveCompletionHandler {

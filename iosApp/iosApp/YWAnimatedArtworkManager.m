@@ -46,6 +46,72 @@ static BOOL YWEnsureAnimatedArtworkRuntime(void) {
 
 #pragma mark - Helpers
 
+static NSString * const YWCacheDirectoryName = @"ya-wave-animated-artwork";
+static NSString * const YWVideoURLMapFilename = @"video_url_map.plist";
+static NSString * const YWCacheVersionPrefix = @"v1_";
+static const NSUInteger YWVideoURLMapMaxEntries = 200;
+static const uint64_t YWMaxCacheBytes = 100ULL * 1024ULL * 1024ULL;
+static const uint64_t YWPruneTargetBytes = 80ULL * 1024ULL * 1024ULL;
+static const NSTimeInterval YWStaleTempFileAgeSec = 5.0 * 60.0;
+
+static NSURL *YWAnimatedArtworkCacheDirectoryURL(void) {
+    static NSURL *cachedDirURL = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSArray<NSURL *> *dirs = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory
+                                                                      inDomains:NSUserDomainMask];
+        NSURL *cachesRoot = dirs.firstObject;
+        if (!cachesRoot) {
+            cachesRoot = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+        }
+        cachedDirURL = [cachesRoot URLByAppendingPathComponent:YWCacheDirectoryName isDirectory:YES];
+    });
+    return cachedDirURL;
+}
+
+static BOOL YWEnsureCacheDirectoryExists(NSURL *dirURL) {
+    if (!dirURL) return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if ([fm fileExistsAtPath:dirURL.path isDirectory:&isDir] && isDir) {
+        return YES;
+    }
+    NSError *err = nil;
+    if (![fm createDirectoryAtURL:dirURL withIntermediateDirectories:YES attributes:nil error:&err]) {
+        return NO;
+    }
+    [dirURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    return YES;
+}
+
+static BOOL YWFileExistsNonEmpty(NSURL * _Nullable fileURL) {
+    if (!fileURL || !fileURL.isFileURL) return NO;
+    NSDictionary<NSFileAttributeKey, id> *attrs =
+        [[NSFileManager defaultManager] attributesOfItemAtPath:fileURL.path error:nil];
+    return (attrs != nil && [attrs fileSize] > 0);
+}
+
+static BOOL YWAtomicCommitFile(NSURL *srcURL, NSURL *dstURL, NSURL *cacheDirURL) {
+    if (!srcURL || !dstURL || !cacheDirURL) return NO;
+    if (!YWEnsureCacheDirectoryExists(cacheDirURL)) return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:dstURL.path]) {
+        NSError *replaceErr = nil;
+        NSURL *resultingURL = nil;
+        if ([fm replaceItemAtURL:dstURL
+                   withItemAtURL:srcURL
+                  backupItemName:nil
+                         options:NSFileManagerItemReplacementUsingNewMetadataOnly
+                resultingItemURL:&resultingURL
+                           error:&replaceErr]) {
+            return YES;
+        }
+        [fm removeItemAtURL:dstURL error:nil];
+    }
+    NSError *moveErr = nil;
+    return [fm moveItemAtURL:srcURL toURL:dstURL error:&moveErr];
+}
+
 static NSString * _Nullable YWNormalizeTrackId(NSString * _Nullable raw) {
     if (raw.length == 0) return nil;
     NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -86,6 +152,47 @@ static NSString * _Nullable YWNormalizeHTTPURL(NSString * _Nullable raw) {
     }
     NSURL *u = [NSURL URLWithString:trimmed];
     return (u && u.host.length > 0) ? trimmed : nil;
+}
+
+static NSString * _Nullable YWCanonicalVideoURLString(NSString * _Nullable urlString) {
+    NSString *normalized = YWNormalizeHTTPURL(urlString);
+    if (normalized.length == 0) return nil;
+    NSURLComponents *components = [NSURLComponents componentsWithString:normalized];
+    if (!components || components.host.length == 0) return normalized;
+    components.scheme = components.scheme.lowercaseString;
+    components.host = components.host.lowercaseString;
+    components.query = nil;
+    components.fragment = nil;
+    NSString *result = components.string;
+    return result.length > 0 ? result : normalized;
+}
+
+static NSString *YWVideoCacheFilename(NSString *normalizedTrackId, uint64_t trackHash, uint64_t urlHash) {
+    return [NSString stringWithFormat:@"%@vid_%@_%llx_%llx.mp4",
+            YWCacheVersionPrefix,
+            YWSanitizeFileComponent(normalizedTrackId),
+            (unsigned long long)trackHash,
+            (unsigned long long)urlHash];
+}
+
+static NSString *YWStaticCacheFilename(NSString *normalizedTrackId, uint64_t trackHash, uint64_t artHash) {
+    return [NSString stringWithFormat:@"%@static_%@_%llx_%llx.mp4",
+            YWCacheVersionPrefix,
+            YWSanitizeFileComponent(normalizedTrackId),
+            (unsigned long long)trackHash,
+            (unsigned long long)artHash];
+}
+
+static BOOL YWIsSafeCachedVideoFilename(NSString * _Nullable filename) {
+    if (filename.length == 0) return NO;
+    if (![filename hasPrefix:[YWCacheVersionPrefix stringByAppendingString:@"vid_"]] ||
+        ![filename hasSuffix:@".mp4"]) {
+        return NO;
+    }
+    if ([filename containsString:@"/"] || [filename containsString:@"\\"] || [filename containsString:@".."]) {
+        return NO;
+    }
+    return YES;
 }
 
 static BOOL YWSampleImageRGB8x8(UIImage * _Nullable image, uint8_t outRGB[8 * 8 * 3]) {
@@ -333,11 +440,16 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
 @interface YWAnimatedArtworkManager ()
 @property (nonatomic, strong) NSLock *lock;
+@property (nonatomic, strong) dispatch_queue_t cacheQueue;
 @property (nonatomic, strong) NSURLSession *downloadSession;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<void (^)(NSURL * _Nullable)> *> *inFlightCompletions;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *videoURLMap;
+@property (nonatomic, assign) BOOL videoURLMapLoaded;
 
 @property (nonatomic, copy, nullable) NSString *activeTrackId;
 @property (nonatomic, copy, nullable) NSString *activeTitle;
 @property (nonatomic, copy, nullable) NSString *activeVideoURL;
+@property (nonatomic, copy, nullable) NSString *activeCacheFilename;
 @property (nonatomic, strong, nullable) UIImage *activeStaticImage;
 
 @property (nonatomic, copy, nullable) NSString *cachedAnimatedKey;
@@ -364,12 +476,23 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     self = [super init];
     if (self) {
         _lock = [[NSLock alloc] init];
+        _cacheQueue = dispatch_queue_create("com.yawave.animated-artwork.cache", DISPATCH_QUEUE_SERIAL);
+        _inFlightCompletions = [NSMutableDictionary dictionary];
+        _videoURLMap = [NSMutableDictionary dictionary];
 
         // Keep under iOS's 30-second videoAssetFileURLRequestHandler timeout
         NSURLSessionConfiguration *dlCfg = [NSURLSessionConfiguration defaultSessionConfiguration];
         dlCfg.timeoutIntervalForRequest = 20.0;
         dlCfg.timeoutIntervalForResource = 25.0;
         _downloadSession = [NSURLSession sessionWithConfiguration:dlCfg];
+
+        __weak YWAnimatedArtworkManager *weakSelf = self;
+        dispatch_async(_cacheQueue, ^{
+            __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf sweepStaleTempFilesOnCacheQueue];
+            [strongSelf evictCacheIfNeededOnCacheQueue];
+        });
     }
     return self;
 }
@@ -383,8 +506,227 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     });
 }
 
+- (void)ensureVideoURLMapLoadedLocked {
+    if (self.videoURLMapLoaded) return;
+    self.videoURLMapLoaded = YES;
+    NSURL *mapURL = [YWAnimatedArtworkCacheDirectoryURL() URLByAppendingPathComponent:YWVideoURLMapFilename];
+    NSDictionary *raw = [NSDictionary dictionaryWithContentsOfURL:mapURL];
+    if ([raw isKindOfClass:[NSDictionary class]]) {
+        [raw enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL *stop) {
+            (void)stop;
+            if ([key isKindOfClass:[NSString class]] &&
+                [obj isKindOfClass:[NSString class]] &&
+                YWIsSafeCachedVideoFilename((NSString *)obj)) {
+                self.videoURLMap[(NSString *)key] = (NSString *)obj;
+            }
+        }];
+    }
+}
+
+- (nullable NSString *)cachedVideoFilenameForTrackIdLocked:(NSString *)trackId {
+    if (trackId.length == 0) return nil;
+    [self ensureVideoURLMapLoadedLocked];
+    NSString *fname = self.videoURLMap[trackId];
+    return YWIsSafeCachedVideoFilename(fname) ? fname : nil;
+}
+
+- (void)writeVideoURLMapSnapshotOnCacheQueue:(NSDictionary<NSString *, NSString *> *)snapshot {
+    NSURL *dirURL = YWAnimatedArtworkCacheDirectoryURL();
+    if (!YWEnsureCacheDirectoryExists(dirURL)) return;
+    NSURL *mapURL = [dirURL URLByAppendingPathComponent:YWVideoURLMapFilename];
+    [snapshot writeToURL:mapURL atomically:YES];
+}
+
+- (void)recordVideoMappingForTrackId:(NSString *)trackId filename:(NSString *)filename {
+    if (trackId.length == 0 || !YWIsSafeCachedVideoFilename(filename)) return;
+    NSDictionary<NSString *, NSString *> *snapshot = nil;
+    [self.lock lock];
+    [self ensureVideoURLMapLoadedLocked];
+    if (![self.videoURLMap[trackId] isEqualToString:filename]) {
+        self.videoURLMap[trackId] = filename;
+        snapshot = [self.videoURLMap copy];
+    }
+    [self.lock unlock];
+    if (snapshot) {
+        dispatch_async(self.cacheQueue, ^{
+            [self writeVideoURLMapSnapshotOnCacheQueue:snapshot];
+        });
+    }
+}
+
+- (void)touchCacheFileAsync:(NSURL *)fileURL {
+    if (!fileURL) return;
+    dispatch_async(self.cacheQueue, ^{
+        [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
+                                         ofItemAtPath:fileURL.path
+                                                error:nil];
+    });
+}
+
+- (void)sweepStaleTempFilesOnCacheQueue {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *tmpDirURL = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+    NSArray<NSURLResourceKey> *keys = @[NSURLContentModificationDateKey, NSURLIsRegularFileKey];
+    NSArray<NSURL *> *urls = [fm contentsOfDirectoryAtURL:tmpDirURL
+                               includingPropertiesForKeys:keys
+                                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    error:nil];
+    NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-YWStaleTempFileAgeSec];
+    for (NSURL *url in urls) {
+        NSString *name = url.lastPathComponent;
+        if (![name hasPrefix:@"yw_anim_"]) continue;
+        NSNumber *isReg = nil;
+        [url getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
+        if (!isReg.boolValue) continue;
+        NSDate *modDate = nil;
+        [url getResourceValue:&modDate forKey:NSURLContentModificationDateKey error:nil];
+        if (!modDate || [modDate compare:cutoff] == NSOrderedAscending) {
+            [fm removeItemAtURL:url error:nil];
+        }
+    }
+}
+
+- (void)evictCacheIfNeededOnCacheQueue {
+    NSURL *dirURL = YWAnimatedArtworkCacheDirectoryURL();
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSURLResourceKey> *keys = @[
+        NSURLIsRegularFileKey,
+        NSURLFileSizeKey,
+        NSURLContentModificationDateKey,
+    ];
+    NSArray<NSURL *> *urls = [fm contentsOfDirectoryAtURL:dirURL
+                               includingPropertiesForKeys:keys
+                                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    error:nil];
+    if (urls.count == 0) return;
+
+    NSString *protectedFilename = nil;
+    NSString *activeTrackId = nil;
+    [self.lock lock];
+    protectedFilename = self.activeCacheFilename;
+    activeTrackId = self.activeTrackId;
+    [self.lock unlock];
+
+    NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
+    NSMutableSet<NSString *> *presentFiles = [NSMutableSet set];
+    uint64_t totalBytes = 0;
+
+    for (NSURL *url in urls) {
+        NSString *name = url.lastPathComponent;
+        if (![name hasSuffix:@".mp4"]) continue;
+        NSNumber *isReg = nil;
+        [url getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
+        if (!isReg.boolValue) continue;
+
+        NSNumber *sizeNum = nil;
+        NSDate *modDate = nil;
+        [url getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
+        [url getResourceValue:&modDate forKey:NSURLContentModificationDateKey error:nil];
+        uint64_t fileSize = sizeNum.unsignedLongLongValue;
+        totalBytes += fileSize;
+        [presentFiles addObject:name];
+        [entries addObject:@{
+            @"url": url,
+            @"name": name,
+            @"size": @(fileSize),
+            @"date": modDate ?: [NSDate distantPast],
+        }];
+    }
+
+    BOOL removedAny = NO;
+    if (totalBytes > YWMaxCacheBytes) {
+        [entries sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [a[@"date"] compare:b[@"date"]];
+        }];
+        for (NSDictionary *entry in entries) {
+            if (totalBytes <= YWPruneTargetBytes) break;
+            NSString *name = entry[@"name"];
+            if (protectedFilename.length > 0 && [name isEqualToString:protectedFilename]) {
+                continue;
+            }
+            NSURL *url = entry[@"url"];
+            uint64_t fileSize = [entry[@"size"] unsignedLongLongValue];
+            if ([fm removeItemAtURL:url error:nil]) {
+                [presentFiles removeObject:name];
+                totalBytes = (fileSize <= totalBytes) ? (totalBytes - fileSize) : 0;
+                removedAny = YES;
+            }
+        }
+    }
+
+    BOOL mapDirty = NO;
+    NSDictionary<NSString *, NSString *> *mapSnapshot = nil;
+    [self.lock lock];
+    [self ensureVideoURLMapLoadedLocked];
+    if (self.videoURLMap.count > 0) {
+        NSMutableArray<NSString *> *staleKeys = [NSMutableArray array];
+        [self.videoURLMap enumerateKeysAndObjectsUsingBlock:^(NSString *tid, NSString *fname, BOOL *stop) {
+            (void)stop;
+            if (![presentFiles containsObject:fname]) {
+                [staleKeys addObject:tid];
+            }
+        }];
+        if (staleKeys.count > 0) {
+            [self.videoURLMap removeObjectsForKeys:staleKeys];
+            mapDirty = YES;
+        }
+        if (self.videoURLMap.count > YWVideoURLMapMaxEntries) {
+            NSMutableDictionary<NSString *, NSDate *> *dateByName = [NSMutableDictionary dictionaryWithCapacity:entries.count];
+            for (NSDictionary *entry in entries) {
+                dateByName[entry[@"name"]] = entry[@"date"];
+            }
+            NSMutableArray<NSString *> *keysSorted = [[self.videoURLMap allKeys] mutableCopy];
+            [keysSorted sortUsingComparator:^NSComparisonResult(NSString *t1, NSString *t2) {
+                NSDate *d1 = dateByName[self.videoURLMap[t1]] ?: [NSDate distantPast];
+                NSDate *d2 = dateByName[self.videoURLMap[t2]] ?: [NSDate distantPast];
+                return [d1 compare:d2];
+            }];
+            NSUInteger excess = self.videoURLMap.count - YWVideoURLMapMaxEntries;
+            for (NSString *tid in keysSorted) {
+                if (excess == 0) break;
+                if (activeTrackId.length > 0 && [tid isEqualToString:activeTrackId]) continue;
+                [self.videoURLMap removeObjectForKey:tid];
+                excess--;
+                mapDirty = YES;
+            }
+        }
+        if (mapDirty || removedAny) {
+            mapSnapshot = [self.videoURLMap copy];
+        }
+    }
+    [self.lock unlock];
+
+    if (mapDirty && mapSnapshot) {
+        [self writeVideoURLMapSnapshotOnCacheQueue:mapSnapshot];
+    }
+}
+
+- (BOOL)registerInFlightKeyOnCacheQueue:(NSString *)key
+                             completion:(void (^)(NSURL * _Nullable))completion {
+    NSMutableArray<void (^)(NSURL * _Nullable)> *waiters = self.inFlightCompletions[key];
+    if (waiters) {
+        [waiters addObject:[completion copy]];
+        return NO;
+    }
+    self.inFlightCompletions[key] = [NSMutableArray arrayWithObject:[completion copy]];
+    return YES;
+}
+
+- (void)finishInFlightKeyOnCacheQueue:(NSString *)key resultURL:(NSURL * _Nullable)resultURL {
+    NSArray<void (^)(NSURL * _Nullable)> *waiters = [self.inFlightCompletions[key] copy];
+    [self.inFlightCompletions removeObjectForKey:key];
+    if (waiters.count == 0) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        for (void (^cb)(NSURL * _Nullable) in waiters) {
+            cb(resultURL);
+        }
+    });
+}
+
 - (void)downloadVideoFromURLString:(NSString *)urlString
-                           cacheId:(NSString *)cacheId
+                     cacheFilename:(NSString *)cacheFilename
+                           trackId:(NSString *)trackId
+                        generation:(NSUInteger)startGeneration
                         completion:(void (^)(NSURL * _Nullable localFileURL))completion {
     if (!completion) return;
     NSURL *remoteURL = [NSURL URLWithString:urlString];
@@ -393,89 +735,110 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         return;
     }
 
-    NSString *fileName = [NSString stringWithFormat:@"yw_anim_%@.mp4", YWSanitizeFileComponent(cacheId)];
-    NSString *localPath = [NSTemporaryDirectory() stringByAppendingPathComponent:fileName];
-    NSURL *localURL = [NSURL fileURLWithPath:localPath];
+    NSURL *cacheDirURL = YWAnimatedArtworkCacheDirectoryURL();
+    NSURL *localURL = [cacheDirURL URLByAppendingPathComponent:cacheFilename];
+    NSString *safeTrack = YWSanitizeFileComponent(trackId);
 
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSDictionary *attrs = [fm attributesOfItemAtPath:localPath error:nil];
-    if (attrs && [attrs fileSize] > 0) {
-        if (YWVerifyVideoMP4Playable(localURL)) {
-            completion(localURL);
+    dispatch_async(self.cacheQueue, ^{
+        if (YWFileExistsNonEmpty(localURL)) {
+            [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
+                                             ofItemAtPath:localURL.path
+                                                    error:nil];
+            [self recordVideoMappingForTrackId:trackId filename:cacheFilename];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                completion(localURL);
+            });
             return;
         }
-        [fm removeItemAtPath:localPath error:nil];
-    }
 
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:remoteURL];
-    req.HTTPMethod = @"GET";
-    req.timeoutInterval = 25.0;
-
-    NSURLSessionDownloadTask *task = [self.downloadSession downloadTaskWithRequest:req
-                                                                 completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
-        if (error || !location) {
-            completion(nil);
+        if (![self registerInFlightKeyOnCacheQueue:cacheFilename completion:completion]) {
             return;
         }
-        if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
-            NSInteger code = [(NSHTTPURLResponse *)response statusCode];
-            if (code < 200 || code >= 300) {
-                completion(nil);
+
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:remoteURL];
+        req.HTTPMethod = @"GET";
+        req.timeoutInterval = 25.0;
+
+        NSURLSessionDownloadTask *task = [self.downloadSession downloadTaskWithRequest:req
+                                                                     completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+            if (error || !location) {
+                dispatch_async(self.cacheQueue, ^{
+                    [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:nil];
+                });
                 return;
             }
-        }
-
-        NSFileManager *fileMgr = [NSFileManager defaultManager];
-        NSDictionary *existingAttrs = [fileMgr attributesOfItemAtPath:localPath error:nil];
-        if (existingAttrs && [existingAttrs fileSize] > 0 && YWVerifyVideoMP4Playable(localURL)) {
-            completion(localURL);
-            return;
-        }
-
-        NSError *moveErr = nil;
-        NSString *uniqueTag = [NSUUID UUID].UUIDString;
-        NSString *rawPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                             [NSString stringWithFormat:@"yw_anim_%@_raw_%@.mp4", YWSanitizeFileComponent(cacheId), uniqueTag]];
-        NSURL *rawURL = [NSURL fileURLWithPath:rawPath];
-        [fileMgr removeItemAtURL:rawURL error:nil];
-        if (![fileMgr moveItemAtURL:location toURL:rawURL error:&moveErr]) {
-            NSDictionary *raceAttrs = [fileMgr attributesOfItemAtPath:localPath error:nil];
-            if (raceAttrs && [raceAttrs fileSize] > 0 && YWVerifyVideoMP4Playable(localURL)) {
-                completion(localURL);
-            } else {
-                completion(nil);
-            }
-            return;
-        }
-
-        NSString *tmpExportPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                   [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4", YWSanitizeFileComponent(cacheId), uniqueTag]];
-        NSURL *tmpExportURL = [NSURL fileURLWithPath:tmpExportPath];
-        YWExportTo3x4MP4(rawURL, tmpExportURL, ^(NSURL * _Nullable exportedURL) {
-            NSFileManager *mgr = [NSFileManager defaultManager];
-            if (!exportedURL || !YWVerifyVideoMP4Playable(exportedURL)) {
-                if (exportedURL) {
-                    [mgr removeItemAtURL:exportedURL error:nil];
+            if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+                NSInteger code = [(NSHTTPURLResponse *)response statusCode];
+                if (code < 200 || code >= 300) {
+                    dispatch_async(self.cacheQueue, ^{
+                        [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:nil];
+                    });
+                    return;
                 }
-                completion(nil);
+            }
+
+            NSFileManager *fileMgr = [NSFileManager defaultManager];
+            NSString *uniqueTag = [NSUUID UUID].UUIDString;
+            NSString *rawPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                 [NSString stringWithFormat:@"yw_anim_%@_raw_%@.mp4", safeTrack, uniqueTag]];
+            NSURL *rawURL = [NSURL fileURLWithPath:rawPath];
+            [fileMgr removeItemAtURL:rawURL error:nil];
+            NSError *moveErr = nil;
+            if (![fileMgr moveItemAtURL:location toURL:rawURL error:&moveErr]) {
+                dispatch_async(self.cacheQueue, ^{
+                    NSURL *result = YWFileExistsNonEmpty(localURL) ? localURL : nil;
+                    [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:result];
+                });
                 return;
             }
-            [mgr removeItemAtURL:localURL error:nil];
-            NSError *replaceErr = nil;
-            if ([mgr moveItemAtURL:exportedURL toURL:localURL error:&replaceErr]) {
-                completion(localURL);
-            } else {
-                [mgr removeItemAtURL:exportedURL error:nil];
-                NSDictionary *raceAttrs = [mgr attributesOfItemAtPath:localPath error:nil];
-                if (raceAttrs && [raceAttrs fileSize] > 0 && YWVerifyVideoMP4Playable(localURL)) {
-                    completion(localURL);
-                } else {
-                    completion(nil);
+
+            NSString *tmpExportPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                       [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4", safeTrack, uniqueTag]];
+            NSURL *tmpExportURL = [NSURL fileURLWithPath:tmpExportPath];
+            YWExportTo3x4MP4(rawURL, tmpExportURL, ^(NSURL * _Nullable exportedURL) {
+                if (!exportedURL || !YWVerifyVideoMP4Playable(exportedURL)) {
+                    if (exportedURL) {
+                        [[NSFileManager defaultManager] removeItemAtURL:exportedURL error:nil];
+                    }
+                    dispatch_async(self.cacheQueue, ^{
+                        [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:nil];
+                    });
+                    return;
                 }
-            }
-        });
-    }];
-    [task resume];
+                dispatch_async(self.cacheQueue, ^{
+                    [self.lock lock];
+                    NSUInteger currentGen = self.artworkGeneration;
+                    [self.lock unlock];
+                    if (currentGen != startGeneration) {
+                        [[NSFileManager defaultManager] removeItemAtURL:exportedURL error:nil];
+                        [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:nil];
+                        return;
+                    }
+
+                    BOOL committed = YWAtomicCommitFile(exportedURL, localURL, cacheDirURL);
+                    if (!committed) {
+                        [[NSFileManager defaultManager] removeItemAtURL:exportedURL error:nil];
+                        committed = YWFileExistsNonEmpty(localURL);
+                    }
+                    if (!committed) {
+                        [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:nil];
+                        return;
+                    }
+
+                    [self.lock lock];
+                    [self ensureVideoURLMapLoadedLocked];
+                    self.videoURLMap[trackId] = cacheFilename;
+                    NSDictionary<NSString *, NSString *> *mapSnapshot = [self.videoURLMap copy];
+                    [self.lock unlock];
+                    [self writeVideoURLMapSnapshotOnCacheQueue:mapSnapshot];
+
+                    [self evictCacheIfNeededOnCacheQueue];
+                    [self finishInFlightKeyOnCacheQueue:cacheFilename resultURL:localURL];
+                });
+            });
+        }];
+        [task resume];
+    });
 }
 
 - (NSDictionary<NSString *, id> *)nowPlayingInfoWithAnimatedArtwork:(NSDictionary<NSString *, id> *)nowPlayingInfo
@@ -504,11 +867,13 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         ? nowPlayingInfo[MPMediaItemPropertyTitle] : nil;
 
     uint64_t currentArtHash = YWImageFingerprint(staticCoverImage);
+    uint64_t trackHash = YWFNV1a64String(normalizedTrackId);
     NSString *normalizedVideo = YWNormalizeHTTPURL(videoURL);
-    NSString *effectiveVideoURL = normalizedVideo.length > 0 ? normalizedVideo : @"static://";
+    NSString *canonicalVideo = normalizedVideo.length > 0 ? YWCanonicalVideoURLString(normalizedVideo) : nil;
 
     uint64_t prevArtHash = 0;
     CFTimeInterval trackChangedAt = 0.0;
+    NSString *mappedFilename = nil;
 
     [self.lock lock];
     BOOL idChanged = ![normalizedTrackId isEqualToString:self.activeTrackId ?: @""];
@@ -524,7 +889,8 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         self.activeTitle = title;
         self.activeStaticImage = staticCoverImage;
         self.activeArtworkFingerprint = currentArtHash;
-        self.activeVideoURL = videoResolved ? effectiveVideoURL : nil;
+        self.activeVideoURL = nil;
+        self.activeCacheFilename = nil;
         self.cachedAnimatedKey = nil;
         self.cachedAnimatedArtwork = nil;
     } else {
@@ -535,28 +901,42 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             self.activeStaticImage = staticCoverImage;
             if (currentArtHash != 0 && currentArtHash != self.activeArtworkFingerprint) {
                 self.activeArtworkFingerprint = currentArtHash;
-                self.cachedAnimatedKey = nil;
-                self.cachedAnimatedArtwork = nil;
-            }
-        }
-        if (videoResolved) {
-            if (![effectiveVideoURL isEqualToString:self.activeVideoURL ?: @""]) {
-                self.activeVideoURL = effectiveVideoURL;
-                self.cachedAnimatedKey = nil;
-                self.cachedAnimatedArtwork = nil;
             }
         }
     }
+    mappedFilename = [self cachedVideoFilenameForTrackIdLocked:normalizedTrackId];
     prevArtHash = self.previousTrackArtworkFingerprint;
     trackChangedAt = self.activeTrackChangedAt;
     [self.lock unlock];
 
-    if (!videoResolved) {
-        return mutableInfo;
-    }
+    NSURL *cacheDirURL = YWAnimatedArtworkCacheDirectoryURL();
+    BOOL mappedFileExists = (mappedFilename.length > 0 &&
+                             YWFileExistsNonEmpty([cacheDirURL URLByAppendingPathComponent:mappedFilename]));
 
-    BOOL isStaticEntry = [effectiveVideoURL isEqualToString:@"static://"];
-    if (isStaticEntry) {
+    BOOL isStaticEntry = NO;
+    BOOL isCachedVideoHit = NO;
+    NSString *effectiveVideoURL = nil;
+    NSString *cacheFilename = nil;
+
+    if (normalizedVideo.length > 0) {
+        effectiveVideoURL = normalizedVideo;
+        uint64_t urlHash = YWFNV1a64String(canonicalVideo ?: normalizedVideo);
+        cacheFilename = YWVideoCacheFilename(normalizedTrackId, trackHash, urlHash);
+        isCachedVideoHit = YWFileExistsNonEmpty([cacheDirURL URLByAppendingPathComponent:cacheFilename]);
+        if (isCachedVideoHit) {
+            [self recordVideoMappingForTrackId:normalizedTrackId filename:cacheFilename];
+        }
+    } else if (mappedFileExists) {
+        // Serve cached animated video immediately on cold start (before videoResolved)
+        // and when offline/transient resolution returns nil.
+        effectiveVideoURL = @"cached://video";
+        cacheFilename = mappedFilename;
+        isCachedVideoHit = YES;
+    } else if (!videoResolved) {
+        return mutableInfo;
+    } else {
+        isStaticEntry = YES;
+        effectiveVideoURL = @"static://";
         if (currentArtHash == 0) {
             return mutableInfo;
         }
@@ -579,20 +959,24 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                 return mutableInfo;
             }
         }
+        cacheFilename = YWStaticCacheFilename(normalizedTrackId, trackHash, currentArtHash);
     }
 
-    uint64_t keyHash = YWFNV1a64String(normalizedTrackId);
-    uint64_t urlHash = YWFNV1a64String(effectiveVideoURL);
-    NSString *cacheId = isStaticEntry
-        ? [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(normalizedTrackId), keyHash, currentArtHash]
-        : [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(normalizedTrackId), keyHash, urlHash];
-
+    NSString *cacheId = [cacheFilename stringByDeletingPathExtension];
     id animatedArtwork = nil;
     NSString *artworkID = nil;
+    NSUInteger startGeneration = 0;
+
     [self.lock lock];
-    NSUInteger gen = self.artworkGeneration;
-    artworkID = gen > 0
-        ? [NSString stringWithFormat:@"yw-%@-g%lu", cacheId, (unsigned long)gen]
+    if (![cacheFilename isEqualToString:self.activeCacheFilename ?: @""]) {
+        self.activeCacheFilename = cacheFilename;
+        self.cachedAnimatedKey = nil;
+        self.cachedAnimatedArtwork = nil;
+    }
+    self.activeVideoURL = effectiveVideoURL;
+    startGeneration = self.artworkGeneration;
+    artworkID = startGeneration > 0
+        ? [NSString stringWithFormat:@"yw-%@-g%lu", cacheId, (unsigned long)startGeneration]
         : [NSString stringWithFormat:@"yw-%@", cacheId];
     if ([self.cachedAnimatedKey isEqualToString:artworkID] && self.cachedAnimatedArtwork) {
         animatedArtwork = self.cachedAnimatedArtwork;
@@ -603,9 +987,13 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         __weak YWAnimatedArtworkManager *weakSelf = self;
         NSString *capturedTrackId = [normalizedTrackId copy];
         NSString *capturedTitle = [title copy];
-        NSString *capturedVideoURL = [effectiveVideoURL copy];
+        NSString *capturedVideoURL = [normalizedVideo copy];
+        NSString *capturedFilename = [cacheFilename copy];
+        BOOL capturedIsStatic = isStaticEntry;
+        BOOL capturedIsCachedVideoHit = isCachedVideoHit;
         UIImage *capturedStaticImage = staticCoverImage;
         uint64_t capturedArtHash = currentArtHash;
+        NSUInteger capturedGeneration = startGeneration;
 
         BOOL (^isTrackStillActiveLocked)(YWAnimatedArtworkManager *) = ^BOOL(YWAnimatedArtworkManager *mgr) {
             if (![mgr.activeTrackId isEqualToString:capturedTrackId]) {
@@ -626,7 +1014,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             if (strongSelf) {
                 [strongSelf.lock lock];
                 BOOL stillActive = isTrackStillActiveLocked(strongSelf) &&
-                    (!isStaticEntry ||
+                    (!capturedIsStatic ||
                      strongSelf.activeArtworkFingerprint == 0 ||
                      strongSelf.activeArtworkFingerprint == capturedArtHash);
                 if (stillActive && strongSelf.activeStaticImage) {
@@ -639,7 +1027,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                     return;
                 }
             }
-            if (isStaticEntry && capturedArtHash != 0 && YWImageFingerprint(raw) != capturedArtHash) {
+            if (capturedIsStatic && capturedArtHash != 0 && YWImageFingerprint(raw) != capturedArtHash) {
                 if (strongSelf) {
                     [strongSelf requestRefreshOnMainThread];
                 }
@@ -652,32 +1040,40 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         void (^videoHandler)(CGSize, void (^)(NSURL * _Nullable)) = ^(CGSize size, void (^completion)(NSURL * _Nullable)) {
             (void)size;
             if (!completion) return;
-            if (isStaticEntry) {
-                NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                  [NSString stringWithFormat:@"yw_anim_%@.mp4", YWSanitizeFileComponent(cacheId)]];
-                NSURL *localURL = [NSURL fileURLWithPath:path];
+            __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
+            if (!strongSelf) {
+                completion(nil);
+                return;
+            }
+
+            NSURL *localURL = [YWAnimatedArtworkCacheDirectoryURL() URLByAppendingPathComponent:capturedFilename];
+
+            if (capturedIsStatic) {
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                    __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
-                    UIImage *raw = capturedStaticImage;
-                    if (strongSelf) {
-                        [strongSelf.lock lock];
-                        BOOL stillMatches = isTrackStillActiveLocked(strongSelf) &&
-                            [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
-                            (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
-                        if (stillMatches && strongSelf.activeStaticImage) {
-                            raw = strongSelf.activeStaticImage;
-                        }
-                        [strongSelf.lock unlock];
-                        if (!stillMatches) {
-                            [strongSelf requestRefreshOnMainThread];
-                            completion(nil);
-                            return;
-                        }
+                    [strongSelf.lock lock];
+                    BOOL stillMatches = isTrackStillActiveLocked(strongSelf) &&
+                        [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
+                        [strongSelf.activeCacheFilename isEqualToString:capturedFilename] &&
+                        (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
+                    UIImage *raw = (stillMatches && strongSelf.activeStaticImage)
+                        ? strongSelf.activeStaticImage
+                        : capturedStaticImage;
+                    [strongSelf.lock unlock];
+                    if (!stillMatches) {
+                        [strongSelf requestRefreshOnMainThread];
+                        completion(nil);
+                        return;
                     }
+
+                    // Fast cache hit: file was verified once before atomic commit.
+                    if (YWFileExistsNonEmpty(localURL)) {
+                        [strongSelf touchCacheFileAsync:localURL];
+                        completion(localURL);
+                        return;
+                    }
+
                     if (capturedArtHash != 0 && YWImageFingerprint(raw) != capturedArtHash) {
-                        if (strongSelf) {
-                            [strongSelf requestRefreshOnMainThread];
-                        }
+                        [strongSelf requestRefreshOnMainThread];
                         completion(nil);
                         return;
                     }
@@ -686,99 +1082,130 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                         completion(nil);
                         return;
                     }
-                    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
-                        if (YWVerifyStaticMP4MatchesImage(localURL, cropped)) {
-                            if (strongSelf) {
-                                [strongSelf.lock lock];
-                                BOOL stillMatchesCached = isTrackStillActiveLocked(strongSelf) &&
-                                    [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
-                                    (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
-                                [strongSelf.lock unlock];
-                                if (!stillMatchesCached) {
-                                    [strongSelf requestRefreshOnMainThread];
-                                    completion(nil);
-                                    return;
-                                }
-                            }
-                            completion(localURL);
-                            return;
-                        }
-                        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-                    }
-                    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                         [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4", YWSanitizeFileComponent(cacheId), [NSUUID UUID].UUIDString]];
-                    NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
-                    YWBuildStatic3x4MP4(cropped, tmpURL, ^(NSURL * _Nullable builtURL) {
-                        NSFileManager *mgr = [NSFileManager defaultManager];
-                        if (!builtURL || !YWVerifyStaticMP4MatchesImage(builtURL, cropped)) {
-                            if (builtURL) {
-                                [mgr removeItemAtURL:builtURL error:nil];
-                            }
+
+                    void (^waiter)(NSURL * _Nullable) = ^(NSURL * _Nullable committedURL) {
+                        if (!committedURL) {
                             completion(nil);
                             return;
                         }
-                        if (strongSelf) {
-                            [strongSelf.lock lock];
-                            BOOL stillMatchesAfterBuild = isTrackStillActiveLocked(strongSelf) &&
-                                [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
-                                (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
-                            [strongSelf.lock unlock];
-                            if (!stillMatchesAfterBuild) {
-                                [mgr removeItemAtURL:builtURL error:nil];
-                                [strongSelf requestRefreshOnMainThread];
-                                completion(nil);
-                                return;
-                            }
+                        [strongSelf.lock lock];
+                        BOOL stillMatchesAfter = isTrackStillActiveLocked(strongSelf) &&
+                            [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
+                            [strongSelf.activeCacheFilename isEqualToString:capturedFilename] &&
+                            (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
+                        [strongSelf.lock unlock];
+                        if (!stillMatchesAfter) {
+                            [strongSelf requestRefreshOnMainThread];
+                            completion(nil);
+                            return;
                         }
-                        [mgr removeItemAtURL:localURL error:nil];
-                        NSError *moveErr = nil;
-                        if ([mgr moveItemAtURL:builtURL toURL:localURL error:&moveErr]) {
-                            completion(localURL);
-                        } else {
-                            [mgr removeItemAtURL:builtURL error:nil];
-                            if ([mgr fileExistsAtPath:path] && YWVerifyStaticMP4MatchesImage(localURL, cropped)) {
-                                completion(localURL);
-                            } else {
-                                completion(nil);
-                            }
+                        completion(committedURL);
+                    };
+
+                    dispatch_async(strongSelf.cacheQueue, ^{
+                        if (YWFileExistsNonEmpty(localURL)) {
+                            [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
+                                                             ofItemAtPath:localURL.path
+                                                                    error:nil];
+                            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                                waiter(localURL);
+                            });
+                            return;
                         }
+                        if (![strongSelf registerInFlightKeyOnCacheQueue:capturedFilename completion:waiter]) {
+                            return;
+                        }
+
+                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                            NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                                 [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4",
+                                                  YWSanitizeFileComponent(capturedTrackId),
+                                                  [NSUUID UUID].UUIDString]];
+                            NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
+                            YWBuildStatic3x4MP4(cropped, tmpURL, ^(NSURL * _Nullable builtURL) {
+                                if (!builtURL || !YWVerifyStaticMP4MatchesImage(builtURL, cropped)) {
+                                    if (builtURL) {
+                                        [[NSFileManager defaultManager] removeItemAtURL:builtURL error:nil];
+                                    }
+                                    dispatch_async(strongSelf.cacheQueue, ^{
+                                        [strongSelf finishInFlightKeyOnCacheQueue:capturedFilename resultURL:nil];
+                                    });
+                                    return;
+                                }
+                                dispatch_async(strongSelf.cacheQueue, ^{
+                                    [strongSelf.lock lock];
+                                    NSUInteger currentGen = strongSelf.artworkGeneration;
+                                    [strongSelf.lock unlock];
+                                    if (currentGen != capturedGeneration) {
+                                        [[NSFileManager defaultManager] removeItemAtURL:builtURL error:nil];
+                                        [strongSelf finishInFlightKeyOnCacheQueue:capturedFilename resultURL:nil];
+                                        return;
+                                    }
+                                    NSURL *dirURL = YWAnimatedArtworkCacheDirectoryURL();
+                                    BOOL committed = YWAtomicCommitFile(builtURL, localURL, dirURL);
+                                    if (!committed) {
+                                        [[NSFileManager defaultManager] removeItemAtURL:builtURL error:nil];
+                                        committed = YWFileExistsNonEmpty(localURL);
+                                    }
+                                    if (!committed) {
+                                        [strongSelf finishInFlightKeyOnCacheQueue:capturedFilename resultURL:nil];
+                                        return;
+                                    }
+                                    [strongSelf evictCacheIfNeededOnCacheQueue];
+                                    [strongSelf finishInFlightKeyOnCacheQueue:capturedFilename resultURL:localURL];
+                                });
+                            });
+                        });
                     });
                 });
                 return;
             }
 
-            __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
-            if (!strongSelf) {
-                completion(nil);
-                return;
-            }
+            // Video entry (either pre-verified cache hit or HTTP download)
             [strongSelf.lock lock];
-            BOOL stillMatchesBeforeDownload = isTrackStillActiveLocked(strongSelf) &&
-                [strongSelf.activeVideoURL isEqualToString:capturedVideoURL];
+            BOOL stillMatchesBefore = isTrackStillActiveLocked(strongSelf) &&
+                [strongSelf.activeCacheFilename isEqualToString:capturedFilename];
             [strongSelf.lock unlock];
-            if (!stillMatchesBeforeDownload) {
+            if (!stillMatchesBefore) {
                 [strongSelf requestRefreshOnMainThread];
                 completion(nil);
                 return;
             }
-            [strongSelf downloadVideoFromURLString:capturedVideoURL cacheId:cacheId completion:^(NSURL * _Nullable localURL) {
-                if (!localURL || !YWVerifyVideoMP4Playable(localURL)) {
-                    if (localURL) {
-                        [[NSFileManager defaultManager] removeItemAtURL:localURL error:nil];
-                    }
+
+            // Fast cache hit: skip AVAssetImageGenerator / synchronous isPlayable.
+            if (YWFileExistsNonEmpty(localURL)) {
+                [strongSelf touchCacheFileAsync:localURL];
+                completion(localURL);
+                return;
+            }
+
+            if (capturedVideoURL.length == 0) {
+                if (capturedIsCachedVideoHit) {
+                    [strongSelf requestRefreshOnMainThread];
+                }
+                completion(nil);
+                return;
+            }
+
+            [strongSelf downloadVideoFromURLString:capturedVideoURL
+                                     cacheFilename:capturedFilename
+                                           trackId:capturedTrackId
+                                        generation:capturedGeneration
+                                        completion:^(NSURL * _Nullable committedURL) {
+                if (!committedURL) {
                     completion(nil);
                     return;
                 }
                 [strongSelf.lock lock];
                 BOOL stillMatches = isTrackStillActiveLocked(strongSelf) &&
-                    [strongSelf.activeVideoURL isEqualToString:capturedVideoURL];
+                    [strongSelf.activeCacheFilename isEqualToString:capturedFilename];
                 [strongSelf.lock unlock];
                 if (!stillMatches) {
                     [strongSelf requestRefreshOnMainThread];
                     completion(nil);
                     return;
                 }
-                completion(localURL);
+                completion(committedURL);
             }];
         };
 
@@ -789,7 +1216,8 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
         if (animatedArtwork) {
             [self.lock lock];
-            if ([self.activeTrackId isEqualToString:normalizedTrackId]) {
+            if ([self.activeTrackId isEqualToString:normalizedTrackId] &&
+                [self.activeCacheFilename isEqualToString:cacheFilename]) {
                 self.cachedAnimatedKey = artworkID;
                 self.cachedAnimatedArtwork = animatedArtwork;
             }
@@ -808,6 +1236,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     self.activeTrackId = nil;
     self.activeTitle = nil;
     self.activeVideoURL = nil;
+    self.activeCacheFilename = nil;
     self.activeStaticImage = nil;
     self.cachedAnimatedKey = nil;
     self.cachedAnimatedArtwork = nil;
@@ -820,22 +1249,41 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     [self.lock lock];
     self.cachedAnimatedKey = nil;
     self.cachedAnimatedArtwork = nil;
+    self.activeCacheFilename = nil;
     self.previousTrackArtworkFingerprint = 0;
     self.artworkGeneration++;
+    [self.videoURLMap removeAllObjects];
+    self.videoURLMapLoaded = YES;
     [self.lock unlock];
 
-    NSUInteger removed = 0;
-    NSString *tmpDir = NSTemporaryDirectory();
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:tmpDir error:nil];
-    for (NSString *fname in files) {
-        if ([fname hasPrefix:@"yw_anim_"] && [fname hasSuffix:@".mp4"]) {
-            NSString *full = [tmpDir stringByAppendingPathComponent:fname];
-            if ([fm removeItemAtPath:full error:nil]) {
+    __block NSUInteger removed = 0;
+    dispatch_sync(self.cacheQueue, ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+
+        NSURL *cacheDirURL = YWAnimatedArtworkCacheDirectoryURL();
+        NSArray<NSURL *> *cachedFiles = [fm contentsOfDirectoryAtURL:cacheDirURL
+                                          includingPropertiesForKeys:@[NSURLIsRegularFileKey]
+                                                             options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                               error:nil];
+        for (NSURL *url in cachedFiles) {
+            if ([fm removeItemAtURL:url error:nil]) {
                 removed++;
             }
         }
-    }
+        [fm removeItemAtURL:cacheDirURL error:nil];
+
+        NSString *tmpDir = NSTemporaryDirectory();
+        NSArray<NSString *> *tmpFiles = [fm contentsOfDirectoryAtPath:tmpDir error:nil];
+        for (NSString *fname in tmpFiles) {
+            if ([fname hasPrefix:@"yw_anim_"]) {
+                NSString *full = [tmpDir stringByAppendingPathComponent:fname];
+                if ([fm removeItemAtPath:full error:nil]) {
+                    removed++;
+                }
+            }
+        }
+    });
+
     [self requestRefreshOnMainThread];
     return removed;
 }

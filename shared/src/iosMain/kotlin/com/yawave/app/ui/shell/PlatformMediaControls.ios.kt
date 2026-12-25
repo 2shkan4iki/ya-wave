@@ -25,9 +25,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSLock
+import platform.Foundation.NSNumber
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
+import platform.Foundation.NSUserDomainMask
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.dataWithContentsOfURL
+import platform.Foundation.writeToFile
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -153,6 +164,140 @@ internal actual fun PlatformMediaControlsEffect(
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private object NowPlayingCoverDiskCache {
+    private const val DIR_NAME = "ya-wave-nowplaying-covers"
+    private const val MAX_BYTES = 20L * 1024L * 1024L
+    private const val PRUNE_TARGET_BYTES = 16L * 1024L * 1024L
+    private val lock = NSLock()
+
+    private fun cacheDirPath(): String? {
+        val caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory,
+            NSUserDomainMask,
+            true,
+        ).firstOrNull() as? String ?: return null
+        return "$caches/$DIR_NAME"
+    }
+
+    private fun fileNameForUrl(url: String): String {
+        var hash = 14695981039346656037uL
+        val prime = 1099511628211uL
+        for (byte in url.encodeToByteArray()) {
+            hash = hash xor byte.toUByte().toULong()
+            hash *= prime
+        }
+        return "cover_${hash.toString(16)}.img"
+    }
+
+    private fun ensureDir(path: String): Boolean {
+        val fm = NSFileManager.defaultManager
+        if (fm.fileExistsAtPath(path)) return true
+        return fm.createDirectoryAtPath(
+            path = path,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+    }
+
+    fun load(url: String): NSData? {
+        val dir = cacheDirPath() ?: return null
+        val path = "$dir/${fileNameForUrl(url)}"
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        if (data.length == 0uL) return null
+        runCatching {
+            NSFileManager.defaultManager.setAttributes(
+                attributes = mapOf<Any?, Any?>(NSFileModificationDate to NSDate()),
+                ofItemAtPath = path,
+                error = null,
+            )
+        }
+        return data
+    }
+
+    fun save(url: String, data: NSData) {
+        if (data.length == 0uL) return
+        val dir = cacheDirPath() ?: return
+        val name = fileNameForUrl(url)
+        lock.lock()
+        try {
+            if (!ensureDir(dir)) return
+            val path = "$dir/$name"
+            if (data.writeToFile(path, atomically = true)) {
+                pruneIfNeededLocked(dir = dir, protectedFileName = name)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun remove(url: String) {
+        val dir = cacheDirPath() ?: return
+        val path = "$dir/${fileNameForUrl(url)}"
+        lock.lock()
+        try {
+            NSFileManager.defaultManager.removeItemAtPath(path, error = null)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun clear(): Int {
+        val dir = cacheDirPath() ?: return 0
+        lock.lock()
+        try {
+            val fm = NSFileManager.defaultManager
+            val names = fm.contentsOfDirectoryAtPath(dir, error = null)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            var removed = 0
+            for (name in names) {
+                if (fm.removeItemAtPath("$dir/$name", error = null)) {
+                    removed++
+                }
+            }
+            fm.removeItemAtPath(dir, error = null)
+            return removed
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun pruneIfNeededLocked(dir: String, protectedFileName: String) {
+        val fm = NSFileManager.defaultManager
+        val names = fm.contentsOfDirectoryAtPath(dir, error = null)
+            ?.mapNotNull { it as? String }
+            .orEmpty()
+        if (names.isEmpty()) return
+
+        data class Entry(val name: String, val path: String, val size: Long, val mtime: Double)
+
+        var totalBytes = 0L
+        val entries = ArrayList<Entry>(names.size)
+        for (name in names) {
+            val path = "$dir/$name"
+            val attrs = fm.attributesOfItemAtPath(path, error = null) ?: continue
+            val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+            val mtime = (attrs[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
+            totalBytes += size
+            entries += Entry(name = name, path = path, size = size, mtime = mtime)
+        }
+        if (totalBytes <= MAX_BYTES) return
+
+        entries.sortBy { it.mtime }
+        for (entry in entries) {
+            if (totalBytes <= PRUNE_TARGET_BYTES) break
+            if (entry.name == protectedFileName) continue
+            if (fm.removeItemAtPath(entry.path, error = null)) {
+                totalBytes = (totalBytes - entry.size).coerceAtLeast(0L)
+            }
+        }
+    }
+}
+
+internal fun clearNowPlayingCoverCache(): Int = NowPlayingCoverDiskCache.clear()
+
+@OptIn(ExperimentalForeignApi::class)
 private class IosNowPlayingController {
     private val syncTracker = NowPlayingSyncTracker()
     private val clipsApi = ClipsApi()
@@ -246,9 +391,18 @@ private class IosNowPlayingController {
                 coverJob = mediaScope.launch {
                     val fetched = withContext(Dispatchers.IO) {
                         runCatching {
-                            val nsUrl = NSURL.URLWithString(url) ?: return@runCatching null
-                            val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
-                            val image = UIImage.imageWithData(data) ?: return@runCatching null
+                            val cachedData = NowPlayingCoverDiskCache.load(url)
+                            val cachedImage = cachedData?.let { UIImage.imageWithData(it) }
+                            if (cachedData != null && cachedImage == null) {
+                                NowPlayingCoverDiskCache.remove(url)
+                            }
+                            val image = cachedImage ?: run {
+                                val nsUrl = NSURL.URLWithString(url) ?: return@runCatching null
+                                val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
+                                val decoded = UIImage.imageWithData(data) ?: return@runCatching null
+                                NowPlayingCoverDiskCache.save(url, data)
+                                decoded
+                            }
                             val sourceSize = image.size.useContents {
                                 width to height
                             }
