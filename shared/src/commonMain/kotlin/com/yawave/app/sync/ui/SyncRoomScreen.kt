@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -45,6 +48,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -57,6 +62,7 @@ import com.yawave.app.sync.discovery.openAppSystemSettings
 import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
@@ -269,6 +275,10 @@ internal fun SyncRoomControlsContent(
                     HostQrInviteCard(
                         inviteUri = syncState.inviteUri!!,
                         wifiQrPayload = syncState.wifiQrPayload,
+                        roomPin = syncState.roomPin,
+                        onCopyPin = {
+                            syncState.roomPin?.let { pin -> clipboard.setText(AnnotatedString(pin)) }
+                        },
                         onCopyLink = { clipboard.setText(AnnotatedString(syncState.inviteUri!!)) },
                     )
                 }
@@ -348,18 +358,29 @@ internal fun OfflineRoomJoinOverlayContent(
     var endpointInput by rememberSaveable { mutableStateOf("") }
     var tokenInput by rememberSaveable { mutableStateOf("") }
     var inputError by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedNearbyServiceKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var nearbyPinInput by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(controller) {
         controller.startNearbyDiscovery()
     }
     DisposableEffect(controller) {
         onDispose {
+            controller.cancelPendingPinAuth()
             controller.stopNearbyDiscovery()
         }
     }
     LaunchedEffect(syncState.isActive, syncState.pendingManualWifi) {
         if (syncState.isActive || syncState.pendingManualWifi != null) {
             onDismiss()
+        }
+    }
+    LaunchedEffect(syncState.nearbyHosts, selectedNearbyServiceKey) {
+        val activeKey = selectedNearbyServiceKey ?: return@LaunchedEffect
+        val stillPresent = syncState.nearbyHosts.any { "${it.serviceName}|${it.host}|${it.port}" == activeKey }
+        if (!stillPresent) {
+            selectedNearbyServiceKey = null
+            nearbyPinInput = ""
         }
     }
 
@@ -441,69 +462,163 @@ internal fun OfflineRoomJoinOverlayContent(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 syncState.nearbyHosts.forEach { service ->
+                    val serviceKey = "${service.serviceName}|${service.host}|${service.port}"
+                    val isSelected = selectedNearbyServiceKey == serviceKey
+                    val hasLegacyToken = !service.txtValue("token").isNullOrBlank()
                     val platform = service.txtValue("platform")?.takeIf { it.isNotBlank() }
                     val roomName = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName
                     val hostCaps = service.hostCapabilities()
                     val compat = OfflineRoomNegotiator.evaluatePair(OfflineRoomVersion.LOCAL_CAPABILITIES, hostCaps)
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(colors.controlsColorSecondaryCardEnabled)
                             .border(
                                 1.dp,
-                                colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f),
+                                if (isSelected) {
+                                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.7f)
+                                } else {
+                                    colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f)
+                                },
                                 RoundedCornerShape(12.dp),
                             )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = roomName,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = buildString {
-                                    append("${service.host}:${service.port}")
-                                    if (platform != null) append(" · $platform")
-                                },
-                                color = colors.controlsColorPrimaryTextEnabled,
-                                fontSize = 12.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!compat.isCompatible) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = "${strings.offlineRoomCompatibilityIncompatible}: ${formatIncompatibilityMessage(compat, strings)}",
-                                    color = colors.messageColorErrorTextEnabled,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
+                                    text = roomName,
+                                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            } else if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
                                 Text(
-                                    text = strings.offlineRoomCompatibilityLimitedMode,
-                                    color = colors.controlsColorPrimaryDefaultEnabled,
+                                    text = buildString {
+                                        append("${service.host}:${service.port}")
+                                        if (platform != null) append(" · $platform")
+                                    },
+                                    color = colors.controlsColorPrimaryTextEnabled,
                                     fontSize = 12.sp,
-                                    lineHeight = 16.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!compat.isCompatible) {
+                                    Text(
+                                        text = "${strings.offlineRoomCompatibilityIncompatible}: ${formatIncompatibilityMessage(compat, strings)}",
+                                        color = colors.messageColorErrorTextEnabled,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    )
+                                } else if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
+                                    Text(
+                                        text = strings.offlineRoomCompatibilityLimitedMode,
+                                        color = colors.controlsColorPrimaryDefaultEnabled,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                YaPillButton(
+                                    text = "Отмена",
+                                    primary = false,
+                                    height = 34.dp,
+                                    onClick = {
+                                        controller.cancelPendingPinAuth()
+                                        selectedNearbyServiceKey = null
+                                        nearbyPinInput = ""
+                                        controller.clearError()
+                                    },
+                                )
+                            } else {
+                                YaPillButton(
+                                    text = "Войти",
+                                    primary = true,
+                                    enabled = compat.isCompatible && !syncState.isVerifyingPin,
+                                    height = 34.dp,
+                                    onClick = {
+                                        if (hasLegacyToken) {
+                                            controller.joinNearbyHost(service)
+                                        } else {
+                                            selectedNearbyServiceKey = serviceKey
+                                            nearbyPinInput = ""
+                                            inputError = null
+                                            controller.clearError()
+                                        }
+                                    },
                                 )
                             }
                         }
-                        YaPillButton(
-                            text = "Войти",
-                            primary = true,
-                            enabled = compat.isCompatible,
-                            height = 34.dp,
-                            onClick = { controller.joinNearbyHost(service) },
-                        )
+
+                        if (isSelected) {
+                            val pinFocusRequester = remember(serviceKey) { FocusRequester() }
+                            LaunchedEffect(serviceKey) {
+                                runCatching { pinFocusRequester.requestFocus() }
+                            }
+                            YaDivider(color = colors.outlineColorPrimaryDisabled.copy(alpha = 0.6f))
+                            Text(
+                                text = "Введите 6-значный пин-код с экрана хоста",
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 12.sp,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                YaTextField(
+                                    value = nearbyPinInput,
+                                    onValueChange = { raw ->
+                                        nearbyPinInput = SessionTokenValidator.normalizePin(raw)
+                                            .take(SessionTokenValidator.DEFAULT_PIN_LENGTH)
+                                        inputError = null
+                                        controller.clearError()
+                                    },
+                                    placeholder = "Пин-код (6 цифр)",
+                                    leadingIcon = null,
+                                    height = 38.dp,
+                                    focusRequester = pinFocusRequester,
+                                    inputTransformation = InputTransformation {
+                                        val original = asCharSequence().toString()
+                                        val filtered = SessionTokenValidator.normalizePin(original)
+                                            .take(SessionTokenValidator.DEFAULT_PIN_LENGTH)
+                                        if (filtered != original) {
+                                            replace(0, length, filtered)
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    onKeyboardAction = {
+                                        if (nearbyPinInput.length == SessionTokenValidator.DEFAULT_PIN_LENGTH && !syncState.isVerifyingPin) {
+                                            controller.joinNearbyHost(service, pin = nearbyPinInput)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                YaPillButton(
+                                    text = if (syncState.isVerifyingPin) "Проверка…" else "Войти",
+                                    primary = true,
+                                    enabled = nearbyPinInput.length == SessionTokenValidator.DEFAULT_PIN_LENGTH && !syncState.isVerifyingPin,
+                                    height = 38.dp,
+                                    onClick = {
+                                        controller.joinNearbyHost(service, pin = nearbyPinInput)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -865,14 +980,17 @@ private fun ActiveStatusCard(
 }
 
 @Composable
-private fun HostQrInviteCard(
+internal fun HostQrInviteCard(
     inviteUri: String,
     wifiQrPayload: String?,
+    roomPin: String? = null,
+    onCopyPin: () -> Unit = {},
     onCopyLink: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
     var showWifiQr by rememberSaveable(inviteUri, wifiQrPayload) { mutableStateOf(false) }
     var copied by remember(inviteUri) { mutableStateOf(false) }
+    var pinCopied by remember(roomPin) { mutableStateOf(false) }
     val activePayload = if (showWifiQr && !wifiQrPayload.isNullOrBlank()) wifiQrPayload else inviteUri
 
     SyncCardContainer {
@@ -900,6 +1018,55 @@ private fun HostQrInviteCard(
                         onClick = { showWifiQr = true },
                     )
                 }
+            }
+        }
+
+        if (!roomPin.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.controlsColorSecondaryCardEnabled)
+                    .border(
+                        1.dp,
+                        colors.outlineColorPrimaryDisabled.copy(alpha = 0.6f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Пин-код для входа",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = SessionTokenValidator.formatPinForDisplay(roomPin),
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 3.sp,
+                    )
+                    Text(
+                        text = "Для подключения из списка доступных комнат",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                }
+                YaPillButton(
+                    text = if (pinCopied) "Скопировано" else "Копировать",
+                    icon = if (pinCopied) YaIconId.Check else null,
+                    height = 34.dp,
+                    onClick = {
+                        onCopyPin()
+                        pinCopied = true
+                    },
+                )
             }
         }
 

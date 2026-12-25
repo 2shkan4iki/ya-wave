@@ -8,6 +8,35 @@ internal expect fun secureRandomBytes(count: Int): ByteArray
  */
 object SessionTokenValidator {
     private const val HEX_DIGITS = "0123456789abcdef"
+    const val DEFAULT_PIN_LENGTH: Int = 6
+
+    fun generatePin(digits: Int = DEFAULT_PIN_LENGTH): String {
+        require(digits > 0) { "PIN digits must be positive" }
+        val out = CharArray(digits)
+        var written = 0
+        while (written < digits) {
+            val batch = secureRandomBytes(maxOf(digits - written, 8))
+            for (b in batch) {
+                val v = b.toInt() and 0xFF
+                if (v < 250) {
+                    out[written++] = ('0' + (v % 10))
+                    if (written == digits) break
+                }
+            }
+        }
+        return out.concatToString()
+    }
+
+    fun normalizePin(raw: String): String = raw.filter { it in '0'..'9' }
+
+    fun formatPinForDisplay(pin: String): String {
+        val normalized = normalizePin(pin)
+        return if (normalized.length == DEFAULT_PIN_LENGTH) {
+            "${normalized.substring(0, 3)} ${normalized.substring(3)}"
+        } else {
+            normalized.ifEmpty { pin }
+        }
+    }
 
     fun generateToken(byteCount: Int = 16): String {
         require(byteCount > 0) { "Token byteCount must be positive" }

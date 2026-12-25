@@ -90,6 +90,8 @@ data class SyncRoomUiState(
     val activeTransitionEvent: SyncGuestTransitionEvent? = null,
     val inviteUri: String? = null,
     val wifiQrPayload: String? = null,
+    val roomPin: String? = null,
+    val isVerifyingPin: Boolean = false,
     val hostEndpointLabel: String? = null,
     val pendingManualWifi: PendingManualWifiUi? = null,
     val nearbyHosts: List<MdnsServiceInfo> = emptyList(),

@@ -22,9 +22,11 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.partialcontent.PartialContent
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
@@ -57,12 +59,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class PinAuthRequest(val pin: String)
+
+@Serializable
+internal data class PinAuthResponse(val token: String)
 
 data class HostServerEndpoint(
     val hostIp: String,
     val port: Int,
     val sessionToken: String,
     val wsPath: String = "/sync/ws",
+    val joinPin: String = "",
 )
 
 @OptIn(ExperimentalAtomicApi::class)
@@ -73,6 +84,12 @@ class LocalSyncHostServer(
     private data class RegisteredTrack(
         val source: LocalAudioFileSource,
         val downloadToken: String,
+    )
+
+    private data class PinRateState(
+        val failures: Int,
+        val windowStartMs: Long,
+        val lockedUntilMs: Long? = null,
     )
 
     private class RangeAwareFileContent(
@@ -98,11 +115,15 @@ class LocalSyncHostServer(
     private val tracksMutex = Mutex()
     private val coversMutex = Mutex()
     private val peersMutex = Mutex()
+    private val pinAuthMutex = Mutex()
     private val peerIdCounter = AtomicLong(1L)
+    private val pinJson = Json { ignoreUnknownKeys = true }
 
     private val registeredTracks = LinkedHashMap<String, RegisteredTrack>()
     private val registeredCovers = LinkedHashMap<String, String>()
     private val peers = LinkedHashMap<String, DefaultWebSocketServerSession>()
+    private val pinClientFailures = LinkedHashMap<String, PinRateState>()
+    private var pinGlobalFailures: PinRateState? = null
 
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     private var activeEndpoint: HostServerEndpoint? = null
@@ -121,20 +142,32 @@ class LocalSyncHostServer(
         port: Int = 0,
         hostIp: String = "127.0.0.1",
         sessionToken: String = SessionTokenValidator.generateToken(),
+        joinPin: String = SessionTokenValidator.generatePin(),
     ): HostServerEndpoint = lifecycleMutex.withLock {
         activeEndpoint?.let { return@withLock it }
 
         _connectionState.value = TransportConnectionState.Connecting
+        resetPinRateLimiter()
 
         val preferredBindHost = hostIp.trim().takeIf { it.isNotBlank() && it != "0.0.0.0" } ?: "0.0.0.0"
-        var engineServer = createEngineServer(bindHost = preferredBindHost, port = port, sessionToken = sessionToken)
+        var engineServer = createEngineServer(
+            bindHost = preferredBindHost,
+            port = port,
+            sessionToken = sessionToken,
+            joinPin = joinPin,
+        )
         try {
             try {
                 engineServer.start(wait = false)
             } catch (err: Throwable) {
                 if (err is CancellationException || preferredBindHost == "0.0.0.0") throw err
                 runCatching { engineServer.stop(gracePeriodMillis = 100L, timeoutMillis = 500L) }
-                engineServer = createEngineServer(bindHost = "0.0.0.0", port = port, sessionToken = sessionToken)
+                engineServer = createEngineServer(
+                    bindHost = "0.0.0.0",
+                    port = port,
+                    sessionToken = sessionToken,
+                    joinPin = joinPin,
+                )
                 engineServer.start(wait = false)
             }
             val boundPort = engineServer.engine.resolvedConnectors().first().port
@@ -143,6 +176,7 @@ class LocalSyncHostServer(
                 port = boundPort,
                 sessionToken = sessionToken,
                 wsPath = "/sync/ws",
+                joinPin = joinPin,
             )
             server = engineServer
             activeEndpoint = resolved
@@ -164,6 +198,7 @@ class LocalSyncHostServer(
         bindHost: String,
         port: Int,
         sessionToken: String,
+        joinPin: String,
     ): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> = embeddedServer(
         factory = CIO,
         configure = {
@@ -184,6 +219,84 @@ class LocalSyncHostServer(
         routing {
             get("/sync/health") {
                 call.respondText("ok", ContentType.Text.Plain, HttpStatusCode.OK)
+            }
+
+            post(PIN_AUTH_PATH) {
+                call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                val clientKey = call.request.local.remoteAddress.ifBlank { "unknown" }
+                val nowMs = clock.nowMs()
+
+                val activeLockoutRetryAfterSec = pinAuthMutex.withLock {
+                    prunePinClientsIfNeededLocked(nowMs, clientKey)
+                    val clientLockUntil = pinClientFailures[clientKey]?.lockedUntilMs
+                    val globalLockUntil = pinGlobalFailures?.lockedUntilMs
+                    val maxLockUntil = listOfNotNull(clientLockUntil, globalLockUntil).maxOrNull()
+                    if (maxLockUntil != null && maxLockUntil > nowMs) {
+                        ((maxLockUntil - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+                    } else {
+                        0L
+                    }
+                }
+                if (activeLockoutRetryAfterSec > 0L) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, activeLockoutRetryAfterSec.toString())
+                    call.respondText("Too many invalid PIN attempts", ContentType.Text.Plain, HttpStatusCode.TooManyRequests)
+                    return@post
+                }
+
+                val headerPin = call.request.headers["X-Sync-Pin"]
+                val rawPin = if (!headerPin.isNullOrBlank()) {
+                    headerPin
+                } else {
+                    val bodyBytes = readBoundedBytes(call.receiveChannel(), MAX_PIN_REQUEST_BODY_BYTES)
+                    if (bodyBytes == null) {
+                        call.respondText("Request body too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
+                        return@post
+                    }
+                    val bodyText = bodyBytes.decodeToString()
+                    runCatching {
+                        pinJson.decodeFromString(PinAuthRequest.serializer(), bodyText).pin
+                    }.getOrNull().orEmpty()
+                }
+                val providedPin = SessionTokenValidator.normalizePin(rawPin)
+                val expectedPin = activeEndpoint?.joinPin?.takeIf { it.isNotBlank() } ?: joinPin
+                val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
+
+                if (expectedPin.isNotBlank() && SessionTokenValidator.constantTimeEquals(expectedPin, providedPin)) {
+                    pinAuthMutex.withLock {
+                        pinClientFailures.remove(clientKey)
+                    }
+                    val payload = pinJson.encodeToString(PinAuthResponse.serializer(), PinAuthResponse(token = expectedToken))
+                    call.respondText(payload, ContentType.Application.Json, HttpStatusCode.OK)
+                } else {
+                    val retryAfterSec = pinAuthMutex.withLock {
+                        val failureTimeMs = clock.nowMs()
+                        prunePinClientsIfNeededLocked(failureTimeMs, clientKey)
+                        val updatedClient = recordPinFailure(
+                            current = pinClientFailures[clientKey],
+                            nowMs = failureTimeMs,
+                            maxFailures = MAX_PIN_FAILURES_PER_HOST,
+                        )
+                        pinClientFailures[clientKey] = updatedClient
+                        val updatedGlobal = recordPinFailure(
+                            current = pinGlobalFailures,
+                            nowMs = failureTimeMs,
+                            maxFailures = MAX_GLOBAL_PIN_FAILURES,
+                        )
+                        pinGlobalFailures = updatedGlobal
+                        val maxLockUntil = listOfNotNull(updatedClient.lockedUntilMs, updatedGlobal.lockedUntilMs).maxOrNull()
+                        if (maxLockUntil != null && maxLockUntil > failureTimeMs) {
+                            ((maxLockUntil - failureTimeMs + 999L) / 1000L).coerceAtLeast(1L)
+                        } else {
+                            0L
+                        }
+                    }
+                    if (retryAfterSec > 0L) {
+                        call.response.headers.append(HttpHeaders.RetryAfter, retryAfterSec.toString())
+                        call.respondText("Too many invalid PIN attempts", ContentType.Text.Plain, HttpStatusCode.TooManyRequests)
+                    } else {
+                        call.respondText("Invalid PIN", ContentType.Text.Plain, HttpStatusCode.Unauthorized)
+                    }
+                }
             }
 
             get("/sync/track/{trackId}") {
@@ -320,6 +433,7 @@ class LocalSyncHostServer(
         coversMutex.withLock {
             registeredCovers.clear()
         }
+        resetPinRateLimiter()
 
         if (currentServer != null || activePeers.isNotEmpty() || activeTracks.isNotEmpty()) {
             val isTestDispatcher =
@@ -403,10 +517,66 @@ class LocalSyncHostServer(
         return if (offset == out.size) out else out.copyOf(offset)
     }
 
+    private suspend fun resetPinRateLimiter() {
+        pinAuthMutex.withLock {
+            pinClientFailures.clear()
+            pinGlobalFailures = null
+        }
+    }
+
+    private fun prunePinClientsIfNeededLocked(nowMs: Long, incomingKey: String) {
+        if (pinClientFailures.size < MAX_TRACKED_PIN_CLIENTS || pinClientFailures.containsKey(incomingKey)) return
+        val iter = pinClientFailures.entries.iterator()
+        while (iter.hasNext()) {
+            val state = iter.next().value
+            if ((state.lockedUntilMs == null || state.lockedUntilMs <= nowMs) &&
+                nowMs - state.windowStartMs >= PIN_LOCKOUT_WINDOW_MS
+            ) {
+                iter.remove()
+            }
+        }
+        if (pinClientFailures.size >= MAX_TRACKED_PIN_CLIENTS) {
+            val oldest = pinClientFailures.entries.iterator()
+            if (oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            }
+        }
+    }
+
+    private fun recordPinFailure(current: PinRateState?, nowMs: Long, maxFailures: Int): PinRateState {
+        val reset = current == null || nowMs - current.windowStartMs >= PIN_LOCKOUT_WINDOW_MS
+        val windowStart = if (reset) nowMs else current.windowStartMs
+        val nextFailures = if (reset) 1 else current.failures + 1
+        val lockedUntil = if (nextFailures >= maxFailures) nowMs + PIN_LOCKOUT_WINDOW_MS else null
+        return PinRateState(failures = nextFailures, windowStartMs = windowStart, lockedUntilMs = lockedUntil)
+    }
+
+    private suspend fun readBoundedBytes(channel: ByteReadChannel, maxBytes: Int): ByteArray? {
+        val buf = ByteArray(maxBytes + 1)
+        var total = 0
+        while (total <= maxBytes) {
+            val read = channel.readAvailable(buf, total, buf.size - total)
+            if (read < 0) break
+            if (read == 0) {
+                if (channel.isClosedForRead) break
+                continue
+            }
+            total += read
+        }
+        return if (total > maxBytes) null else buf.copyOf(total)
+    }
+
     companion object {
         const val MAX_COVER_SIZE_BYTES: Long = 4L * 1024L * 1024L
         const val MAX_WS_FRAME_SIZE_BYTES: Long = 256L * 1024L
         const val MAX_PEERS: Int = 16
+        const val PIN_AUTH_PATH: String = "/sync/auth/pin"
+        const val MAX_PIN_REQUEST_BODY_BYTES: Int = 256
+        const val MAX_PIN_FAILURES_PER_HOST: Int = 5
+        const val MAX_GLOBAL_PIN_FAILURES: Int = 20
+        const val PIN_LOCKOUT_WINDOW_MS: Long = 60_000L
+        const val MAX_TRACKED_PIN_CLIENTS: Int = 128
     }
 
     suspend fun sendToPeers(message: SyncMessage, targetPeerId: String? = null) {

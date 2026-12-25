@@ -21,12 +21,14 @@ import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.discovery.SyncPermissionStatus
+import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.LocalSyncHostServer
+import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.protocol.GuestActionDecision
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
@@ -62,6 +64,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -77,6 +80,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -2143,10 +2147,13 @@ class SyncRoomControllerTest {
             hostServer = server,
         ).getOrThrow()
 
-        // SEC-7: Public BLE preview JSON must never contain sessionToken or inviteUri
+        // SEC-7: Public BLE preview JSON must never contain sessionToken, joinPin, or inviteUri
         val preview = assertNotNull(capturedPreviewJson)
         assertFalse(preview.contains(hostSession.invite.sessionToken), "BLE preview must not leak sessionToken")
         assertFalse(preview.contains("yawave-sync://"), "BLE preview must not leak inviteUri")
+        val joinPin = hostSession.endpoint?.joinPin.orEmpty()
+        assertEquals(SessionTokenValidator.DEFAULT_PIN_LENGTH, joinPin.length)
+        assertFalse(preview.contains(joinPin), "BLE preview must not leak joinPin")
 
         // SEC-15: Non-LAN host IP in invite must be rejected
         val nonLanOutcome = coordinator.joinFromInvite(
@@ -2162,5 +2169,202 @@ class SyncRoomControllerTest {
         assertTrue(nonLanOutcome is GuestJoinOutcome.Failed)
 
         coordinator.stopAll()
+    }
+
+    @Test
+    fun joinNearbyHostAuthenticatesWithSixDigitPin() = runTest {
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-pin-test" },
+            clock = fixedClock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-pin-test" },
+            clock = fixedClock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+
+        try {
+            hostController.startHostRoom(preferBleOnly = false, preferHotspot = false)
+            runCurrent()
+            repeat(500) {
+                val cur = hostController.state.value
+                if (cur.roomPin != null && cur.hostEndpointLabel != null) return@repeat
+                if (cur.errorMessage != null) {
+                    throw AssertionError("Host failed to start: ${cur.errorMessage}")
+                }
+                withContext(Dispatchers.Default) { delay(20L) }
+                runCurrent()
+            }
+            val hostState = hostController.state.value
+            val roomPin = assertNotNull(hostState.roomPin)
+            assertEquals(SessionTokenValidator.DEFAULT_PIN_LENGTH, roomPin.length)
+            assertTrue(roomPin.all { it in '0'..'9' })
+            val endpointLabel = assertNotNull(hostState.hostEndpointLabel)
+            val hostIp = endpointLabel.substringBeforeLast(':').removeSurrounding("[", "]")
+            val port = endpointLabel.substringAfterLast(':').toInt()
+            val roomId = assertNotNull(hostState.roomId)
+            val inviteUri = assertNotNull(hostState.inviteUri)
+            assertFalse(inviteUri.contains("pin="), "Invite URI must not expose PIN parameter")
+
+            val service = MdnsServiceInfo(
+                serviceName = "YaWave-$roomId",
+                host = hostIp,
+                port = port,
+                txtRecords = mapOf(
+                    "roomId" to roomId,
+                    "platform" to "desktop",
+                    "mode" to InviteTransportMode.LAN_BONJOUR.name,
+                    "ver" to OfflineRoomVersion.CURRENT_VERSION.toString(),
+                    "minVer" to OfflineRoomVersion.MIN_COMPATIBLE_VERSION.toString(),
+                    "compat" to OfflineRoomVersion.LOCAL_CAPABILITIES.compatibilityTag,
+                ),
+            )
+            assertNull(service.txtValue("token"))
+            assertNull(service.txtValue("pin"))
+
+            // Missing PIN -> error, inactive
+            guestController.joinNearbyHost(service)
+            runCurrent()
+            assertFalse(guestController.state.value.isActive)
+            assertEquals("Введите пин-код комнаты с экрана хоста", guestController.state.value.errorMessage)
+
+            // Short PIN -> validation error, inactive
+            guestController.clearError()
+            guestController.joinNearbyHost(service, pin = "123")
+            runCurrent()
+            assertFalse(guestController.state.value.isActive)
+            assertTrue(guestController.state.value.errorMessage?.contains("6-значный") == true)
+
+            // Wrong PIN -> 401 error, inactive, isVerifyingPin reset
+            guestController.clearError()
+            val wrongPin = if (roomPin == "000000") "999999" else "000000"
+            guestController.joinNearbyHost(service, pin = wrongPin)
+            runCurrent()
+            repeat(500) {
+                val cur = guestController.state.value
+                if (!cur.isVerifyingPin && cur.errorMessage != null) return@repeat
+                withContext(Dispatchers.Default) { delay(20L) }
+                runCurrent()
+            }
+            assertFalse(guestController.state.value.isActive)
+            assertFalse(guestController.state.value.isVerifyingPin)
+            assertTrue(
+                guestController.state.value.errorMessage?.startsWith("Неверный пин-код") == true,
+                "Expected invalid PIN error, got: ${guestController.state.value.errorMessage}",
+            )
+
+            // Formatted valid PIN with space -> exchanges for session token and connects as GUEST
+            guestController.clearError()
+            guestController.joinNearbyHost(service, pin = SessionTokenValidator.formatPinForDisplay(roomPin))
+            runCurrent()
+            repeat(500) {
+                val guestCur = guestController.state.value
+                val hostCur = hostController.state.value
+                if (guestCur.isActive && guestCur.role == SyncRole.GUEST && hostCur.connectedPeers >= 1) {
+                    return@repeat
+                }
+                if (guestCur.errorMessage != null) {
+                    throw AssertionError("Guest failed to join with valid PIN: ${guestCur.errorMessage}")
+                }
+                withContext(Dispatchers.Default) { delay(20L) }
+                runCurrent()
+            }
+            assertTrue(guestController.state.value.isActive)
+            assertEquals(SyncRole.GUEST, guestController.state.value.role)
+            assertTrue(hostController.state.value.connectedPeers >= 1)
+            assertNull(guestController.state.value.errorMessage)
+            assertFalse(guestController.state.value.isVerifyingPin)
+        } finally {
+            guestController.release()
+            hostController.release()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun cancelPendingPinAuthAbortsInFlightExchangeCleanly() = runTest {
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-cancel-pin" },
+            clock = fixedClock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-cancel-pin" },
+            clock = fixedClock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        try {
+            hostController.startHostRoom(preferBleOnly = false, preferHotspot = false)
+            runCurrent()
+            repeat(500) {
+                val cur = hostController.state.value
+                if (cur.roomPin != null && cur.hostEndpointLabel != null) return@repeat
+                if (cur.errorMessage != null) {
+                    throw AssertionError("Host failed to start: ${cur.errorMessage}")
+                }
+                withContext(Dispatchers.Default) { delay(20L) }
+                runCurrent()
+            }
+            val hostState = hostController.state.value
+            val roomPin = assertNotNull(hostState.roomPin)
+            val endpointLabel = assertNotNull(hostState.hostEndpointLabel)
+            val hostIp = endpointLabel.substringBeforeLast(':').removeSurrounding("[", "]")
+            val port = endpointLabel.substringAfterLast(':').toInt()
+            val roomId = assertNotNull(hostState.roomId)
+
+            val service = MdnsServiceInfo(
+                serviceName = "YaWave-$roomId",
+                host = hostIp,
+                port = port,
+                txtRecords = mapOf(
+                    "roomId" to roomId,
+                    "platform" to "desktop",
+                    "mode" to InviteTransportMode.LAN_BONJOUR.name,
+                    "ver" to OfflineRoomVersion.CURRENT_VERSION.toString(),
+                    "minVer" to OfflineRoomVersion.MIN_COMPATIBLE_VERSION.toString(),
+                    "compat" to OfflineRoomVersion.LOCAL_CAPABILITIES.compatibilityTag,
+                ),
+            )
+
+            guestController.joinNearbyHost(service, pin = roomPin)
+            assertTrue(guestController.state.value.isVerifyingPin, "Expected isVerifyingPin=true before cancel")
+
+            guestController.cancelPendingPinAuth()
+            assertFalse(guestController.state.value.isVerifyingPin, "Expected isVerifyingPin=false after cancel")
+
+            // Pump scheduler and real time to ensure no stale completion connects silently
+            repeat(15) {
+                withContext(Dispatchers.Default) { delay(20L) }
+                runCurrent()
+            }
+            assertFalse(guestController.state.value.isActive, "Cancelled PIN auth must not connect guest")
+            assertFalse(guestController.state.value.isVerifyingPin)
+            assertEquals(0, hostController.state.value.connectedPeers)
+        } finally {
+            guestController.release()
+            hostController.release()
+            runCurrent()
+        }
     }
 }

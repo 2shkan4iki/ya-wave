@@ -14,6 +14,7 @@ import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.BleProximityScanner
 import com.yawave.app.sync.discovery.GuestJoinOutcome
 import com.yawave.app.sync.discovery.MdnsServiceInfo
+import com.yawave.app.sync.discovery.PinExchangeResult
 import com.yawave.app.sync.discovery.PlatformBleLink
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
@@ -42,6 +43,7 @@ import com.yawave.app.sync.guest.OfflineSyncTrackResolver
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.host.LocalSyncHostServer
+import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.host.audioContentTypeForExtension
 import com.yawave.app.sync.host.openLocalAudioFileSource
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
@@ -230,6 +232,7 @@ class SyncRoomController(
     private val lastGuestRequestAtByAction = MutableStateFlow<Map<GuestActionKind, Long>>(emptyMap())
     private val guestRequestSeq = AtomicLong(0L)
     private val sessionGeneration = AtomicLong(0L)
+    private val pinAuthGeneration = AtomicLong(0L)
 
     private data class DetachedSyncSession(
         val generation: Long,
@@ -255,6 +258,8 @@ class SyncRoomController(
     private var guestActionResponsesJob: Job? = null
     @Volatile
     private var roomActionJob: Job? = null
+    @Volatile
+    private var pinAuthJob: Job? = null
     private var hostPlaybackJob: Job? = null
     private var hostPreloadJob: Job? = null
     private var hostTransitionJob: Job? = null
@@ -297,6 +302,7 @@ class SyncRoomController(
         featureEnabled = enabled
         _state.update { it.copy(featureEnabled = enabled) }
         if (!enabled) {
+            cancelPendingPinAuth()
             proximityScanner.stop()
             stopNearbyDiscovery()
             clearPendingHostRequests()
@@ -542,6 +548,8 @@ class SyncRoomController(
                                 transportKind = transport.kind,
                                 inviteUri = session.inviteUri,
                                 wifiQrPayload = session.wifiQrPayload,
+                                roomPin = session.endpoint?.joinPin?.takeIf { it.isNotBlank() },
+                                isVerifyingPin = false,
                                 hostEndpointLabel = endpointLabel,
                                 statusMessage = statusMsg,
                                 errorMessage = null,
@@ -639,36 +647,118 @@ class SyncRoomController(
         _state.update { it.copy(isDiscoveringHosts = false) }
     }
 
-    fun joinNearbyHost(service: MdnsServiceInfo) {
+    fun joinNearbyHost(service: MdnsServiceInfo, pin: String? = null) {
         if (!featureEnabled || released) return
         val hostCaps = service.hostCapabilities()
         if (!checkPreJoinCompatibility(hostCaps)) return
-        val token = service.txtValue("token").orEmpty()
-        if (token.isBlank()) {
+        val rawPin = pin?.trim().orEmpty()
+        val legacyToken = service.txtValue("token").orEmpty()
+
+        if (rawPin.isNotEmpty()) {
+            cancelPendingPinAuth()
+            val normalizedPin = SessionTokenValidator.normalizePin(rawPin)
+            if (normalizedPin.length != SessionTokenValidator.DEFAULT_PIN_LENGTH) {
+                _state.update {
+                    it.copy(
+                        errorMessage = "Введите ${SessionTokenValidator.DEFAULT_PIN_LENGTH}-значный пин-код комнаты",
+                        errorRequiresSettings = false,
+                    )
+                }
+                return
+            }
+            if (!isLocalLanHost(service.host) || service.port !in 1..65535) {
+                _state.update {
+                    it.copy(
+                        errorMessage = "Адрес хоста должен находиться в локальной сети",
+                        errorRequiresSettings = false,
+                    )
+                }
+                return
+            }
+            val myPinGen = pinAuthGeneration.incrementAndFetch()
+            val startSessionGen = sessionGeneration.load()
             _state.update {
                 it.copy(
-                    errorMessage = "Для подключения к найденной комнате отсканируйте QR-код или введите токен",
+                    isVerifyingPin = true,
+                    errorMessage = null,
                     errorRequiresSettings = false,
                 )
             }
+            pinAuthJob = controllerScope.launch {
+                try {
+                    val result = discoveryCoordinator.exchangePinForToken(
+                        hostIp = service.host,
+                        port = service.port,
+                        pin = normalizedPin,
+                    )
+                    if (released || !featureEnabled || pinAuthGeneration.load() != myPinGen || sessionGeneration.load() != startSessionGen) {
+                        return@launch
+                    }
+                    when (result) {
+                        is PinExchangeResult.Success -> {
+                            _state.update { it.copy(isVerifyingPin = false) }
+                            val invite = SyncInvitePayload(
+                                protocolVersion = hostCaps.roomVersion,
+                                roomId = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName,
+                                hostPlatform = service.txtValue("platform")?.takeIf { it.isNotBlank() } ?: "unknown",
+                                transportMode = InviteTransportMode.LAN_BONJOUR,
+                                hostIp = service.host,
+                                port = service.port,
+                                sessionToken = result.sessionToken,
+                                minCompatibleVersion = hostCaps.minCompatibleVersion,
+                                compatibilityTag = hostCaps.compatibilityTag,
+                            )
+                            connectWithInvite(invite)
+                        }
+
+                        is PinExchangeResult.Failed -> {
+                            _state.update {
+                                it.copy(
+                                    isVerifyingPin = false,
+                                    errorMessage = result.message,
+                                    errorRequiresSettings = result.requiresSettings,
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    if (pinAuthGeneration.load() == myPinGen) {
+                        pinAuthJob = null
+                        _state.update { if (it.isVerifyingPin) it.copy(isVerifyingPin = false) else it }
+                    }
+                }
+            }
             return
         }
-        val invite = SyncInvitePayload(
-            protocolVersion = hostCaps.roomVersion,
-            roomId = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName,
-            hostPlatform = service.txtValue("platform")?.takeIf { it.isNotBlank() } ?: "unknown",
-            transportMode = InviteTransportMode.LAN_BONJOUR,
-            hostIp = service.host,
-            port = service.port,
-            sessionToken = token,
-            minCompatibleVersion = hostCaps.minCompatibleVersion,
-            compatibilityTag = hostCaps.compatibilityTag,
-        )
-        connectWithInvite(invite)
+
+        if (legacyToken.isNotBlank()) {
+            cancelPendingPinAuth()
+            val invite = SyncInvitePayload(
+                protocolVersion = hostCaps.roomVersion,
+                roomId = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName,
+                hostPlatform = service.txtValue("platform")?.takeIf { it.isNotBlank() } ?: "unknown",
+                transportMode = InviteTransportMode.LAN_BONJOUR,
+                hostIp = service.host,
+                port = service.port,
+                sessionToken = legacyToken,
+                minCompatibleVersion = hostCaps.minCompatibleVersion,
+                compatibilityTag = hostCaps.compatibilityTag,
+            )
+            connectWithInvite(invite)
+            return
+        }
+
+        _state.update {
+            it.copy(
+                errorMessage = "Введите пин-код комнаты с экрана хоста",
+                errorRequiresSettings = false,
+            )
+        }
     }
 
     fun joinByInviteUri(uri: String) {
         if (!featureEnabled || released) return
+        cancelPendingPinAuth()
         val trimmed = uri.trim()
         val invite = runCatching { SyncInvitePayload.fromUri(trimmed) }.getOrElse { err ->
             _state.update {
@@ -685,6 +775,7 @@ class SyncRoomController(
 
     fun joinByManualEndpoint(hostIp: String, port: Int, token: String) {
         if (!featureEnabled || released) return
+        cancelPendingPinAuth()
         val cleanIp = hostIp.trim()
         val cleanToken = token.trim()
         if (cleanIp.isBlank() || port !in 1..65535 || cleanToken.isBlank()) {
@@ -1327,6 +1418,7 @@ class SyncRoomController(
     fun release() {
         if (released) return
         released = true
+        cancelPendingPinAuth()
         proximityScanner.stop()
         stopNearbyDiscovery()
         val detached = detachActiveSessionAndResetUi(clearStatus = true)
@@ -1966,8 +2058,16 @@ class SyncRoomController(
     private fun formatTrackTitle(track: SyncTrackMetadata): String =
         if (track.artists.isNotBlank()) "${track.artists} — ${track.title}" else track.title
 
+    fun cancelPendingPinAuth() {
+        pinAuthGeneration.incrementAndFetch()
+        pinAuthJob?.cancel()
+        pinAuthJob = null
+        _state.update { if (it.isVerifyingPin) it.copy(isVerifyingPin = false) else it }
+    }
+
     private fun detachActiveSessionAndResetUi(clearStatus: Boolean): DetachedSyncSession {
         val gen = sessionGeneration.incrementAndFetch()
+        cancelPendingPinAuth()
         roomActionJob?.cancel()
         roomActionJob = null
         val wasGuest = _state.value.role == SyncRole.GUEST || activeEngine?.state?.value?.role == SyncRole.GUEST
@@ -2095,6 +2195,8 @@ class SyncRoomController(
                 activeTransitionEvent = null,
                 inviteUri = null,
                 wifiQrPayload = null,
+                roomPin = null,
+                isVerifyingPin = false,
                 hostEndpointLabel = null,
                 pendingManualWifi = null,
                 effectiveGuestPermissions = hostGuestPermissions,

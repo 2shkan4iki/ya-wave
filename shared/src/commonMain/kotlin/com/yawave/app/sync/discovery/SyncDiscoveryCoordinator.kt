@@ -1,9 +1,12 @@
 package com.yawave.app.sync.discovery
 
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.host.LocalSyncHostServer
+import com.yawave.app.sync.host.PinAuthRequest
+import com.yawave.app.sync.host.PinAuthResponse
 import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.OfflineRoomCapabilities
@@ -13,14 +16,31 @@ import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
+import com.yawave.app.sync.transport.createLocalLanHttpClient
+import com.yawave.app.sync.transport.extractFailureReason
+import com.yawave.app.sync.transport.formatInitialConnectFailure
 import com.yawave.app.sync.transport.isLocalLanHost
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.utils.io.readAvailable
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 data class HostSessionInfo(
@@ -54,6 +74,14 @@ sealed interface GuestJoinOutcome {
     ) : GuestJoinOutcome
 }
 
+sealed interface PinExchangeResult {
+    data class Success(val sessionToken: String) : PinExchangeResult
+    data class Failed(
+        val message: String,
+        val requiresSettings: Boolean = false,
+    ) : PinExchangeResult
+}
+
 /**
  * Coordinates Scenario A (`BLE_ONLY`) and Scenario B (`LOCAL_HOTSPOT` / `LAN_BONJOUR` + QR fallback)
  * host advertising, mDNS service registration/discovery, and guest transport construction.
@@ -67,11 +95,15 @@ class SyncDiscoveryCoordinator(
     private val parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val blePermissionsRequester: suspend (forHost: Boolean) -> SyncPermissionStatus = ::ensureBlePermissions,
     private val blePermissionGrantedChecker: () -> Boolean = ::isBlePermissionGranted,
+    private val pinHttpClient: HttpClient? = null,
 ) {
     private val stateMutex = Mutex()
     private val previewJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+    }
+    private val pinJson = Json {
+        ignoreUnknownKeys = true
     }
     private var activeHostServer: LocalSyncHostServer? = null
     private var startedHotspot: Boolean = false
@@ -372,6 +404,116 @@ class SyncDiscoveryCoordinator(
     }
 
     fun observeNearbyHosts(): Flow<List<MdnsServiceInfo>> = mdnsDiscovery.discoverServices()
+
+    suspend fun exchangePinForToken(
+        hostIp: String,
+        port: Int,
+        pin: String,
+    ): PinExchangeResult {
+        if (!ensureLocalNetworkPermission()) {
+            return PinExchangeResult.Failed(
+                message = "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                requiresSettings = true,
+            )
+        }
+        val cleanIp = hostIp.trim()
+        if (cleanIp.isBlank() || !isLocalLanHost(cleanIp)) {
+            return PinExchangeResult.Failed("Адрес хоста должен находиться в локальной сети")
+        }
+        if (port !in 1..65535) {
+            return PinExchangeResult.Failed("Некорректный порт хоста")
+        }
+        val cleanPin = SessionTokenValidator.normalizePin(pin)
+        if (cleanPin.length != SessionTokenValidator.DEFAULT_PIN_LENGTH) {
+            return PinExchangeResult.Failed("Введите ${SessionTokenValidator.DEFAULT_PIN_LENGTH}-значный пин-код комнаты")
+        }
+
+        val ownsClient = pinHttpClient == null
+        val client = pinHttpClient ?: createLocalLanHttpClient {
+            followRedirects = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000L
+                socketTimeoutMillis = 8_000L
+                requestTimeoutMillis = 8_000L
+            }
+        }
+        val formattedHost = if (cleanIp.contains(':') && !cleanIp.startsWith('[')) "[$cleanIp]" else cleanIp
+        val url = "http://$formattedHost:$port${LocalSyncHostServer.PIN_AUTH_PATH}"
+        val requestBody = pinJson.encodeToString(PinAuthRequest.serializer(), PinAuthRequest(pin = cleanPin))
+
+        return try {
+            client.preparePost(url) {
+                contentType(ContentType.Application.Json)
+                setBody(requestBody)
+            }.execute { response ->
+                when (response.status) {
+                    HttpStatusCode.OK -> {
+                        val channel = response.bodyAsChannel()
+                        val maxBytes = 1024
+                        val buf = ByteArray(maxBytes + 1)
+                        var total = 0
+                        while (total <= maxBytes) {
+                            val read = channel.readAvailable(buf, total, buf.size - total)
+                            if (read < 0) break
+                            if (read == 0) {
+                                if (channel.isClosedForRead) break
+                                continue
+                            }
+                            total += read
+                        }
+                        if (total > maxBytes) {
+                            return@execute PinExchangeResult.Failed("Хост вернул некорректный ответ авторизации")
+                        }
+                        val token = runCatching {
+                            pinJson.decodeFromString(PinAuthResponse.serializer(), buf.copyOf(total).decodeToString()).token
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                        if (token != null) {
+                            PinExchangeResult.Success(token)
+                        } else {
+                            PinExchangeResult.Failed("Хост вернул некорректный ответ авторизации")
+                        }
+                    }
+
+                    HttpStatusCode.Unauthorized ->
+                        PinExchangeResult.Failed("Неверный пин-код. Проверьте код на экране хоста")
+
+                    HttpStatusCode.TooManyRequests -> {
+                        val retryAfter = response.headers[HttpHeaders.RetryAfter]?.trim()?.toIntOrNull()
+                        val msg = if (retryAfter != null && retryAfter > 0) {
+                            "Слишком много неверных попыток. Повторите через $retryAfter сек."
+                        } else {
+                            "Слишком много неверных попыток. Подождите немного и попробуйте снова"
+                        }
+                        PinExchangeResult.Failed(msg)
+                    }
+
+                    HttpStatusCode.NotFound ->
+                        PinExchangeResult.Failed("Хост не поддерживает вход по пин-коду. Обновите приложение на хосте или подключитесь по ссылке-приглашению")
+
+                    else ->
+                        PinExchangeResult.Failed("Не удалось проверить пин-код (HTTP ${response.status.value})")
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            PinExchangeResult.Failed(formatInitialConnectFailure(cleanIp, port, extractFailureReason(err)))
+        } finally {
+            if (ownsClient) {
+                withContext(NonCancellable) {
+                    val isTestDispatcher =
+                        currentCoroutineContext()[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
+                    if (isTestDispatcher) {
+                        runCatching { client.close() }
+                    } else {
+                        withContext(offlineIoDispatcher) {
+                            runCatching { client.close() }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun updateHostBlePreview(
         roomCode: String,

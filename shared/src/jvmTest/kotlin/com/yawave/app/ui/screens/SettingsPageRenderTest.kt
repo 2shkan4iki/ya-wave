@@ -1230,6 +1230,44 @@ class SettingsPageRenderTest {
             }
         }
 
+        // Render HostQrInviteCard with 6-digit PIN on desktop and mobile
+        for ((dims, mobile) in listOf((1024 to 768) to false, (390 to 844) to true)) {
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides mobile,
+                    ) {
+                        com.yawave.app.sync.ui.HostQrInviteCard(
+                            inviteUri = "yawave-sync://v1?room=test&ip=192.168.1.10&port=41731&token=abc",
+                            wifiQrPayload = null,
+                            roomPin = "007419",
+                            onCopyPin = {},
+                            onCopyLink = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(
+                    texts.contains("Пин-код для входа"),
+                    "Expected PIN label in HostQrInviteCard (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("007 419"),
+                    "Expected formatted PIN in HostQrInviteCard (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Копировать"),
+                    "Expected copy PIN button in HostQrInviteCard (mobile=$mobile)",
+                )
+            } finally {
+                scene.close()
+            }
+        }
+
         // Render SyncRoomScreen in disabled guard and enabled idle states
         for (enabled in listOf(false, true)) {
             store.setOfflineRoomEnabled(enabled)

@@ -6,6 +6,7 @@ import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.guest.SyncTrackAuthException
 import com.yawave.app.sync.guest.SyncTrackDownloadException
 import com.yawave.app.sync.host.LocalSyncHostServer
+import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.host.audioContentTypeForExtension
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.TrackReadySource
@@ -20,6 +21,8 @@ import com.yawave.app.sync.transport.isPrivateOrLinkLocalIpv4
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -608,6 +611,161 @@ class LocalSyncHostServerTest {
             server.stop()
             SyncTempCache.clearSession(sessionId)
             Files.deleteIfExists(tempFile)
+        }
+    }
+
+    @Test
+    fun pinAuthEndpointValidatesPinHeadersBodySizeAndRateLimits() = runBlocking {
+        // SessionTokenValidator PIN helpers
+        val generatedPins = (0 until 20).map { SessionTokenValidator.generatePin() }
+        for (pin in generatedPins) {
+            assertEquals(SessionTokenValidator.DEFAULT_PIN_LENGTH, pin.length)
+            assertTrue(pin.all { it in '0'..'9' }, "Generated PIN must contain digits only: $pin")
+        }
+        assertEquals("007419", SessionTokenValidator.normalizePin("007 419"))
+        assertEquals("007 419", SessionTokenValidator.formatPinForDisplay("007419"))
+        assertEquals("007 419", SessionTokenValidator.formatPinForDisplay("007-419"))
+        assertEquals("1234", SessionTokenValidator.formatPinForDisplay("12-34"))
+
+        val clock = FixedClock(10_000L)
+        val server = LocalSyncHostServer(clock = clock)
+        val httpClient = HttpClient()
+        try {
+            val endpoint = server.start(port = 0, hostIp = "127.0.0.1")
+            assertEquals(SessionTokenValidator.DEFAULT_PIN_LENGTH, endpoint.joinPin.length)
+            assertTrue(endpoint.joinPin.all { it in '0'..'9' })
+            val authUrl = "http://127.0.0.1:${endpoint.port}${LocalSyncHostServer.PIN_AUTH_PATH}"
+
+            // Valid PIN via JSON body -> 200, Cache-Control: no-store, returns sessionToken
+            val jsonResp = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody("""{"pin":"${SessionTokenValidator.formatPinForDisplay(endpoint.joinPin)}"}""")
+            }
+            assertEquals(HttpStatusCode.OK, jsonResp.status)
+            assertEquals("no-store", jsonResp.headers[HttpHeaders.CacheControl])
+            val jsonBody = jsonResp.bodyAsText()
+            assertTrue(jsonBody.contains(endpoint.sessionToken), "Expected sessionToken in JSON response: $jsonBody")
+
+            // Returned token works on authenticated endpoint (/covers returns 404 instead of 401 when token is valid)
+            val coverCheck = httpClient.get("http://127.0.0.1:${endpoint.port}/covers/missing") {
+                header("X-Sync-Token", endpoint.sessionToken)
+            }
+            assertEquals(HttpStatusCode.NotFound, coverCheck.status)
+
+            // Valid PIN via X-Sync-Pin header -> 200 + token
+            val headerResp = httpClient.post(authUrl) {
+                header("X-Sync-Pin", endpoint.joinPin)
+            }
+            assertEquals(HttpStatusCode.OK, headerResp.status)
+            assertEquals("no-store", headerResp.headers[HttpHeaders.CacheControl])
+            assertTrue(headerResp.bodyAsText().contains(endpoint.sessionToken))
+
+            // Oversized body (>256 bytes) -> 413 PayloadTooLarge
+            val oversizedBody = """{"pin":"${"1".repeat(LocalSyncHostServer.MAX_PIN_REQUEST_BODY_BYTES + 16)}"}"""
+            val largeResp = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody(oversizedBody)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, largeResp.status)
+            assertEquals("no-store", largeResp.headers[HttpHeaders.CacheControl])
+
+            // Brute-force lockout: 4 wrong attempts -> 401, 5th -> 429 with Retry-After
+            val wrongPin = if (endpoint.joinPin == "000000") "999999" else "000000"
+            repeat(LocalSyncHostServer.MAX_PIN_FAILURES_PER_HOST - 1) { attempt ->
+                val failResp = httpClient.post(authUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"pin":"$wrongPin"}""")
+                }
+                assertEquals(HttpStatusCode.Unauthorized, failResp.status, "Attempt ${attempt + 1} should return 401")
+                assertEquals("no-store", failResp.headers[HttpHeaders.CacheControl])
+            }
+            val lockoutResp = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody("""{"pin":"$wrongPin"}""")
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, lockoutResp.status)
+            assertEquals("no-store", lockoutResp.headers[HttpHeaders.CacheControl])
+            assertTrue((lockoutResp.headers[HttpHeaders.RetryAfter]?.toIntOrNull() ?: 0) >= 1)
+
+            // Correct PIN during lockout still returns 429
+            val duringLockout = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody("""{"pin":"${endpoint.joinPin}"}""")
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, duringLockout.status)
+
+            // After advancing clock by PIN_LOCKOUT_WINDOW_MS, correct PIN succeeds with 200
+            clock.advanceBy(LocalSyncHostServer.PIN_LOCKOUT_WINDOW_MS)
+            val afterLockout = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody("""{"pin":"${endpoint.joinPin}"}""")
+            }
+            assertEquals(HttpStatusCode.OK, afterLockout.status)
+            assertTrue(afterLockout.bodyAsText().contains(endpoint.sessionToken))
+        } finally {
+            httpClient.close()
+            server.stop()
+        }
+    }
+
+    @Test
+    fun pinAuthHandlesNegativeAndZeroMonotonicClockAndRejectsEmptyJoinPin() = runBlocking {
+        for (startMs in listOf(-10_000L, 0L)) {
+            val clock = FixedClock(startMs)
+            val server = LocalSyncHostServer(clock = clock)
+            val httpClient = HttpClient()
+            try {
+                val endpoint = server.start(port = 0, hostIp = "127.0.0.1", joinPin = "123456")
+                val authUrl = "http://127.0.0.1:${endpoint.port}${LocalSyncHostServer.PIN_AUTH_PATH}"
+
+                // Initial valid request must NOT be falsely locked out when nowMs <= 0
+                val okResp = httpClient.post(authUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"pin":"123456"}""")
+                }
+                assertEquals(HttpStatusCode.OK, okResp.status, "Expected 200 at clock=$startMs")
+
+                // Trigger lockout with 5 invalid attempts
+                repeat(LocalSyncHostServer.MAX_PIN_FAILURES_PER_HOST - 1) {
+                    val failResp = httpClient.post(authUrl) {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"pin":"000000"}""")
+                    }
+                    assertEquals(HttpStatusCode.Unauthorized, failResp.status, "Expected 401 at clock=$startMs")
+                }
+                val lockoutResp = httpClient.post(authUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"pin":"000000"}""")
+                }
+                assertEquals(HttpStatusCode.TooManyRequests, lockoutResp.status, "Expected 429 at clock=$startMs")
+
+                // Recovery after lockout window elapses
+                clock.advanceBy(LocalSyncHostServer.PIN_LOCKOUT_WINDOW_MS)
+                val recoveredResp = httpClient.post(authUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"pin":"123456"}""")
+                }
+                assertEquals(HttpStatusCode.OK, recoveredResp.status, "Expected recovery 200 after clock=$startMs")
+            } finally {
+                httpClient.close()
+                server.stop()
+            }
+        }
+
+        // Empty joinPin must reject empty/any PIN with 401
+        val emptyPinServer = LocalSyncHostServer(clock = FixedClock(1_000L))
+        val httpClient = HttpClient()
+        try {
+            val endpoint = emptyPinServer.start(port = 0, hostIp = "127.0.0.1", joinPin = "")
+            val authUrl = "http://127.0.0.1:${endpoint.port}${LocalSyncHostServer.PIN_AUTH_PATH}"
+            val resp = httpClient.post(authUrl) {
+                contentType(ContentType.Application.Json)
+                setBody("""{"pin":""}""")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, resp.status)
+        } finally {
+            httpClient.close()
+            emptyPinServer.stop()
         }
     }
 
