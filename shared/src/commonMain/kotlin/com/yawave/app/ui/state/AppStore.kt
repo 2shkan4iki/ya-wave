@@ -17,6 +17,7 @@ import com.yawave.app.audio.resolveEffectiveNormalizationGainDb
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.getPlatform
+import com.yawave.app.notifications.hasAnyNotificationCategoryEnabled
 import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.DownloadSpeedLimiter
@@ -2079,18 +2080,48 @@ class AppStore(
 
     internal fun refreshNotificationSchedule() {
         val snap = currentPersistedSettings()
-        com.yawave.app.notifications.PlatformLocalNotifications.refreshBackgroundSchedule(snap)
         notificationPollJob?.cancel()
         notificationPollJob = null
-        if (released || !snap.notificationsEnabled || _state.value.uid.isBlank()) return
+        val currentPermission = _state.value.notificationPermissionState
+        if (
+            released ||
+            !snap.notificationsEnabled ||
+            !snap.hasAnyNotificationCategoryEnabled() ||
+            snap.offlineMode ||
+            _state.value.uid.isBlank() ||
+            currentPermission == com.yawave.app.notifications.NotificationPermissionState.Denied ||
+            currentPermission == com.yawave.app.notifications.NotificationPermissionState.Unsupported
+        ) {
+            com.yawave.app.notifications.PlatformLocalNotifications.cancelBackgroundSchedule()
+            return
+        }
         val intervalMs = snap.notificationsCheckIntervalMinutes.toLong().coerceAtLeast(15L) * 60_000L
         notificationPollJob = scope.launch {
+            val permission = runCatching {
+                com.yawave.app.notifications.PlatformLocalNotifications.permissionState()
+            }.getOrDefault(com.yawave.app.notifications.NotificationPermissionState.Denied)
+            if (_state.value.notificationPermissionState != permission) {
+                _state.update { it.copy(notificationPermissionState = permission) }
+            }
+            if (permission != com.yawave.app.notifications.NotificationPermissionState.Granted) {
+                com.yawave.app.notifications.PlatformLocalNotifications.cancelBackgroundSchedule()
+                return@launch
+            }
+            com.yawave.app.notifications.PlatformLocalNotifications.refreshBackgroundSchedule(snap)
             while (!released && _state.value.notificationsEnabled) {
                 delay(intervalMs)
                 if (released) break
                 val latest = _state.value
                 if (!latest.notificationsEnabled || latest.offlineMode || !latest.networkAvailable || latest.uid.isBlank()) {
                     continue
+                }
+                val livePermission = runCatching {
+                    com.yawave.app.notifications.PlatformLocalNotifications.permissionState()
+                }.getOrDefault(com.yawave.app.notifications.NotificationPermissionState.Denied)
+                if (livePermission != com.yawave.app.notifications.NotificationPermissionState.Granted) {
+                    _state.update { it.copy(notificationPermissionState = livePermission) }
+                    com.yawave.app.notifications.PlatformLocalNotifications.cancelBackgroundSchedule()
+                    break
                 }
                 settingsController.checkNotificationsNow(silent = true)
             }

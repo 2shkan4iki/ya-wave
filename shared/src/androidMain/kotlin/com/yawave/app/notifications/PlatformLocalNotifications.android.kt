@@ -254,7 +254,10 @@ actual object PlatformLocalNotifications {
         val lang = runCatching { createAppSettingsStorage().load().lang }.getOrDefault("ru")
         ensureChannels(context, lang)
         val channelId = channelIdFor(payload.category)
-        val smallIcon = context.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
+        val smallIcon = context.resources
+            .getIdentifier("ic_launcher_monochrome", "drawable", context.packageName)
+            .takeIf { it != 0 }
+            ?: android.R.drawable.ic_dialog_info
 
         val contentIntent = payload.deepLinkUrl?.takeIf { it.isNotBlank() }?.let { url ->
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

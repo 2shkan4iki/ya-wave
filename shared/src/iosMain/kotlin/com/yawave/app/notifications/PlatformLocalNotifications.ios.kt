@@ -18,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIApplication
@@ -131,10 +132,19 @@ object IosNotificationRefreshBridge {
         }
         activeJob = job
         job.invokeOnCompletion { cause ->
-            if (activeJob === job) {
-                activeJob = null
+            val finish = {
+                if (activeJob === job) {
+                    activeJob = null
+                }
+                completion.completed(success && cause == null)
             }
-            completion.completed(success && cause == null)
+            if (NSThread.isMainThread) {
+                finish()
+            } else {
+                dispatch_async(dispatch_get_main_queue()) {
+                    finish()
+                }
+            }
         }
         val run = IosNotificationRefreshRun(job)
         job.start()

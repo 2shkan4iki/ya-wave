@@ -35,6 +35,11 @@ data class LocalNotificationPayload(
 @Serializable
 data class NotificationSeenState(
     val initialized: Boolean = false,
+    val releasesInitialized: Boolean = false,
+    val releasesAllInitialized: Boolean = false,
+    val concertsInitialized: Boolean = false,
+    val podcastsInitialized: Boolean = false,
+    val recommendationsInitialized: Boolean = false,
     val lastCheckEpochMs: Long = 0L,
     val seenReleaseIds: List<String> = emptyList(),
     val seenConcertIds: List<String> = emptyList(),

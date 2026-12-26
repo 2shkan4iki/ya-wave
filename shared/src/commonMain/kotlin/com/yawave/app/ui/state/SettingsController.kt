@@ -42,6 +42,7 @@ internal class SettingsController(
 
     fun setOfflineMode(enabled: Boolean) {
         store.setManualOfflineMode(enabled)
+        store.refreshNotificationSchedule()
     }
 
     fun setAutoDownloadListened(enabled: Boolean) {
@@ -1025,6 +1026,9 @@ internal class SettingsController(
             val state = runCatching { PlatformLocalNotifications.permissionState() }
                 .getOrDefault(NotificationPermissionState.NotDetermined)
             store._state.update { it.copy(notificationPermissionState = state) }
+            if (store._state.value.notificationsEnabled) {
+                store.refreshNotificationSchedule()
+            }
         }
     }
 

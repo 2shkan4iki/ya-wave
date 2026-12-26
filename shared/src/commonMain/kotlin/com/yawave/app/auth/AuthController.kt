@@ -9,6 +9,7 @@ import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.resolveSubscriptionTier
 import com.yawave.app.network.offlineIoDispatcher
+import com.yawave.app.notifications.PlatformLocalNotifications
 import com.yawave.app.offline.cancelOfflineReserveBackgroundWork
 import com.yawave.app.offline.refreshOfflineReserveBackgroundWork
 import kotlin.concurrent.Volatile
@@ -248,6 +249,7 @@ class AuthController(
         currentSession = null
         api.clearToken()
         cancelOfflineReserveBackgroundWork()
+        PlatformLocalNotifications.cancelBackgroundSchedule()
         _state.value = AuthUiState.LoggedOut()
 
         scope.launch {

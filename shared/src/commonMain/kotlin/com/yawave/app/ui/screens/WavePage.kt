@@ -642,11 +642,12 @@ fun WavePage(
         if (missingArtists.isEmpty()) return@LaunchedEffect
         val fetched = LinkedHashMap<String, String?>()
         for (artist in missingArtists) {
-            val cutoutUrl = runCatching {
-                store.api.artistBrief(artist.id).getOrNull()?.first?.cutoutUrl()
-            }.getOrNull()
-            WaveArtistCutoutCache.put(artist.id, cutoutUrl)
-            fetched[artist.id] = cutoutUrl
+            val briefResult = store.api.artistBrief(artist.id)
+            if (briefResult.isSuccess) {
+                val cutoutUrl = briefResult.getOrNull()?.first?.cutoutUrl()
+                WaveArtistCutoutCache.put(artist.id, cutoutUrl)
+                fetched[artist.id] = cutoutUrl
+            }
         }
         if (fetched.isNotEmpty()) {
             resolvedArtistCutouts = resolvedArtistCutouts + fetched

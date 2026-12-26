@@ -1,5 +1,6 @@
 package com.yawave.app.ui.player
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -28,6 +29,7 @@ private class ProgressiveEdgeBlurCache(
     effect: RuntimeEffect,
 ) {
     private val builder = RuntimeShaderBuilder(effect)
+    private var closed: Boolean = false
     private var cachedWidthPx: Int = -1
     private var cachedHeightPx: Int = -1
     private var cachedTopHeightPx: Int = -1
@@ -44,6 +46,7 @@ private class ProgressiveEdgeBlurCache(
         topMaxRadiusPx: Float,
         bottomMaxRadiusPx: Float,
     ): RenderEffect? {
+        if (closed) return null
         if (
             !width.isFinite() ||
             !height.isFinite() ||
@@ -100,20 +103,25 @@ private class ProgressiveEdgeBlurCache(
             val blurLow = ImageFilter.makeBlur(sigmaLow, sigmaLow, FilterTileMode.CLAMP, null, null)
             val blurMid = ImageFilter.makeBlur(sigmaMid, sigmaMid, FilterTileMode.CLAMP, null, null)
             val blurHigh = ImageFilter.makeBlur(maxSigma, maxSigma, FilterTileMode.CLAMP, null, null)
+            try {
+                builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
+                builder.uniform("topHeight", qTopHeight.toFloat())
+                builder.uniform("bottomHeight", qBottomHeight.toFloat())
+                builder.uniform("topStrength", topStrength)
+                builder.uniform("bottomStrength", bottomStrength)
 
-            builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
-            builder.uniform("topHeight", qTopHeight.toFloat())
-            builder.uniform("bottomHeight", qBottomHeight.toFloat())
-            builder.uniform("topStrength", topStrength)
-            builder.uniform("bottomStrength", bottomStrength)
-
-            ImageFilter
-                .makeRuntimeShader(
-                    runtimeShaderBuilder = builder,
-                    shaderNames = EDGE_BLUR_SHADER_NAMES,
-                    inputs = arrayOf(null, blurLow, blurMid, blurHigh),
-                )
-                .asComposeRenderEffect()
+                ImageFilter
+                    .makeRuntimeShader(
+                        runtimeShaderBuilder = builder,
+                        shaderNames = EDGE_BLUR_SHADER_NAMES,
+                        inputs = arrayOf(null, blurLow, blurMid, blurHigh),
+                    )
+                    .asComposeRenderEffect()
+            } finally {
+                blurLow.close()
+                blurMid.close()
+                blurHigh.close()
+            }
         }.getOrNull()
 
         cachedWidthPx = widthPx
@@ -124,6 +132,13 @@ private class ProgressiveEdgeBlurCache(
         cachedBottomRadiusHalfPx = qBottomRadiusHalf
         cachedRenderEffect = next
         return next
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        clear()
+        runCatching { builder.close() }
     }
 
     private fun clear() {
@@ -145,6 +160,9 @@ actual fun Modifier.progressiveEdgeBlur(
 ): Modifier = composed {
     val effect = cachedProgressiveEdgeBlurEffect ?: return@composed this
     val cache = remember(effect) { ProgressiveEdgeBlurCache(effect) }
+    DisposableEffect(cache) {
+        onDispose { cache.close() }
+    }
     val safeTopH = topHeightPx.coerceAtLeast(0f)
     val safeBottomH = bottomHeightPx.coerceAtLeast(0f)
     val safeTopR = topMaxRadiusPx.coerceAtLeast(0f)

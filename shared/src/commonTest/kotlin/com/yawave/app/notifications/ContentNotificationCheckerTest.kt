@@ -160,7 +160,7 @@ class ContentNotificationCheckerTest {
             releases = emptyList()
         }
         val store = InMemoryNotificationSeenStore()
-        store.save("42", NotificationSeenState(initialized = true))
+        store.save("42", NotificationSeenState(initialized = true, releasesInitialized = true))
         val delivered = mutableListOf<LocalNotificationPayload>()
         val checker = ContentNotificationChecker(
             dataSource = source,
@@ -198,7 +198,14 @@ class ContentNotificationCheckerTest {
             }
         }
         val store = InMemoryNotificationSeenStore()
-        store.save("42", NotificationSeenState(initialized = true))
+        store.save(
+            "42",
+            NotificationSeenState(
+                initialized = true,
+                releasesInitialized = true,
+                releasesAllInitialized = true,
+            ),
+        )
         val delivered = mutableListOf<LocalNotificationPayload>()
         val checker = ContentNotificationChecker(
             dataSource = source,
@@ -287,5 +294,81 @@ class ContentNotificationCheckerTest {
         assertEquals("id-650", decoded.seenReleaseIds.last())
         assertEquals(listOf("c1", "c2"), decoded.seenConcertIds)
         assertEquals(NotificationSeenState(), NotificationSeenState.decodeOrDefault("{invalid"))
+    }
+
+    @Test
+    fun enablingCategoryLaterSeedsSilentlyBeforeDeliveringNewItems() = runTest {
+        val source = FakeNotificationDataSource().apply {
+            releases = listOf(Card(title = "Album A", subtitle = "Artist One", target = "album:101"))
+            artists = listOf(Artist(id = "1", name = "Artist One"))
+            home = Skeleton(
+                head = listOf(BlockDef(id = "personal_playlists", kind = "PERSONAL_PLAYLISTS", title = "For you", desc = "")),
+                inline = mapOf(
+                    "personal_playlists" to LBlock(
+                        cards = listOf(
+                            LCard(title = "Daily Mix", subtitle = "Mix", target = "playlist:42:1"),
+                            LCard(title = "Deja Vu", subtitle = "Mix", target = "playlist:42:2"),
+                        ),
+                    ),
+                ),
+            )
+        }
+        val store = InMemoryNotificationSeenStore()
+        val delivered = mutableListOf<LocalNotificationPayload>()
+        var clock = 1_000L
+        val checker = ContentNotificationChecker(
+            dataSource = source,
+            seenStore = store,
+            deliver = { delivered.add(it); true },
+            nowMs = { clock },
+        )
+
+        // Initial check with notifyRecommendations = false
+        val initialSettings = PersistedSettings(
+            notificationsEnabled = true,
+            notifyNewReleases = true,
+            notifyReleasesFavoriteArtistsOnly = true,
+            notifyConcerts = false,
+            notifyPodcasts = false,
+            notifyRecommendations = false,
+            lang = "en",
+        )
+        val first = checker.check(uid = "42", settings = initialSettings)
+        assertTrue(first.seededBaseline)
+        assertTrue(delivered.isEmpty())
+        assertTrue(store.load("42").releasesInitialized)
+        assertFalse(store.load("42").recommendationsInitialized)
+
+        // Enable recommendations later -> must seed silently without spamming existing mixes
+        clock = 2_000L
+        val withRecs = initialSettings.copy(notifyRecommendations = true)
+        val second = checker.check(uid = "42", settings = withRecs)
+        assertTrue(second.seededBaseline)
+        assertEquals(0, second.deliveredCount)
+        assertTrue(delivered.isEmpty())
+        assertTrue(store.load("42").recommendationsInitialized)
+        assertEquals(listOf("playlist:42:1", "playlist:42:2"), store.load("42").seenRecommendationIds)
+
+        // Subsequent check with a new recommendation -> must deliver it
+        clock = 3_000L
+        source.home = Skeleton(
+            head = listOf(BlockDef(id = "personal_playlists", kind = "PERSONAL_PLAYLISTS", title = "For you", desc = "")),
+            inline = mapOf(
+                "personal_playlists" to LBlock(
+                    cards = listOf(
+                        LCard(title = "Daily Mix", subtitle = "Mix", target = "playlist:42:1"),
+                        LCard(title = "Deja Vu", subtitle = "Mix", target = "playlist:42:2"),
+                        LCard(title = "Premiere", subtitle = "Fresh picks", target = "playlist:42:3"),
+                    ),
+                ),
+            ),
+        )
+        val third = checker.check(uid = "42", settings = withRecs)
+        assertFalse(third.seededBaseline)
+        assertEquals(1, third.newItemCount)
+        assertEquals(1, third.deliveredCount)
+        assertEquals(1, delivered.size)
+        assertEquals(NotificationCategory.Recommendations, delivered.single().category)
+        assertTrue(delivered.single().body.contains("Premiere"))
     }
 }

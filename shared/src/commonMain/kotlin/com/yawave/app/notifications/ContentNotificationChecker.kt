@@ -76,6 +76,28 @@ class ContentNotificationChecker(
 
         val strings = stringsForLang(normalized.lang)
         val previous = seenStore.load(uid)
+        val isLegacyInitialized = previous.initialized &&
+            !previous.releasesInitialized &&
+            !previous.releasesAllInitialized &&
+            !previous.concertsInitialized &&
+            !previous.podcastsInitialized &&
+            !previous.recommendationsInitialized
+        val wasReleasesInitialized = previous.releasesInitialized ||
+            (isLegacyInitialized && previous.seenReleaseIds.isNotEmpty())
+        val wasReleasesAllInitialized = previous.releasesAllInitialized
+        val wasConcertsInitialized = previous.concertsInitialized ||
+            (isLegacyInitialized && previous.seenConcertIds.isNotEmpty())
+        val wasPodcastsInitialized = previous.podcastsInitialized ||
+            (isLegacyInitialized && previous.seenEpisodeIds.isNotEmpty())
+        val wasRecommendationsInitialized = previous.recommendationsInitialized ||
+            (isLegacyInitialized && previous.seenRecommendationIds.isNotEmpty())
+
+        var nextReleasesInitialized = wasReleasesInitialized
+        var nextReleasesAllInitialized = wasReleasesAllInitialized
+        var nextConcertsInitialized = wasConcertsInitialized
+        var nextPodcastsInitialized = wasPodcastsInitialized
+        var nextRecommendationsInitialized = wasRecommendationsInitialized
+        var seededAnyCategory = false
 
         val seenReleases = previous.seenReleaseIds.toMutableSet()
         val seenConcerts = previous.seenConcertIds.toMutableSet()
@@ -90,10 +112,23 @@ class ContentNotificationChecker(
 
         // 1. New releases
         if (normalized.notifyNewReleases) {
-            val releases = dataSource.newReleases().getOrNull().orEmpty()
-            val filteredReleases = if (normalized.notifyReleasesFavoriteArtistsOnly) {
-                val liked = dataSource.likedArtists(uid).getOrNull()
-                if (liked != null) {
+            val releasesResult = dataSource.newReleases()
+            val releases = releasesResult.getOrNull()
+            val likedResult = if (releases != null && normalized.notifyReleasesFavoriteArtistsOnly) {
+                dataSource.likedArtists(uid)
+            } else {
+                null
+            }
+            val fetchSucceeded = releases != null &&
+                (!normalized.notifyReleasesFavoriteArtistsOnly || likedResult?.isSuccess == true)
+            if (fetchSucceeded) {
+                val canEmitReleases = if (normalized.notifyReleasesFavoriteArtistsOnly) {
+                    wasReleasesInitialized
+                } else {
+                    wasReleasesInitialized && wasReleasesAllInitialized
+                }
+                val filteredReleases = if (normalized.notifyReleasesFavoriteArtistsOnly) {
+                    val liked = likedResult?.getOrNull().orEmpty()
                     val likedNames = liked.mapNotNull { it.name.trim().lowercase().takeIf { n -> n.isNotEmpty() } }.toSet()
                     if (likedNames.isEmpty()) {
                         emptyList()
@@ -101,32 +136,37 @@ class ContentNotificationChecker(
                         releases.filter { card -> matchesFavoriteArtist(card.subtitle, likedNames) }
                     }
                 } else {
-                    emptyList()
+                    releases
                 }
-            } else {
-                releases
-            }
-            for (card in filteredReleases) {
-                val releaseId = extractReleaseId(card) ?: continue
-                discoveredReleaseIds.add(releaseId)
-                if (previous.initialized && releaseId !in seenReleases) {
-                    val body = listOf(card.subtitle.trim(), card.title.trim())
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" — ")
-                        .ifBlank { card.title }
-                    val albumId = card.target.removePrefix("album:").takeIf {
-                        card.target.startsWith("album:") && it.isNotBlank()
+                for (card in filteredReleases) {
+                    val releaseId = extractReleaseId(card) ?: continue
+                    discoveredReleaseIds.add(releaseId)
+                    if (canEmitReleases && releaseId !in seenReleases) {
+                        val body = listOf(card.subtitle.trim(), card.title.trim())
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" — ")
+                            .ifBlank { card.title }
+                        val albumId = card.target.removePrefix("album:").takeIf {
+                            card.target.startsWith("album:") && it.isNotBlank()
+                        }
+                        val deepLink = if (albumId != null) "yandexmusic://album/$albumId" else "yandexmusic://new-releases"
+                        newPayloads.add(
+                            LocalNotificationPayload(
+                                id = "yawave-release-$releaseId",
+                                category = NotificationCategory.NewReleases,
+                                title = strings.notifTitleNewRelease,
+                                body = body,
+                                deepLinkUrl = deepLink,
+                            ),
+                        )
                     }
-                    val deepLink = if (albumId != null) "yandexmusic://album/$albumId" else "yandexmusic://new-releases"
-                    newPayloads.add(
-                        LocalNotificationPayload(
-                            id = "yawave-release-$releaseId",
-                            category = NotificationCategory.NewReleases,
-                            title = strings.notifTitleNewRelease,
-                            body = body,
-                            deepLinkUrl = deepLink,
-                        ),
-                    )
+                }
+                nextReleasesInitialized = true
+                if (!normalized.notifyReleasesFavoriteArtistsOnly) {
+                    nextReleasesAllInitialized = true
+                }
+                if (!canEmitReleases) {
+                    seededAnyCategory = true
                 }
             }
         }
@@ -135,11 +175,12 @@ class ContentNotificationChecker(
         if (normalized.notifyConcerts) {
             val skeleton = dataSource.concertsSkeleton().getOrNull()
             if (skeleton != null) {
+                val canEmitConcerts = wasConcertsInitialized
                 val concertCards = collectConcertCards(skeleton)
                 for (card in concertCards) {
                     val concertId = extractLCardId(card) ?: continue
                     discoveredConcertIds.add(concertId)
-                    if (previous.initialized && concertId !in seenConcerts) {
+                    if (canEmitConcerts && concertId !in seenConcerts) {
                         val body = listOf(card.title.trim(), card.subtitle.trim(), card.sub2.trim())
                             .filter { it.isNotEmpty() }
                             .joinToString(" · ")
@@ -155,48 +196,60 @@ class ContentNotificationChecker(
                         )
                     }
                 }
+                nextConcertsInitialized = true
+                if (!canEmitConcerts) {
+                    seededAnyCategory = true
+                }
             }
         }
 
         // 3. Podcasts & audiobooks
         if (normalized.notifyPodcasts) {
-            val episodes = dataSource.newEpisodes().getOrNull()?.second.orEmpty()
-            val likedNonMusic = dataSource.likedNonMusic(uid).getOrNull().orEmpty()
-            val filteredEpisodes = if (likedNonMusic.isNotEmpty()) {
-                val likedAlbumIds = likedNonMusic.mapNotNull { card ->
-                    card.target.removePrefix("album:").takeIf {
-                        card.target.startsWith("album:") && it.isNotBlank()
+            val episodesResult = dataSource.newEpisodes()
+            val episodes = episodesResult.getOrNull()?.second
+            if (episodes != null) {
+                val canEmitPodcasts = wasPodcastsInitialized
+                val likedNonMusic = dataSource.likedNonMusic(uid).getOrNull().orEmpty()
+                val filteredEpisodes = if (likedNonMusic.isNotEmpty()) {
+                    val likedAlbumIds = likedNonMusic.mapNotNull { card ->
+                        card.target.removePrefix("album:").takeIf {
+                            card.target.startsWith("album:") && it.isNotBlank()
+                        }
+                    }.toSet()
+                    val likedTitles = likedNonMusic.mapNotNull { it.title.trim().lowercase().takeIf { t -> t.isNotEmpty() } }.toSet()
+                    episodes.filter { ep ->
+                        (ep.albumId != null && ep.albumId in likedAlbumIds) ||
+                            (ep.albumTitle.isNotBlank() && ep.albumTitle.trim().lowercase() in likedTitles)
                     }
-                }.toSet()
-                val likedTitles = likedNonMusic.mapNotNull { it.title.trim().lowercase().takeIf { t -> t.isNotEmpty() } }.toSet()
-                episodes.filter { ep ->
-                    (ep.albumId != null && ep.albumId in likedAlbumIds) ||
-                        (ep.albumTitle.isNotBlank() && ep.albumTitle.trim().lowercase() in likedTitles)
+                } else {
+                    episodes
                 }
-            } else {
-                episodes
-            }
-            for (episode in filteredEpisodes) {
-                val epId = episode.id.trim().takeIf { it.isNotEmpty() } ?: continue
-                discoveredEpisodeIds.add(epId)
-                if (previous.initialized && epId !in seenEpisodes) {
-                    val showName = episode.albumTitle.ifBlank { episode.artists }.trim()
-                    val body = listOf(showName, episode.title.trim())
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" — ")
-                        .ifBlank { episode.title }
-                    val deepLink = episode.albumId?.takeIf { it.isNotBlank() }?.let {
-                        "yandexmusic://album/$it"
-                    } ?: "yandexmusic://non-music"
-                    newPayloads.add(
-                        LocalNotificationPayload(
-                            id = "yawave-episode-$epId",
-                            category = NotificationCategory.Podcasts,
-                            title = strings.notifTitlePodcast,
-                            body = body,
-                            deepLinkUrl = deepLink,
-                        ),
-                    )
+                for (episode in filteredEpisodes) {
+                    val epId = episode.id.trim().takeIf { it.isNotEmpty() } ?: continue
+                    discoveredEpisodeIds.add(epId)
+                    if (canEmitPodcasts && epId !in seenEpisodes) {
+                        val showName = episode.albumTitle.ifBlank { episode.artists }.trim()
+                        val body = listOf(showName, episode.title.trim())
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" — ")
+                            .ifBlank { episode.title }
+                        val deepLink = episode.albumId?.takeIf { it.isNotBlank() }?.let {
+                            "yandexmusic://album/$it"
+                        } ?: "yandexmusic://non-music"
+                        newPayloads.add(
+                            LocalNotificationPayload(
+                                id = "yawave-episode-$epId",
+                                category = NotificationCategory.Podcasts,
+                                title = strings.notifTitlePodcast,
+                                body = body,
+                                deepLinkUrl = deepLink,
+                            ),
+                        )
+                    }
+                }
+                nextPodcastsInitialized = true
+                if (!canEmitPodcasts) {
+                    seededAnyCategory = true
                 }
             }
         }
@@ -205,11 +258,12 @@ class ContentNotificationChecker(
         if (normalized.notifyRecommendations) {
             val skeleton = dataSource.homeSkeleton().getOrNull()
             if (skeleton != null) {
+                val canEmitRecommendations = wasRecommendationsInitialized
                 val recCards = collectRecommendationCards(skeleton)
                 for (card in recCards) {
                     val recId = extractLCardId(card) ?: continue
                     discoveredRecommendationIds.add(recId)
-                    if (previous.initialized && recId !in seenRecommendations) {
+                    if (canEmitRecommendations && recId !in seenRecommendations) {
                         val body = listOf(card.title.trim(), card.subtitle.trim())
                             .filter { it.isNotEmpty() }
                             .joinToString(" — ")
@@ -225,11 +279,20 @@ class ContentNotificationChecker(
                         )
                     }
                 }
+                nextRecommendationsInitialized = true
+                if (!canEmitRecommendations) {
+                    seededAnyCategory = true
+                }
             }
         }
 
         val updatedState = NotificationSeenState(
             initialized = true,
+            releasesInitialized = nextReleasesInitialized,
+            releasesAllInitialized = nextReleasesAllInitialized,
+            concertsInitialized = nextConcertsInitialized,
+            podcastsInitialized = nextPodcastsInitialized,
+            recommendationsInitialized = nextRecommendationsInitialized,
             lastCheckEpochMs = now,
             seenReleaseIds = (previous.seenReleaseIds + discoveredReleaseIds).distinct(),
             seenConcertIds = (previous.seenConcertIds + discoveredConcertIds).distinct(),
@@ -252,7 +315,7 @@ class ContentNotificationChecker(
                 checkedAtMs = now,
                 deliveredCount = 0,
                 newItemCount = 0,
-                seededBaseline = false,
+                seededBaseline = seededAnyCategory,
             )
         }
 
@@ -429,6 +492,11 @@ suspend fun runContentNotificationsBackgroundWork(
     }
     if (settings.offlineMode || HttpClientFactory.offlineMode) {
         return@withContext NotificationCheckResult(checkedAtMs = now, skippedReason = "offline")
+    }
+    val permission = runCatching { PlatformLocalNotifications.permissionState() }
+        .getOrDefault(NotificationPermissionState.Denied)
+    if (permission != NotificationPermissionState.Granted) {
+        return@withContext NotificationCheckResult(checkedAtMs = now, skippedReason = "no-permission")
     }
     val session = tokens.loadSession()
         ?: return@withContext NotificationCheckResult(checkedAtMs = now, skippedReason = "no-account")
