@@ -170,14 +170,18 @@ actual fun applyPlatformTheme(mode: ThemeMode) {
     AppCompatDelegate.setDefaultNightMode(appCompatMode)
 
     // Android 12+ also exposes the app theme to the system splash screen and IME.
-    // Leave System mode to AppCompat's FOLLOW_SYSTEM handling so it tracks manual
-    // system theme changes instead of pinning the current mode in UiModeManager.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mode != ThemeMode.System) {
+    // Reset to MODE_NIGHT_AUTO for System mode so returning from Light/Dark
+    // stops pinning UiModeManager and tracks system theme changes again.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val uiModeManager = PlatformAssetStorage.contextOrNull()
             ?.getSystemService(UiModeManager::class.java)
             ?: return
         uiModeManager.setApplicationNightMode(
-            if (mode == ThemeMode.Dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO,
+            when (mode) {
+                ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
+                ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
+            },
         )
     }
 }

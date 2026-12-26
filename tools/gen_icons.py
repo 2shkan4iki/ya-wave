@@ -315,7 +315,19 @@ WINTER_SNOWFLAKES: tuple[tuple[float, float, float, float, str], ...] = (
 )
 
 
-def render_snowflakes_layer(size: int, content_scale: float = 1.0) -> Image.Image:
+WINTER_SNOWFLAKES_MONO_COLORS: tuple[str, ...] = (
+    "#FFFFFF",
+    "#F2F2F7",
+    "#FFFFFF",
+    "#EBEBF0",
+)
+
+
+def render_snowflakes_layer(
+    size: int,
+    content_scale: float = 1.0,
+    monochrome: bool = False,
+) -> Image.Image:
     """Renders crisp anti-aliased 6-point snowflake sparkles for the winter icon."""
     ss = 4 if size <= 512 else 2
     hi = size * ss
@@ -328,8 +340,15 @@ def render_snowflakes_layer(size: int, content_scale: float = 1.0) -> Image.Imag
     acc_rgb = np.zeros((size, size, 3), dtype=np.float32)
     acc_a = np.zeros((size, size), dtype=np.float32)
 
-    for cx, cy, radius, opacity, hex_color in WINTER_SNOWFLAKES:
-        stroke_r = max(1.6, radius * 0.14)
+    for idx, (cx, cy, radius, opacity, hex_color) in enumerate(WINTER_SNOWFLAKES):
+        if monochrome:
+            stroke_r = max(1.9, radius * 0.16)
+            flake_opacity = min(1.0, opacity * 1.12)
+            flake_color = WINTER_SNOWFLAKES_MONO_COLORS[idx % len(WINTER_SNOWFLAKES_MONO_COLORS)]
+        else:
+            stroke_r = max(1.6, radius * 0.14)
+            flake_opacity = opacity
+            flake_color = hex_color
         min_d = np.full((hi, hi), 1e9, dtype=np.float32)
         for angle_idx in range(3):
             angle = np.deg2rad(angle_idx * 60.0)
@@ -343,9 +362,9 @@ def render_snowflakes_layer(size: int, content_scale: float = 1.0) -> Image.Imag
             d = np.hypot(sx - (x1 + t * vx), sy - (y1 + t * vy))
             min_d = np.minimum(min_d, d)
 
-        a_hi = np.clip((stroke_r + 0.5 * px_svg - min_d) / px_svg, 0.0, 1.0) * opacity
+        a_hi = np.clip((stroke_r + 0.5 * px_svg - min_d) / px_svg, 0.0, 1.0) * flake_opacity
         a = a_hi.reshape(size, ss, size, ss).mean(axis=(1, 3))
-        rgb = hex_to_rgb(hex_color)
+        rgb = hex_to_rgb(flake_color)
         inv = 1.0 - acc_a
         acc_rgb += rgb[None, None, :] * (a * inv)[..., None]
         acc_a = acc_a + a * inv
@@ -364,6 +383,7 @@ def render_wave_layer(
     content_scale: float = 1.0,
     with_glow: bool = True,
     snowflakes: bool = False,
+    monochrome_snowflakes: bool = False,
 ) -> Image.Image:
     alpha, grad_t = compute_wave_alpha_and_t(size, content_scale)
     rgb = interpolate_3stop(grad_t, colors[0], colors[1], colors[2], mid=0.5)
@@ -374,7 +394,11 @@ def render_wave_layer(
     wave_img = Image.fromarray(wave_rgba, mode="RGBA")
 
     if snowflakes:
-        flakes = render_snowflakes_layer(size, content_scale=content_scale)
+        flakes = render_snowflakes_layer(
+            size,
+            content_scale=content_scale,
+            monochrome=monochrome_snowflakes,
+        )
         wave_img = Image.alpha_composite(wave_img, flakes)
 
     if not with_glow:
@@ -619,7 +643,17 @@ def main() -> None:
             ),
             iconset_dir / "app-icon-dark-1024.png",
         )
-        save_png(ios_tinted_wave, iconset_dir / "app-icon-tinted-1024.png")
+        tinted_wave = (
+            render_wave_layer(
+                1024,
+                ("#FFFFFF", "#F2F2F7", "#E5E5EA"),
+                snowflakes=True,
+                monochrome_snowflakes=True,
+            )
+            if variant.snowflakes
+            else ios_tinted_wave
+        )
+        save_png(tinted_wave, iconset_dir / "app-icon-tinted-1024.png")
 
     print(f"Generated icons for {len(VARIANTS)} variants across branding, Desktop, Android, and iOS.")
 

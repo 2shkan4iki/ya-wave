@@ -1,6 +1,7 @@
 package com.yawave.app
 
 import com.yawave.app.ui.state.ThemeMode
+import com.yawave.app.ui.state.createAppSettingsStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSThread
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
@@ -33,8 +35,17 @@ import platform.UIKit.UIApplicationProtectedDataWillBecomeUnavailable
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIDevice
+import platform.UIKit.UIKeyboardAppearanceDark
+import platform.UIKit.UIKeyboardAppearanceDefault
+import platform.UIKit.UIKeyboardAppearanceLight
+import platform.UIKit.UITextField
+import platform.UIKit.UITextView
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowDidBecomeKeyNotification
+import platform.UIKit.UIWindowScene
+import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 class IOSPlatform : Platform {
@@ -42,8 +53,103 @@ class IOSPlatform : Platform {
     override val isIos: Boolean = true
 }
 
+object IosPlatformThemeBridge {
+    private var onThemeModeChanged: ((ThemeMode) -> Unit)? = null
+
+    val currentThemeMode: ThemeMode
+        get() = IosPlatformAppearance.resolvedThemeMode()
+
+    fun setOnThemeModeChanged(callback: ((ThemeMode) -> Unit)?) {
+        onThemeModeChanged = callback
+    }
+
+    internal fun notifyThemeChanged(mode: ThemeMode) {
+        onThemeModeChanged?.invoke(mode)
+    }
+}
+
 internal object IosPlatformAppearance {
     var rootController: UIViewController? = null
+    private var currentThemeMode: ThemeMode = ThemeMode.System
+    private var hasResolvedThemeMode = false
+    private var lastAppliedAppearanceMode: ThemeMode? = null
+    private var observersRegistered = false
+    private val observers = mutableListOf<Any>()
+
+    fun resolvedThemeMode(): ThemeMode {
+        if (!hasResolvedThemeMode) {
+            currentThemeMode = createAppSettingsStorage().load().parsedThemeMode()
+            hasResolvedThemeMode = true
+        }
+        return currentThemeMode
+    }
+
+    fun applyTheme(mode: ThemeMode) {
+        if (NSThread.isMainThread) {
+            applyThemeOnMain(mode)
+        } else {
+            dispatch_async(dispatch_get_main_queue()) {
+                applyThemeOnMain(mode)
+            }
+        }
+    }
+
+    private fun applyThemeOnMain(mode: ThemeMode) {
+        currentThemeMode = mode
+        hasResolvedThemeMode = true
+        ensureObserversRegistered()
+        applyCurrentStyleToWindows()
+        if (lastAppliedAppearanceMode != mode) {
+            lastAppliedAppearanceMode = mode
+            val kbAppearance = when (mode) {
+                ThemeMode.System -> UIKeyboardAppearanceDefault
+                ThemeMode.Light -> UIKeyboardAppearanceLight
+                ThemeMode.Dark -> UIKeyboardAppearanceDark
+            }
+            UITextField.appearance().keyboardAppearance = kbAppearance
+            UITextView.appearance().keyboardAppearance = kbAppearance
+        }
+        IosPlatformThemeBridge.notifyThemeChanged(mode)
+    }
+
+    private fun ensureObserversRegistered() {
+        if (observersRegistered) return
+        observersRegistered = true
+        val center = NSNotificationCenter.defaultCenter
+        val queue = NSOperationQueue.mainQueue
+        observers += center.addObserverForName(
+            name = UIWindowDidBecomeKeyNotification,
+            `object` = null,
+            queue = queue,
+        ) {
+            applyCurrentStyleToWindows()
+        }
+        observers += center.addObserverForName(
+            name = UIApplicationDidBecomeActiveNotification,
+            `object` = null,
+            queue = queue,
+        ) {
+            applyCurrentStyleToWindows()
+        }
+    }
+
+    private fun applyCurrentStyleToWindows() {
+        val style = when (currentThemeMode) {
+            ThemeMode.System -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+            ThemeMode.Light -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            ThemeMode.Dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+        }
+        rootController?.overrideUserInterfaceStyle = style
+        rootController?.parentViewController?.overrideUserInterfaceStyle = style
+        rootController?.viewIfLoaded?.window?.overrideUserInterfaceStyle = style
+        val scenes = UIApplication.sharedApplication.connectedScenes
+        scenes.forEach { scene ->
+            val windowScene = scene as? UIWindowScene ?: return@forEach
+            windowScene.windows.forEach { window ->
+                (window as? UIWindow)?.overrideUserInterfaceStyle = style
+            }
+        }
+    }
 }
 
 actual fun getPlatform(): Platform = IOSPlatform()
@@ -206,11 +312,7 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
 }
 
 actual fun applyPlatformTheme(mode: ThemeMode) {
-    IosPlatformAppearance.rootController?.overrideUserInterfaceStyle = when (mode) {
-        ThemeMode.System -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-        ThemeMode.Light -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-        ThemeMode.Dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
-    }
+    IosPlatformAppearance.applyTheme(mode)
 }
 
 actual fun createPlatformScreenLockMonitor(): PlatformScreenLockMonitor = IosScreenLockMonitor()
