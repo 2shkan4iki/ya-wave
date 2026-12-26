@@ -7,6 +7,7 @@ import com.yawave.app.network.model.formatCutoutUrl
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -162,5 +163,66 @@ class WaveCutoutAndSwipeTest {
 
         // Clamped to max 3
         assertEquals(trio, computeWaveSilhouetteSlots(5))
+    }
+
+    @Test
+    fun evaluateWaveSwipeSlotTransformHandlesRestLeftRightAndClamping() {
+        val pageWidth = 400f
+
+        // At rest (offset = 0)
+        val restCur = evaluateWaveSwipeSlotTransform(0, 0f, pageWidth)
+        assertTrue(restCur.visible)
+        assertEquals(0f, restCur.translationXPx)
+        assertEquals(1f, restCur.scale, 1e-4f)
+        assertEquals(1f, restCur.alpha, 1e-4f)
+
+        val restNext = evaluateWaveSwipeSlotTransform(+1, 0f, pageWidth)
+        assertFalse(restNext.visible)
+        assertEquals(pageWidth, restNext.translationXPx)
+        assertEquals(0.94f, restNext.scale, 1e-4f)
+        assertEquals(0.50f, restNext.alpha, 1e-4f)
+
+        val restPrev = evaluateWaveSwipeSlotTransform(-1, 0f, pageWidth)
+        assertFalse(restPrev.visible)
+        assertEquals(-pageWidth, restPrev.translationXPx)
+        assertEquals(0.94f, restPrev.scale, 1e-4f)
+        assertEquals(0.50f, restPrev.alpha, 1e-4f)
+
+        // Swiping left halfway (-200px) reveals next wave UI slot (+1)
+        val halfLeftCur = evaluateWaveSwipeSlotTransform(0, -200f, pageWidth)
+        assertTrue(halfLeftCur.visible)
+        assertEquals(-200f, halfLeftCur.translationXPx)
+        assertEquals(0.97f, halfLeftCur.scale, 1e-4f)
+        assertEquals(0.84f, halfLeftCur.alpha, 1e-4f)
+
+        val halfLeftNext = evaluateWaveSwipeSlotTransform(+1, -200f, pageWidth)
+        assertTrue(halfLeftNext.visible)
+        assertEquals(200f, halfLeftNext.translationXPx)
+        assertEquals(0.97f, halfLeftNext.scale, 1e-4f)
+        assertEquals(0.75f, halfLeftNext.alpha, 1e-4f)
+
+        val halfLeftPrev = evaluateWaveSwipeSlotTransform(-1, -200f, pageWidth)
+        assertFalse(halfLeftPrev.visible)
+
+        // Swiping right halfway (+200px) reveals prev wave UI slot (-1)
+        val halfRightPrev = evaluateWaveSwipeSlotTransform(-1, 200f, pageWidth)
+        assertTrue(halfRightPrev.visible)
+        assertEquals(-200f, halfRightPrev.translationXPx)
+        assertEquals(0.97f, halfRightPrev.scale, 1e-4f)
+        assertEquals(0.75f, halfRightPrev.alpha, 1e-4f)
+
+        val halfRightNext = evaluateWaveSwipeSlotTransform(+1, 200f, pageWidth)
+        assertFalse(halfRightNext.visible)
+
+        // Over-drag beyond page width clamps scale/alpha safely and guards zero pageWidth
+        val overDrag = evaluateWaveSwipeSlotTransform(+1, -900f, pageWidth)
+        assertTrue(overDrag.visible)
+        assertEquals(1f, overDrag.scale, 1e-4f)
+        assertEquals(1f, overDrag.alpha, 1e-4f)
+
+        val zeroWidth = evaluateWaveSwipeSlotTransform(0, 50f, 0f)
+        assertTrue(zeroWidth.visible)
+        assertEquals(0.94f, zeroWidth.scale, 1e-4f)
+        assertEquals(0.68f, zeroWidth.alpha, 1e-4f)
     }
 }
