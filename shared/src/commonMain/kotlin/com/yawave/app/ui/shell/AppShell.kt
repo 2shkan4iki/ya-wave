@@ -3,13 +3,18 @@ package com.yawave.app.ui.shell
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -810,7 +815,35 @@ fun AppShell(
                 ) {
                     // Content Frame: seamless background on WavePage (no border), rounded 16dp frame on other pages.
                     // Right TrackInfoSidePanel overlays main content instead of squeezing it.
-                    val frameShape = RoundedCornerShape(sizes.radiusSizeXl)
+                    val frameDpSpec = if (state.effectiveLightMode) snap() else tween<Dp>(240, easing = FastOutSlowInEasing)
+                    val frameFloatSpec = if (state.effectiveLightMode) snap() else tween<Float>(240, easing = FastOutSlowInEasing)
+                    val frameColorSpec = if (state.effectiveLightMode) snap() else tween<Color>(240, easing = FastOutSlowInEasing)
+                    val frameTopPadding by animateDpAsState(
+                        targetValue = if (isWave) 0.dp else desktopContentFrameTopPadding(windowTop),
+                        animationSpec = frameDpSpec,
+                        label = "desktopFrameTopPadding",
+                    )
+                    val frameHorizontalPadding by animateDpAsState(
+                        targetValue = if (isWave) 0.dp else 12.dp,
+                        animationSpec = frameDpSpec,
+                        label = "desktopFrameHorizontalPadding",
+                    )
+                    val frameCornerRadius by animateDpAsState(
+                        targetValue = if (isWave) 0.dp else sizes.radiusSizeXl,
+                        animationSpec = frameDpSpec,
+                        label = "desktopFrameCornerRadius",
+                    )
+                    val frameBorderAlpha by animateFloatAsState(
+                        targetValue = if (isWave) 0f else 1f,
+                        animationSpec = frameFloatSpec,
+                        label = "desktopFrameBorderAlpha",
+                    )
+                    val frameBgColor by animateColorAsState(
+                        targetValue = if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledContent,
+                        animationSpec = frameColorSpec,
+                        label = "desktopFrameBgColor",
+                    )
+                    val animatedFrameShape = RoundedCornerShape(frameCornerRadius.coerceAtLeast(0.dp))
                     val trackPanel = state.trackInfoPanel
                     var lastTrackPanel by remember { mutableStateOf(trackPanel) }
                     if (trackPanel != null) {
@@ -821,35 +854,44 @@ fun AppShell(
                             .weight(1f)
                             .fillMaxWidth()
                             .then(
-                                if (isWave) {
-                                    Modifier.background(waveBaseBg)
+                                if (frameBorderAlpha < 0.999f) {
+                                    Modifier.background(waveBaseBg.copy(alpha = waveBaseBg.alpha * (1f - frameBorderAlpha)))
                                 } else {
-                                    Modifier.padding(
-                                        top = desktopContentFrameTopPadding(windowTop),
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                    )
+                                    Modifier
                                 },
+                            )
+                            .padding(
+                                top = frameTopPadding.coerceAtLeast(0.dp),
+                                start = frameHorizontalPadding.coerceAtLeast(0.dp),
+                                end = frameHorizontalPadding.coerceAtLeast(0.dp),
                             ),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .clip(animatedFrameShape)
+                                .background(frameBgColor)
                                 .then(
-                                    if (isWave) {
-                                        Modifier.background(waveBaseBg)
+                                    if (state.isNewYearThemeActive && frameBorderAlpha > 0.01f) {
+                                        Modifier.background(
+                                            brush = WinterPalette.ambientFrostGlowBrush(isDark),
+                                            alpha = frameBorderAlpha,
+                                        )
                                     } else {
                                         Modifier
-                                            .clip(frameShape)
-                                            .background(colors.backgroundColorPrimaryEnabledContent)
-                                            .then(
-                                                if (state.isNewYearThemeActive) {
-                                                    Modifier.background(WinterPalette.ambientFrostGlowBrush(isDark))
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                            .border(1.dp, colors.outlineColorPrimaryDisabled, frameShape)
+                                    },
+                                )
+                                .then(
+                                    if (frameBorderAlpha > 0.01f) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = colors.outlineColorPrimaryDisabled.copy(
+                                                alpha = colors.outlineColorPrimaryDisabled.alpha * frameBorderAlpha,
+                                            ),
+                                            shape = animatedFrameShape,
+                                        )
+                                    } else {
+                                        Modifier
                                     },
                                 ),
                         ) {
@@ -906,7 +948,7 @@ fun AppShell(
                                         .fillMaxSize()
                                         .shadow(
                                             elevation = 24.dp,
-                                            shape = frameShape,
+                                            shape = animatedFrameShape,
                                             ambientColor = Color.Black.copy(alpha = 0.45f),
                                             spotColor = Color.Black.copy(alpha = 0.55f),
                                         ),
@@ -914,55 +956,75 @@ fun AppShell(
                             }
                         }
                     }
-                    if (!isWave) {
-                        Spacer(Modifier.height(sizes.spacerSizeM))
-                        DesktopPlayerBar(
-                            player = state.player,
-                            audioQuality = state.audioQuality,
-                            isLiked = state.player.currentTrack?.id in state.likedTrackIds,
-                            isDisliked = state.player.currentTrack?.id in state.dislikedTrackIds,
-                            onTogglePlay = store::togglePlayPause,
-                            onPrev = store::prevTrack,
-                            onNext = store::nextTrack,
-                            onSeek = store::seekTo,
-                            onSeekBy = store::seekBy,
-                            onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
-                            onToggleDislike = { state.player.currentTrack?.let(store::toggleDislike) },
-                            onToggleShuffle = store::toggleShuffle,
-                            onCycleRepeat = store::cycleRepeat,
-                            onVolumeChange = store::setVolume,
-                            onToggleMute = store::toggleMute,
-                            onOpenQueue = { store.toggleSidePanel(PlayerSidePanel.Queue) },
-                            onOpenLyrics = { store.toggleSidePanel(PlayerSidePanel.Lyrics) },
-                            onOpenSoundSettings = {
-                                if (state.activeModal is ActiveModal.SoundSettings) {
-                                    store.closeModal()
-                                } else {
-                                    store.openModal(ActiveModal.SoundSettings)
-                                }
-                            },
-                            soundSettingsOpen = state.activeModal is ActiveModal.SoundSettings,
-                            onOpenFullscreen = { store.setFullscreen(true) },
-                            onOpenTrackMenu = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
-                            onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
-                            onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
-                            transitionStartFraction = transitionStartFraction,
-                            activeMixVisual = state.activeMixVisual,
-                            mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
-                            positionSecFlow = store.playbackPositionSec,
-                            isAnimationActive = !state.player.fullscreenOpen,
-                            cloudSync = state.cloudSync,
-                            onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
-                            onTransferTo = store.cloudSyncController::transferPlaybackTo,
-                            onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
-                            onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
-                            onReconnectSync = store.cloudSyncController::reconnectNow,
-                            onOpenSyncSettings = {
-                                store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
-                            },
-                            onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
-                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                        )
+                    AnimatedVisibility(
+                        visible = !isWave,
+                        enter = if (state.effectiveLightMode) {
+                            EnterTransition.None
+                        } else {
+                            expandVertically(
+                                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.Bottom,
+                            ) + fadeIn(tween(200, easing = FastOutSlowInEasing))
+                        },
+                        exit = if (state.effectiveLightMode) {
+                            ExitTransition.None
+                        } else {
+                            shrinkVertically(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                shrinkTowards = Alignment.Bottom,
+                            ) + fadeOut(tween(140, easing = FastOutSlowInEasing))
+                        },
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(sizes.spacerSizeM))
+                            DesktopPlayerBar(
+                                player = state.player,
+                                audioQuality = state.audioQuality,
+                                isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                                isDisliked = state.player.currentTrack?.id in state.dislikedTrackIds,
+                                onTogglePlay = store::togglePlayPause,
+                                onPrev = store::prevTrack,
+                                onNext = store::nextTrack,
+                                onSeek = store::seekTo,
+                                onSeekBy = store::seekBy,
+                                onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+                                onToggleDislike = { state.player.currentTrack?.let(store::toggleDislike) },
+                                onToggleShuffle = store::toggleShuffle,
+                                onCycleRepeat = store::cycleRepeat,
+                                onVolumeChange = store::setVolume,
+                                onToggleMute = store::toggleMute,
+                                onOpenQueue = { store.toggleSidePanel(PlayerSidePanel.Queue) },
+                                onOpenLyrics = { store.toggleSidePanel(PlayerSidePanel.Lyrics) },
+                                onOpenSoundSettings = {
+                                    if (state.activeModal is ActiveModal.SoundSettings) {
+                                        store.closeModal()
+                                    } else {
+                                        store.openModal(ActiveModal.SoundSettings)
+                                    }
+                                },
+                                soundSettingsOpen = state.activeModal is ActiveModal.SoundSettings,
+                                onOpenFullscreen = { store.setFullscreen(true) },
+                                onOpenTrackMenu = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
+                                onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                                onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
+                                transitionStartFraction = transitionStartFraction,
+                                activeMixVisual = state.activeMixVisual,
+                                mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                                positionSecFlow = store.playbackPositionSec,
+                                isAnimationActive = !state.player.fullscreenOpen,
+                                cloudSync = state.cloudSync,
+                                onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
+                                onTransferTo = store.cloudSyncController::transferPlaybackTo,
+                                onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
+                                onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
+                                onReconnectSync = store.cloudSyncController::reconnectNow,
+                                onOpenSyncSettings = {
+                                    store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
+                                },
+                                onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1017,9 +1079,12 @@ fun AppShell(
                 waveFps = state.waveFps,
                 activeMixVisual = state.activeMixVisual,
                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                fullscreenCoverSpinEnabled = state.devFullscreenCoverSpin,
+                fullscreenCoverSpinAttachedControls = state.devFullscreenCoverSpinAttachedControls,
                 onClose = { store.setFullscreen(false) },
                 onTogglePlay = store::togglePlayPause,
                 onPrev = store::prevTrack,
+                onPrevForce = { store.prevTrack(force = true) },
                 onNext = store::nextTrack,
                 onSeek = store::seekTo,
                 onSeekBy = store::seekBy,

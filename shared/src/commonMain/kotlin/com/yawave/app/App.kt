@@ -1115,6 +1115,7 @@ fun App(
                                                     targetRoute = uiState.route,
                                                     direction = uiState.navDirection,
                                                     skipAnimation = uiState.skipNextRouteAnimation || uiState.effectiveLightMode,
+                                                    narrow = narrow,
                                                 ) { route ->
                                                     val isCurrent = route == uiState.route
                                                     val routeState = if (isCurrent) uiState else uiState.stateForRoute(route)

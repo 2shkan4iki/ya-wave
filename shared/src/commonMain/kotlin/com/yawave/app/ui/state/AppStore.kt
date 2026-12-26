@@ -2047,6 +2047,8 @@ class AppStore(
     fun setDevForceHasPlus(override: Boolean?) = settingsController.setDevForceHasPlus(override)
     fun setDevShowPerfOverlay(enabled: Boolean) = settingsController.setDevShowPerfOverlay(enabled)
     fun setDevDisableProgressiveBlur(enabled: Boolean) = settingsController.setDevDisableProgressiveBlur(enabled)
+    fun setDevFullscreenCoverSpin(enabled: Boolean) = settingsController.setDevFullscreenCoverSpin(enabled)
+    fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()

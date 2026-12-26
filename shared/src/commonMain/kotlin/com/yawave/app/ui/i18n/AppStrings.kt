@@ -951,6 +951,10 @@ interface AppStrings {
     val settingsDevToolsPerfOverlayDesc: String
     val settingsDevToolsDisableBlur: String
     val settingsDevToolsDisableBlurDesc: String
+    val settingsDevToolsFullscreenCoverSpin: String
+    val settingsDevToolsFullscreenCoverSpinDesc: String
+    val settingsDevToolsFullscreenCoverSpinAttachedControls: String
+    val settingsDevToolsFullscreenCoverSpinAttachedControlsDesc: String
     val settingsDevToolsReopenOnboarding: String
     val settingsDevToolsReopenOnboardingDesc: String
     val settingsDevToolsDiagnosticsGroup: String

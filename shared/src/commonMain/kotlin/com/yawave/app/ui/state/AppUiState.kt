@@ -500,6 +500,8 @@ data class AppUiState(
     val devForceHasPlus: Boolean? = null,
     val devShowPerfOverlay: Boolean = false,
     val devDisableProgressiveBlur: Boolean = false,
+    val devFullscreenCoverSpin: Boolean = false,
+    val devFullscreenCoverSpinAttachedControls: Boolean = false,
     val devLastActionMessage: String? = null,
 ) {
     val showOfflineModePrompt: Boolean

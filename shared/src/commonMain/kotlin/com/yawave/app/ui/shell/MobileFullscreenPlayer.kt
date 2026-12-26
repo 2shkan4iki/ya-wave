@@ -80,6 +80,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -95,6 +97,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -135,10 +138,12 @@ import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class MobileLyricsDisplayMode {
@@ -345,6 +350,11 @@ internal fun MobileFullscreenPlayerView(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    coverSwipeController: InteractiveTrackSwipeController = rememberInteractiveTrackSwipeController(player.currentTrack?.id),
+    prevTrack: Track? = null,
+    nextTrack: Track? = null,
+    pageWidthPxProvider: () -> Float = { 1080f },
+    onPrevSwipe: () -> Unit = onPrev,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -424,8 +434,11 @@ internal fun MobileFullscreenPlayerView(
     val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
     val currentOnClose by rememberUpdatedState(onClose)
+    var isPointerDragActive by remember { mutableStateOf(false) }
+    var dismissSettled by remember { mutableStateOf(true) }
 
     val settleDismissDrag: (Float) -> Unit = { velocityY ->
+        dismissSettled = true
         if (shouldDismissFullscreenPlayerDrag(dismissOffsetY.value, velocityY, dismissThresholdPx)) {
             currentOnClose()
         } else {
@@ -438,13 +451,24 @@ internal fun MobileFullscreenPlayerView(
         }
     }
 
+    LaunchedEffect(isPointerDragActive) {
+        if (!isPointerDragActive && !dismissSettled) {
+            delay(64L)
+            if (!isPointerDragActive && !dismissSettled && dismissOffsetY.value > 0f && !dismissOffsetY.isRunning) {
+                settleDismissDrag(0f)
+            }
+        }
+    }
+
     val dismissNestedScrollConnection = remember(dismissOffsetY, dismissThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!isPointerDragActive) return Offset.Zero
                 val cur = dismissOffsetY.value
                 if (source == NestedScrollSource.UserInput && cur > 0f && available.y < 0f) {
                     val next = (cur + available.y).coerceAtLeast(0f)
                     val consumedY = next - cur
+                    dismissSettled = false
                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                     return Offset(0f, consumedY)
                 }
@@ -456,8 +480,10 @@ internal fun MobileFullscreenPlayerView(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
+                if (!isPointerDragActive) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y > 0f) {
                     val next = (dismissOffsetY.value + available.y).coerceAtLeast(0f)
+                    dismissSettled = false
                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                     return Offset(0f, available.y)
                 }
@@ -473,7 +499,7 @@ internal fun MobileFullscreenPlayerView(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dismissOffsetY.value > 0f) {
+                if (!dismissSettled && dismissOffsetY.value > 0f) {
                     settleDismissDrag(available.y)
                 }
                 return Velocity.Zero
@@ -500,6 +526,7 @@ internal fun MobileFullscreenPlayerView(
         derivedStateOf {
             when (mainViewState) {
                 0 -> (scrollState.value / edgeBlurFadeRangePx).coerceIn(0f, 1f)
+                1 -> 0f
                 else -> 1f
             }
         }
@@ -512,6 +539,7 @@ internal fun MobileFullscreenPlayerView(
                 } else {
                     0f
                 }
+                1 -> 0f
                 else -> 1f
             }
         }
@@ -520,6 +548,18 @@ internal fun MobileFullscreenPlayerView(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        isPointerDragActive = when {
+                            event.type == PointerEventType.Scroll -> false
+                            event.changes.any { it.pressed } -> true
+                            else -> false
+                        }
+                    }
+                }
+            }
             .nestedScroll(dismissNestedScrollConnection),
     ) {
         // Layer 1: Edge-to-edge scrolling content with progressive edge blur at top and bottom
@@ -548,6 +588,7 @@ internal fun MobileFullscreenPlayerView(
                         onTogglePlay = onTogglePlay,
                         onToggleLike = onToggleLike,
                         onSelectQueueIndex = onSelectQueueIndex,
+                        edgeBlur = true,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
@@ -617,8 +658,9 @@ internal fun MobileFullscreenPlayerView(
                 }
 
                 else -> {
-                    val coverSwipeController = rememberTrackSwipeController()
+                    val lyricsInlineSwipeController = rememberTrackSwipeController()
                     val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
+                    val lightMode = LocalLightMode.current
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -630,15 +672,28 @@ internal fun MobileFullscreenPlayerView(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
+                        val swipeModifier = if (!inlineLyricsActive) {
+                            Modifier.interactiveTrackSwipe(
+                                enabled = track != null,
+                                controller = coverSwipeController,
+                                pageWidthPxProvider = pageWidthPxProvider,
+                                canPrev = prevTrack != null,
+                                canNext = nextTrack != null,
+                                onPrev = onPrevSwipe,
+                                onNext = onNext,
+                            )
+                        } else {
+                            Modifier.horizontalTrackSwipe(
+                                enabled = track != null,
+                                controller = lyricsInlineSwipeController,
+                                onPrev = onPrev,
+                                onNext = onNext,
+                            )
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalTrackSwipe(
-                                    enabled = track != null,
-                                    controller = coverSwipeController,
-                                    onPrev = onPrev,
-                                    onNext = onNext,
-                                ),
+                                .then(swipeModifier),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                         // 1. Large square cover art (or transparent hero spacer when dissolving backdrop is shown, or inline synced lyrics)
@@ -650,7 +705,9 @@ internal fun MobileFullscreenPlayerView(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer { translationX = coverSwipeController.offsetX.value },
+                                .graphicsLayer {
+                                    translationX = if (inlineLyricsActive) lyricsInlineSwipeController.offsetX.value else 0f
+                                },
                             label = "mobileCoverOrInlineLyrics",
                         ) { showInlineLyrics ->
                             when {
@@ -708,46 +765,95 @@ internal fun MobileFullscreenPlayerView(
                                 }
 
                                 else -> {
+                                    val platformContext = LocalPlatformContext.current
+                                    val coverDecodePx = (360f * density.density).roundToInt().coerceIn(200, 800)
+                                    val currCoverUrl = resolveCoverUrl(track?.cover, 800)
+                                    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 800)
+                                    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 800)
+                                    val currCoverRequest = remember(platformContext, currCoverUrl, coverDecodePx) {
+                                        currCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    val prevCoverRequest = remember(platformContext, prevCoverUrl, coverDecodePx) {
+                                        prevCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    val nextCoverRequest = remember(platformContext, nextCoverUrl, coverDecodePx) {
+                                        nextCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    LaunchedEffect(hasHeroBackdrop, player.fullscreenOpen, prevCoverRequest, nextCoverRequest, platformContext) {
+                                        if (!hasHeroBackdrop && player.fullscreenOpen) {
+                                            val imageLoader = SingletonImageLoader.get(platformContext)
+                                            prevCoverRequest?.let { imageLoader.enqueue(it) }
+                                            nextCoverRequest?.let { imageLoader.enqueue(it) }
+                                        }
+                                    }
+                                    val showPrevSlot by remember(prevTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                                        }
+                                    }
+                                    val showNextSlot by remember(nextTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+                                        }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(start = startInset + 20.dp, end = endInset + 20.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .widthIn(max = 360.dp)
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
-                                                .graphicsLayer {
-                                                    val s = coverScaleProvider()
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(Color.White.copy(alpha = 0.06f)),
-                                            contentAlignment = Alignment.Center,
+                                        @Composable
+                                        fun FallbackCoverSlot(
+                                            slotTrack: Track?,
+                                            slotDelta: Int,
+                                            applyBeatScale: Boolean,
+                                            coverRequest: ImageRequest?,
                                         ) {
                                             Box(
-                                                modifier = Modifier.fillMaxSize(),
+                                                modifier = Modifier
+                                                    .widthIn(max = 360.dp)
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1f)
+                                                    .graphicsLayer {
+                                                        val slot = evaluateMobileCoverCarouselSlot(
+                                                            slotDelta = slotDelta,
+                                                            swipeOffsetPx = coverSwipeController.effectiveOffsetX(track?.id),
+                                                            pageWidthPx = pageWidthPxProvider(),
+                                                        )
+                                                        val beatS = if (applyBeatScale) coverScaleProvider() else 1f
+                                                        translationX = slot.translationXPx
+                                                        scaleX = slot.scale * beatS
+                                                        scaleY = slot.scale * beatS
+                                                        rotationY = slot.rotationYDeg
+                                                        cameraDistance = 12f * this.density
+                                                        alpha = if (slot.visible) slot.alpha else 0f
+                                                    }
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(Color.White.copy(alpha = 0.06f)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                val coverUrl = resolveCoverUrl(track?.cover, 800)
-                                                val platformContext = LocalPlatformContext.current
-                                                val coverDecodePx = (360f * density.density).roundToInt().coerceIn(200, 800)
-                                                val coverRequest = remember(platformContext, coverUrl, coverDecodePx) {
-                                                    coverUrl?.let { targetUrl ->
-                                                        ImageRequest.Builder(platformContext)
-                                                            .data(targetUrl)
-                                                            .size(coverDecodePx, coverDecodePx)
-                                                            .precision(Precision.INEXACT)
-                                                            .build()
-                                                    }
-                                                }
                                                 if (coverRequest != null) {
                                                     AsyncImage(
                                                         model = coverRequest,
-                                                        contentDescription = track?.title,
+                                                        contentDescription = slotTrack?.title,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
@@ -755,6 +861,28 @@ internal fun MobileFullscreenPlayerView(
                                                     YaIcon(icon = YaIconId.Note, size = 64.dp, tint = Color.White.copy(alpha = 0.35f))
                                                 }
                                             }
+                                        }
+                                        if (showPrevSlot) {
+                                            FallbackCoverSlot(
+                                                slotTrack = prevTrack,
+                                                slotDelta = -1,
+                                                applyBeatScale = false,
+                                                coverRequest = prevCoverRequest,
+                                            )
+                                        }
+                                        FallbackCoverSlot(
+                                            slotTrack = track,
+                                            slotDelta = 0,
+                                            applyBeatScale = true,
+                                            coverRequest = currCoverRequest,
+                                        )
+                                        if (showNextSlot) {
+                                            FallbackCoverSlot(
+                                                slotTrack = nextTrack,
+                                                slotDelta = +1,
+                                                applyBeatScale = false,
+                                                coverRequest = nextCoverRequest,
+                                            )
                                         }
                                     }
                                 }
@@ -771,7 +899,17 @@ internal fun MobileFullscreenPlayerView(
 
                         // 2. Overlapping artist avatars + Title/Artist + Share + More
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    if (!inlineLyricsActive) {
+                                        val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                                        val w = pageWidthPxProvider().coerceAtLeast(1f)
+                                        val p = (abs(offset) / w).coerceIn(0f, 1f)
+                                        translationX = offset * 0.35f
+                                        alpha = (1f - 0.55f * p).coerceIn(0f, 1f)
+                                    }
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (trackArtists.isNotEmpty()) {
@@ -923,7 +1061,25 @@ internal fun MobileFullscreenPlayerView(
                                 size = 46.dp,
                                 iconSize = 24.dp,
                                 tint = Color.White,
-                                onClick = onPrev,
+                                onClick = {
+                                    if (
+                                        !lightMode &&
+                                        !inlineLyricsActive &&
+                                        !coverSwipeController.isCommitting &&
+                                        prevTrack != null &&
+                                        displayPositionSecProvider() <= 3f
+                                    ) {
+                                        coroutineScope.launch {
+                                            coverSwipeController.animateProgrammaticSwitch(
+                                                TrackSwipeDirection.Prev,
+                                                pageWidthPxProvider(),
+                                            )
+                                            onPrev()
+                                        }
+                                    } else {
+                                        onPrev()
+                                    }
+                                },
                             )
                             val mobilePlayInteraction = remember { MutableInteractionSource() }
                             val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
@@ -968,7 +1124,24 @@ internal fun MobileFullscreenPlayerView(
                                 size = 46.dp,
                                 iconSize = 24.dp,
                                 tint = Color.White,
-                                onClick = onNext,
+                                onClick = {
+                                    if (
+                                        !lightMode &&
+                                        !inlineLyricsActive &&
+                                        !coverSwipeController.isCommitting &&
+                                        nextTrack != null
+                                    ) {
+                                        coroutineScope.launch {
+                                            coverSwipeController.animateProgrammaticSwitch(
+                                                TrackSwipeDirection.Next,
+                                                pageWidthPxProvider(),
+                                            )
+                                            onNext()
+                                        }
+                                    } else {
+                                        onNext()
+                                    }
+                                },
                             )
                             PosterRoundButton(
                                 showBackground = false,
@@ -1333,6 +1506,7 @@ internal fun MobileFullscreenPlayerView(
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
                                     change.consume()
                                     val next = (cur + dragAmount).coerceAtLeast(0f)
+                                    dismissSettled = false
                                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                                 }
                             },

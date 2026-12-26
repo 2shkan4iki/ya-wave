@@ -2528,6 +2528,23 @@ internal fun DevToolsSettingsContent(
         )
 
         SettingItemRow(
+            title = strings.settingsDevToolsFullscreenCoverSpin,
+            description = strings.settingsDevToolsFullscreenCoverSpinDesc,
+            toggle = true,
+            checked = state.devFullscreenCoverSpin,
+            onClick = { store.setDevFullscreenCoverSpin(!state.devFullscreenCoverSpin) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsFullscreenCoverSpinAttachedControls,
+            description = strings.settingsDevToolsFullscreenCoverSpinAttachedControlsDesc,
+            toggle = true,
+            checked = state.devFullscreenCoverSpinAttachedControls,
+            enabled = state.devFullscreenCoverSpin,
+            onClick = { store.setDevFullscreenCoverSpinAttachedControls(!state.devFullscreenCoverSpinAttachedControls) },
+        )
+
+        SettingItemRow(
             title = strings.settingsDevToolsReopenOnboarding,
             description = strings.settingsDevToolsReopenOnboardingDesc,
             onClick = store::reopenOnboarding,

@@ -1252,6 +1252,14 @@ internal class SettingsController(
         store._state.update { it.copy(devDisableProgressiveBlur = enabled) }
     }
 
+    fun setDevFullscreenCoverSpin(enabled: Boolean) {
+        store._state.update { it.copy(devFullscreenCoverSpin = enabled) }
+    }
+
+    fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) {
+        store._state.update { it.copy(devFullscreenCoverSpinAttachedControls = enabled) }
+    }
+
     fun reopenOnboarding() {
         store._state.update { it.copy(showOnboarding = true) }
     }

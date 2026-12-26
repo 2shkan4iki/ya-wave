@@ -569,4 +569,135 @@ class FullscreenLyricsAndTintTest {
             resolveMobileLyricsDisplayMode(PlayerSidePanel.Queue, lyricsFullscreen = false, hasLyrics = true),
         )
     }
+
+    @Test
+    fun fullscreenSpinButtonLiftCurvesSmoothlyAndHandlesOvershoot() {
+        assertEquals(0f, computeFullscreenSpinButtonLift(0f), 1e-4f)
+        assertEquals(1f, computeFullscreenSpinButtonLift(0.5f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(1f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(1.08f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(-0.1f), 1e-4f)
+        assertTrue(computeFullscreenSpinButtonLift(0.25f) in 0.65f..0.75f)
+    }
+
+    @Test
+    fun fullscreenSpinControlsTransformRespectsAttachedVsDetachedMode() {
+        val attachedMid = computeFullscreenSpinControlsTransform(
+            progress = 0.35f,
+            direction = MiniPlayerCoverSpinDirection.Left,
+            attachedControls = true,
+            coverScale = 1.04f,
+        )
+        val expectedFrame = evaluateMiniPlayerCoverSpin(0.35f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(expectedFrame.rotationYDeg, attachedMid.rotationYDeg, 1e-4f)
+        assertEquals(1.04f * expectedFrame.scale, attachedMid.scaleX, 1e-4f)
+        assertEquals(1.04f * expectedFrame.scale, attachedMid.scaleY, 1e-4f)
+        assertEquals(0f, attachedMid.translationYDp, 1e-4f)
+        assertTrue(attachedMid.rotationYDeg != 0f)
+
+        val detachedMid = computeFullscreenSpinControlsTransform(
+            progress = 0.5f,
+            direction = MiniPlayerCoverSpinDirection.Right,
+            attachedControls = false,
+            coverScale = 1.04f,
+        )
+        assertEquals(0f, detachedMid.rotationYDeg, 1e-4f)
+        assertEquals(1.07f, detachedMid.scaleX, 1e-4f)
+        assertEquals(1.07f, detachedMid.scaleY, 1e-4f)
+        assertEquals(-12f, detachedMid.translationYDp, 1e-4f)
+    }
+
+    @Test
+    fun evaluateMobileCoverCarouselSlotRevealsAdjacentCoversOnSwipe() {
+        val restCurrent = evaluateMobileCoverCarouselSlot(0, 0f, 400f)
+        assertTrue(restCurrent.visible)
+        assertEquals(0f, restCurrent.translationXPx, 1e-4f)
+        assertEquals(1f, restCurrent.scale, 1e-4f)
+        assertEquals(0f, restCurrent.rotationYDeg, 1e-4f)
+        assertEquals(1f, restCurrent.alpha, 1e-4f)
+
+        val restNext = evaluateMobileCoverCarouselSlot(+1, 0f, 400f)
+        val restPrev = evaluateMobileCoverCarouselSlot(-1, 0f, 400f)
+        assertFalse(restNext.visible)
+        assertFalse(restPrev.visible)
+
+        // Dragging left reveals next cover (+1)
+        val dragLeftCurr = evaluateMobileCoverCarouselSlot(0, -200f, 400f)
+        val dragLeftNext = evaluateMobileCoverCarouselSlot(+1, -200f, 400f)
+        val dragLeftPrev = evaluateMobileCoverCarouselSlot(-1, -200f, 400f)
+        assertTrue(dragLeftCurr.visible)
+        assertEquals(-200f, dragLeftCurr.translationXPx, 1e-4f)
+        assertTrue(dragLeftCurr.scale < 1f)
+        assertTrue(dragLeftNext.visible)
+        assertEquals(200f, dragLeftNext.translationXPx, 1e-4f)
+        assertTrue(dragLeftNext.alpha > 0.5f)
+        assertFalse(dragLeftPrev.visible)
+
+        // Dragging right reveals prev cover (-1)
+        val dragRightPrev = evaluateMobileCoverCarouselSlot(-1, 200f, 400f)
+        val dragRightNext = evaluateMobileCoverCarouselSlot(+1, 200f, 400f)
+        assertTrue(dragRightPrev.visible)
+        assertEquals(-200f, dragRightPrev.translationXPx, 1e-4f)
+        assertTrue(dragRightPrev.alpha > 0.5f)
+        assertFalse(dragRightNext.visible)
+    }
+
+    @Test
+    fun computeQueueEdgeBlurFactorsGatesTopAndBottomBlurByScrollState() {
+        // At scroll top, top blur is 0; if more items exist below, bottom blur is 1
+        val atTop = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = true,
+            lastVisibleItemIndex = 4,
+            lastVisibleItemBottomOverflowPx = 20,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(0f, atTop.first, 1e-4f)
+        assertEquals(1f, atTop.second, 1e-4f)
+
+        // Partially scrolled down from top -> partial top blur
+        val scrolledMid = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 20,
+            canScrollForward = true,
+            lastVisibleItemIndex = 5,
+            lastVisibleItemBottomOverflowPx = 10,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(0.5f, scrolledMid.first, 1e-4f)
+        assertEquals(1f, scrolledMid.second, 1e-4f)
+
+        // Past first item and at very bottom -> full top blur, zero bottom blur
+        val atBottom = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 3,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = false,
+            lastVisibleItemIndex = 9,
+            lastVisibleItemBottomOverflowPx = 0,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(1f, atBottom.first, 1e-4f)
+        assertEquals(0f, atBottom.second, 1e-4f)
+
+        // Last item partially overflowing bottom -> proportional bottom blur
+        val nearBottom = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 2,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = true,
+            lastVisibleItemIndex = 9,
+            lastVisibleItemBottomOverflowPx = 16,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 32f,
+        )
+        assertEquals(1f, nearBottom.first, 1e-4f)
+        assertEquals(0.5f, nearBottom.second, 1e-4f)
+    }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -12,6 +13,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -117,6 +120,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
@@ -145,6 +149,7 @@ import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.TrackTitleVersionRow
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.computeBeatCoverScale
@@ -188,6 +193,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -210,8 +216,8 @@ internal const val MOBILE_LYRICS_COVER_BLUR_DP = 28f
 internal const val MOBILE_FIXED_BELOW_HERO_DP = 386f
 internal const val MOBILE_HERO_MIN_SPACER_DP = 136f
 internal const val MOBILE_HERO_MAX_WIDTH_RATIO = 1.15f
-internal const val MOBILE_HERO_BACKDROP_OVERHANG_DP = 64f
-internal const val MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP = 220f
+internal const val MOBILE_HERO_BACKDROP_OVERHANG_DP = 74f
+internal const val MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP = 240f
 
 internal data class MobileFullscreenHeroMetrics(
     val heroSpacerDp: Float,
@@ -258,6 +264,108 @@ internal fun shouldKeepMobileHeroBackdrop(
     hasHeroCover: Boolean,
     sidePanel: PlayerSidePanel,
 ): Boolean = narrow && hasHeroCover && sidePanel != PlayerSidePanel.Queue
+
+internal fun computeFullscreenSpinButtonLift(progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return kotlin.math.sin(p * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+}
+
+internal data class FullscreenSpinControlsTransform(
+    val rotationYDeg: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val translationYDp: Float,
+)
+
+internal fun computeFullscreenSpinControlsTransform(
+    progress: Float,
+    direction: MiniPlayerCoverSpinDirection,
+    attachedControls: Boolean,
+    coverScale: Float = 1f,
+): FullscreenSpinControlsTransform {
+    return if (attachedControls) {
+        val spinFrame = evaluateMiniPlayerCoverSpin(progress, direction)
+        FullscreenSpinControlsTransform(
+            rotationYDeg = spinFrame.rotationYDeg,
+            scaleX = coverScale * spinFrame.scale,
+            scaleY = coverScale * spinFrame.scale,
+            translationYDp = 0f,
+        )
+    } else {
+        val lift = computeFullscreenSpinButtonLift(progress)
+        val sc = 1f + 0.07f * lift
+        FullscreenSpinControlsTransform(
+            rotationYDeg = 0f,
+            scaleX = sc,
+            scaleY = sc,
+            translationYDp = -12f * lift,
+        )
+    }
+}
+
+internal data class MobileCoverCarouselSlotTransform(
+    val translationXPx: Float,
+    val scale: Float,
+    val rotationYDeg: Float,
+    val alpha: Float,
+    val visible: Boolean,
+)
+
+internal fun evaluateMobileCoverCarouselSlot(
+    slotDelta: Int, // -1 = prev, 0 = current, +1 = next
+    swipeOffsetPx: Float,
+    pageWidthPx: Float,
+): MobileCoverCarouselSlotTransform {
+    val w = pageWidthPx.coerceAtLeast(1f)
+    val norm = (swipeOffsetPx / w).coerceIn(-1f, 1f)
+    val p = abs(norm)
+    return when {
+        slotDelta == 0 -> MobileCoverCarouselSlotTransform(
+            translationXPx = swipeOffsetPx,
+            scale = 1f - 0.10f * p,
+            rotationYDeg = norm * 14f,
+            alpha = (1f - 0.35f * p).coerceIn(0f, 1f),
+            visible = true,
+        )
+        slotDelta > 0 -> MobileCoverCarouselSlotTransform(
+            translationXPx = w + swipeOffsetPx,
+            scale = 0.90f + 0.10f * p,
+            rotationYDeg = -14f * (1f - p),
+            alpha = (0.45f + 0.55f * p).coerceIn(0f, 1f),
+            visible = swipeOffsetPx < -0.5f,
+        )
+        else -> MobileCoverCarouselSlotTransform(
+            translationXPx = -w + swipeOffsetPx,
+            scale = 0.90f + 0.10f * p,
+            rotationYDeg = 14f * (1f - p),
+            alpha = (0.45f + 0.55f * p).coerceIn(0f, 1f),
+            visible = swipeOffsetPx > 0.5f,
+        )
+    }
+}
+
+internal fun computeQueueEdgeBlurFactors(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    canScrollForward: Boolean,
+    lastVisibleItemIndex: Int?,
+    lastVisibleItemBottomOverflowPx: Int,
+    totalItemsCount: Int,
+    topFadePx: Float,
+    bottomFadePx: Float,
+): Pair<Float, Float> {
+    val top = if (firstVisibleItemIndex > 0) {
+        1f
+    } else {
+        (firstVisibleItemScrollOffset / topFadePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    }
+    val bottom = when {
+        !canScrollForward || totalItemsCount <= 0 || lastVisibleItemIndex == null -> 0f
+        lastVisibleItemIndex < totalItemsCount - 1 -> 1f
+        else -> (lastVisibleItemBottomOverflowPx / bottomFadePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    }
+    return top to bottom
+}
 
 internal fun resolveMobileTopBarDarkContent(
     narrow: Boolean,
@@ -496,6 +604,7 @@ fun FullscreenPlayer(
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeek: (Float) -> Unit,
     onSeekBy: (Float) -> Unit = {},
@@ -532,23 +641,68 @@ fun FullscreenPlayer(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     playerVideoClips: Boolean = false,
+    fullscreenCoverSpinEnabled: Boolean = false,
+    fullscreenCoverSpinAttachedControls: Boolean = false,
     api: YaMusicApi? = null,
     offlineMode: Boolean = false,
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
+    val prevTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentTrack(player, -1)
+    }
+    val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentTrack(player, +1)
+    }
     val heroCoverUrl = resolveCoverUrl(track?.cover, 800)
+    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 800)
+    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 800)
+    val mobileCoverSwipeController = rememberInteractiveTrackSwipeController(track?.id)
     val platformContext = LocalPlatformContext.current
     val heroRequest = remember(platformContext, heroCoverUrl) {
         ImageRequest.Builder(platformContext)
             .data(heroCoverUrl)
+            .size(800, 800)
             .disableHardwareBitmaps()
             .precision(Precision.INEXACT)
             .build()
     }
     val heroPainter = rememberAsyncImagePainter(model = heroRequest)
     val painterState by heroPainter.state.collectAsState()
+    val prevHeroRequest = remember(platformContext, prevCoverUrl, narrow, player.fullscreenOpen) {
+        if (narrow && player.fullscreenOpen && prevCoverUrl != null) {
+            ImageRequest.Builder(platformContext)
+                .data(prevCoverUrl)
+                .size(800, 800)
+                .disableHardwareBitmaps()
+                .precision(Precision.INEXACT)
+                .build()
+        } else {
+            null
+        }
+    }
+    val nextHeroRequest = remember(platformContext, nextCoverUrl, narrow, player.fullscreenOpen) {
+        if (narrow && player.fullscreenOpen && nextCoverUrl != null) {
+            ImageRequest.Builder(platformContext)
+                .data(nextCoverUrl)
+                .size(800, 800)
+                .disableHardwareBitmaps()
+                .precision(Precision.INEXACT)
+                .build()
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(narrow, player.fullscreenOpen, prevHeroRequest, nextHeroRequest, platformContext) {
+        if (narrow && player.fullscreenOpen) {
+            val imageLoader = SingletonImageLoader.get(platformContext)
+            prevHeroRequest?.let { imageLoader.enqueue(it) }
+            nextHeroRequest?.let { imageLoader.enqueue(it) }
+        }
+    }
+    val prevHeroPainter = rememberAsyncImagePainter(model = prevHeroRequest)
+    val nextHeroPainter = rememberAsyncImagePainter(model = nextHeroRequest)
 
     val lightMode = LocalLightMode.current
     val latestLightMode by rememberUpdatedState(lightMode)
@@ -574,6 +728,19 @@ fun FullscreenPlayer(
     val clipFrame = rememberWaveClipFrame(
         videoUrl = activeClipUrl,
         playing = player.isPlaying && player.fullscreenOpen && !lightMode,
+    )
+    val hasClipVisual = !lightMode && playerVideoClips && (clipFrame != null || nativeClipReady)
+    val clipVisibleAlpha by animateFloatAsState(
+        targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
+        animationSpec = if (lightMode) {
+            snap()
+        } else {
+            tween(
+                durationMillis = if (player.isPlaying) 420 else 360,
+                easing = FastOutSlowInEasing,
+            )
+        },
+        label = "fullscreenClipVisibleAlpha",
     )
 
     var currentBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
@@ -697,8 +864,9 @@ fun FullscreenPlayer(
         targetFps = waveFps,
     )
     val auraTimeState = rememberAuraClockState(
-        active = beatPulse && player.isPlaying,
+        active = beatPulse,
         targetFps = waveFps,
+        isPlaying = player.isPlaying,
     )
     val coverScaleProvider: () -> Float = {
         computeBeatCoverScale(
@@ -782,7 +950,7 @@ fun FullscreenPlayer(
         val showRemoteBanner = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
         val headerReservedDp = topSafeInset + windowTop + MOBILE_PLAYER_TOP_BAR_HEIGHT +
             if (showRemoteBanner) 48.dp else 0.dp
-        val heroTopOffsetDp = (topSafeInset + windowTop + 40.dp).coerceAtLeast(0.dp)
+        val heroTopOffsetDp = (topSafeInset + windowTop + if (showRemoteBanner) 44.dp else 0.dp).coerceAtLeast(0.dp)
         val density = LocalDensity.current
         val heroTopOffsetPx = with(density) { heroTopOffsetDp.toPx() }
         val mobileHeroMetrics = computeMobileFullscreenHeroMetrics(
@@ -825,6 +993,7 @@ fun FullscreenPlayer(
             label = "mobileLyricsCoverBlur",
         )
         val heroHeightPx = with(density) { heroBackdropHeightDp.toPx() }
+        val containerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val cpuBlurFallback = needsCpuBlurFallback()
 
@@ -905,35 +1074,32 @@ fun FullscreenPlayer(
                                 )
                             }
                         }
-                        if (clipFrame != null) {
+                        if (clipFrame != null && clipVisibleAlpha > 0.005f) {
                             Image(
                                 bitmap = clipFrame,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                alpha = ambientAlpha,
+                                alpha = ambientAlpha * clipVisibleAlpha,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .blur(24.dp),
                             )
                         }
                     }
-                    // Dark-only contrast gradient so real blurred cover/clip pixels shine top-to-bottom
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.28f),
-                                    0.15f to Color.Black.copy(alpha = 0.08f),
-                                    0.52f to Color.Black.copy(alpha = 0.18f),
-                                    0.78f to Color.Black.copy(alpha = 0.38f),
-                                    1.00f to Color.Black.copy(alpha = 0.56f),
-                                ),
-                            ),
-                    )
                 }
 
                 // Layer 1: Raised crisp hero cover / video clip with compact edge blur & seamless feather mask
+                val containerWidthDp = maxWidth
+                val heroAspect = containerWidthPx / heroHeightPx.coerceAtLeast(1f)
+                val useHorizontalFit = heroAspect > 1.08f
+                val heroMediaAspect = when {
+                    clipFrame != null && clipFrame.height > 0 ->
+                        clipFrame.width.toFloat() / clipFrame.height.toFloat()
+                    currSlot?.rawBitmap != null && currSlot.rawBitmap.height > 0 ->
+                        currSlot.rawBitmap.width.toFloat() / currSlot.rawBitmap.height.toFloat()
+                    else -> 1f
+                }.coerceIn(0.45f, 2.2f)
+                val heroContentScale = if (useHorizontalFit) ContentScale.Fit else ContentScale.Crop
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -945,111 +1111,217 @@ fun FullscreenPlayer(
                             alpha = if (effectiveScrollY >= heroTopOffsetPx + heroHeightPx) {
                                 0f
                             } else {
-                                mobileHeroAlphaState.value * heroLayer1LyricsAlpha
+                                val layer1LyricsFade = if (lightMode) 1f else (1f - lyricsBlurProgress)
+                                mobileHeroAlphaState.value * layer1LyricsFade * heroLayer1LyricsAlpha
                             }
                             clip = true
                         },
                 ) {
-                    val artworkBlurModifier = if (!cpuBlurFallback && lyricsBlurProgress > 0.005f) {
-                        Modifier.blur((lyricsBlurProgress * MOBILE_LYRICS_COVER_BLUR_DP).dp)
-                    } else {
-                        Modifier
-                    }
                     val heroImageModifier = if (!cpuBlurFallback) {
                         Modifier
                             .fillMaxSize()
                             .progressiveEdgeBlur(
-                                topHeightPx = heroHeightPx * 0.08f,
-                                bottomHeightPx = heroHeightPx * 0.30f,
-                                topMaxRadiusPx = 14f,
-                                bottomMaxRadiusPx = 44f,
+                                topHeightPx = heroHeightPx * 0.12f,
+                                bottomHeightPx = heroHeightPx * 0.24f,
+                                topMaxRadiusPx = 18f,
+                                bottomMaxRadiusPx = 32f,
                             )
                     } else {
                         Modifier
                             .fillMaxSize()
-                            .progressiveBottomBlur(startYFraction = 0.68f, maxRadiusPx = 44f)
+                            .progressiveBottomBlur(startYFraction = 0.72f, maxRadiusPx = 32f)
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                            .drawWithContent {
-                                drawContent()
+                    val heroContentBoxModifier = if (useHorizontalFit) {
+                        Modifier
+                            .align(Alignment.Center)
+                            .width((heroBackdropHeightDp * heroMediaAspect).coerceAtMost(containerWidthDp))
+                            .fillMaxHeight()
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    val heroFeatherMaskModifier = Modifier
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.03f to Color.White.copy(alpha = 0.22f),
+                                    0.07f to Color.White.copy(alpha = 0.78f),
+                                    0.12f to Color.White,
+                                    0.72f to Color.White,
+                                    0.80f to Color.White.copy(alpha = 0.74f),
+                                    0.88f to Color.White.copy(alpha = 0.30f),
+                                    0.95f to Color.White.copy(alpha = 0.05f),
+                                    1.00f to Color.Transparent,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                            if (useHorizontalFit) {
                                 drawRect(
-                                    brush = Brush.verticalGradient(
+                                    brush = Brush.horizontalGradient(
                                         0.00f to Color.Transparent,
-                                        0.03f to Color.White.copy(alpha = 0.45f),
-                                        0.09f to Color.White,
-                                        0.68f to Color.White,
-                                        0.85f to Color.White.copy(alpha = 0.40f),
+                                        0.08f to Color.White,
+                                        0.92f to Color.White,
                                         1.00f to Color.Transparent,
                                     ),
                                     blendMode = BlendMode.DstIn,
                                 )
                             }
-                            .then(artworkBlurModifier),
-                    ) {
-                        if (prevSlot != null && prevSlot.rawBitmap != null && fade < 1f) {
-                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
+                        }
+                    val showPrevHeroSlot by remember(prevCoverUrl, track?.id) {
+                        derivedStateOf {
+                            prevCoverUrl != null && mobileCoverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                        }
+                    }
+                    val showNextHeroSlot by remember(nextCoverUrl, track?.id) {
+                        derivedStateOf {
+                            nextCoverUrl != null && mobileCoverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+                        }
+                    }
+                    if (showPrevHeroSlot) {
+                        Box(
+                            modifier = heroContentBoxModifier
+                                .graphicsLayer {
+                                    val slot = evaluateMobileCoverCarouselSlot(
+                                        slotDelta = -1,
+                                        swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                        pageWidthPx = containerWidthPx,
+                                    )
+                                    translationX = slot.translationXPx
+                                    scaleX = slot.scale
+                                    scaleY = slot.scale
+                                    rotationY = slot.rotationYDeg
+                                    cameraDistance = 12f * this.density
+                                    alpha = if (slot.visible) slot.alpha else 0f
+                                }
+                                .then(heroFeatherMaskModifier),
+                        ) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
-                                    bitmap = prevSlot.rawBitmap,
+                                    painter = prevHeroPainter,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    alpha = 1f - fade,
+                                    contentScale = heroContentScale,
                                     modifier = heroImageModifier,
                                 )
                             }
                         }
+                    }
+                    Box(
+                        modifier = heroContentBoxModifier
+                            .graphicsLayer {
+                                val slot = evaluateMobileCoverCarouselSlot(
+                                    slotDelta = 0,
+                                    swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                    pageWidthPx = containerWidthPx,
+                                )
+                                translationX = slot.translationXPx
+                                scaleX = slot.scale
+                                scaleY = slot.scale
+                                rotationY = slot.rotationYDeg
+                                cameraDistance = 12f * this.density
+                                alpha = slot.alpha
+                            }
+                            .then(heroFeatherMaskModifier),
+                    ) {
+                        val directHeroUrlRef = remember { arrayOfNulls<String>(1) }
                         val currRaw = currSlot?.rawBitmap
-                        if (currRaw != null) {
-                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
+                        val currMatchesCurrentTrack = currSlot != null && currSlot.coverUrl == heroCoverUrl
+                        val currentPainterState = painterState
+                        val heroPainterReadyForCurrent =
+                            currentPainterState is AsyncImagePainter.State.Success &&
+                                currentPainterState.result.request.data == heroCoverUrl
+                        if (currMatchesCurrentTrack && currRaw != null) {
+                            val layer1Fade = if (directHeroUrlRef[0] == heroCoverUrl) 1f else fade
+                            if (prevSlot != null && prevSlot.rawBitmap != null && layer1Fade < 1f) {
+                                CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
+                                    Image(
+                                        bitmap = prevSlot.rawBitmap,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        alpha = 1f - layer1Fade,
+                                        modifier = heroImageModifier,
+                                    )
+                                }
+                            }
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot?.blurredBottom) {
                                 Image(
                                     bitmap = currRaw,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    alpha = fade,
+                                    contentScale = heroContentScale,
+                                    alpha = layer1Fade,
                                     modifier = heroImageModifier,
                                 )
                             }
-                        } else {
+                        } else if (heroPainterReadyForCurrent) {
+                            directHeroUrlRef[0] = heroCoverUrl
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
                                     painter = heroPainter,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = heroContentScale,
+                                    alpha = 1f,
                                     modifier = heroImageModifier,
                                 )
                             }
+                        } else {
+                            if (currRaw != null) {
+                                CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot?.blurredBottom) {
+                                    Image(
+                                        bitmap = currRaw,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        alpha = 1f,
+                                        modifier = heroImageModifier,
+                                    )
+                                }
+                            } else {
+                                CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
+                                    Image(
+                                        painter = heroPainter,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        modifier = heroImageModifier,
+                                    )
+                                }
+                            }
                         }
-                        if (clipFrame != null) {
+                        if (clipFrame != null && clipVisibleAlpha > 0.005f) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
                                     bitmap = clipFrame,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = heroContentScale,
+                                    alpha = clipVisibleAlpha,
                                     modifier = heroImageModifier,
                                 )
                             }
                         }
-                        if (cpuBlurFallback && lyricsBlurProgress > 0.005f) {
-                            val prevBlurred = prevSlot?.blurredFull
-                            if (prevBlurred != null && fade < 1f) {
+                    }
+                    if (showNextHeroSlot) {
+                        Box(
+                            modifier = heroContentBoxModifier
+                                .graphicsLayer {
+                                    val slot = evaluateMobileCoverCarouselSlot(
+                                        slotDelta = +1,
+                                        swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                        pageWidthPx = containerWidthPx,
+                                    )
+                                    translationX = slot.translationXPx
+                                    scaleX = slot.scale
+                                    scaleY = slot.scale
+                                    rotationY = slot.rotationYDeg
+                                    cameraDistance = 12f * this.density
+                                    alpha = if (slot.visible) slot.alpha else 0f
+                                }
+                                .then(heroFeatherMaskModifier),
+                        ) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
-                                    bitmap = prevBlurred,
+                                    painter = nextHeroPainter,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    alpha = (1f - fade) * lyricsBlurProgress,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            val currBlurred = currSlot?.blurredFull
-                            if (currBlurred != null) {
-                                Image(
-                                    bitmap = currBlurred,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    alpha = fade * lyricsBlurProgress,
-                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = heroContentScale,
+                                    modifier = heroImageModifier,
                                 )
                             }
                         }
@@ -1060,13 +1332,15 @@ fun FullscreenPlayer(
                     !activeClipUrl.isNullOrBlank() &&
                     player.sidePanel != PlayerSidePanel.Queue
                 ) {
-                    val clipBlurTopEnd = ((heroTopOffsetPx + heroHeightPx * 0.09f) / containerHeightPx).coerceIn(0f, 0.45f)
-                    val clipBlurBottomStart = ((heroTopOffsetPx + heroHeightPx * 0.68f) / containerHeightPx).coerceIn(0.45f, 0.98f)
+                    val containerHeightDp = maxHeight.value.coerceAtLeast(1f)
+                    val clipBlurTopEnd = (headerReservedDp.value / containerHeightDp).coerceIn(0f, 0.35f)
+                    val clipBlurBottomStart = ((headerReservedDp.value + mobileHeroMetrics.heroSpacerDp + 16f) / containerHeightDp).coerceIn(0.45f, 0.96f)
                     val scrollClipBlur = if (effectiveMobileLyricsFullscreen) {
                         0f
                     } else {
                         (mobileScrollState.value.toFloat() / (heroHeightPx * 0.55f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                     }
+                    val swipeFade = (1f - (abs(mobileCoverSwipeController.effectiveOffsetX(track?.id)) / containerWidthPx).coerceIn(0f, 1f) * 0.85f)
                     WaveClipVideoSurface(
                         videoUrl = activeClipUrl,
                         playing = player.isPlaying && player.fullscreenOpen && !effectiveMobileLyricsFullscreen,
@@ -1075,11 +1349,13 @@ fun FullscreenPlayer(
                         blurProgress = maxOf(lyricsBlurProgress, scrollClipBlur),
                         blurTopEndFraction = clipBlurTopEnd,
                         blurBottomStartFraction = clipBlurBottomStart,
+                        alpha = clipVisibleAlpha * mobileHeroAlphaState.value * swipeFade,
                     )
-                    if (nativeClipReady) {
+                    if (nativeClipReady && clipVisibleAlpha > 0.005f) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer { alpha = clipVisibleAlpha }
                                 .background(
                                     Brush.verticalGradient(
                                         0.00f to Color.Black.copy(alpha = 0.28f),
@@ -1091,6 +1367,25 @@ fun FullscreenPlayer(
                                 ),
                         )
                     }
+                }
+                // Unified dark contrast gradient spanning Layer 0 and Layer 1 for seamless luminance continuity
+                if (!lightMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = mobileHeroAlphaState.value * (1f - if (nativeClipReady) clipVisibleAlpha else 0f)
+                            }
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.28f),
+                                    0.14f to Color.Black.copy(alpha = 0.06f),
+                                    0.48f to Color.Black.copy(alpha = 0.12f),
+                                    0.72f to Color.Black.copy(alpha = 0.32f),
+                                    1.00f to Color.Black.copy(alpha = 0.56f),
+                                ),
+                            ),
+                    )
                 }
             }
             if (lyricsBlurProgress > 0.005f) {
@@ -1137,57 +1432,27 @@ fun FullscreenPlayer(
                     },
                     fallbackColor = extractedColor,
                     coverColors = extractedAuraColors,
+                    isPlaying = player.isPlaying,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         } else {
-            val showDesktopClipBg = !lightMode && playerVideoClips && clipFrame != null
+            val showDesktopClipBg = !lightMode && playerVideoClips && clipFrame != null && clipVisibleAlpha > 0.005f
             if (blurredBg && heroCoverUrl != null) {
-                val driftScaleState: State<Float>
-                val driftXState: State<Float>
-                val driftYState: State<Float>
-                if (player.isPlaying) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "desktopBackdropDrift")
-                    driftScaleState = infiniteTransition.animateFloat(
-                        initialValue = 1.12f,
-                        targetValue = 1.22f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 16_000, easing = FastOutSlowInEasing),
-                            repeatMode = AnimRepeatMode.Reverse,
-                        ),
-                        label = "desktopDriftScale",
-                    )
-                    driftXState = infiniteTransition.animateFloat(
-                        initialValue = -20f,
-                        targetValue = 20f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 19_000, easing = FastOutSlowInEasing),
-                            repeatMode = AnimRepeatMode.Reverse,
-                        ),
-                        label = "desktopDriftX",
-                    )
-                    driftYState = infiniteTransition.animateFloat(
-                        initialValue = -14f,
-                        targetValue = 14f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 13_000, easing = FastOutSlowInEasing),
-                            repeatMode = AnimRepeatMode.Reverse,
-                        ),
-                        label = "desktopDriftY",
-                    )
-                } else {
-                    driftScaleState = remember { mutableFloatStateOf(1.12f) }
-                    driftXState = remember { mutableFloatStateOf(0f) }
-                    driftYState = remember { mutableFloatStateOf(0f) }
-                }
+                val desktopDriftTimeState = rememberAuraClockState(
+                    active = !lightMode,
+                    targetFps = waveFps,
+                    isPlaying = player.isPlaying,
+                )
                 val driftModifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val s = driftScaleState.value
+                        val t = desktopDriftTimeState.value
+                        val s = 1.17f + 0.05f * sin(t * 0.39f)
                         scaleX = s
                         scaleY = s
-                        translationX = driftXState.value
-                        translationY = driftYState.value
+                        translationX = 20f * sin(t * 0.33f)
+                        translationY = 14f * sin(t * 0.48f)
                     }
                 val useCpuBlur = needsCpuBlurFallback()
                 val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
@@ -1265,12 +1530,13 @@ fun FullscreenPlayer(
                     bitmap = clipFrame,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alpha = clipVisibleAlpha,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.34f)),
+                        .background(Color.Black.copy(alpha = 0.34f * clipVisibleAlpha)),
                 )
             }
             if ((blurredBg && heroCoverUrl != null) || showDesktopClipBg) {
@@ -1320,6 +1586,7 @@ fun FullscreenPlayer(
                     intensity = if ((blurredBg && heroCoverUrl != null) || showDesktopClipBg) 0.58f else 0.86f,
                     fallbackColor = extractedColor,
                     coverColors = extractedAuraColors,
+                    isPlaying = player.isPlaying,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1408,6 +1675,11 @@ fun FullscreenPlayer(
                 onReconnectSync = onReconnectSync,
                 onOpenSyncSettings = onOpenSyncSettings,
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                coverSwipeController = mobileCoverSwipeController,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
+                pageWidthPxProvider = { containerWidthPx },
+                onPrevSwipe = onPrevForce,
             )
         } else {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
@@ -1449,6 +1721,8 @@ fun FullscreenPlayer(
                     onReconnectSync = onReconnectSync,
                     onOpenSyncSettings = onOpenSyncSettings,
                     onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                    fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+                    fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
                 )
             }
         }
@@ -1491,6 +1765,8 @@ private fun DesktopFullscreenContent(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    fullscreenCoverSpinEnabled: Boolean = false,
+    fullscreenCoverSpinAttachedControls: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1522,6 +1798,9 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
+            fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+            fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
+            lightMode = LocalLightMode.current,
             coverScaleProvider = coverScaleProvider,
             displayProgressProvider = displayProgressProvider,
             displayPositionSecProvider = displayPositionSecProvider,
@@ -1722,6 +2001,9 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
+    fullscreenCoverSpinEnabled: Boolean = false,
+    fullscreenCoverSpinAttachedControls: Boolean = false,
+    lightMode: Boolean = false,
     coverScaleProvider: () -> Float = { 1f },
     displayProgressProvider: () -> Float,
     displayPositionSecProvider: () -> Float,
@@ -1753,6 +2035,68 @@ private fun DesktopPoster(
         targetValue = if (showOverlay) 1f else 0f,
         animationSpec = tween(durationMillis = 160),
     )
+    var pendingPosterSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingPosterSpinDir) {
+        if (pendingPosterSpinDir != null) {
+            delay(1200L)
+            pendingPosterSpinDir = null
+        }
+    }
+    var lastTrackId by remember { mutableStateOf(track?.id) }
+    var lastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var outgoingCover by remember { mutableStateOf(track?.cover) }
+    var incomingCover by remember { mutableStateOf(track?.cover) }
+    var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val posterSpinAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(track?.id, fullscreenCoverSpinEnabled) {
+        val newId = track?.id
+        val newCover = track?.cover
+        val newIndex = player.index
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = lastTrackId,
+            nextTrackId = newId,
+            prevIndex = lastTrackIndex,
+            nextIndex = newIndex,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = pendingPosterSpinDir,
+        )
+        pendingPosterSpinDir = null
+        val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        lastTrackId = newId
+        lastTrackIndex = newIndex
+        if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeSpinDir = dir
+            posterSpinAnim.snapTo(0f)
+            posterSpinAnim.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+            )
+            posterSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+            )
+        } else {
+            outgoingCover = newCover
+            incomingCover = newCover
+            posterSpinAnim.snapTo(1f)
+        }
+    }
+
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == lastTrackId) {
+            val latestCover = track?.cover
+            if (incomingCover != latestCover) {
+                incomingCover = latestCover
+                if (posterSpinAnim.value >= 1f) {
+                    outgoingCover = latestCover
+                }
+            }
+        }
+    }
+
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val roundBtnSize = if (posterSize < 380.dp) 54.dp else 64.dp
     val roundBtnIconSize = if (posterSize < 380.dp) 24.dp else 28.dp
@@ -1761,37 +2105,80 @@ private fun DesktopPoster(
         modifier = modifier.width(posterSize),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Cover square with hover controls overlay
+        // Cover square with hover controls overlay (unclipped outer container so lifted buttons can float cleanly)
         Box(
             modifier = Modifier
                 .size(posterSize)
-                .graphicsLayer {
-                    val s = coverScaleProvider()
-                    scaleX = s
-                    scaleY = s
-                }
-                .shadow(
-                    elevation = 24.dp,
-                    shape = RoundedCornerShape(12.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.4f),
-                    spotColor = Color.Black.copy(alpha = 0.45f),
-                )
-                .clip(RoundedCornerShape(12.dp))
                 .hoverable(coverInteraction),
         ) {
-            CoverImage(
-                url = track?.cover,
-                size = posterSize,
-                cornerRadius = 12.dp,
-                requestPx = 600,
-            )
+            // Layer A — Spinning Cover + Hover Scrim
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = coverScaleProvider()
+                        val spinFrame = evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
+                        rotationY = spinFrame.rotationYDeg
+                        scaleX = s * spinFrame.scale
+                        scaleY = s * spinFrame.scale
+                        cameraDistance = 8.5f * this.density
+                    }
+                    .shadow(
+                        elevation = 24.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        clip = true,
+                        ambientColor = Color.Black.copy(alpha = 0.4f),
+                        spotColor = Color.Black.copy(alpha = 0.45f),
+                    ),
+            ) {
+                val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
+                CoverImage(
+                    url = incomingCover,
+                    size = posterSize,
+                    cornerRadius = 12.dp,
+                    requestPx = 600,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                    },
+                )
+                if (showPosterOutgoing && outgoingCover != incomingCover) {
+                    CoverImage(
+                        url = outgoingCover,
+                        size = posterSize,
+                        cornerRadius = 12.dp,
+                        requestPx = 600,
+                    )
+                }
+                if (overlayAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.48f * overlayAlpha)),
+                    )
+                }
+            }
 
+            // Layer B — Floating or Cover-Attached Overlay Buttons
             if (overlayAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(overlayAlpha)
-                        .background(Color.Black.copy(alpha = 0.48f))
+                        .graphicsLayer {
+                            val t = computeFullscreenSpinControlsTransform(
+                                progress = posterSpinAnim.value,
+                                direction = activeSpinDir,
+                                attachedControls = fullscreenCoverSpinAttachedControls,
+                                coverScale = coverScaleProvider(),
+                            )
+                            rotationY = t.rotationYDeg
+                            scaleX = t.scaleX
+                            scaleY = t.scaleY
+                            translationY = t.translationYDp.dp.toPx()
+                            if (fullscreenCoverSpinAttachedControls) {
+                                cameraDistance = 8.5f * this.density
+                            }
+                            alpha = overlayAlpha
+                        }
                         .padding(16.dp),
                 ) {
                     // Top-right: Queue button
@@ -1826,7 +2213,10 @@ private fun DesktopPoster(
                             size = 44.dp,
                             iconSize = 20.dp,
                             tint = Color.White,
-                            onClick = onPrev,
+                            onClick = {
+                                pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
+                                onPrev()
+                            },
                         )
                         // Play/Pause primary circle
                         val playInteraction = remember { MutableInteractionSource() }
@@ -1883,7 +2273,10 @@ private fun DesktopPoster(
                             size = 44.dp,
                             iconSize = 20.dp,
                             tint = Color.White,
-                            onClick = onNext,
+                            onClick = {
+                                pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
+                                onNext()
+                            },
                         )
                         PosterRoundButton(
                             icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
@@ -1945,49 +2338,59 @@ private fun DesktopPoster(
         val titleInteraction = remember { MutableInteractionSource() }
         val titleHovered by titleInteraction.collectIsHoveredAsState()
         val hasAlbum = !track?.albumId.isNullOrBlank()
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        val hasBadges = track?.explicit == true || (track != null && track.id in LocalSloplessAiTrackIds.current)
+        TrackTitleVersionRow(
             modifier = Modifier.widthIn(max = posterSize),
-        ) {
-            Text(
-                text = track?.title ?: "",
-                color = Color.White,
-                fontSize = typo.fontSizeLabelL,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .hoverable(titleInteraction)
-                    .then(
-                        if (hasAlbum) {
-                            Modifier
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(onClick = onOpenAlbum)
-                        } else {
-                            Modifier
-                        },
-                    ),
-            )
-            if (track?.version?.isNotBlank() == true) {
+            spacing = 6.dp,
+            title = {
                 Text(
-                    text = track.version,
-                    color = Color.White.copy(alpha = 0.55f),
+                    text = track?.title ?: "",
+                    color = Color.White,
                     fontSize = typo.fontSizeLabelL,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                    modifier = Modifier
+                        .hoverable(titleInteraction)
+                        .then(
+                            if (hasAlbum) {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(onClick = onOpenAlbum)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
-            }
-            if (track?.explicit == true) {
-                ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
-            }
-            if (track != null && track.id in LocalSloplessAiTrackIds.current) {
-                AiBadge()
-            }
-        }
+            },
+            version = if (track?.version?.isNotBlank() == true) {
+                {
+                    Text(
+                        text = track.version,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = typo.fontSizeLabelL,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                null
+            },
+            trailing = if (hasBadges && track != null) {
+                {
+                    if (track.explicit) {
+                        ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                    }
+                    if (track.id in LocalSloplessAiTrackIds.current) {
+                        AiBadge()
+                    }
+                }
+            } else {
+                null
+            },
+        )
 
         Spacer(Modifier.height(4.dp))
 
@@ -2321,16 +2724,43 @@ internal fun FullscreenQueuePanel(
                 fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(8.dp))
+            val listState = rememberLazyListState()
+            val density = LocalDensity.current
+            val topFadePx = with(density) { 28.dp.toPx() }
+            val bottomFadePx = with(density) { 32.dp.toPx() }
+            val queueBlurFactors by remember(listState, topFadePx, bottomFadePx) {
+                derivedStateOf {
+                    val layoutInfo = listState.layoutInfo
+                    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
+                    val lastOverflowPx = if (lastVisible != null) {
+                        (lastVisible.offset + lastVisible.size - layoutInfo.viewportEndOffset).coerceAtLeast(0)
+                    } else {
+                        0
+                    }
+                    computeQueueEdgeBlurFactors(
+                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                        firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                        canScrollForward = listState.canScrollForward,
+                        lastVisibleItemIndex = lastVisible?.index,
+                        lastVisibleItemBottomOverflowPx = lastOverflowPx,
+                        totalItemsCount = layoutInfo.totalItemsCount,
+                        topFadePx = topFadePx,
+                        bottomFadePx = bottomFadePx,
+                    )
+                }
+            }
+            val (topBlurFactor, bottomBlurFactor) = queueBlurFactors
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .progressiveEdgeBlur(
                         topHeight = 28.dp,
                         bottomHeight = 32.dp,
-                        topMaxRadius = 16.dp,
-                        bottomMaxRadius = 16.dp,
-                        enabled = edgeBlur && !LocalLightMode.current,
+                        topMaxRadius = 16.dp * topBlurFactor,
+                        bottomMaxRadius = 16.dp * bottomBlurFactor,
+                        enabled = edgeBlur && !LocalLightMode.current && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
                     ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
