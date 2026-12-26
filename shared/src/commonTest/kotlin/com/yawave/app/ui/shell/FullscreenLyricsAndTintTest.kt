@@ -352,4 +352,51 @@ class FullscreenLyricsAndTintTest {
         )
         assertEquals(0.86f, computeMobileAuraIntensity(false, 1f, 0f, heroHeightPx), 0.001f)
     }
+
+    @Test
+    fun mobileAuraAccountsForLoweredHeroTopOffset() {
+        val heroHeightPx = 400f
+        val heroTopOffsetPx = 110f
+        val containerHeightPx = 900f
+
+        val (start0, end0) = computeMobileAuraVerticalMaskPx(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+            heroTopOffsetPx = heroTopOffsetPx,
+        )
+        assertEquals(heroTopOffsetPx + heroHeightPx * 0.46f, start0, 0.5f)
+        assertEquals(heroTopOffsetPx + heroHeightPx * 0.96f, end0, 0.5f)
+
+        // Scrolled completely past lowered hero (scrollY = heroTopOffsetPx + heroHeightPx)
+        val totalSpan = heroTopOffsetPx + heroHeightPx
+        assertEquals(
+            0f to 0f,
+            computeMobileAuraVerticalMaskPx(true, 1f, totalSpan, heroHeightPx, heroTopOffsetPx),
+        )
+        assertEquals(
+            0.50f,
+            computeMobileAuraCenterYFraction(true, 1f, totalSpan, heroHeightPx, containerHeightPx, heroTopOffsetPx),
+            0.001f,
+        )
+        assertEquals(
+            0.86f,
+            computeMobileAuraIntensity(true, 1f, totalSpan, heroHeightPx, heroTopOffsetPx),
+            0.001f,
+        )
+    }
+
+    @Test
+    fun mobileLyricsBlurAndHeroBackdropRetention() {
+        assertEquals(0f, resolveMobileLyricsCoverBlurDp(lyricsOpen = false))
+        assertEquals(MOBILE_LYRICS_COVER_BLUR_DP, resolveMobileLyricsCoverBlurDp(lyricsOpen = true))
+
+        // Hero cover stays mounted for None and Lyrics (both inline and fullscreen), hides for Queue
+        assertTrue(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.None))
+        assertTrue(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.Lyrics))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.Queue))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = false, sidePanel = PlayerSidePanel.Lyrics))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = false, hasHeroCover = true, sidePanel = PlayerSidePanel.Lyrics))
+    }
 }

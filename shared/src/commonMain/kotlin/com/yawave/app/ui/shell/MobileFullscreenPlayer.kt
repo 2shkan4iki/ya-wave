@@ -30,12 +30,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -80,6 +85,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +108,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
+import com.yawave.app.ui.components.CenteredHeaderBar
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
@@ -117,12 +124,14 @@ import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -323,6 +332,7 @@ internal fun MobileFullscreenPlayerView(
     lyricsFullscreen: Boolean = false,
     onLyricsFullscreenChange: (Boolean) -> Unit = {},
     topBarDarkContent: Boolean = false,
+    windowTop: Dp = 0.dp,
     cloudSync: CloudSyncUiState = CloudSyncUiState(),
     onTakeOverHere: () -> Unit = {},
     onTransferTo: (String) -> Unit = {},
@@ -458,285 +468,213 @@ internal fun MobileFullscreenPlayerView(
         }
     }
 
+    val layoutDirection = LocalLayoutDirection.current
+    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    val topInset = safePadding.calculateTopPadding() + windowTop
+    val bottomInset = safePadding.calculateBottomPadding()
+    val startInset = safePadding.calculateStartPadding(layoutDirection)
+    val endInset = safePadding.calculateEndPadding(layoutDirection)
+    val remoteActiveDevice = cloudSync.activeDevice
+    val showRemoteBanner = cloudSync.isRemoteControlling && remoteActiveDevice != null
+    val headerReservedHeight = topInset + MOBILE_PLAYER_TOP_BAR_HEIGHT + if (showRemoteBanner) 48.dp else 0.dp
+    val mainViewState = when {
+        player.sidePanel == PlayerSidePanel.Queue -> 1
+        lyricsMode == MobileLyricsDisplayMode.Fullscreen -> 2
+        else -> 0
+    }
+    val edgeBlurFadeRangePx = with(density) { 36.dp.toPx() }.coerceAtLeast(1f)
+    val topScrollBlurFraction by remember(mainViewState, edgeBlurFadeRangePx) {
+        derivedStateOf {
+            when (mainViewState) {
+                0 -> (scrollState.value / edgeBlurFadeRangePx).coerceIn(0f, 1f)
+                else -> 1f
+            }
+        }
+    }
+    val bottomScrollBlurFraction by remember(mainViewState, edgeBlurFadeRangePx) {
+        derivedStateOf {
+            when (mainViewState) {
+                0 -> if (scrollState.maxValue > 0) {
+                    ((scrollState.maxValue - scrollState.value) / edgeBlurFadeRangePx).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                else -> 1f
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(dismissNestedScrollConnection),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            val topBarBaseColor by animateColorAsState(
-                targetValue = if (topBarDarkContent) Color(0xFF141414) else Color.White,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "mobileTopBarTint",
-            )
-            // Sticky Top Bar: Chevron Down | Source Context Title | Queue (drag down to dismiss)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(dismissThresholdPx) {
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
-                            onVerticalDrag = { change, dragAmount ->
-                                val cur = dismissOffsetY.value
-                                if (dragAmount > 0f || cur > 0f) {
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    change.consume()
-                                    val next = (cur + dragAmount).coerceAtLeast(0f)
-                                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
-                                }
-                            },
-                            onDragEnd = { settleDismissDrag(velocityTracker.calculateVelocity().y) },
-                            onDragCancel = { settleDismissDrag(0f) },
-                        )
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable {
-                            when {
-                                lyricsFullscreen -> onLyricsFullscreenChange(false)
-                                player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
-                                else -> onClose()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+        // Layer 1: Edge-to-edge scrolling content with progressive edge blur at top and bottom
+        AnimatedContent(
+            targetState = mainViewState,
+            transitionSpec = {
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.97f))
+                    .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = headerReservedHeight + 16.dp,
+                    bottomHeight = bottomInset + 40.dp,
+                    topMaxRadius = 22.dp * topScrollBlurFraction,
+                    bottomMaxRadius = 18.dp * bottomScrollBlurFraction,
+                    enabled = !LocalLightMode.current,
+                ),
+            label = "mobileFullscreenSidePanel",
+        ) { viewMode ->
+            when (viewMode) {
+                1 -> {
+                    FullscreenQueuePanel(
+                        player = player,
+                        likedTrackIds = likedTrackIds,
+                        onTogglePlay = onTogglePlay,
+                        onToggleLike = onToggleLike,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = startInset + 16.dp,
+                                end = endInset + 16.dp,
+                                top = headerReservedHeight + 4.dp,
+                                bottom = bottomInset + 8.dp,
+                            ),
+                    )
                 }
-                Text(
-                    text = player.sourceTitle.ifBlank { player.sourceHeader.ifBlank { strings.nowPlaying } },
-                    color = topBarBaseColor.copy(alpha = 0.92f),
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    textAlign = TextAlign.Center,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    val devicesAccent = cloudSync.isRemoteControlling ||
-                        cloudSync.v1IncompatibleActiveDevice ||
-                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+
+                2 -> {
+                    val lyricsSwipeController = rememberTrackSwipeController()
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { showDevicesSheet = true },
-                        contentAlignment = Alignment.Center,
+                            .fillMaxSize()
+                            .padding(
+                                start = startInset + 16.dp,
+                                end = endInset + 16.dp,
+                                top = headerReservedHeight + 4.dp,
+                                bottom = bottomInset + 12.dp,
+                            )
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .horizontalTrackSwipe(
+                                enabled = track != null,
+                                controller = lyricsSwipeController,
+                                onPrev = onPrev,
+                                onNext = onNext,
+                            ),
                     ) {
-                        Icon(
-                            imageVector = YnisonIcons.Devices,
-                            contentDescription = strings.ynisonDevicesButtonDesc,
-                            tint = if (devicesAccent) {
-                                colors.controlsColorPrimaryDefaultEnabled
-                            } else {
-                                topBarBaseColor.copy(alpha = 0.88f)
+                        SyncedLyricsPanel(
+                            lyrics = player.lyrics,
+                            lyricsLoading = player.lyricsLoading,
+                            trackId = track?.id,
+                            positionSec = player.positionSec,
+                            positionSecProvider = positionSecProvider,
+                            durationSec = player.durationSec,
+                            isPlaying = player.isPlaying,
+                            bgColor = bgColor,
+                            upperVisible = true,
+                            onSeekSec = { targetSec ->
+                                if (player.durationSec > 0f) {
+                                    onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
+                                }
                             },
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { translationX = lyricsSwipeController.offsetX.value },
                         )
-                        if (devicesAccent) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 7.dp, end = 7.dp)
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onLyricsFullscreenChange(false) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.Fullscreen,
+                                size = 18.dp,
+                                tint = Color.White.copy(alpha = 0.9f),
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (player.sidePanel == PlayerSidePanel.Queue) {
-                                    topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
-                    }
                 }
-            }
 
-            val remoteActiveDevice = cloudSync.activeDevice
-            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
-                RemoteDeviceBannerStrip(
-                    activeDevice = remoteActiveDevice,
-                    onOpenDevices = { showDevicesSheet = true },
-                    onSwitchHere = onTakeOverHere,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            // Main Content: Queue / Fullscreen Lyrics / Scrollable Player (with inline lyrics in cover)
-            val mainViewState = when {
-                player.sidePanel == PlayerSidePanel.Queue -> 1
-                lyricsMode == MobileLyricsDisplayMode.Fullscreen -> 2
-                else -> 0
-            }
-            AnimatedContent(
-                targetState = mainViewState,
-                transitionSpec = {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.97f))
-                        .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
-                },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "mobileFullscreenSidePanel",
-            ) { viewMode ->
-                when (viewMode) {
-                    1 -> {
-                        FullscreenQueuePanel(
-                            player = player,
-                            likedTrackIds = likedTrackIds,
-                            onTogglePlay = onTogglePlay,
-                            onToggleLike = onToggleLike,
-                            onSelectQueueIndex = onSelectQueueIndex,
+                else -> {
+                    val coverSwipeController = rememberTrackSwipeController()
+                    val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(
+                                start = startInset + 20.dp,
+                                end = endInset + 20.dp,
+                                top = headerReservedHeight + 6.dp,
+                                bottom = bottomInset + 96.dp,
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
+                        Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-
-                    2 -> {
-                        val lyricsSwipeController = rememberTrackSwipeController()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .fillMaxWidth()
                                 .horizontalTrackSwipe(
                                     enabled = track != null,
-                                    controller = lyricsSwipeController,
+                                    controller = coverSwipeController,
                                     onPrev = onPrev,
                                     onNext = onNext,
                                 ),
-                        ) {
-                            SyncedLyricsPanel(
-                                lyrics = player.lyrics,
-                                lyricsLoading = player.lyricsLoading,
-                                trackId = track?.id,
-                                positionSec = player.positionSec,
-                                positionSecProvider = positionSecProvider,
-                                durationSec = player.durationSec,
-                                isPlaying = player.isPlaying,
-                                bgColor = bgColor,
-                                upperVisible = true,
-                                onSeekSec = { targetSec ->
-                                    if (player.durationSec > 0f) {
-                                        onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { translationX = lyricsSwipeController.offsetX.value },
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(12.dp)
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.42f))
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { onLyricsFullscreenChange(false) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                YaIcon(
-                                    icon = YaIconId.Fullscreen,
-                                    size = 18.dp,
-                                    tint = Color.White.copy(alpha = 0.9f),
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        val coverSwipeController = rememberTrackSwipeController()
-                        val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(horizontal = 20.dp)
-                                .padding(top = 6.dp, bottom = 96.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalTrackSwipe(
-                                        enabled = track != null,
-                                        controller = coverSwipeController,
-                                        onPrev = onPrev,
-                                        onNext = onNext,
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                            // 1. Large square cover art (or transparent hero spacer when dissolving 3:4 backdrop is shown, or inline synced lyrics)
-                            AnimatedContent(
-                                targetState = inlineLyricsActive,
-                                transitionSpec = {
-                                    fadeIn(tween(220, easing = FastOutSlowInEasing))
-                                        .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = coverSwipeController.offsetX.value },
-                                label = "mobileCoverOrInlineLyrics",
-                            ) { showInlineLyrics ->
-                                if (hasHeroBackdrop && !showInlineLyrics) {
-                                    Spacer(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1.08f),
-                                    )
-                                } else {
+                        // 1. Large square cover art (or transparent hero spacer when dissolving backdrop is shown, or inline synced lyrics)
+                        AnimatedContent(
+                            targetState = inlineLyricsActive,
+                            transitionSpec = {
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                    .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { translationX = coverSwipeController.offsetX.value },
+                            label = "mobileCoverOrInlineLyrics",
+                        ) { showInlineLyrics ->
+                            if (hasHeroBackdrop && !showInlineLyrics) {
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.18f),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Box(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .widthIn(max = 360.dp)
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .graphicsLayer {
+                                                val s = if (showInlineLyrics) 1f else coverScaleProvider()
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                if (showInlineLyrics && hasHeroBackdrop) {
+                                                    Color.Black.copy(alpha = 0.20f)
+                                                } else {
+                                                    Color.White.copy(alpha = if (showInlineLyrics) 0.09f else 0.06f)
+                                                },
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .widthIn(max = 360.dp)
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
-                                                .graphicsLayer {
-                                                    val s = if (showInlineLyrics) 1f else coverScaleProvider()
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(
-                                                    if (showInlineLyrics && hasHeroBackdrop) {
-                                                        Color.Black.copy(alpha = 0.42f)
-                                                    } else {
-                                                        Color.White.copy(alpha = if (showInlineLyrics) 0.09f else 0.06f)
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
                                             if (showInlineLyrics) {
                                                 Box(
                                                     modifier = Modifier
@@ -1341,6 +1279,170 @@ internal fun MobileFullscreenPlayerView(
                     }
                 }
             }
+
+        // Layer 2: Top & bottom atmospheric gradient veils + floating sticky Top Bar
+        if (topScrollBlurFraction > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(headerReservedHeight + 24.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to bgColor.copy(alpha = 0.62f * topScrollBlurFraction),
+                            0.55f to bgColor.copy(alpha = 0.24f * topScrollBlurFraction),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
+        val topBarBaseColor by animateColorAsState(
+            targetValue = if (topBarDarkContent) Color(0xFF141414) else Color.White,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            label = "mobileTopBarTint",
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = topInset, start = startInset, end = endInset),
+        ) {
+            // Sticky Top Bar: Chevron Down | Truly Centered Source Title | Devices + Queue (drag down to dismiss)
+            CenteredHeaderBar(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
+                            onVerticalDrag = { change, dragAmount ->
+                                val cur = dismissOffsetY.value
+                                if (dragAmount > 0f || cur > 0f) {
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    change.consume()
+                                    val next = (cur + dragAmount).coerceAtLeast(0f)
+                                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
+                                }
+                            },
+                            onDragEnd = { settleDismissDrag(velocityTracker.calculateVelocity().y) },
+                            onDragCancel = { settleDismissDrag(0f) },
+                        )
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                leading = {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                when {
+                                    lyricsFullscreen -> onLyricsFullscreenChange(false)
+                                    player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
+                                    else -> onClose()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                    }
+                },
+                center = {
+                    Text(
+                        text = player.sourceTitle.ifBlank { player.sourceHeader.ifBlank { strings.nowPlaying } },
+                        color = topBarBaseColor.copy(alpha = 0.92f),
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val devicesAccent = cloudSync.isRemoteControlling ||
+                            cloudSync.v1IncompatibleActiveDevice ||
+                            cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { showDevicesSheet = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = YnisonIcons.Devices,
+                                contentDescription = strings.ynisonDevicesButtonDesc,
+                                tint = if (devicesAccent) {
+                                    colors.controlsColorPrimaryDefaultEnabled
+                                } else {
+                                    topBarBaseColor.copy(alpha = 0.88f)
+                                },
+                                modifier = Modifier.size(21.dp),
+                            )
+                            if (devicesAccent) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 7.dp, end = 7.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (player.sidePanel == PlayerSidePanel.Queue) {
+                                        topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                        }
+                    }
+                },
+            )
+            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+                RemoteDeviceBannerStrip(
+                    activeDevice = remoteActiveDevice,
+                    onOpenDevices = { showDevicesSheet = true },
+                    onSwitchHere = onTakeOverHere,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        if (bottomScrollBlurFraction > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomInset + 36.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                bgColor.copy(alpha = 0.45f * bottomScrollBlurFraction),
+                            ),
+                        ),
+                    ),
+            )
         }
 
         // Sticky Bottom Mini-Player when scrolled down
@@ -1351,7 +1453,12 @@ internal fun MobileFullscreenPlayerView(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    start = startInset + 12.dp,
+                    end = endInset + 12.dp,
+                    top = 10.dp,
+                    bottom = bottomInset + 10.dp,
+                ),
         ) {
             if (track != null) {
                 val stickySwipeController = rememberTrackSwipeController()

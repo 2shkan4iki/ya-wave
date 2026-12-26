@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -150,6 +153,7 @@ import com.yawave.app.ui.player.extractCoverAuraColors
 import com.yawave.app.ui.player.extractTopRegionLuminance
 import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncConnectionState
@@ -186,6 +190,18 @@ private data class ProcessedArtwork(
 )
 
 internal const val MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD = 0.56f
+internal val MOBILE_PLAYER_TOP_BAR_HEIGHT = 58.dp
+internal const val MOBILE_HERO_ASPECT_RATIO = 0.95f
+internal const val MOBILE_LYRICS_COVER_BLUR_DP = 28f
+
+internal fun resolveMobileLyricsCoverBlurDp(lyricsOpen: Boolean): Float =
+    if (lyricsOpen) MOBILE_LYRICS_COVER_BLUR_DP else 0f
+
+internal fun shouldKeepMobileHeroBackdrop(
+    narrow: Boolean,
+    hasHeroCover: Boolean,
+    sidePanel: PlayerSidePanel,
+): Boolean = narrow && hasHeroCover && sidePanel != PlayerSidePanel.Queue
 
 internal fun resolveMobileTopBarDarkContent(
     narrow: Boolean,
@@ -211,17 +227,19 @@ internal fun computeMobileAuraVerticalMaskPx(
     mobileHeroAlpha: Float,
     scrollY: Float,
     heroHeightPx: Float,
+    heroTopOffsetPx: Float = 0f,
 ): Pair<Float, Float> {
     if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f) {
         return 0f to 0f
     }
-    val visibleHeroRatio = ((heroHeightPx - scrollY) / heroHeightPx).coerceIn(0f, 1f)
+    val totalHeroSpan = (heroTopOffsetPx + heroHeightPx).coerceAtLeast(1f)
+    val visibleHeroRatio = ((totalHeroSpan - scrollY) / totalHeroSpan).coerceIn(0f, 1f)
     val heroPresence = mobileHeroAlpha * visibleHeroRatio
     if (heroPresence <= 0.005f) {
         return 0f to 0f
     }
-    val rawStartY = (heroHeightPx * 0.46f - scrollY).coerceAtLeast(0f)
-    val rawEndY = (heroHeightPx * 0.96f - scrollY).coerceAtLeast(rawStartY + 1f)
+    val rawStartY = (heroTopOffsetPx + heroHeightPx * 0.46f - scrollY).coerceAtLeast(0f)
+    val rawEndY = (heroTopOffsetPx + heroHeightPx * 0.96f - scrollY).coerceAtLeast(rawStartY + 1f)
     val scaledStartY = rawStartY * mobileHeroAlpha
     val scaledEndY = (rawEndY * mobileHeroAlpha).coerceAtLeast(scaledStartY + 1f)
     return scaledStartY to scaledEndY
@@ -233,11 +251,13 @@ internal fun computeMobileAuraCenterYFraction(
     scrollY: Float,
     heroHeightPx: Float,
     containerHeightPx: Float,
+    heroTopOffsetPx: Float = 0f,
 ): Float {
     if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f || containerHeightPx <= 0f) {
         return 0.50f
     }
-    val heroBottomFrac = ((heroHeightPx - scrollY).coerceIn(0f, heroHeightPx) / containerHeightPx)
+    val totalHeroSpan = heroTopOffsetPx + heroHeightPx
+    val heroBottomFrac = ((totalHeroSpan - scrollY).coerceIn(0f, totalHeroSpan) / containerHeightPx)
         .coerceIn(0f, 0.72f) * mobileHeroAlpha
     return 0.50f + heroBottomFrac * 0.42f
 }
@@ -247,9 +267,11 @@ internal fun computeMobileAuraIntensity(
     mobileHeroAlpha: Float,
     scrollY: Float = 0f,
     heroHeightPx: Float = 1f,
+    heroTopOffsetPx: Float = 0f,
 ): Float {
     if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f) return 0.86f
-    val visibleHeroRatio = ((heroHeightPx - scrollY) / heroHeightPx).coerceIn(0f, 1f)
+    val totalHeroSpan = (heroTopOffsetPx + heroHeightPx).coerceAtLeast(1f)
+    val visibleHeroRatio = ((totalHeroSpan - scrollY) / totalHeroSpan).coerceIn(0f, 1f)
     val heroPresence = mobileHeroAlpha.coerceIn(0f, 1f) * visibleHeroRatio
     return (0.86f - 0.10f * heroPresence).coerceIn(0f, 1f)
 }
@@ -613,51 +635,31 @@ fun FullscreenPlayer(
                 }
             },
     ) {
+        val windowTop = LocalWindowControlsHeight.current
+        val topSafeInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val heroTopOffsetDp = (topSafeInset + windowTop + MOBILE_PLAYER_TOP_BAR_HEIGHT - 4.dp).coerceAtLeast(0.dp)
+        val heroTopOffsetPx = with(LocalDensity.current) { heroTopOffsetDp.toPx() }
+        val mobileLyricsOpen = narrow && player.sidePanel == PlayerSidePanel.Lyrics
         val mobileHeroAlphaState = animateFloatAsState(
             targetValue = if (
-                narrow &&
-                heroCoverUrl != null &&
-                player.sidePanel != PlayerSidePanel.Queue &&
-                !mobileLyricsFullscreen
+                shouldKeepMobileHeroBackdrop(
+                    narrow = narrow,
+                    hasHeroCover = heroCoverUrl != null,
+                    sidePanel = player.sidePanel,
+                )
             ) 1f else 0f,
             animationSpec = tween(durationMillis = 280),
             label = "mobileHeroBackdropAlpha",
         )
         val mobileHeroAlpha = mobileHeroAlphaState.value
-        val heroHeightPx = constraints.maxWidth * (4f / 3f)
-        val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val topLuminance = currentBackdrop?.topLuminance ?: 0f
-        val topIsLight = topLuminance >= MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD
-        val topBarDarkContent by remember(
-            narrow,
-            heroCoverUrl,
-            player.sidePanel,
-            mobileLyricsFullscreen,
-            topLuminance,
-            heroHeightPx,
-        ) {
-            derivedStateOf {
-                resolveMobileTopBarDarkContent(
-                    narrow = narrow,
-                    hasHeroCover = heroCoverUrl != null,
-                    mobileHeroAlpha = mobileHeroAlphaState.value,
-                    sidePanel = player.sidePanel,
-                    lyricsFullscreen = mobileLyricsFullscreen,
-                    topLuminance = topLuminance,
-                    scrollY = mobileScrollState.value.toFloat(),
-                    heroHeightPx = heroHeightPx,
-                )
-            }
-        }
-        val topScrimColor by animateColorAsState(
-            targetValue = if (topIsLight) {
-                Color.White.copy(alpha = 0.18f)
-            } else {
-                Color.Black.copy(alpha = 0.28f)
-            },
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            label = "mobileTopScrimColor",
+        val lyricsBlurProgress by animateFloatAsState(
+            targetValue = if (mobileLyricsOpen) 1f else 0f,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "mobileLyricsCoverBlur",
         )
+        val heroHeightPx = constraints.maxWidth / MOBILE_HERO_ASPECT_RATIO
+        val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val cpuBlurFallback = needsCpuBlurFallback()
 
         if (narrow) {
             if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
@@ -665,52 +667,108 @@ fun FullscreenPlayer(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .aspectRatio(3f / 4f)
+                        .aspectRatio(MOBILE_HERO_ASPECT_RATIO)
                         .graphicsLayer {
-                            val scrollY = mobileScrollState.value.toFloat()
-                            translationY = -scrollY
-                            alpha = if (scrollY >= heroHeightPx) 0f else mobileHeroAlphaState.value
+                            val effectiveScrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat()
+                            translationY = heroTopOffsetPx - effectiveScrollY
+                            alpha = if (effectiveScrollY >= heroTopOffsetPx + heroHeightPx) {
+                                0f
+                            } else {
+                                mobileHeroAlphaState.value
+                            }
                             clip = true
                         },
                 ) {
-                    val heroImageModifier = Modifier
-                        .fillMaxSize()
-                        .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
+                    val artworkBlurModifier = if (!cpuBlurFallback && lyricsBlurProgress > 0.005f) {
+                        Modifier.blur((lyricsBlurProgress * MOBILE_LYRICS_COVER_BLUR_DP).dp)
+                    } else {
+                        Modifier
+                    }
+                    val heroImageModifier = if (!cpuBlurFallback) {
+                        Modifier
+                            .fillMaxSize()
+                            .progressiveEdgeBlur(
+                                topHeightPx = heroHeightPx * 0.16f,
+                                bottomHeightPx = heroHeightPx * 0.45f,
+                                topMaxRadiusPx = 28f,
+                                bottomMaxRadiusPx = 76f,
+                            )
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
+                    }
                     val fade = backdropCrossfade.value.coerceIn(0f, 1f)
                     val prevSlot = previousBackdrop
                     val currSlot = currentBackdrop
-                    if (prevSlot != null && prevSlot.rawBitmap != null && fade < 1f) {
-                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
-                            Image(
-                                bitmap = prevSlot.rawBitmap,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = 1f - fade,
-                                modifier = heroImageModifier,
-                            )
+                    Box(modifier = Modifier.fillMaxSize().then(artworkBlurModifier)) {
+                        if (prevSlot != null && prevSlot.rawBitmap != null && fade < 1f) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
+                                Image(
+                                    bitmap = prevSlot.rawBitmap,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = 1f - fade,
+                                    modifier = heroImageModifier,
+                                )
+                            }
+                        }
+                        val currRaw = currSlot?.rawBitmap
+                        if (currRaw != null) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
+                                Image(
+                                    bitmap = currRaw,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = fade,
+                                    modifier = heroImageModifier,
+                                )
+                            }
+                        } else {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
+                                Image(
+                                    painter = heroPainter,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = heroImageModifier,
+                                )
+                            }
+                        }
+                        if (cpuBlurFallback && lyricsBlurProgress > 0.005f) {
+                            val prevBlurred = prevSlot?.blurredFull
+                            if (prevBlurred != null && fade < 1f) {
+                                Image(
+                                    bitmap = prevBlurred,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = (1f - fade) * lyricsBlurProgress,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            val currBlurred = currSlot?.blurredFull
+                            if (currBlurred != null) {
+                                Image(
+                                    bitmap = currBlurred,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = fade * lyricsBlurProgress,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
-                    val currRaw = currSlot?.rawBitmap
-                    if (currRaw != null) {
-                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
-                            Image(
-                                bitmap = currRaw,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = fade,
-                                modifier = heroImageModifier,
-                            )
-                        }
-                    } else {
-                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
-                            Image(
-                                painter = heroPainter,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = heroImageModifier,
-                            )
-                        }
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to bgColor,
+                                    0.06f to bgColor.copy(alpha = 0.88f),
+                                    0.13f to bgColor.copy(alpha = 0.42f),
+                                    0.22f to Color.Transparent,
+                                ),
+                            ),
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -723,6 +781,13 @@ fun FullscreenPlayer(
                                 ),
                             ),
                     )
+                    if (lyricsBlurProgress > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.24f * lyricsBlurProgress)),
+                        )
+                    }
                 }
             }
             if (beatPulse) {
@@ -736,52 +801,33 @@ fun FullscreenPlayer(
                         computeMobileAuraCenterYFraction(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = mobileScrollState.value.toFloat(),
+                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
                             containerHeightPx = containerHeightPx,
+                            heroTopOffsetPx = heroTopOffsetPx,
                         )
                     },
                     intensityProvider = {
                         computeMobileAuraIntensity(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = mobileScrollState.value.toFloat(),
+                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
+                            heroTopOffsetPx = heroTopOffsetPx,
                         )
                     },
                     verticalFadeMaskPxProvider = {
                         computeMobileAuraVerticalMaskPx(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = mobileScrollState.value.toFloat(),
+                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
+                            heroTopOffsetPx = heroTopOffsetPx,
                         )
                     },
                     fallbackColor = extractedColor,
                     coverColors = extractedAuraColors,
                     modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(80.dp)
-                        .graphicsLayer {
-                            val fadeStartPx = heroHeightPx * 0.50f
-                            val fadeRangePx = (heroHeightPx * 0.40f).coerceAtLeast(1f)
-                            val scrollFactor = (1f - (mobileScrollState.value - fadeStartPx) / fadeRangePx).coerceIn(0f, 1f)
-                            alpha = mobileHeroAlphaState.value * scrollFactor
-                        }
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    topScrimColor,
-                                    Color.Transparent,
-                                ),
-                            ),
-                        ),
                 )
             }
         } else {
@@ -974,68 +1020,68 @@ fun FullscreenPlayer(
         }
 
         val containerMaxWidth = maxWidth
-        val windowTop = LocalWindowControlsHeight.current
         val containerMaxHeight = (maxHeight - windowTop).coerceAtLeast(0.dp)
-        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
-            if (narrow) {
-                MobileFullscreenPlayerView(
-                    player = player,
-                    bgColor = bgColor,
-                    coverScaleProvider = coverScaleProvider,
-                    displayProgressProvider = displayProgressProvider,
-                    displayPositionSecProvider = displayPositionSecProvider,
-                    positionSecProvider = positionSecProvider,
-                    likedTrackIds = likedTrackIds,
-                    dislikedTrackIds = dislikedTrackIds,
-                    likedArtistIds = likedArtistIds,
-                    ownPlaylists = ownPlaylists,
-                    onDragProgress = { dragProgress = it },
-                    onCommitSeek = {
-                        dragProgress?.let(onSeek)
-                        dragProgress = null
-                    },
-                    onClose = onClose,
-                    onTogglePlay = onTogglePlay,
-                    onPrev = onPrev,
-                    onNext = onNext,
-                    onSeek = onSeek,
-                    onToggleLike = onToggleLike,
-                    onToggleDislike = onToggleDislike,
-                    onToggleLikeArtist = onToggleLikeArtist,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onSelectSidePanel = onSelectSidePanel,
-                    onSelectQueueIndex = onSelectQueueIndex,
-                    onOpenAlbum = onOpenAlbum,
-                    onArtistClick = onArtistClick,
-                    onStartTrackWave = onStartTrackWave,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onCreatePlaylist = onCreatePlaylist,
-                    onOpenSoundSettings = onOpenSoundSettings,
-                    onOpenTrackAbout = onOpenTrackAbout,
-                    onShareTrack = onShareTrack,
-                    onStartSleepTimer = onStartSleepTimer,
-                    onCancelSleepTimer = onCancelSleepTimer,
-                    onGetCachedArtistBrief = onGetCachedArtistBrief,
-                    onFetchArtistBrief = onFetchArtistBrief,
-                    dismissOffsetY = mobileDismissOffsetY,
-                    transitionStartFraction = transitionStartFraction,
-                    activeMixVisual = activeMixVisual,
-                    mixTransitionAnimation = mixTransitionAnimation,
-                    hasHeroBackdrop = heroCoverUrl != null,
-                    scrollState = mobileScrollState,
-                    lyricsFullscreen = mobileLyricsFullscreen,
-                    onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
-                    topBarDarkContent = topBarDarkContent,
-                    cloudSync = cloudSync,
-                    onTakeOverHere = onTakeOverHere,
-                    onTransferTo = onTransferTo,
-                    onDeviceVolumeChange = onDeviceVolumeChange,
-                    onTogglePrivateGroup = onTogglePrivateGroup,
-                    onReconnectSync = onReconnectSync,
-                    onOpenSyncSettings = onOpenSyncSettings,
-                )
-            } else {
+        if (narrow) {
+            MobileFullscreenPlayerView(
+                player = player,
+                bgColor = bgColor,
+                coverScaleProvider = coverScaleProvider,
+                displayProgressProvider = displayProgressProvider,
+                displayPositionSecProvider = displayPositionSecProvider,
+                positionSecProvider = positionSecProvider,
+                likedTrackIds = likedTrackIds,
+                dislikedTrackIds = dislikedTrackIds,
+                likedArtistIds = likedArtistIds,
+                ownPlaylists = ownPlaylists,
+                onDragProgress = { dragProgress = it },
+                onCommitSeek = {
+                    dragProgress?.let(onSeek)
+                    dragProgress = null
+                },
+                onClose = onClose,
+                onTogglePlay = onTogglePlay,
+                onPrev = onPrev,
+                onNext = onNext,
+                onSeek = onSeek,
+                onToggleLike = onToggleLike,
+                onToggleDislike = onToggleDislike,
+                onToggleLikeArtist = onToggleLikeArtist,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onSelectSidePanel = onSelectSidePanel,
+                onSelectQueueIndex = onSelectQueueIndex,
+                onOpenAlbum = onOpenAlbum,
+                onArtistClick = onArtistClick,
+                onStartTrackWave = onStartTrackWave,
+                onAddToPlaylist = onAddToPlaylist,
+                onCreatePlaylist = onCreatePlaylist,
+                onOpenSoundSettings = onOpenSoundSettings,
+                onOpenTrackAbout = onOpenTrackAbout,
+                onShareTrack = onShareTrack,
+                onStartSleepTimer = onStartSleepTimer,
+                onCancelSleepTimer = onCancelSleepTimer,
+                onGetCachedArtistBrief = onGetCachedArtistBrief,
+                onFetchArtistBrief = onFetchArtistBrief,
+                dismissOffsetY = mobileDismissOffsetY,
+                transitionStartFraction = transitionStartFraction,
+                activeMixVisual = activeMixVisual,
+                mixTransitionAnimation = mixTransitionAnimation,
+                hasHeroBackdrop = heroCoverUrl != null,
+                scrollState = mobileScrollState,
+                lyricsFullscreen = mobileLyricsFullscreen,
+                onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
+                topBarDarkContent = false,
+                windowTop = windowTop,
+                cloudSync = cloudSync,
+                onTakeOverHere = onTakeOverHere,
+                onTransferTo = onTransferTo,
+                onDeviceVolumeChange = onDeviceVolumeChange,
+                onTogglePrivateGroup = onTogglePrivateGroup,
+                onReconnectSync = onReconnectSync,
+                onOpenSyncSettings = onOpenSyncSettings,
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
                 DesktopFullscreenContent(
                     maxWidth = containerMaxWidth,
                     maxHeight = containerMaxHeight,
