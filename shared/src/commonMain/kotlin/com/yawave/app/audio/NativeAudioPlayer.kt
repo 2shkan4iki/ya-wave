@@ -125,6 +125,10 @@ class NativeAudioPlayer(
     private class CrossfadeSession(
         val genId: Long,
         val outgoingGenId: Long,
+        val incomingUrl: String,
+        val incomingUserAgent: String,
+        val incomingExpectFlac: Boolean,
+        val incomingNormalizationGainDb: Float,
         val durationMs: Long,
         val cueInSec: Float,
         val djMode: Boolean,
@@ -440,6 +444,10 @@ class NativeAudioPlayer(
         val session = CrossfadeSession(
             genId = newGenId,
             outgoingGenId = outgoingGenId,
+            incomingUrl = url,
+            incomingUserAgent = userAgent,
+            incomingExpectFlac = expectFlac,
+            incomingNormalizationGainDb = safeNormDb,
             durationMs = (safeDurationSec * 1000f).toLong().coerceAtLeast(100L),
             cueInSec = safeCueInSec,
             djMode = djMode,
@@ -538,9 +546,56 @@ class NativeAudioPlayer(
         if (released) return
         pendingStartOnResume = false
         userPaused = true
-        crossfadeSession?.let { it.lastTickMs = clockMs() }
 
-        backend.pause()
+        val session = crossfadeSession
+        if (session != null) {
+            if (session.committed) {
+                clearCrossfadeState(resetDsp = true)
+                backend.pause()
+                syncBassTapEnabled()
+            } else {
+                // Paused while incoming track was still preloading for crossfade.
+                // AppStore already switched currentTrack to the incoming track and currentGenId
+                // is already session.genId, so cancel the pending transition and load the
+                // incoming track paused at cueInSec with no crossfade.
+                clearCrossfadeState(resetDsp = true)
+                fallbackBackendGenId.store(0L)
+                backend.load(
+                    url = session.incomingUrl,
+                    userAgent = session.incomingUserAgent,
+                    autoPlay = false,
+                    expectFlac = session.incomingExpectFlac,
+                    normalizationGainDb = session.incomingNormalizationGainDb,
+                    startPositionSec = session.cueInSec,
+                    genId = session.genId,
+                    retireFadeOutMs = 0f,
+                )
+                lastPositionMs = (session.cueInSec * 1000f).toLong()
+                lastDurationMs = 0L
+                _state.value = AudioPlaybackState(
+                    status = PlaybackStatus.Paused,
+                    positionSec = session.cueInSec,
+                    durationSec = 0f,
+                    audioCodec = "",
+                    error = null,
+                    buffering = false,
+                    playbackInstanceId = session.genId,
+                    bufferedPositionSec = session.cueInSec,
+                    playbackRate = basePlaybackRate,
+                )
+                flushDeferredPreload()
+                syncBassTapEnabled()
+                notifyLifecycleIfChanged(
+                    isPlaying = false,
+                    isAudible = false,
+                    status = PlaybackStatus.Paused,
+                )
+                wakePollLoop()
+                return
+            }
+        } else {
+            backend.pause()
+        }
 
         val cur = _state.value
         val nextStatus = if (cur.status == PlaybackStatus.Playing || cur.status == PlaybackStatus.Loading) {
@@ -590,6 +645,11 @@ class NativeAudioPlayer(
     override fun seekTo(positionSec: Float) {
         if (released) return
         val safePos = positionSec.finiteOr(0f).coerceAtLeast(0f)
+        val session = crossfadeSession
+        if (session != null && session.committed) {
+            clearCrossfadeState(resetDsp = true)
+            syncBassTapEnabled()
+        }
         backend.seekTo(safePos)
         lastPositionMs = (safePos * 1000f).toLong()
         _state.value = _state.value.copy(positionSec = safePos)
