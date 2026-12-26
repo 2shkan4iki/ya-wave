@@ -29,6 +29,9 @@ final class IosSystemVolumeBridgeAdapter: NSObject, IosSystemVolumeHandler {
             guard let slider = view.subviews.first(where: { $0 is UISlider }) as? UISlider else {
                 return
             }
+            self.lock.lock()
+            self.lastProgrammaticTime = ProcessInfo.processInfo.systemUptime
+            self.lock.unlock()
             slider.setValue(clamped, animated: false)
             slider.sendActions(for: .touchUpInside)
         }

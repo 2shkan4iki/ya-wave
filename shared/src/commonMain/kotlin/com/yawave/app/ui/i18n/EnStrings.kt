@@ -1070,6 +1070,9 @@ object EnStrings : AppStrings {
     override val settingsNotificationsPermissionDeniedTitle: String = "Notifications blocked in system settings"
     override val settingsNotificationsPermissionDeniedDesc: String =
         "Tap to open system settings and allow YaWave notifications"
+    override val settingsNotificationsGrantPermission: String = "Allow notifications"
+    override val settingsNotificationsGrantPermissionDesc: String =
+        "Request system permission so local notifications can be delivered"
     override val settingsNotificationsIosSideloadTitle: String = "Local notifications (sideloading-compatible)"
     override val settingsNotificationsIosSideloadDesc: String =
         "Works without an Apple push certificate — checked locally on background refresh and app open"

@@ -467,8 +467,8 @@ fun FullscreenPlayer(
         }
     }
     val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
-    LaunchedEffect(activeClipUrl) {
-        if (activeClipUrl == null) {
+    LaunchedEffect(activeClipUrl, player.sidePanel) {
+        if (activeClipUrl == null || player.sidePanel == PlayerSidePanel.Queue) {
             nativeClipReady = false
         }
     }

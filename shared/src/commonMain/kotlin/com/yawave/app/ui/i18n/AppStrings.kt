@@ -901,6 +901,8 @@ interface AppStrings {
     val settingsNotificationsMasterDesc: String
     val settingsNotificationsPermissionDeniedTitle: String
     val settingsNotificationsPermissionDeniedDesc: String
+    val settingsNotificationsGrantPermission: String
+    val settingsNotificationsGrantPermissionDesc: String
     val settingsNotificationsIosSideloadTitle: String
     val settingsNotificationsIosSideloadDesc: String
     val settingsNotificationsCategoriesGroup: String

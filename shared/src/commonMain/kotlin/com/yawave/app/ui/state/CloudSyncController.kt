@@ -539,7 +539,7 @@ class CloudSyncController internal constructor(
         if (PlatformDeviceVolume.controlsSystemVolume) {
             PlatformDeviceVolume.stopObserving()
         }
-        stopSimultaneousMirroring(pauseLocal = false)
+        stopSimultaneousMirroring(pauseLocal = mirroredTrackId != null)
         engineRunning = false
         engine?.stop(releaseActivityIfActive = releaseActivity)
     }
@@ -661,7 +661,7 @@ class CloudSyncController internal constructor(
         pendingLocalTakeoverUntilMs = 0L
         cancelBackgroundGraceDisconnect()
         stopRemoteInterpolation()
-        stopSimultaneousMirroring(pauseLocal = false)
+        stopSimultaneousMirroring(pauseLocal = mirroredTrackId != null)
         if (PlatformDeviceVolume.controlsSystemVolume) {
             PlatformDeviceVolume.stopObserving()
         }
@@ -778,7 +778,7 @@ class CloudSyncController internal constructor(
         }
 
         if (mirroredTrackId != null) {
-            stopSimultaneousMirroring(pauseLocal = false)
+            stopSimultaneousMirroring(pauseLocal = !snap.isActive && !isLocalTakeoverPending())
         }
         stopRemoteInterpolation()
         lastRemoteQueueKey = ""
@@ -915,8 +915,9 @@ class CloudSyncController internal constructor(
         ) / 1000f
 
         val audioState = audio.state.value
+        val loadInFlight = mirroredTrackId == track.id && store.isMirroredLoadInFlight(track.id)
         val needsLoad = mirroredTrackId != track.id ||
-            audioState.status == PlaybackStatus.Idle ||
+            (audioState.status == PlaybackStatus.Idle && !loadInFlight) ||
             audioState.status == PlaybackStatus.Error
         if (needsLoad) {
             mirroredTrackId = track.id
@@ -928,6 +929,7 @@ class CloudSyncController internal constructor(
             )
             return
         }
+        if (loadInFlight) return
 
         if (paused && audioState.status == PlaybackStatus.Playing) {
             audio.pause()

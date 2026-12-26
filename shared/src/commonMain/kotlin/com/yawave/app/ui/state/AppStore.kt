@@ -467,6 +467,7 @@ class AppStore(
     private var savedGuestLocalDjSettings: SyncRoomDjSettings? = null
     private var lastHandledGuestTransitionEventId: Long = 0L
     private var streamLoadJob: Job? = null
+    private var mirroredLoadingTrackId: String? = null
     internal var wavePlayJob: Job? = null
     internal var waveMoreJob: Job? = null
     internal var waveSettingsJob: Job? = null
@@ -5386,6 +5387,7 @@ class AppStore(
     ) {
         val player = audioPlayer ?: return
         if (syncRoomController.isActiveGuest) return
+        if (cloudSyncController.isRemoteControlling && !cloudSyncController.isSimultaneousMirroring) return
         val st = _state.value
         val shouldPlay = st.player.isPlaying
         val isHost = syncRoomController.isActiveHost
@@ -8816,20 +8818,39 @@ class AppStore(
     ) {
         val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
         audioPlayer?.setPlaybackRate(safeSpeed)
+        mirroredLoadingTrackId = track.id
         startTrackPlayback(
             track = track,
             startPositionSec = startPositionSec.coerceAtLeast(0f),
             preservePlayState = true,
             preserveFeedbackState = true,
         )
+        val job = streamLoadJob
+        if (job != null && job.isActive) {
+            job.invokeOnCompletion {
+                if (mirroredLoadingTrackId == track.id && streamLoadJob === job) {
+                    mirroredLoadingTrackId = null
+                }
+            }
+        } else {
+            mirroredLoadingTrackId = null
+        }
         if (!autoPlay) {
             audioPlayer?.pause()
         }
     }
 
     internal fun pauseMirroredCloudAudio() {
+        mirroredLoadingTrackId = null
+        streamLoadJob?.cancel()
+        streamLoadJob = null
+        playbackGeneration++
         audioPlayer?.pause()
     }
+
+    internal fun isMirroredLoadInFlight(trackId: String): Boolean =
+        streamLoadJob?.isActive == true &&
+            (mirroredLoadingTrackId == trackId || _state.value.player.currentTrack?.id == trackId)
 }
 
 private fun isTestScopeContext(scope: CoroutineScope): Boolean =

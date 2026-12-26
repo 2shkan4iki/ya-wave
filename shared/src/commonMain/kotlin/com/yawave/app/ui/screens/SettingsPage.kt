@@ -2297,6 +2297,15 @@ internal fun NotificationsSettingsContent(
                 description = strings.settingsNotificationsPermissionDeniedDesc,
                 onClick = store::openNotificationSystemSettings,
             )
+        } else if (
+            state.notificationsEnabled &&
+            state.notificationPermissionState == NotificationPermissionState.NotDetermined
+        ) {
+            SettingItemRow(
+                title = strings.settingsNotificationsGrantPermission,
+                description = strings.settingsNotificationsGrantPermissionDesc,
+                onClick = { store.setNotificationsEnabled(true) },
+            )
         }
 
         if (isIos) {

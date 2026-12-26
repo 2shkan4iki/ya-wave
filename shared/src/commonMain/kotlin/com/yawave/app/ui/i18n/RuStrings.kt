@@ -1087,6 +1087,9 @@ object RuStrings : AppStrings {
     override val settingsNotificationsPermissionDeniedTitle: String = "Уведомления запрещены в системе"
     override val settingsNotificationsPermissionDeniedDesc: String =
         "Нажмите, чтобы открыть системные настройки и разрешить уведомления YaWave"
+    override val settingsNotificationsGrantPermission: String = "Разрешить уведомления"
+    override val settingsNotificationsGrantPermissionDesc: String =
+        "Запросить системное разрешение, чтобы уведомления начали приходить"
     override val settingsNotificationsIosSideloadTitle: String = "Локальные уведомления (без push-сертификата)"
     override val settingsNotificationsIosSideloadDesc: String =
         "Работают при сайдлоадинге без платного аккаунта Apple — обновления проверяются локально при фоновом обновлении и открытии приложения"
