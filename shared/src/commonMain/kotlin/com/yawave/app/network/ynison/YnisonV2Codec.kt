@@ -194,26 +194,31 @@ object YnisonV2Codec {
             put("activity_interception_type", interception.wireName)
             when (request) {
                 is YnisonV2Request.Connect -> {
-                    put("connect", encodeConnect(request))
+                    put("connect_command", encodeConnect(request))
                 }
                 is YnisonV2Request.PlayerStateUpdate -> {
-                    put("player_state_update", encodePlayerStateUpdate(request.version, request.command))
+                    put("player_state_command", encodePlayerStateUpdate(request.version, request.command))
                 }
                 is YnisonV2Request.PlayerCommandRequest -> {
                     put("player_command", encodePlayerCommandRequest(request.expectedRevision, request.command))
                 }
                 is YnisonV2Request.Volume -> {
                     put(
-                        "volume",
+                        "volume_command",
                         buildJsonObject {
                             put("device_id", request.deviceId)
-                            put("volume", request.volume.coerceIn(0.0, 1.0))
+                            put(
+                                "volume_info",
+                                buildJsonObject {
+                                    put("volume", request.volume.coerceIn(0.0, 1.0))
+                                },
+                            )
                         },
                     )
                 }
                 is YnisonV2Request.ActiveDevice -> {
                     put(
-                        "active_device",
+                        "active_device_command",
                         buildJsonObject {
                             val id = request.deviceId
                             if (!id.isNullOrEmpty()) {
@@ -224,7 +229,7 @@ object YnisonV2Codec {
                 }
                 is YnisonV2Request.SessionParams -> {
                     put(
-                        "session_params",
+                        "session_params_command",
                         buildJsonObject {
                             put("mute_events_if_passive", request.muteEventsIfPassive)
                             put("connection_type", request.connectionType.wireName)
@@ -237,9 +242,9 @@ object YnisonV2Codec {
     }
 
     private fun encodeConnect(req: YnisonV2Request.Connect): JsonObject = buildJsonObject {
-        put("player_state", encodePlayerStateSnapshot(req.playerStateSnapshot))
+        put("player_state_snapshot", encodePlayerStateSnapshot(req.playerStateSnapshot))
         put(
-            "device",
+            "device_snapshot",
             buildJsonObject {
                 put(
                     "info",
@@ -259,11 +264,16 @@ object YnisonV2Codec {
                         put("can_be_volume_controlled", req.profile.canBeVolumeControlled)
                     },
                 )
-                put("volume", req.volume.coerceIn(0.0, 1.0))
+                put(
+                    "volume_info",
+                    buildJsonObject {
+                        put("volume", req.volume.coerceIn(0.0, 1.0))
+                    },
+                )
+                put("connection_type", req.profile.connectionType.wireName)
+                put("is_currently_active", req.isCurrentlyActive)
             },
         )
-        put("is_currently_active", req.isCurrentlyActive)
-        put("connection_type", req.profile.connectionType.wireName)
     }
 
     private fun encodePlayerStateSnapshot(snapshot: YnisonPlayerStateSnapshot): JsonObject = buildJsonObject {
@@ -325,60 +335,56 @@ object YnisonV2Codec {
         put("track_source_key", playable.trackSourceKey)
     }
 
-    private fun encodePhonotekaEntity(entity: YnisonPhonotekaEntity): JsonObject = buildJsonObject {
-        when (entity) {
-            is YnisonPhonotekaEntity.Artist -> {
-                put("artist", buildJsonObject { put("id", entity.id) })
-            }
-            is YnisonPhonotekaEntity.Playlist -> {
-                put(
-                    "playlist",
-                    buildJsonObject {
-                        put("id", entity.id)
-                        entity.filter?.let { put("filter", it) }
-                    },
-                )
-            }
-            is YnisonPhonotekaEntity.Album -> {
-                put(
-                    "album",
-                    buildJsonObject {
-                        put("id", entity.id)
-                        put("type", entity.type.wireName)
-                    },
-                )
-            }
-            is YnisonPhonotekaEntity.SourceTrack -> {
-                put(
-                    "source_track",
-                    buildJsonObject {
-                        put("id", entity.id)
-                        put("title", entity.title)
-                    },
-                )
-            }
-        }
-    }
-
     private fun encodeTrackSource(source: YnisonTrackSource): JsonObject = buildJsonObject {
         when (source) {
             is YnisonTrackSource.WaveSource -> {
+                put("analytics_context", encodeAnalyticsContext(source.analyticsContext))
                 put(
                     "wave_source",
                     buildJsonObject {
-                        put("seeds", buildJsonArray { source.seeds.forEach { add(JsonPrimitive(it)) } })
                         put("source_type", source.sourceType.wireName)
-                        put("analytics_context", encodeAnalyticsContext(source.analyticsContext))
+                        put("seeds", buildJsonArray { source.seeds.forEach { add(JsonPrimitive(it)) } })
                     },
                 )
             }
             is YnisonTrackSource.PhonotekaSource -> {
+                put("analytics_context", encodeAnalyticsContext(source.analyticsContext))
                 put(
                     "phonoteka_source",
                     buildJsonObject {
-                        put("entity", encodePhonotekaEntity(source.entity))
                         put("entity_context", source.entityContext.wireName)
-                        put("analytics_context", encodeAnalyticsContext(source.analyticsContext))
+                        when (val entity = source.entity) {
+                            is YnisonPhonotekaEntity.Artist -> {
+                                put("artist", buildJsonObject { put("id", entity.id) })
+                            }
+                            is YnisonPhonotekaEntity.Playlist -> {
+                                put(
+                                    "playlist",
+                                    buildJsonObject {
+                                        put("id", entity.id)
+                                        entity.filter?.let { put("filter", it) }
+                                    },
+                                )
+                            }
+                            is YnisonPhonotekaEntity.Album -> {
+                                put(
+                                    "album",
+                                    buildJsonObject {
+                                        put("id", entity.id)
+                                        put("type", entity.type.wireName)
+                                    },
+                                )
+                            }
+                            is YnisonPhonotekaEntity.SourceTrack -> {
+                                put(
+                                    "source_track",
+                                    buildJsonObject {
+                                        put("id", entity.id)
+                                        put("title", entity.title)
+                                    },
+                                )
+                            }
+                        }
                     },
                 )
             }
@@ -408,21 +414,19 @@ object YnisonV2Codec {
                             buildJsonArray { queue.playableList.forEach { add(encodeTrackPlayable(it)) } },
                         )
                         queue.waveEntity?.let { put("wave_entity", encodeWaveEntity(it)) }
-                        if (queue.trackSources.isNotEmpty()) {
-                            put(
-                                "track_sources",
-                                buildJsonArray {
-                                    for (entry in queue.trackSources) {
-                                        add(
-                                            buildJsonObject {
-                                                put("key", entry.key)
-                                                put("source", encodeTrackSource(entry.source))
-                                            },
-                                        )
-                                    }
-                                },
-                            )
-                        }
+                        put(
+                            "track_sources",
+                            buildJsonArray {
+                                for (entry in queue.trackSources) {
+                                    add(
+                                        buildJsonObject {
+                                            put("key", entry.key)
+                                            put("track_source", encodeTrackSource(entry.source))
+                                        },
+                                    )
+                                }
+                            },
+                        )
                     },
                 )
             }
@@ -431,7 +435,13 @@ object YnisonV2Codec {
                     "generative_queue",
                     buildJsonObject {
                         put("id", queue.id)
-                        put("playable_id", queue.playableId)
+                        put(
+                            "playable",
+                            buildJsonObject {
+                                put("id", queue.playableId)
+                                put("analytics_context", encodeAnalyticsContext(queue.analyticsContext))
+                            },
+                        )
                     },
                 )
             }
@@ -440,7 +450,13 @@ object YnisonV2Codec {
                     "fm_radio_queue",
                     buildJsonObject {
                         put("id", queue.id)
-                        put("playable_id", queue.playableId)
+                        put(
+                            "playable",
+                            buildJsonObject {
+                                put("id", queue.playableId)
+                                put("analytics_context", encodeAnalyticsContext(queue.analyticsContext))
+                            },
+                        )
                     },
                 )
             }
@@ -450,7 +466,20 @@ object YnisonV2Codec {
                     buildJsonObject {
                         put("id", queue.id)
                         put("current_playable_index", queue.currentPlayableIndex)
-                        put("clip_ids", buildJsonArray { queue.clipIds.forEach { add(JsonPrimitive(it)) } })
+                        put(
+                            "playable_list",
+                            buildJsonArray {
+                                queue.clipIds.forEach { clipId ->
+                                    add(
+                                        buildJsonObject {
+                                            put("clip_id", clipId)
+                                            put("video_clip_source_key", 0)
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        put("video_clip_sources", buildJsonArray {})
                     },
                 )
             }
@@ -483,11 +512,16 @@ object YnisonV2Codec {
     }
 
     private fun encodePhonotekaStartOptions(options: PhonotekaStartOptions): JsonObject = buildJsonObject {
-        options.startTrackId?.let { put("start_track_id", it) }
-        options.startIndex?.let { put("start_index", it) }
-        put("shuffle", options.shuffle)
+        options.startIndex?.let { put("initial_index", it) }
         put("repeat_mode", options.repeatMode.wireName)
-        put("entity_context", options.entityContext.wireName)
+        put(
+            "shuffle_mode",
+            if (options.shuffle) {
+                YnisonShuffleMode.SHUFFLE_MODE_ON.wireName
+            } else {
+                YnisonShuffleMode.SHUFFLE_MODE_OFF_BY_DEFAULT.wireName
+            },
+        )
     }
 
     private fun encodePlaybackStartRequest(
@@ -500,9 +534,14 @@ object YnisonV2Codec {
                 put(
                     "play_album",
                     buildJsonObject {
-                        put("album_id", request.albumId)
-                        put("album_type", request.albumType.wireName)
-                        put("options", encodePhonotekaStartOptions(request.options))
+                        put(
+                            "album",
+                            buildJsonObject {
+                                put("id", request.albumId)
+                                put("type", request.albumType.wireName)
+                            },
+                        )
+                        put("start_options", encodePhonotekaStartOptions(request.options))
                     },
                 )
             }
@@ -510,9 +549,14 @@ object YnisonV2Codec {
                 put(
                     "play_playlist",
                     buildJsonObject {
-                        put("playlist_id", request.playlistId)
-                        request.filter?.let { put("filter", it) }
-                        put("options", encodePhonotekaStartOptions(request.options))
+                        put(
+                            "playlist",
+                            buildJsonObject {
+                                put("id", request.playlistId)
+                                request.filter?.let { put("filter", it) }
+                            },
+                        )
+                        put("start_options", encodePhonotekaStartOptions(request.options))
                     },
                 )
             }
@@ -520,8 +564,8 @@ object YnisonV2Codec {
                 put(
                     "play_artist",
                     buildJsonObject {
-                        put("artist_id", request.artistId)
-                        put("options", encodePhonotekaStartOptions(request.options))
+                        put("artist", buildJsonObject { put("id", request.artistId) })
+                        put("start_options", encodePhonotekaStartOptions(request.options))
                     },
                 )
             }
@@ -530,26 +574,47 @@ object YnisonV2Codec {
                     "play_wave",
                     buildJsonObject {
                         put("seeds", buildJsonArray { request.seeds.forEach { add(JsonPrimitive(it)) } })
-                        request.sessionId?.let { put("session_id", it) }
-                        request.startTrackId?.let { put("start_track_id", it) }
-                        put("start_type", request.startType.wireName)
+                        put(
+                            "playable_list",
+                            buildJsonArray {
+                                request.startTrackId?.takeIf { it.isNotBlank() }?.let { tid ->
+                                    add(encodeTrackRef(YnisonTrackRef(id = tid)))
+                                }
+                            },
+                        )
+                        put("recommended_playables", buildJsonArray {})
+                        put("repeat_mode", YnisonRepeatMode.REPEAT_MODE_NONE_BY_DEFAULT.wireName)
+                        put("shuffle_mode", YnisonShuffleMode.SHUFFLE_MODE_OFF_BY_DEFAULT.wireName)
+                        when (request.startType) {
+                            WaveStartType.START_FROM_RECOMMENDED_TRACK -> put("start_from_recommended_track", buildJsonObject {})
+                            WaveStartType.START_FROM_LAST_PLAYABLE -> put("start_from_last_playable", buildJsonObject {})
+                            WaveStartType.START_FROM_INDEX -> put(
+                                "start_from_index",
+                                buildJsonObject {
+                                    put("initial_index", 0)
+                                    put("live_index", 0)
+                                },
+                            )
+                            WaveStartType.UNSPECIFIED -> Unit
+                        }
                     },
                 )
             }
             is YnisonPlaybackStartRequest.PlayGenerative -> {
-                put("play_generative", buildJsonObject { put("id", request.id) })
+                put("play_generative", buildJsonObject { put("stream_name", request.id) })
             }
             is YnisonPlaybackStartRequest.PlayVideoClips -> {
                 put(
                     "play_video_clips",
                     buildJsonObject {
-                        put("clip_ids", buildJsonArray { request.clipIds.forEach { add(JsonPrimitive(it)) } })
-                        put("start_index", request.startIndex)
+                        put("queue_kind", "")
+                        put("video_clip_ids", buildJsonArray { request.clipIds.forEach { add(JsonPrimitive(it)) } })
+                        put("initial_index", request.startIndex)
                     },
                 )
             }
             is YnisonPlaybackStartRequest.PlayFmRadio -> {
-                put("play_fm_radio", buildJsonObject { put("id", request.id) })
+                put("play_fm_radio", buildJsonObject { put("stream_slug", request.id) })
             }
         }
     }
@@ -650,6 +715,15 @@ object YnisonV2Codec {
             return YnisonV2Event.ServerError(decodeServerError(errObj, rid))
         }
 
+        (container.field("active_device_update", "activeDeviceUpdate") as? JsonObject)?.let { activeUpdateObj ->
+            val fullObj = (activeUpdateObj.field("full_state", "fullState") as? JsonObject) ?: activeUpdateObj
+            return YnisonV2Event.FullState(
+                rid = rid,
+                fullState = decodeFullState(fullObj),
+                isHandover = true,
+            )
+        }
+
         (container.field("full_state", "fullState") as? JsonObject)?.let { fullObj ->
             val isHandover = container.field("is_handover", "isHandover")?.asBoolFlexible()
                 ?: fullObj.field("is_handover", "isHandover")?.asBoolFlexible()
@@ -739,11 +813,15 @@ object YnisonV2Codec {
             canBeRemoteController = capObj?.field("can_be_remote_controller", "canBeRemoteController")?.asBoolFlexible() ?: false,
             canBeVolumeControlled = capObj?.field("can_be_volume_controlled", "canBeVolumeControlled")?.asBoolFlexible() ?: false,
         )
+        val sessionObj = obj.field("session") as? JsonObject
+        val sessionId = sessionObj?.field("id")?.asLongFlexible()
+            ?: obj.field("session_id", "sessionId")?.asLongFlexible()
+            ?: 0L
         return YnisonDevice(
             info = info,
             capabilities = caps,
             volume = volume,
-            sessionId = obj.field("session_id", "sessionId")?.asLongFlexible() ?: 0L,
+            sessionId = sessionId,
             isOffline = obj.field("is_offline", "isOffline")?.asBoolFlexible() ?: false,
         )
     }
@@ -843,20 +921,23 @@ object YnisonV2Codec {
     }
 
     private fun decodeTrackSource(obj: JsonObject): YnisonTrackSource {
+        val outerAnalytics = obj.field("analytics_context", "analyticsContext") as? JsonObject
         (obj.field("wave_source", "waveSource") as? JsonObject)?.let { ws ->
             val seeds = (ws.field("seeds") as? JsonArray)?.mapNotNull { it.asStringFlexible() }.orEmpty()
+            val analyticsObj = outerAnalytics ?: (ws.field("analytics_context", "analyticsContext") as? JsonObject)
             return YnisonTrackSource.WaveSource(
                 seeds = seeds,
                 sourceType = YnisonSourceType.fromWire(ws.field("source_type", "sourceType")?.asStringFlexible()),
-                analyticsContext = decodeAnalyticsContext(ws.field("analytics_context", "analyticsContext") as? JsonObject),
+                analyticsContext = decodeAnalyticsContext(analyticsObj),
             )
         }
         val ps = (obj.field("phonoteka_source", "phonotekaSource") as? JsonObject) ?: obj
         val entityObj = (ps.field("entity") as? JsonObject) ?: ps
+        val analyticsObj = outerAnalytics ?: (ps.field("analytics_context", "analyticsContext") as? JsonObject)
         return YnisonTrackSource.PhonotekaSource(
             entity = decodePhonotekaEntity(entityObj),
             entityContext = YnisonEntityContext.fromWire(ps.field("entity_context", "entityContext")?.asStringFlexible()),
-            analyticsContext = decodeAnalyticsContext(ps.field("analytics_context", "analyticsContext") as? JsonObject),
+            analyticsContext = decodeAnalyticsContext(analyticsObj),
         )
     }
 
@@ -879,7 +960,7 @@ object YnisonV2Codec {
                 ?.mapNotNull { elem ->
                     val entryObj = elem as? JsonObject ?: return@mapNotNull null
                     val key = entryObj.field("key")?.asIntFlexible() ?: 0
-                    val srcObj = entryObj.field("source") as? JsonObject ?: return@mapNotNull null
+                    val srcObj = entryObj.field("track_source", "trackSource", "source") as? JsonObject ?: return@mapNotNull null
                     YnisonTrackSourceEntry(key = key, source = decodeTrackSource(srcObj))
                 }
                 .orEmpty()
@@ -894,26 +975,36 @@ object YnisonV2Codec {
         }
 
         (obj.field("generative_queue", "generativeQueue") as? JsonObject)?.let { gq ->
+            val playableObj = gq.field("playable") as? JsonObject
+            val playableId = playableObj?.field("id")?.asStringFlexible()
+                ?: gq.field("playable_id", "playableId")?.asStringFlexible().orEmpty()
             return YnisonQueue.GenerativeQueue(
                 id = gq.field("id")?.asStringFlexible().orEmpty(),
-                playableId = gq.field("playable_id", "playableId")?.asStringFlexible().orEmpty(),
+                playableId = playableId,
                 analyticsContext = analytics,
             )
         }
 
         (obj.field("fm_radio_queue", "fmRadioQueue") as? JsonObject)?.let { fq ->
+            val playableObj = fq.field("playable") as? JsonObject
+            val playableId = playableObj?.field("id")?.asStringFlexible()
+                ?: fq.field("playable_id", "playableId")?.asStringFlexible().orEmpty()
             return YnisonQueue.FmRadioQueue(
                 id = fq.field("id")?.asStringFlexible().orEmpty(),
-                playableId = fq.field("playable_id", "playableId")?.asStringFlexible().orEmpty(),
+                playableId = playableId,
                 analyticsContext = analytics,
             )
         }
 
         (obj.field("video_wave_queue", "videoWaveQueue") as? JsonObject)?.let { vq ->
+            val clipIds = (vq.field("playable_list", "playableList") as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.field("clip_id", "clipId")?.asStringFlexible() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: (vq.field("clip_ids", "clipIds") as? JsonArray)?.mapNotNull { it.asStringFlexible() }.orEmpty()
             return YnisonQueue.VideoWaveQueue(
                 id = vq.field("id")?.asStringFlexible().orEmpty(),
                 currentPlayableIndex = vq.field("current_playable_index", "currentPlayableIndex")?.asIntFlexible() ?: 0,
-                clipIds = (vq.field("clip_ids", "clipIds") as? JsonArray)?.mapNotNull { it.asStringFlexible() }.orEmpty(),
+                clipIds = clipIds,
                 analyticsContext = analytics,
             )
         }
@@ -1033,54 +1124,93 @@ object YnisonV2Codec {
         )
     }
 
-    private fun decodePhonotekaStartOptions(obj: JsonObject?): PhonotekaStartOptions = PhonotekaStartOptions(
-        startTrackId = obj?.field("start_track_id", "startTrackId")?.asStringFlexible(),
-        startIndex = obj?.field("start_index", "startIndex")?.asIntFlexible(),
-        shuffle = obj?.field("shuffle")?.asBoolFlexible() ?: false,
-        repeatMode = YnisonRepeatMode.fromWire(obj?.field("repeat_mode", "repeatMode")?.asStringFlexible()),
-        entityContext = YnisonEntityContext.fromWire(obj?.field("entity_context", "entityContext")?.asStringFlexible()),
-    )
+    private fun decodePhonotekaStartOptions(obj: JsonObject?): PhonotekaStartOptions {
+        val shuffleModeRaw = obj?.field("shuffle_mode", "shuffleMode")?.asStringFlexible()
+        val shuffle = if (shuffleModeRaw != null) {
+            YnisonShuffleMode.fromWire(shuffleModeRaw) == YnisonShuffleMode.SHUFFLE_MODE_ON
+        } else {
+            obj?.field("shuffle")?.asBoolFlexible() ?: false
+        }
+        return PhonotekaStartOptions(
+            startTrackId = obj?.field("start_track_id", "startTrackId")?.asStringFlexible(),
+            startIndex = obj?.field("initial_index", "initialIndex", "start_index", "startIndex")?.asIntFlexible(),
+            shuffle = shuffle,
+            repeatMode = YnisonRepeatMode.fromWire(obj?.field("repeat_mode", "repeatMode")?.asStringFlexible()),
+            entityContext = YnisonEntityContext.fromWire(obj?.field("entity_context", "entityContext")?.asStringFlexible()),
+        )
+    }
 
     private fun decodePlaybackStartRequest(obj: JsonObject): YnisonPlaybackStartRequest? {
         (obj.field("play_album", "playAlbum") as? JsonObject)?.let {
+            val albumObj = it.field("album") as? JsonObject
             return YnisonPlaybackStartRequest.PlayAlbum(
-                albumId = it.field("album_id", "albumId")?.asStringFlexible().orEmpty(),
-                albumType = YnisonAlbumType.fromWire(it.field("album_type", "albumType")?.asStringFlexible()),
-                options = decodePhonotekaStartOptions(it.field("options") as? JsonObject),
+                albumId = albumObj?.field("id")?.asStringFlexible()
+                    ?: it.field("album_id", "albumId")?.asStringFlexible().orEmpty(),
+                albumType = YnisonAlbumType.fromWire(
+                    albumObj?.field("type")?.asStringFlexible()
+                        ?: it.field("album_type", "albumType")?.asStringFlexible(),
+                ),
+                options = decodePhonotekaStartOptions(
+                    it.field("start_options", "startOptions", "options") as? JsonObject,
+                ),
             )
         }
         (obj.field("play_playlist", "playPlaylist") as? JsonObject)?.let {
+            val plObj = it.field("playlist") as? JsonObject
             return YnisonPlaybackStartRequest.PlayPlaylist(
-                playlistId = it.field("playlist_id", "playlistId")?.asStringFlexible().orEmpty(),
-                filter = it.field("filter")?.asStringFlexible(),
-                options = decodePhonotekaStartOptions(it.field("options") as? JsonObject),
+                playlistId = plObj?.field("id")?.asStringFlexible()
+                    ?: it.field("playlist_id", "playlistId")?.asStringFlexible().orEmpty(),
+                filter = plObj?.field("filter")?.asStringFlexible()
+                    ?: it.field("filter")?.asStringFlexible(),
+                options = decodePhonotekaStartOptions(
+                    it.field("start_options", "startOptions", "options") as? JsonObject,
+                ),
             )
         }
         (obj.field("play_artist", "playArtist") as? JsonObject)?.let {
+            val artObj = it.field("artist") as? JsonObject
             return YnisonPlaybackStartRequest.PlayArtist(
-                artistId = it.field("artist_id", "artistId")?.asStringFlexible().orEmpty(),
-                options = decodePhonotekaStartOptions(it.field("options") as? JsonObject),
+                artistId = artObj?.field("id")?.asStringFlexible()
+                    ?: it.field("artist_id", "artistId")?.asStringFlexible().orEmpty(),
+                options = decodePhonotekaStartOptions(
+                    it.field("start_options", "startOptions", "options") as? JsonObject,
+                ),
             )
         }
         (obj.field("play_wave", "playWave") as? JsonObject)?.let {
+            val playableTrackId = (it.field("playable_list", "playableList") as? JsonArray)
+                ?.firstOrNull()
+                ?.let { el -> (el as? JsonObject)?.field("id")?.asStringFlexible() }
+            val startType = when {
+                it.field("start_from_recommended_track", "startFromRecommendedTrack") != null -> WaveStartType.START_FROM_RECOMMENDED_TRACK
+                it.field("start_from_last_playable", "startFromLastPlayable") != null -> WaveStartType.START_FROM_LAST_PLAYABLE
+                it.field("start_from_index", "startFromIndex") != null -> WaveStartType.START_FROM_INDEX
+                else -> WaveStartType.fromWire(it.field("start_type", "startType")?.asStringFlexible())
+            }
             return YnisonPlaybackStartRequest.PlayWave(
                 seeds = (it.field("seeds") as? JsonArray)?.mapNotNull { s -> s.asStringFlexible() }.orEmpty(),
                 sessionId = it.field("session_id", "sessionId")?.asStringFlexible(),
-                startTrackId = it.field("start_track_id", "startTrackId")?.asStringFlexible(),
-                startType = WaveStartType.fromWire(it.field("start_type", "startType")?.asStringFlexible()),
+                startTrackId = it.field("start_track_id", "startTrackId")?.asStringFlexible() ?: playableTrackId,
+                startType = startType,
             )
         }
         (obj.field("play_generative", "playGenerative") as? JsonObject)?.let {
-            return YnisonPlaybackStartRequest.PlayGenerative(id = it.field("id")?.asStringFlexible().orEmpty())
+            return YnisonPlaybackStartRequest.PlayGenerative(
+                id = it.field("stream_name", "streamName", "id")?.asStringFlexible().orEmpty(),
+            )
         }
         (obj.field("play_video_clips", "playVideoClips") as? JsonObject)?.let {
             return YnisonPlaybackStartRequest.PlayVideoClips(
-                clipIds = (it.field("clip_ids", "clipIds") as? JsonArray)?.mapNotNull { c -> c.asStringFlexible() }.orEmpty(),
-                startIndex = it.field("start_index", "startIndex")?.asIntFlexible() ?: 0,
+                clipIds = (it.field("video_clip_ids", "videoClipIds", "clip_ids", "clipIds") as? JsonArray)
+                    ?.mapNotNull { c -> c.asStringFlexible() }
+                    .orEmpty(),
+                startIndex = it.field("initial_index", "initialIndex", "start_index", "startIndex")?.asIntFlexible() ?: 0,
             )
         }
         (obj.field("play_fm_radio", "playFmRadio") as? JsonObject)?.let {
-            return YnisonPlaybackStartRequest.PlayFmRadio(id = it.field("id")?.asStringFlexible().orEmpty())
+            return YnisonPlaybackStartRequest.PlayFmRadio(
+                id = it.field("stream_slug", "streamSlug", "id")?.asStringFlexible().orEmpty(),
+            )
         }
         return null
     }
@@ -1168,7 +1298,7 @@ object YnisonV2Codec {
             if (content.isEmpty()) {
                 emptyList()
             } else {
-                content.split(',', ';', ' ')
+                content.split(':', ',', ';', ' ')
                     .mapNotNull { it.trim().toLongOrNull() }
             }
         }

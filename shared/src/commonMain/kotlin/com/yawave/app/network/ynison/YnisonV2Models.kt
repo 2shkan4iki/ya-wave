@@ -140,10 +140,9 @@ enum class YnisonRecommendationType(val wireName: String) {
 
 enum class WaveStartType(val wireName: String) {
     UNSPECIFIED("UNSPECIFIED"),
-    STANDARD("STANDARD"),
-    FRESH("FRESH"),
-    SIMILAR("SIMILAR"),
-    MY_VIBE("MY_VIBE");
+    START_FROM_INDEX("START_FROM_INDEX"),
+    START_FROM_LAST_PLAYABLE("START_FROM_LAST_PLAYABLE"),
+    START_FROM_RECOMMENDED_TRACK("START_FROM_RECOMMENDED_TRACK");
 
     companion object {
         fun fromWire(raw: String?): WaveStartType =

@@ -159,13 +159,103 @@ class YnisonV2CodecTest {
         val clearRoot = json.parseToJsonElement(clearEncoded).jsonObject
         assertEquals("0.0.1", clearRoot["target_api_version"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
         assertEquals("DO_NOT_INTERCEPT_BY_DEFAULT", clearRoot["activity_interception_type"]?.jsonPrimitive?.content)
-        val activeObj = clearRoot["active_device"]?.jsonObject
+        val activeObj = clearRoot["active_device_command"]?.jsonObject
         assertNotNull(activeObj)
         assertFalse("device_id" in activeObj, "ActiveDevice(null) must omit device_id")
 
         val setEncoded = YnisonV2Codec.encodeRequest(YnisonV2Request.ActiveDevice(rid = "r2", deviceId = "dev-9"))
-        val setObj = json.parseToJsonElement(setEncoded).jsonObject["active_device"]?.jsonObject
+        val setObj = json.parseToJsonElement(setEncoded).jsonObject["active_device_command"]?.jsonObject
         assertEquals("dev-9", setObj?.get("device_id")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun encodeConnectAndVolumeAndSessionParamsMatchMarshalXV2WireSchema() {
+        val profile = YnisonDeviceProfile(
+            deviceId = "dev-1",
+            title = "YaWave (Desktop)",
+            type = YnisonDeviceType.WEB_DESKTOP,
+            appName = "YaWave",
+            appVersion = "1.0.0",
+            connectionType = YnisonConnectionType.STANDARD,
+        )
+        val connectEncoded = YnisonV2Codec.encodeRequest(
+            YnisonV2Request.Connect(
+                rid = "r-conn",
+                playerStateSnapshot = YnisonPlayerStateSnapshot(
+                    state = YnisonPlayerState(
+                        playingStatus = YnisonPlayingStatus(0L, 0L, paused = true),
+                        queue = YnisonQueue.EmptyQueue,
+                    ),
+                    version = YnisonStateVersion("rev-0", 0L),
+                ),
+                profile = profile,
+                volume = 0.75,
+                isCurrentlyActive = false,
+            ),
+        )
+        val connectRoot = json.parseToJsonElement(connectEncoded).jsonObject
+        val cc = assertNotNull(connectRoot["connect_command"]?.jsonObject)
+        assertNotNull(cc["player_state_snapshot"]?.jsonObject)
+        val ds = assertNotNull(cc["device_snapshot"]?.jsonObject)
+        assertEquals("STANDARD", ds["connection_type"]?.jsonPrimitive?.content)
+        assertEquals("false", ds["is_currently_active"]?.jsonPrimitive?.content)
+        assertEquals(0.75, ds["volume_info"]?.jsonObject?.get("volume")?.jsonPrimitive?.content?.toDouble())
+
+        val volEncoded = YnisonV2Codec.encodeRequest(YnisonV2Request.Volume(rid = "r-vol", deviceId = "dev-1", volume = 0.5))
+        val vc = assertNotNull(json.parseToJsonElement(volEncoded).jsonObject["volume_command"]?.jsonObject)
+        assertEquals("dev-1", vc["device_id"]?.jsonPrimitive?.content)
+        assertEquals(0.5, vc["volume_info"]?.jsonObject?.get("volume")?.jsonPrimitive?.content?.toDouble())
+
+        val spEncoded = YnisonV2Codec.encodeRequest(
+            YnisonV2Request.SessionParams(rid = "r-sp", muteEventsIfPassive = true, connectionType = YnisonConnectionType.PRIVATE_GROUP),
+        )
+        val spc = assertNotNull(json.parseToJsonElement(spEncoded).jsonObject["session_params_command"]?.jsonObject)
+        assertEquals("true", spc["mute_events_if_passive"]?.jsonPrimitive?.content)
+        assertEquals("PRIVATE_GROUP", spc["connection_type"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun decodeActiveDeviceUpdateAndColonBackoffAndSessionObject() {
+        val handoverJson = """
+            {
+              "rid": "r-ho",
+              "active_device_update": {
+                "full_state": {
+                  "active_device_id": "dev-b",
+                  "devices": [
+                    {
+                      "info": {"device_id": "dev-b", "title": "Phone", "type": "ANDROID", "app_name": "YaMusic", "app_version": "1.0"},
+                      "capabilities": {"can_be_player": true, "can_be_remote_controller": true, "can_be_volume_controlled": true},
+                      "volume_info": {"volume": 0.42},
+                      "session": {"id": "999888"},
+                      "is_offline": false
+                    }
+                  ],
+                  "player_state": {
+                    "version": {"revision": "rev-ho", "action_timestamp_ms": "1700000005000"},
+                    "state": {
+                      "playing_status": {"progress_ms": "5000", "duration_ms": "120000", "paused": false, "playback_speed": 1.0},
+                      "queue": {"analytics_context": {"from": "wave"}, "empty_queue": {}},
+                      "options": {"repeat_mode": "REPEAT_MODE_NONE_BY_DEFAULT"},
+                      "fallback_meta": {"title": ""}
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val evt = assertIs<YnisonV2Event.FullState>(YnisonV2Codec.decodeEvent(handoverJson))
+        assertTrue(evt.isHandover)
+        assertEquals("dev-b", evt.fullState.activeDeviceId)
+        assertEquals(999888L, evt.fullState.devices.single().sessionId)
+        assertEquals(0.42, evt.fullState.devices.single().volume)
+
+        val colonErr = YnisonV2Codec.decodeEvent(
+            """{"rid":"r-b","error":{"message":"rebalance","extra_headers":{"ynison-error-code":"300100001","ynison-backoff-millis":"0:1000:5000:30000"}}}""",
+        )
+        val errEvt = assertIs<YnisonV2Event.ServerError>(colonErr)
+        assertTrue(errEvt.error.isRebalance)
+        assertEquals(listOf(0L, 1000L, 5000L, 30000L), errEvt.error.backoffMillis)
     }
 
     @Test
@@ -178,7 +268,7 @@ class YnisonV2CodecTest {
             ),
         )
         val root = json.parseToJsonElement(YnisonV2Codec.encodeRequest(req)).jsonObject
-        val update = root["player_state_update"]!!.jsonObject
+        val update = root["player_state_command"]!!.jsonObject
         val tsPrim = update["version"]!!.jsonObject["action_timestamp_ms"]!!.jsonPrimitive
         assertTrue(tsPrim.isString, "action_timestamp_ms must be encoded as JSON string")
         assertEquals("1700000000123", tsPrim.content)
@@ -217,9 +307,8 @@ class YnisonV2CodecTest {
                 analyticsContext = YnisonAnalyticsContext(from = "wave", playbackActionId = "act-1"),
                 request = YnisonPlaybackStartRequest.PlayWave(
                     seeds = listOf("user:onyourwave"),
-                    sessionId = "sess-1",
                     startTrackId = "tr-99",
-                    startType = WaveStartType.MY_VIBE,
+                    startType = WaveStartType.START_FROM_RECOMMENDED_TRACK,
                 ),
             ),
         )

@@ -43,7 +43,8 @@ object HttpClientFactory {
             json(json)
         }
         install(WebSockets) {
-            maxFrameSize = 64L * 1024L * 1024L
+            // Leave maxFrameSize at Ktor's default (Long.MAX_VALUE): OkHttp rejects custom maxFrameSize
+            // with "Max frame size switch is not supported in OkHttp engine."
             if (pingIntervalMs > 0L) {
                 pingIntervalMillis = pingIntervalMs
             }

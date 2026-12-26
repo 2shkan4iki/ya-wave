@@ -121,7 +121,17 @@ class CloudSyncController internal constructor(
         updatePlayReporterSuppression()
     }
 
-    fun defaultDeviceTitle(): String = "YaWave (${platformNameProvider()})"
+    fun defaultDeviceTitle(): String {
+        val raw = platformNameProvider().trim()
+        val label = when {
+            raw.startsWith("Java", ignoreCase = true) -> "Desktop"
+            raw.startsWith("Android", ignoreCase = true) -> "Android"
+            raw.startsWith("iOS", ignoreCase = true) -> "iOS"
+            raw.isNotEmpty() -> raw
+            else -> "Desktop"
+        }
+        return "YaWave ($label)"
+    }
 
     fun effectiveDeviceTitle(): String =
         store._state.value.cloudSyncDeviceName.trim().ifBlank { defaultDeviceTitle() }

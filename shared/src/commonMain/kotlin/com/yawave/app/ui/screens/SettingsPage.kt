@@ -101,6 +101,8 @@ import com.yawave.app.ui.state.AppStorageCategory
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncMode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
@@ -464,8 +466,14 @@ private fun CloudSyncSettingsCard(
         val statusText = cloudSyncStatusLabel(cloudSync.connectionState, strings)
         val activeDeviceName = cloudSync.activeDevice?.title
             ?.takeIf { it.isNotBlank() }
-            ?: cloudSync.myDeviceTitle.ifBlank { strings.ynisonThisDevice }
+            ?: if (cloudSync.connectionState == CloudSyncConnectionState.Connected && cloudSync.mode == CloudSyncMode.PrivateGroup) {
+                cloudSync.myDeviceTitle.ifBlank { strings.ynisonThisDevice }
+            } else {
+                "—"
+            }
         val shortDeviceId = cloudSync.myDeviceId.take(8).ifBlank { "—" }
+        val statusErrorDetail = cloudSync.lastErrorMessage
+            ?.takeIf { it.isNotBlank() && cloudSync.connectionState != CloudSyncConnectionState.Connected }
 
         Row(
             modifier = Modifier
@@ -512,6 +520,15 @@ private fun CloudSyncSettingsCard(
                     fontSize = 11.sp,
                     maxLines = 1,
                 )
+                if (statusErrorDetail != null) {
+                    Text(
+                        text = statusErrorDetail,
+                        color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.65f),
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(10.dp))
             StorageActionPill(

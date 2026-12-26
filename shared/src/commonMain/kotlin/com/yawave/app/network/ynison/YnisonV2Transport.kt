@@ -2,6 +2,7 @@ package com.yawave.app.network.ynison
 
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.ApiProtectionGuard
+import com.yawave.app.network.ErrorLogStorage
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.RequestClass
 import com.yawave.app.network.YnisonApi
@@ -13,6 +14,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
@@ -166,19 +168,45 @@ private class KtorYnisonSocketConnection(
                 for (frame in session.incoming) {
                     when (frame) {
                         is Frame.Text -> {
-                            val event = YnisonV2Codec.decodeEvent(frame.readText())
+                            val rawText = frame.readText()
+                            val event = YnisonV2Codec.decodeEvent(rawText)
                             if (event != null) {
                                 _events.send(event)
+                            } else {
+                                runCatching {
+                                    ErrorLogStorage.appendError(
+                                        YnisonV2Codec.scrubSensitiveText("ynison v2 undecodable frame: ${rawText.take(240)}"),
+                                    )
+                                }
                             }
                         }
-                        is Frame.Close -> break
+                        is Frame.Close -> {
+                            val closeText = runCatching {
+                                val reason = frame.readReason()
+                                if (reason != null) "${reason.code}:${reason.message}" else "no_reason"
+                            }.getOrDefault("unknown")
+                            if (!closed) {
+                                runCatching {
+                                    ErrorLogStorage.appendError(
+                                        YnisonV2Codec.scrubSensitiveText("ynison v2 closed by server: $closeText"),
+                                    )
+                                }
+                            }
+                            break
+                        }
                         else -> Unit
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Socket terminated; reader finishes and closes event channel.
+            } catch (t: Throwable) {
+                if (!closed) {
+                    runCatching {
+                        ErrorLogStorage.appendError(
+                            YnisonV2Codec.scrubSensitiveText("ynison v2 reader error: ${t::class.simpleName}: ${t.message}"),
+                        )
+                    }
+                }
             } finally {
                 cleanup()
             }

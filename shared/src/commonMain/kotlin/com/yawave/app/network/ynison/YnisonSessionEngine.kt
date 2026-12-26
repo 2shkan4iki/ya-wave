@@ -2,6 +2,7 @@ package com.yawave.app.network.ynison
 
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.ApiProtectionGuard
+import com.yawave.app.network.ErrorLogStorage
 import com.yawave.app.network.RequestClass
 import com.yawave.app.sync.util.SyncReLock
 import com.yawave.app.sync.util.withLock
@@ -678,8 +679,10 @@ class YnisonSessionEngine(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                val safeMsg = YnisonV2Codec.scrubSensitiveText(t.message ?: "${t::class.simpleName}: Connect failed")
+                runCatching { ErrorLogStorage.appendError("ynison v2 connect failed: $safeMsg") }
                 val decision = reconnectPolicy.onDisconnect(clockMs())
-                if (!handleReconnectDecision(decision, t.message ?: "Connect failed")) return
+                if (!handleReconnectDecision(decision, safeMsg)) return
                 continue
             }
 
@@ -705,21 +708,41 @@ class YnisonSessionEngine(
             var lastErrorMsg: String? = null
 
             try {
-                for (event in conn.events) {
-                    val decision = handleEvent(conn, effectiveProfile, event)
-                    if (decision != null && decision !is YnisonReconnectDecision.ContinueWithoutReconnect) {
-                        terminalOrHandledDecision = decision
-                        if (event is YnisonV2Event.ServerError) {
-                            lastErrorMsg = event.error.message
+                val firstResult = kotlinx.coroutines.withTimeoutOrNull(INITIAL_STATE_TIMEOUT_MS) {
+                    conn.events.receiveCatching()
+                }
+                if (firstResult == null) {
+                    lastErrorMsg = "Timed out waiting for initial Ynison state"
+                    runCatching { ErrorLogStorage.appendError("ynison v2: $lastErrorMsg") }
+                } else {
+                    val firstEvent = firstResult.getOrNull()
+                    if (firstEvent != null) {
+                        val firstDecision = handleEvent(conn, effectiveProfile, firstEvent)
+                        if (firstDecision != null && firstDecision !is YnisonReconnectDecision.ContinueWithoutReconnect) {
+                            terminalOrHandledDecision = firstDecision
+                            if (firstEvent is YnisonV2Event.ServerError) {
+                                lastErrorMsg = firstEvent.error.message
+                            }
+                        } else {
+                            for (event in conn.events) {
+                                val decision = handleEvent(conn, effectiveProfile, event)
+                                if (decision != null && decision !is YnisonReconnectDecision.ContinueWithoutReconnect) {
+                                    terminalOrHandledDecision = decision
+                                    if (event is YnisonV2Event.ServerError) {
+                                        lastErrorMsg = event.error.message
+                                    }
+                                    break
+                                }
+                            }
                         }
-                        break
                     }
                 }
             } catch (ce: CancellationException) {
                 runCatching { conn.close("cancelled") }
                 throw ce
             } catch (t: Throwable) {
-                lastErrorMsg = t.message
+                lastErrorMsg = YnisonV2Codec.scrubSensitiveText(t.message ?: "${t::class.simpleName}")
+                runCatching { ErrorLogStorage.appendError("ynison v2 loop error: $lastErrorMsg") }
             } finally {
                 stateLock.withLock {
                     if (activeConnection === conn) {
@@ -780,11 +803,8 @@ class YnisonSessionEngine(
 
         val isLocalPlaying = local?.isPlaying == true
         val isCurrentlyActive = isLocalPlaying || profile.connectionType == YnisonConnectionType.PRIVATE_GROUP
-        val interception = when {
-            profile.connectionType == YnisonConnectionType.PRIVATE_GROUP -> YnisonActivityInterception.INTERCEPT_EAGER
-            isLocalPlaying -> YnisonActivityInterception.INTERCEPT_IF_NO_ONE_ACTIVE
-            else -> YnisonActivityInterception.DO_NOT_INTERCEPT_BY_DEFAULT
-        }
+        // Ynison v2 always sends DO_NOT_INTERCEPT_BY_DEFAULT; active state is declared on device_snapshot.
+        val interception = YnisonActivityInterception.DO_NOT_INTERCEPT_BY_DEFAULT
 
         val shouldRewind = isCurrentlyActive &&
             !windowed.state.playingStatus.paused &&
@@ -1402,6 +1422,7 @@ class YnisonSessionEngine(
     companion object {
         const val ACTIVITY_TIMEOUT_MS = 5_000L
         const val TAKEOVER_TIMEOUT_MS = 10_000L
+        const val INITIAL_STATE_TIMEOUT_MS = 15_000L
         const val NORMAL_PROGRESS_DRIFT_MS = 2_000L
         const val SAFE_MODE_PROGRESS_DRIFT_MS = 4_000L
         const val VOLUME_SEND_THRESHOLD = 0.01

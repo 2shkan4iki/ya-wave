@@ -3,9 +3,22 @@ package com.yawave.app.network
 import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.ynison.KtorYnisonV2Connector
+import com.yawave.app.network.ynison.YnisonConnectionType
+import com.yawave.app.network.ynison.YnisonDeviceProfile
+import com.yawave.app.network.ynison.YnisonDeviceType
+import com.yawave.app.network.ynison.YnisonPlayerState
+import com.yawave.app.network.ynison.YnisonPlayerStateSnapshot
+import com.yawave.app.network.ynison.YnisonPlayingStatus
+import com.yawave.app.network.ynison.YnisonQueue
+import com.yawave.app.network.ynison.YnisonStateVersion
+import com.yawave.app.network.ynison.YnisonV2Codec
+import com.yawave.app.network.ynison.YnisonV2Event
+import com.yawave.app.network.ynison.YnisonV2Request
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /**
  * Live read-only smoke test for core API endpoints using a saved YaWave session.
@@ -101,6 +114,63 @@ class YaMusicLiveSmokeTest {
             assertTrue(failures.isEmpty(), "Некоторые запросы завершились с ошибкой:\n${failures.joinToString("\n")}")
         } finally {
             api.close()
+        }
+    }
+
+    @Test
+    fun smokeTestYnisonV2Connect() = runBlocking {
+        if (System.getProperty("liveTest") != "true") {
+            return@runBlocking
+        }
+        val storage = createTokenStorage()
+        val saved = storage.loadSession()
+        val token = System.getenv("YAWAVE_TOKEN")?.takeIf { it.isNotBlank() }
+            ?: saved?.accessToken?.takeIf { it.isNotBlank() }
+            ?: error("Сохранённая сессия не найдена.")
+        val deviceId = YnisonV2Codec.deriveYnisonDeviceId(storage.getOrCreateDeviceId() + "-smoke")
+        val profile = YnisonDeviceProfile(
+            deviceId = deviceId,
+            title = "YaWave Smoke",
+            type = YnisonDeviceType.WEB_DESKTOP,
+            appName = "YaWave",
+            appVersion = "1.0.0",
+            canBePlayer = true,
+            canBeRemoteController = true,
+            canBeVolumeControlled = true,
+            connectionType = YnisonConnectionType.STANDARD,
+        )
+        val connector = KtorYnisonV2Connector()
+        val connected = connector.connect(token, profile)
+        println("[OK]   ynison v2 redirect -> host=${connected.redirect.host}, keepAlive=${connected.keepAliveParams}")
+        try {
+            val req = YnisonV2Request.Connect(
+                rid = YnisonV2Codec.generateUuidV4(),
+                playerStateSnapshot = YnisonPlayerStateSnapshot(
+                    state = YnisonPlayerState(
+                        playingStatus = YnisonPlayingStatus(0L, 0L, paused = true),
+                        queue = YnisonQueue.EmptyQueue,
+                    ),
+                    version = YnisonStateVersion(YnisonV2Codec.generateUuidV4(), 0L),
+                ),
+                profile = profile,
+                volume = 0.8,
+                isCurrentlyActive = false,
+            )
+            connected.connection.send(req)
+            val first = withTimeout(10_000L) { connected.connection.events.receive() }
+            println("[OK]   ynison v2 first event -> ${first::class.simpleName}")
+            when (first) {
+                is YnisonV2Event.FullState -> {
+                    println("[OK]   ynison v2 FullState -> active=${first.fullState.activeDeviceId}, devices=${first.fullState.devices.size}, queue=${first.fullState.playerState.state.queue::class.simpleName}")
+                }
+                is YnisonV2Event.ServerError -> {
+                    error("Ynison v2 server error: code=${first.error.ynisonErrorCode}, grpc=${first.error.grpcCode}, msg=${first.error.message}")
+                }
+                else -> Unit
+            }
+            assertTrue(first is YnisonV2Event.FullState, "Expected FullState, got $first")
+        } finally {
+            connected.connection.close("smoke_done")
         }
     }
 
