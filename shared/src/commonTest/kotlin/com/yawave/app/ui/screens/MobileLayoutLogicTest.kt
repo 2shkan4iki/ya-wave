@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -43,6 +44,8 @@ import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileSwipeBackEnabled
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
+import com.yawave.app.ui.shell.miniPlayerProgressAccentColor
+import com.yawave.app.ui.shell.miniPlayerSwipeHintAlpha
 import com.yawave.app.ui.shell.miniPlayerTintColor
 import com.yawave.app.ui.shell.resolveMobileLyricsDisplayMode
 import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
@@ -876,6 +879,49 @@ class MobileLayoutLogicTest {
         assertTrue(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 24f, totalDy = 4f, touchSlop = 8f))
         assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 5f, totalDy = 2f, touchSlop = 8f))
         assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 12f, totalDy = 20f, touchSlop = 8f))
+    }
+
+    @Test
+    fun miniPlayerProgressAccentColorFallsBackAndMaintainsContrast() {
+        val fallback = Color(0xFFFFDB4D)
+        assertEquals(fallback, miniPlayerProgressAccentColor(null, fallback, isDark = true))
+        assertEquals(fallback, miniPlayerProgressAccentColor(null, fallback, isDark = false))
+
+        // Deep dark blue gets lifted for legibility on dark cards
+        val darkBlue = miniPlayerProgressAccentColor(RgbColor(0, 0, 180), fallback, isDark = true)
+        assertTrue(darkBlue.luminance() >= 0.20f, "Expected lifted dark-mode accent luminance, got ${darkBlue.luminance()}")
+        assertTrue(darkBlue.blue > darkBlue.red && darkBlue.blue > darkBlue.green)
+
+        // Very bright pale yellow gets darkened for contrast on light cards
+        val brightYellow = miniPlayerProgressAccentColor(RgbColor(250, 245, 210), fallback, isDark = false)
+        assertTrue(brightYellow.luminance() <= 0.72f, "Expected darkened light-mode accent luminance, got ${brightYellow.luminance()}")
+
+        // Vivid mid-tone preserves dominant hue
+        val vividRedDark = miniPlayerProgressAccentColor(RgbColor(220, 60, 80), fallback, isDark = true)
+        val vividRedLight = miniPlayerProgressAccentColor(RgbColor(220, 60, 80), fallback, isDark = false)
+        assertTrue(vividRedDark.red > vividRedDark.green && vividRedDark.red > vividRedDark.blue)
+        assertTrue(vividRedLight.red > vividRedLight.green && vividRedLight.red > vividRedLight.blue)
+    }
+
+    @Test
+    fun miniPlayerSwipeHintAlphaRampsSmoothlyAndGuardsZeroThreshold() {
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 50f, thresholdPx = 0f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 50f, thresholdPx = -10f), 0.0001f)
+
+        // Within 25% deadzone -> 0
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 0f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 25f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = -25f, thresholdPx = 100f), 0.0001f)
+
+        // Mid-drag ramps symmetrically
+        val midPos = miniPlayerSwipeHintAlpha(offsetXPx = 55f, thresholdPx = 100f)
+        val midNeg = miniPlayerSwipeHintAlpha(offsetXPx = -55f, thresholdPx = 100f)
+        assertEquals(0.4f, midPos, 0.001f)
+        assertEquals(midPos, midNeg, 0.0001f)
+
+        // Caps at 0.85 at and beyond threshold
+        assertEquals(0.85f, miniPlayerSwipeHintAlpha(offsetXPx = 100f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0.85f, miniPlayerSwipeHintAlpha(offsetXPx = -160f, thresholdPx = 100f), 0.0001f)
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

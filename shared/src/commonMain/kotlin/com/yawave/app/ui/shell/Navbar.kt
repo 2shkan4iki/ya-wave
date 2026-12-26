@@ -648,7 +648,7 @@ fun MobileNavbar(
                     if (lightMode) {
                         drawRect(color = baseBg.copy(alpha = (0.86f * bgFactor).coerceIn(0f, 1f)))
                     } else {
-                        val extraTopPx = 24.dp.toPx()
+                        val extraTopPx = 36.dp.toPx()
                         val startY = -extraTopPx
                         val veilHeight = size.height + extraTopPx
                         drawRect(

@@ -502,9 +502,9 @@ fun AppShell(
             val prevShowMiniPlayer = prevShowBottomBar && prevRoute !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding() + windowTop
             val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +
-                (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+                (if (showMiniPlayer) 74.dp else 0.dp) + safePadding.calculateBottomPadding()
             val prevBottomOverlayPadding = (if (prevShowBottomBar) 60.dp else 0.dp) +
-                (if (prevShowMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+                (if (prevShowMiniPlayer) 74.dp else 0.dp) + safePadding.calculateBottomPadding()
             val canHandleMobileBack = state.activeModal != null ||
                 state.trailerSheet.open ||
                 state.player.fullscreenOpen ||
@@ -685,7 +685,7 @@ fun AppShell(
                                     .fillMaxSize()
                                     .progressiveEdgeBlur(
                                         topHeight = topOverlayPadding + 24.dp,
-                                        bottomHeight = 60.dp + safePadding.calculateBottomPadding() + 34.dp,
+                                        bottomHeight = if (showMiniPlayer) bottomOverlayPadding + 26.dp else 60.dp + safePadding.calculateBottomPadding() + 34.dp,
                                         topMaxRadius = 22.dp * topBarBgFactor,
                                         bottomMaxRadius = 22.dp * bottomBarBlurFactor,
                                         enabled = !isWave && !state.effectiveLightMode && (topBarBgFactor > 0.01f || bottomBarBlurFactor > 0.01f),
