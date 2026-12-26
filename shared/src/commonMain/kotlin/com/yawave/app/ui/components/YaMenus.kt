@@ -1,5 +1,7 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,9 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,10 +66,12 @@ import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.shell.shouldUseDirectSystemShare
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 data class TrackMenuCallbacks(
@@ -1837,31 +1844,36 @@ fun WaveTuneDropdown(
         val sheetBg = colors.backgroundColorPrimaryEnabledPopover
         val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
         val secondaryInk = colors.controlsColorPrimaryTextEnabled
+        val lightMode = LocalLightMode.current
         YaMobileBottomSheetOverlay(
             expanded = expanded,
             onDismissRequest = onDismiss,
             backgroundColor = sheetBg,
             maxHeightFraction = 0.90f,
+            edgeToEdgeContent = true,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .padding(bottom = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Text(
-                    text = strings.tuneWave,
-                    fontFamily = typo.headlineFontFamily,
-                    color = primaryInk,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val scrollState = rememberScrollState()
+            val topBlurFactor by animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && scrollState.value > 2) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "waveTuneTopBlur",
+            )
+            val bottomBlurFactor by animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && scrollState.maxValue > 0 && scrollState.value < scrollState.maxValue - 2) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "waveTuneBottomBlur",
+            )
 
+            Box(modifier = Modifier.fillMaxWidth()) {
                 if (settingGroups.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 82.dp, bottom = navBottom + 28.dp, start = 20.dp, end = 20.dp)
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         if (error != null && !loading) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1889,12 +1901,21 @@ fun WaveTuneDropdown(
                 } else {
                     Column(
                         modifier = Modifier
-                            .weight(1f, fill = false)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
+                            .progressiveEdgeBlur(
+                                topHeight = 92.dp,
+                                bottomHeight = navBottom + 44.dp,
+                                topMaxRadius = 20.dp * topBlurFactor,
+                                bottomMaxRadius = 20.dp * bottomBlurFactor,
+                                enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                            )
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(22.dp),
                     ) {
+                        Spacer(Modifier.height(60.dp))
+
                         settingGroups.forEachIndexed { groupIdx, group ->
                             val groupHasSelected = group.options.any { !it.any && it.seed in selectedSettings }
                             Column(
@@ -1996,7 +2017,53 @@ fun WaveTuneDropdown(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
+
+                        Spacer(Modifier.height(navBottom + 6.dp))
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to sheetBg.copy(alpha = if (lightMode) 0.96f else 0.80f),
+                                0.65f to sheetBg.copy(alpha = if (lightMode) 0.85f else 0.45f),
+                                1.00f to Color.Transparent,
+                            ),
+                        )
+                        .padding(top = 34.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.tuneWave,
+                        fontFamily = typo.headlineFontFamily,
+                        color = primaryInk,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                if (bottomBlurFactor > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(navBottom + 42.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.45f to sheetBg.copy(
+                                        alpha = ((if (lightMode) 0.60f else 0.36f) * bottomBlurFactor).coerceIn(0f, 1f),
+                                    ),
+                                    1.00f to sheetBg.copy(
+                                        alpha = ((if (lightMode) 0.92f else 0.72f) * bottomBlurFactor).coerceIn(0f, 1f),
+                                    ),
+                                ),
+                            ),
+                    )
                 }
             }
         }

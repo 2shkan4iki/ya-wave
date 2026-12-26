@@ -54,6 +54,7 @@ import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
 import com.yawave.app.ui.components.LocalAppIconVariant
+import com.yawave.app.ui.components.ProvideNoTopOverscroll
 import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalSloplessArtistObserver
@@ -886,6 +887,7 @@ fun App(
         )
     }
 
+    ProvideNoTopOverscroll {
     CompositionLocalProvider(
         LocalLightMode provides initialSettings.lightMode,
         LocalWinterMotion provides WinterMotionConfig(
@@ -1294,6 +1296,7 @@ fun App(
                 }
             }
         }
+    }
     }
 }
 

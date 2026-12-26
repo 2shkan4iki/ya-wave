@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -93,6 +94,7 @@ import com.yawave.app.ui.components.TrackMenuCallbacks
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.screens.MobileTrailerSheet
 import com.yawave.app.ui.state.AccountProtectionBannerState
 import com.yawave.app.ui.state.ActiveModal
@@ -642,6 +644,16 @@ fun AppShell(
                         },
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        val topBarBgFactor by animateFloatAsState(
+                            targetValue = if (isWave || (mobileTopBarController.transparentBackground && !mobileTopBarController.searchExpanded)) 0f else 1f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "mobileTopBarBlurFactor",
+                        )
+                        val bottomBarBlurFactor by animateFloatAsState(
+                            targetValue = if (showBottomBar && !isWave) 1f else 0f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "mobileBottomBarBlurFactor",
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -663,24 +675,35 @@ fun AppShell(
                                     },
                                 ),
                         ) {
-                            CompositionLocalProvider(LocalRouteScrollScopeId provides state.routeEntryId) {
-                                pageContent(true)
-                            }
-                            if (!state.player.fullscreenOpen) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .padding(top = windowTop),
-                                ) {
-                                    MobileTopBar(
-                                        state = state,
-                                        controller = mobileTopBarController,
-                                        onBack = handleMobileBack,
-                                        onOpenSearch = { store.navigate(AppRoute.Search) },
-                                        onOpenProfile = { store.navigate(AppRoute.Settings) },
-                                    )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .progressiveEdgeBlur(
+                                        topHeight = topOverlayPadding + 24.dp,
+                                        bottomHeight = 60.dp + safePadding.calculateBottomPadding() + 34.dp,
+                                        topMaxRadius = 22.dp * topBarBgFactor,
+                                        bottomMaxRadius = 22.dp * bottomBarBlurFactor,
+                                        enabled = !isWave && !state.effectiveLightMode && (topBarBgFactor > 0.01f || bottomBarBlurFactor > 0.01f),
+                                    ),
+                            ) {
+                                CompositionLocalProvider(LocalRouteScrollScopeId provides state.routeEntryId) {
+                                    pageContent(true)
                                 }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(top = windowTop),
+                            ) {
+                                MobileTopBar(
+                                    state = state,
+                                    controller = mobileTopBarController,
+                                    onBack = handleMobileBack,
+                                    onOpenSearch = { store.navigate(AppRoute.Search) },
+                                    onOpenProfile = { store.navigate(AppRoute.Settings) },
+                                    interactive = !state.player.fullscreenOpen,
+                                )
                             }
                         }
                     }

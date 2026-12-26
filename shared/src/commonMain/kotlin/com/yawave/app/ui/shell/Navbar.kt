@@ -48,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -74,6 +77,7 @@ import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 private data class NavSection(
@@ -600,27 +604,45 @@ fun MobileNavbar(
     val colors = YaWaveTheme.colors
     val strings = LocalStrings.current
     val isDark = YaWaveTheme.isDark
+    val lightMode = LocalLightMode.current
     val isWave = currentRoute is AppRoute.Wave
-    val bgAlpha by animateFloatAsState(
-        targetValue = if (isWave) 0f else 0.86f,
+    val bgFactor by animateFloatAsState(
+        targetValue = if (isWave) 0f else 1f,
         animationSpec = tween(durationMillis = 180),
-        label = "mobileNavbarBgAlpha",
+        label = "mobileNavbarBgFactor",
     )
     val dividerAlpha by animateFloatAsState(
-        targetValue = if (isWave) 0f else 1f,
+        targetValue = if (isWave || !lightMode) 0f else 1f,
         animationSpec = tween(durationMillis = 180),
         label = "mobileNavbarDividerAlpha",
     )
-    val barBg = if (bgAlpha <= 0.01f) {
-        Color.Transparent
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic.copy(alpha = bgAlpha)
-    }
+    val baseBg = colors.backgroundColorPrimaryEnabledBasic
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(barBg)
+            .drawBehind {
+                if (bgFactor > 0.01f) {
+                    if (lightMode) {
+                        drawRect(color = baseBg.copy(alpha = (0.86f * bgFactor).coerceIn(0f, 1f)))
+                    } else {
+                        val extraTopPx = 24.dp.toPx()
+                        val startY = -extraTopPx
+                        val veilHeight = size.height + extraTopPx
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.45f to baseBg.copy(alpha = (0.42f * bgFactor).coerceIn(0f, 1f)),
+                                1.00f to baseBg.copy(alpha = (0.70f * bgFactor).coerceIn(0f, 1f)),
+                                startY = startY,
+                                endY = size.height,
+                            ),
+                            topLeft = Offset(0f, startY),
+                            size = Size(size.width, veilHeight),
+                        )
+                    }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

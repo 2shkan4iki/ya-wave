@@ -674,6 +674,7 @@ fun YaMobileBottomSheetOverlay(
     onDismissRequest: () -> Unit,
     backgroundColor: Color = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
     maxHeightFraction: Float = 0.88f,
+    edgeToEdgeContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetDepth = LocalMobileSheetDepth.current
@@ -756,13 +757,9 @@ fun YaMobileBottomSheetOverlay(
                         indication = null,
                     ) {},
             ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
-            ) {
+            val dragHandle: @Composable (Modifier) -> Unit = { handleModifier ->
                 Box(
-                    modifier = Modifier
+                    modifier = handleModifier
                         .fillMaxWidth()
                         .pointerInput(dismissThresholdPx) {
                             detectVerticalDragGestures(
@@ -813,9 +810,28 @@ fun YaMobileBottomSheetOverlay(
                             .background(handleColor),
                     )
                 }
+            }
 
-                CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
-                    content()
+            if (edgeToEdgeContent) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                            content()
+                        }
+                    }
+                    dragHandle(Modifier.align(Alignment.TopCenter))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                ) {
+                    dragHandle(Modifier)
+
+                    CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                        content()
+                    }
                 }
             }
             }

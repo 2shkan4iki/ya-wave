@@ -30,7 +30,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.CenteredHeaderBar
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaTextField
@@ -55,6 +58,7 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 internal val MOBILE_TOP_BAR_HEIGHT = 52.dp
@@ -131,32 +135,23 @@ fun MobileTopBar(
     val isTopLevel = isMobileTopLevelRoute(route)
 
     val isTransparent = isWave || (controller.transparentBackground && !controller.searchExpanded)
-    val targetBgAlpha = if (isTransparent) 0f else 0.86f
-    val bgAlpha = if (animateBackground) {
+    val lightMode = LocalLightMode.current
+    val targetBgFactor = if (isTransparent) 0f else 1f
+    val bgFactor = if (animateBackground) {
         key(route) {
             animateFloatAsState(
-                targetValue = targetBgAlpha,
+                targetValue = targetBgFactor,
                 animationSpec = tween(durationMillis = 180),
-                label = "mobileTopBarBgAlpha",
+                label = "mobileTopBarBgFactor",
             ).value
         }
     } else {
-        targetBgAlpha
+        targetBgFactor
     }
 
     var moreMenuOpen by remember(route) { mutableStateOf(false) }
 
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val bgBrush = if (bgAlpha > 0.01f) {
-        Brush.verticalGradient(
-            listOf(
-                baseBg.copy(alpha = (bgAlpha + 0.08f).coerceAtMost(0.95f)),
-                baseBg.copy(alpha = (bgAlpha * 0.88f).coerceAtMost(0.88f)),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-    }
 
     val useLightOverlayIcons = isTransparent && controller.lightIconsOnTransparent
     val iconTint = if (useLightOverlayIcons) Color.White else colors.controlsColorPrimaryTextEnabledVariant
@@ -180,7 +175,29 @@ fun MobileTopBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(bgBrush)
+            .drawBehind {
+                if (bgFactor > 0.01f) {
+                    val extraBottomPx = if (lightMode) 0f else 20.dp.toPx()
+                    val veilHeight = size.height + extraBottomPx
+                    val brush = if (lightMode) {
+                        Brush.verticalGradient(
+                            0.00f to baseBg.copy(alpha = (0.88f * bgFactor).coerceIn(0f, 1f)),
+                            1.00f to baseBg.copy(alpha = (0.78f * bgFactor).coerceIn(0f, 1f)),
+                            startY = 0f,
+                            endY = veilHeight,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0.00f to baseBg.copy(alpha = (0.58f * bgFactor).coerceIn(0f, 1f)),
+                            0.62f to baseBg.copy(alpha = (0.30f * bgFactor).coerceIn(0f, 1f)),
+                            1.00f to Color.Transparent,
+                            startY = 0f,
+                            endY = veilHeight,
+                        )
+                    }
+                    drawRect(brush = brush, size = Size(size.width, veilHeight))
+                }
+            }
             .then(
                 if (!interactive) {
                     Modifier
@@ -209,14 +226,7 @@ fun MobileTopBar(
             )
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(MOBILE_TOP_BAR_HEIGHT)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        val leadingControls: @Composable () -> Unit = {
             // Left controls: Account avatar on top-level tabs; Back on nested routes
             if (isTopLevel) {
                 val plusBrush = remember {
@@ -278,76 +288,9 @@ fun MobileTopBar(
                     )
                 }
             }
+        }
 
-            // Center: Expanded Search field, Wave context pill, or page title
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    controller.searchExpanded && activeSearch != null -> {
-                        YaTextField(
-                            value = activeSearch.query,
-                            onValueChange = if (interactive) activeSearch.onQueryChange else ({}),
-                            placeholder = activeSearch.placeholder,
-                            leadingIcon = YaIconId.Search,
-                            height = 36.dp,
-                            searchGlow = activeSearch.searchGlow,
-                            focusRequester = if (interactive) searchFocusRequester else null,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    isWave && waveContextPill != null -> {
-                        val palette = remember(waveContextPill.useDarkContent, waveContextPill.hasMediaBackdrop) {
-                            resolveWaveSurfacePalette(
-                                isDark = !waveContextPill.useDarkContent,
-                                hasMediaBackdrop = waveContextPill.hasMediaBackdrop,
-                            )
-                        }
-                        WaveContextPill(
-                            text = waveContextPill.text,
-                            onReset = remember(controller, interactive) {
-                                { if (interactive) controller.onWaveContextReset?.invoke() }
-                            },
-                            closeContentDescription = waveContextPill.closeContentDescription,
-                            palette = palette,
-                            compact = true,
-                            loading = waveContextPill.loading,
-                        )
-                    }
-                    else -> {
-                        if (resolvedTitle.isNotBlank()) {
-                            Text(
-                                text = resolvedTitle,
-                                fontFamily = typo.headlineFontFamily,
-                                color = iconTint,
-                                fontSize = typo.fontSizeLabelL,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (titleClickAction != null) {
-                                            Modifier
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = titleClickAction,
-                                                )
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(horizontal = 4.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
+        val trailingControls: @Composable () -> Unit = {
             // Right controls: Trailing action + Search + More menu
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -405,6 +348,92 @@ fun MobileTopBar(
                     }
                 }
             }
+        }
+
+        if (controller.searchExpanded && activeSearch != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(MOBILE_TOP_BAR_HEIGHT)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                leadingControls()
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaTextField(
+                        value = activeSearch.query,
+                        onValueChange = if (interactive) activeSearch.onQueryChange else ({}),
+                        placeholder = activeSearch.placeholder,
+                        leadingIcon = YaIconId.Search,
+                        height = 36.dp,
+                        searchGlow = activeSearch.searchGlow,
+                        focusRequester = if (interactive) searchFocusRequester else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                trailingControls()
+            }
+        } else {
+            CenteredHeaderBar(
+                leading = leadingControls,
+                center = {
+                    if (isWave && waveContextPill != null) {
+                        val palette = remember(waveContextPill.useDarkContent, waveContextPill.hasMediaBackdrop) {
+                            resolveWaveSurfacePalette(
+                                isDark = !waveContextPill.useDarkContent,
+                                hasMediaBackdrop = waveContextPill.hasMediaBackdrop,
+                            )
+                        }
+                        WaveContextPill(
+                            text = waveContextPill.text,
+                            onReset = remember(controller, interactive) {
+                                { if (interactive) controller.onWaveContextReset?.invoke() }
+                            },
+                            closeContentDescription = waveContextPill.closeContentDescription,
+                            palette = palette,
+                            compact = true,
+                            loading = waveContextPill.loading,
+                        )
+                    } else if (resolvedTitle.isNotBlank()) {
+                        Text(
+                            text = resolvedTitle,
+                            fontFamily = typo.headlineFontFamily,
+                            color = iconTint,
+                            fontSize = typo.fontSizeLabelL,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (titleClickAction != null) {
+                                        Modifier
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = titleClickAction,
+                                            )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 4.dp),
+                        )
+                    }
+                },
+                trailing = trailingControls,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(MOBILE_TOP_BAR_HEIGHT)
+                    .padding(horizontal = 10.dp),
+                centerGap = 6.dp,
+            )
         }
     }
 }

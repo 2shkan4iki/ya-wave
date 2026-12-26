@@ -75,6 +75,7 @@ import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
@@ -291,17 +292,26 @@ fun LandingPage(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth(),
             ) {
+                val scrimBase = colors.backgroundColorPrimaryEnabledContent
+                val lightMode = LocalLightMode.current
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(if (narrow) topOverlay + 64.dp else 60.dp)
                         .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.90f),
-                                0.45f to Color.Black.copy(alpha = 0.62f),
-                                0.78f to Color.Black.copy(alpha = 0.22f),
-                                1.0f to Color.Transparent,
-                            ),
+                            if (lightMode) {
+                                Brush.verticalGradient(
+                                    0.00f to scrimBase.copy(alpha = 0.86f),
+                                    0.50f to scrimBase.copy(alpha = 0.56f),
+                                    1.00f to Color.Transparent,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to scrimBase.copy(alpha = 0.54f),
+                                    0.50f to scrimBase.copy(alpha = 0.24f),
+                                    1.00f to Color.Transparent,
+                                )
+                            },
                         ),
                 )
             }
