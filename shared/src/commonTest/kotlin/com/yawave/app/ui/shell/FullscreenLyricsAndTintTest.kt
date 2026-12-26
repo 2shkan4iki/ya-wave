@@ -3,6 +3,7 @@ package com.yawave.app.ui.shell
 import androidx.compose.ui.graphics.Color
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -513,5 +514,59 @@ class FullscreenLyricsAndTintTest {
         assertTrue(results[2].heroSpacerDp > results[1].heroSpacerDp)
         assertTrue(results[1].heroBackdropHeightDp > results[0].heroBackdropHeightDp)
         assertTrue(results[2].heroBackdropHeightDp > results[1].heroBackdropHeightDp)
+    }
+
+    @Test
+    fun hasAvailableLyricsContentAndEffectiveVisibilityHandleEmptyAndPopulatedLyrics() {
+        assertFalse(hasAvailableLyricsContent(null))
+        assertFalse(hasAvailableLyricsContent(Lyrics()))
+        assertFalse(hasAvailableLyricsContent(Lyrics(text = listOf("", "   "))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "  ")))))
+
+        val syncedLyrics = Lyrics(synced = listOf(SyncLine(0f, 5f, "Hello world")))
+        val plainLyrics = Lyrics(text = listOf("Plain line"))
+        assertTrue(hasAvailableLyricsContent(syncedLyrics))
+        assertTrue(hasAvailableLyricsContent(plainLyrics))
+
+        // Effective visibility requires both Lyrics sidePanel and non-empty lyrics content
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.None, syncedLyrics))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Queue, syncedLyrics))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, null))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, Lyrics(text = listOf("   "))))
+        assertTrue(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, syncedLyrics))
+        assertTrue(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, plainLyrics))
+    }
+
+    @Test
+    fun resolveMobileLyricsDisplayModeHidesWhenTrackHasNoLyricsAndShowsWhenAvailable() {
+        // Without lyrics, always Hidden even if Lyrics panel & fullscreen are toggled on
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = false, hasLyrics = false),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = true, hasLyrics = false),
+        )
+
+        // When track has lyrics, inline / fullscreen modes activate automatically
+        assertEquals(
+            MobileLyricsDisplayMode.InlineInCover,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = false, hasLyrics = true),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Fullscreen,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = true, hasLyrics = true),
+        )
+
+        // Non-Lyrics sidePanel remains Hidden even when lyrics exist
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.None, lyricsFullscreen = true, hasLyrics = true),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Queue, lyricsFullscreen = false, hasLyrics = true),
+        )
     }
 }

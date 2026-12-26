@@ -177,6 +177,8 @@ actual fun WaveClipVideoSurface(
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
     blurProgress: Float,
+    blurTopEndFraction: Float,
+    blurBottomStartFraction: Float,
 ): Boolean = false
 
 private fun readPpmHeader(input: BufferedInputStream): Pair<Int, Int>? {

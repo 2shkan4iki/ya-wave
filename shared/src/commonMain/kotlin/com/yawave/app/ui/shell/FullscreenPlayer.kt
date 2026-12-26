@@ -59,10 +59,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -101,7 +103,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -340,6 +348,65 @@ data class LyricsSyncState(
 
 fun hasSyncedLyrics(lyrics: Lyrics?): Boolean =
     lyrics?.synced.orEmpty().any { it.text.isNotBlank() }
+
+internal fun hasAvailableLyricsContent(lyrics: Lyrics?): Boolean =
+    hasSyncedLyrics(lyrics) || lyrics?.text?.any { it.isNotBlank() } == true
+
+internal fun isLyricsViewEffectivelyVisible(
+    sidePanel: PlayerSidePanel,
+    lyrics: Lyrics?,
+): Boolean = sidePanel == PlayerSidePanel.Lyrics && hasAvailableLyricsContent(lyrics)
+
+private val LYRIC_WHITESPACE_REGEX = Regex("\\s+")
+
+internal fun computeWordSafeLyricFontSizeSp(
+    line: String,
+    baseFontSizeSp: Float,
+    availWidthPx: Float,
+    fontFamily: FontFamily?,
+    textMeasurer: TextMeasurer,
+    minFontSizeSp: Float = 14f,
+    activeScale: Float = 1.06f,
+): Float {
+    if (availWidthPx <= 0f || baseFontSizeSp <= minFontSizeSp) return baseFontSizeSp
+    val words = line.trim().split(LYRIC_WHITESPACE_REGEX).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return baseFontSizeSp
+
+    val safeScale = activeScale.coerceAtLeast(1f)
+    val maxAllowedPx = availWidthPx / safeScale
+
+    fun measureWordWidthPx(word: String, sizeSp: Float): Float =
+        textMeasurer.measure(
+            text = word,
+            style = TextStyle(
+                fontFamily = fontFamily,
+                fontSize = sizeSp.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+            softWrap = false,
+        ).size.width.toFloat()
+
+    var widestWord = words.first()
+    var maxWordWidthPx = 0f
+    for (word in words) {
+        val w = measureWordWidthPx(word, baseFontSizeSp)
+        if (w > maxWordWidthPx) {
+            maxWordWidthPx = w
+            widestWord = word
+        }
+    }
+
+    val effectiveMaxWidthPx = maxWordWidthPx * safeScale
+    if (effectiveMaxWidthPx <= availWidthPx) return baseFontSizeSp
+
+    var fitted = (baseFontSizeSp * (availWidthPx / effectiveMaxWidthPx) * 0.96f)
+        .coerceIn(minFontSizeSp, baseFontSizeSp)
+    while (fitted > minFontSizeSp && measureWordWidthPx(widestWord, fitted) > maxAllowedPx) {
+        fitted = (fitted - 1f).coerceAtLeast(minFontSizeSp)
+    }
+    return fitted
+}
 
 /**
  * Compute the current synced-lyrics phase and active line:
@@ -726,7 +793,15 @@ fun FullscreenPlayer(
             heroTopOffsetDp = heroTopOffsetDp.value,
         )
         val heroBackdropHeightDp = mobileHeroMetrics.heroBackdropHeightDp.dp
-        val mobileLyricsOpen = narrow && player.sidePanel == PlayerSidePanel.Lyrics
+        var lyricsWasVisible by remember { mutableStateOf(false) }
+        val rawLyricsHasContent = hasAvailableLyricsContent(player.lyrics)
+        val effectiveHasLyrics = rawLyricsHasContent ||
+            (lyricsWasVisible && player.lyricsLoading && player.sidePanel == PlayerSidePanel.Lyrics)
+        SideEffect {
+            lyricsWasVisible = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
+        }
+        val mobileLyricsOpen = narrow && player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
+        val effectiveMobileLyricsFullscreen = mobileLyricsFullscreen && mobileLyricsOpen
         val mobileHeroAlphaState = animateFloatAsState(
             targetValue = if (
                 shouldKeepMobileHeroBackdrop(
@@ -740,7 +815,7 @@ fun FullscreenPlayer(
         )
         val mobileHeroAlpha = mobileHeroAlphaState.value
         val heroLayer1LyricsAlpha by animateFloatAsState(
-            targetValue = if (mobileLyricsFullscreen) 0f else 1f,
+            targetValue = if (effectiveMobileLyricsFullscreen) 0f else 1f,
             animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
             label = "mobileHeroLayer1LyricsAlpha",
         )
@@ -761,13 +836,13 @@ fun FullscreenPlayer(
 
                 // Layer 0: Full-screen creamy blurred artwork ambient bleed (iOS Lock Screen feel)
                 if (!lightMode) {
-                    val ambientAlpha = 0.72f * mobileHeroAlphaState.value
+                    val ambientAlpha = 1.0f * mobileHeroAlphaState.value
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.14f
-                                scaleY = 1.14f
+                                scaleX = 1.06f
+                                scaleY = 1.06f
                             },
                     ) {
                         if (prevSlot != null && fade < 1f) {
@@ -791,7 +866,7 @@ fun FullscreenPlayer(
                                         alpha = prevAmbientAlpha,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .blur(56.dp),
+                                            .blur(24.dp),
                                     )
                                 }
                             }
@@ -816,7 +891,7 @@ fun FullscreenPlayer(
                                     alpha = ambientAlpha * fade,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .blur(56.dp),
+                                        .blur(24.dp),
                                 )
                             } else {
                                 Image(
@@ -826,21 +901,33 @@ fun FullscreenPlayer(
                                     alpha = ambientAlpha,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .blur(56.dp),
+                                        .blur(24.dp),
                                 )
                             }
                         }
+                        if (clipFrame != null) {
+                            Image(
+                                bitmap = clipFrame,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = ambientAlpha,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(24.dp),
+                            )
+                        }
                     }
-                    // Subtle atmospheric tint veil for crisp top-bar legibility & deep lower ambient tone
+                    // Dark-only contrast gradient so real blurred cover/clip pixels shine top-to-bottom
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.00f to Color.Black.copy(alpha = 0.24f),
-                                    0.18f to bgColor.copy(alpha = 0.18f),
-                                    0.56f to bgColor.copy(alpha = 0.60f),
-                                    1.00f to bgColor.copy(alpha = 0.76f),
+                                    0.00f to Color.Black.copy(alpha = 0.28f),
+                                    0.15f to Color.Black.copy(alpha = 0.08f),
+                                    0.52f to Color.Black.copy(alpha = 0.18f),
+                                    0.78f to Color.Black.copy(alpha = 0.38f),
+                                    1.00f to Color.Black.copy(alpha = 0.56f),
                                 ),
                             ),
                     )
@@ -853,7 +940,7 @@ fun FullscreenPlayer(
                         .fillMaxWidth()
                         .height(heroBackdropHeightDp)
                         .graphicsLayer {
-                            val effectiveScrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat()
+                            val effectiveScrollY = if (effectiveMobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat()
                             translationY = heroTopOffsetPx - effectiveScrollY
                             alpha = if (effectiveScrollY >= heroTopOffsetPx + heroHeightPx) {
                                 0f
@@ -967,34 +1054,42 @@ fun FullscreenPlayer(
                             }
                         }
                     }
-                    if (
-                        clipFrame == null &&
-                        !activeClipUrl.isNullOrBlank() &&
-                        player.sidePanel != PlayerSidePanel.Queue
-                    ) {
-                        WaveClipVideoSurface(
-                            videoUrl = activeClipUrl,
-                            playing = player.isPlaying && player.fullscreenOpen && !mobileLyricsFullscreen,
-                            modifier = Modifier.fillMaxSize(),
-                            onReadyChanged = { nativeClipReady = it },
-                            blurProgress = lyricsBlurProgress,
-                        )
-                        if (nativeClipReady) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0.00f to bgColor,
-                                            0.04f to bgColor.copy(alpha = 0.65f),
-                                            0.11f to Color.Transparent,
-                                            0.68f to Color.Transparent,
-                                            0.86f to bgColor.copy(alpha = 0.72f),
-                                            1.00f to bgColor,
-                                        ),
+                }
+                if (
+                    clipFrame == null &&
+                    !activeClipUrl.isNullOrBlank() &&
+                    player.sidePanel != PlayerSidePanel.Queue
+                ) {
+                    val clipBlurTopEnd = ((heroTopOffsetPx + heroHeightPx * 0.09f) / containerHeightPx).coerceIn(0f, 0.45f)
+                    val clipBlurBottomStart = ((heroTopOffsetPx + heroHeightPx * 0.68f) / containerHeightPx).coerceIn(0.45f, 0.98f)
+                    val scrollClipBlur = if (effectiveMobileLyricsFullscreen) {
+                        0f
+                    } else {
+                        (mobileScrollState.value.toFloat() / (heroHeightPx * 0.55f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    }
+                    WaveClipVideoSurface(
+                        videoUrl = activeClipUrl,
+                        playing = player.isPlaying && player.fullscreenOpen && !effectiveMobileLyricsFullscreen,
+                        modifier = Modifier.fillMaxSize(),
+                        onReadyChanged = { nativeClipReady = it },
+                        blurProgress = maxOf(lyricsBlurProgress, scrollClipBlur),
+                        blurTopEndFraction = clipBlurTopEnd,
+                        blurBottomStartFraction = clipBlurBottomStart,
+                    )
+                    if (nativeClipReady) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.28f),
+                                        0.14f to Color.Transparent,
+                                        0.62f to Color.Transparent,
+                                        0.80f to Color.Black.copy(alpha = 0.36f),
+                                        1.00f to Color.Black.copy(alpha = 0.56f),
                                     ),
-                            )
-                        }
+                                ),
+                        )
                     }
                 }
             }
@@ -1016,7 +1111,7 @@ fun FullscreenPlayer(
                         computeMobileAuraCenterYFraction(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
+                            scrollY = if (effectiveMobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
                             containerHeightPx = containerHeightPx,
                             heroTopOffsetPx = heroTopOffsetPx,
@@ -1026,7 +1121,7 @@ fun FullscreenPlayer(
                         computeMobileAuraIntensity(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
+                            scrollY = if (effectiveMobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
                             heroTopOffsetPx = heroTopOffsetPx,
                         )
@@ -1035,7 +1130,7 @@ fun FullscreenPlayer(
                         computeMobileAuraVerticalMaskPx(
                             hasHeroCover = heroCoverUrl != null,
                             mobileHeroAlpha = mobileHeroAlphaState.value,
-                            scrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
+                            scrollY = if (effectiveMobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat(),
                             heroHeightPx = heroHeightPx,
                             heroTopOffsetPx = heroTopOffsetPx,
                         )
@@ -1401,7 +1496,15 @@ private fun DesktopFullscreenContent(
     val colors = YaWaveTheme.colors
     var showDevicesPopup by remember { mutableStateOf(false) }
     val track = player.currentTrack
-    val hasSide = player.sidePanel == PlayerSidePanel.Queue || player.sidePanel == PlayerSidePanel.Lyrics
+    var lyricsWasVisible by remember { mutableStateOf(false) }
+    val rawLyricsHasContent = hasAvailableLyricsContent(player.lyrics)
+    val effectiveHasLyrics = rawLyricsHasContent ||
+        (lyricsWasVisible && player.lyricsLoading && player.sidePanel == PlayerSidePanel.Lyrics)
+    SideEffect {
+        lyricsWasVisible = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
+    }
+    val showDesktopLyricsSide = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
+    val hasSide = player.sidePanel == PlayerSidePanel.Queue || showDesktopLyricsSide
     val posterSize = if (maxWidth < 960.dp) 340.dp else 400.dp
     val posterTotalHeight = posterSize + 108.dp
     val posterY = ((maxHeight - posterTotalHeight) / 2).coerceAtLeast(24.dp)
@@ -2435,8 +2538,17 @@ internal fun SyncedLyricsPanel(
             },
     ) {
         val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        val lyricTextStyle = LocalTextStyle.current.copy(
+            lineBreak = LineBreak.Heading,
+            hyphens = Hyphens.None,
+        )
         val topInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
         val bottomInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
+        val horizontalPad = if (compact) 16.dp else 20.dp
+        val activeLineScale = if (compact) 1.04f else 1.06f
+        val availLineWidthPx = with(density) { (maxWidth - horizontalPad * 2).toPx().coerceAtLeast(1f) }
+        val edgeFadeHeight = if (compact) 28.dp else 36.dp
         val lyricFontSize = if (compact) {
             (maxWidth.value * 0.058f).coerceIn(18f, 24f).sp
         } else {
@@ -2485,6 +2597,7 @@ internal fun SyncedLyricsPanel(
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFE6E6E6).copy(alpha = 0.5f),
                         textAlign = TextAlign.Center,
+                        style = lyricTextStyle,
                     )
                 }
             }
@@ -2492,10 +2605,29 @@ internal fun SyncedLyricsPanel(
             else -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = topInset, bottom = bottomInset, start = 16.dp, end = 16.dp),
+                    contentPadding = PaddingValues(top = topInset, bottom = bottomInset, start = horizontalPad, end = horizontalPad),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val fadePx = edgeFadeHeight.toPx().coerceAtMost(size.height / 2f)
+                            if (fadePx > 0f && size.height > 0f) {
+                                val topStop = (fadePx / size.height).coerceIn(0f, 0.5f)
+                                val bottomStop = (1f - fadePx / size.height).coerceIn(0.5f, 1f)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        topStop to Color.White,
+                                        bottomStop to Color.White,
+                                        1f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                        },
                 ) {
                     // Item 0: intro loader / countdown before first lyric line
                     item(key = "intro") {
@@ -2517,6 +2649,7 @@ internal fun SyncedLyricsPanel(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFE6E6E6).copy(alpha = 0.55f),
                                     textAlign = TextAlign.Center,
+                                    style = lyricTextStyle,
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                                 )
                             }
@@ -2530,15 +2663,26 @@ internal fun SyncedLyricsPanel(
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                             } else {
+                                val lineFontSizeSp = remember(line, lyricFontSize, availLineWidthPx, typo.headlineFontFamily, activeLineScale, density.fontScale) {
+                                    computeWordSafeLyricFontSizeSp(
+                                        line = line,
+                                        baseFontSizeSp = lyricFontSize.value,
+                                        availWidthPx = availLineWidthPx,
+                                        fontFamily = typo.headlineFontFamily,
+                                        textMeasurer = textMeasurer,
+                                        activeScale = activeLineScale,
+                                    )
+                                }
                                 Text(
                                     text = line,
                                     fontFamily = typo.headlineFontFamily,
-                                    fontSize = lyricFontSize,
-                                    lineHeight = lyricLineHeight,
+                                    fontSize = lineFontSizeSp.sp,
+                                    lineHeight = (lineFontSizeSp * 1.24f).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(0.90f).padding(vertical = 2.dp),
+                                    style = lyricTextStyle,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                 )
                             }
                         }
@@ -2573,21 +2717,32 @@ internal fun SyncedLyricsPanel(
                         )
 
                         val animatedScale by animateFloatAsState(
-                            targetValue = if (isActive) 1.08f else 1.0f,
+                            targetValue = if (isActive) activeLineScale else 1.0f,
                             animationSpec = tween(durationMillis = 280),
                         )
+                        val lineFontSizeSp = remember(line.text, lyricFontSize, availLineWidthPx, typo.headlineFontFamily, activeLineScale, density.fontScale) {
+                            computeWordSafeLyricFontSizeSp(
+                                line = line.text,
+                                baseFontSizeSp = lyricFontSize.value,
+                                availWidthPx = availLineWidthPx,
+                                fontFamily = typo.headlineFontFamily,
+                                textMeasurer = textMeasurer,
+                                activeScale = activeLineScale,
+                            )
+                        }
                         val lineClickInteraction = remember { MutableInteractionSource() }
 
                         Text(
                             text = line.text,
                             fontFamily = typo.headlineFontFamily,
-                            fontSize = lyricFontSize,
-                            lineHeight = lyricLineHeight,
+                            fontSize = lineFontSizeSp.sp,
+                            lineHeight = (lineFontSizeSp * 1.24f).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha),
                             textAlign = TextAlign.Center,
+                            style = lyricTextStyle,
                             modifier = Modifier
-                                .fillMaxWidth(0.90f)
+                                .fillMaxWidth()
                                 .graphicsLayer {
                                     scaleX = animatedScale
                                     scaleY = animatedScale
@@ -2617,24 +2772,6 @@ internal fun SyncedLyricsPanel(
                 }
             }
         }
-
-        // Top and bottom fade masks
-        val fadeHeight = if (compact) (maxHeight * 0.18f).coerceIn(28.dp, 52.dp) else 140.dp
-        val maskColor = if (compact) Color.Black.copy(alpha = 0.42f) else bgColor
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(fadeHeight)
-                .background(Brush.verticalGradient(listOf(maskColor, maskColor.copy(alpha = 0f)))),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(fadeHeight)
-                .background(Brush.verticalGradient(listOf(maskColor.copy(alpha = 0f), maskColor))),
-        )
     }
 }
 
@@ -2645,6 +2782,10 @@ private fun LyricsCreditsFooter(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    val creditTextStyle = LocalTextStyle.current.copy(
+        lineBreak = LineBreak.Heading,
+        hyphens = Hyphens.None,
+    )
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2657,6 +2798,7 @@ private fun LyricsCreditsFooter(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
+                style = creditTextStyle,
             )
         }
         if (source.isNotBlank()) {
@@ -2666,6 +2808,7 @@ private fun LyricsCreditsFooter(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
+                style = creditTextStyle,
             )
         }
     }
