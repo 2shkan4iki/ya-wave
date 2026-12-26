@@ -97,10 +97,10 @@ internal class WaveController(
     }
 
     internal fun nextRecommendedTrackForSync(): Track? {
-        pendingRemoteWaveRecommended?.let { return it }
+        val pending = pendingRemoteWaveRecommended ?: return null
         val p = store._state.value.player
-        if (!p.isWaveQueue) return null
-        return p.queue.getOrNull(p.index + 1)
+        if (p.queue.any { it.id == pending.id }) return null
+        return pending
     }
 
     internal fun adoptRemoteWaveSession(

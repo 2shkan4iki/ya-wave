@@ -106,23 +106,7 @@ object YnisonQueueMapper {
             )
         }
 
-        val waveEntity = if (local.isWaveQueue && local.activeWaveSessionId.isNotBlank()) {
-            val seeds = extractWaveSeeds(local)
-            val nextRecommended = local.nextRecommendedTrack?.let { next ->
-                YnisonTrackPlayable(
-                    track = YnisonTrackRef(id = next.id, albumId = next.albumId),
-                    batchId = next.batchId.ifBlank { null },
-                    trackSourceKey = primaryKey,
-                )
-            }
-            YnisonWaveEntity(
-                sessionId = local.activeWaveSessionId,
-                seeds = seeds,
-                nextRecommendedPlayable = nextRecommended,
-            )
-        } else {
-            null
-        }
+        val hasWaveEntity = local.isWaveQueue && local.activeWaveSessionId.isNotBlank()
 
         val fullShuffle = if (local.shuffle) {
             local.shuffleOrder.takeIf { it.isNotEmpty() } ?: local.queue.indices.toList()
@@ -133,10 +117,30 @@ object YnisonQueueMapper {
         val window = YnisonV2Codec.buildQueueWindow(
             fullPlayableList = fullPlayables,
             currentIndex = safeIndex,
-            liveIndex = if (waveEntity != null) safeIndex else null,
+            liveIndex = if (hasWaveEntity) safeIndex else null,
             shuffleIndices = fullShuffle,
-            hasWaveEntity = waveEntity != null,
+            hasWaveEntity = hasWaveEntity,
         )
+
+        val waveEntity = if (hasWaveEntity) {
+            val seeds = extractWaveSeeds(local)
+            val nextRecommended = local.nextRecommendedTrack
+                ?.takeIf { next -> window.playableList.none { it.track.id == next.id } }
+                ?.let { next ->
+                    YnisonTrackPlayable(
+                        track = YnisonTrackRef(id = next.id, albumId = next.albumId),
+                        batchId = next.batchId.ifBlank { null },
+                        trackSourceKey = primaryKey,
+                    )
+                }
+            YnisonWaveEntity(
+                sessionId = local.activeWaveSessionId,
+                seeds = seeds,
+                nextRecommendedPlayable = nextRecommended,
+            )
+        } else {
+            null
+        }
 
         val effectiveDuration = if (local.durationMs > 0L) {
             local.durationMs

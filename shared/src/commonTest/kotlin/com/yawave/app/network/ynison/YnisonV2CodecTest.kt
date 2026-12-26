@@ -356,6 +356,43 @@ class YnisonV2CodecTest {
     }
 
     @Test
+    fun playerOptionsEncodesAndDecodesNestedShufflePlayableIndices() {
+        val req = YnisonV2Request.PlayerStateUpdate(
+            rid = "r-opt",
+            version = YnisonStateVersion("rev-opt", 1700000000000L),
+            command = YnisonPlayerStateUpdateKind.UpdateOptions(
+                YnisonPlayerOptions(
+                    repeatMode = YnisonRepeatMode.REPEAT_MODE_ALL,
+                    shuffleIndices = listOf(2, 0, 1),
+                ),
+            ),
+        )
+        val encoded = YnisonV2Codec.encodeRequest(req)
+        assertTrue(encoded.contains("\"shuffle\":{\"playable_indices\":[2,0,1]}"), "Encoded options JSON: $encoded")
+        assertFalse(encoded.contains("\"shuffle_indices\""), "Must not emit flat shuffle_indices: $encoded")
+
+        // Round-trip decode via ForwardedPlayerStateCommand with nested shuffle.playable_indices
+        val nestedEventJson = """
+            {
+              "rid": "r-opt-in",
+              "event": {
+                "forwarded_player_state_command": {
+                  "version": {"revision": "rev-in", "action_timestamp_ms": 1700000001000},
+                  "update_options": {
+                    "repeat_mode": "REPEAT_MODE_ALL",
+                    "shuffle": {"playable_indices": [2, 0, 1]}
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val decoded = assertIs<YnisonV2Event.ForwardedPlayerStateCommand>(YnisonV2Codec.decodeEvent(nestedEventJson))
+        val cmd = assertIs<YnisonPlayerStateUpdateKind.UpdateOptions>(decoded.command)
+        assertEquals(YnisonRepeatMode.REPEAT_MODE_ALL, cmd.options.repeatMode)
+        assertEquals(listOf(2, 0, 1), cmd.options.shuffleIndices)
+    }
+
+    @Test
     fun scrubSensitiveTextRedactsTokensTicketsAndProtocol() {
         val raw = """Authorization: OAuth y0_AgAAAA_secret_token Sec-WebSocket-Protocol: Bearer, v2, %7B%22ticket%22%7D {"redirect_ticket":"tk-999"}"""
         val scrubbed = YnisonV2Codec.scrubSensitiveText(raw)

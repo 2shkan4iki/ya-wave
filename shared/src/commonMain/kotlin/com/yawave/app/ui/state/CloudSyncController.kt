@@ -86,13 +86,24 @@ class CloudSyncController internal constructor(
     }
 
     val isRemoteControlling: Boolean
-        get() = store._state.value.cloudSync.isRemoteControlling
+        get() = store._state.value.cloudSync.isRemoteControlling && !isLocalTakeoverPending()
 
     @Volatile
     private var released: Boolean = false
 
     @Volatile
     private var isAppForeground: Boolean = true
+
+    @Volatile
+    private var pendingLocalTakeoverUntilMs: Long = 0L
+
+    private fun isLocalTakeoverPending(nowMs: Long = clockMs()): Boolean {
+        val until = pendingLocalTakeoverUntilMs
+        return until > 0L && nowMs < until
+    }
+
+    private fun currentPositionMs(): Long =
+        (store.playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L)
 
     private var engineRunning: Boolean = false
     private var snapshotObserverJob: Job? = null
@@ -157,16 +168,20 @@ class CloudSyncController internal constructor(
 
     fun transferPlaybackTo(deviceId: String) {
         if (!enabled || released || deviceId.isBlank()) return
+        pendingLocalTakeoverUntilMs = 0L
+        playReporter.onInterrupted(currentPositionMs())
         store.scope.launch {
             playReporter.flushNow()
+            playReporter.setSuppressed(true)
             engine?.transferPlaybackTo(deviceId)
         }
     }
 
     fun takeOverPlaybackHere() {
         if (!enabled || released) return
+        val localSnapshot = if (isRemoteControlling) null else buildLocalPlaybackSnapshot()
         store.scope.launch {
-            engine?.requestLocalTakeover(buildLocalPlaybackSnapshot())
+            engine?.requestLocalTakeover(localSnapshot)
         }
     }
 
@@ -198,9 +213,16 @@ class CloudSyncController internal constructor(
 
     internal fun onLocalPlaybackInitiated() {
         cancelBackgroundGraceDisconnect()
+        val st = store._state.value
+        if (enabled && !released && !st.player.trailerMode) {
+            pendingLocalTakeoverUntilMs = clockMs() + YnisonSessionEngine.TAKEOVER_TIMEOUT_MS
+            stopRemoteInterpolation()
+            remoteHydrationJob?.cancel()
+            remoteHydrationJob = null
+            lastRemoteQueueKey = ""
+        }
         updatePlayReporterSuppression()
         if (!enabled || released) return
-        val st = store._state.value
         if (st.player.trailerMode) return
         if (!engineRunning && shouldRunEngine()) {
             startEngine()
@@ -264,6 +286,10 @@ class CloudSyncController internal constructor(
         val st = store._state.value
         if (st.player.trailerMode || isRemoteControlling) return
         val p = st.player
+        if (p.queue.size > YnisonV2Codec.WINDOW_LIMIT) {
+            onLocalStateChanged()
+            return
+        }
         val shuffleOrder = if (p.shuffle && store.shuffleOrder.size == p.queue.size) {
             store.shuffleOrder.toList()
         } else {
@@ -392,6 +418,10 @@ class CloudSyncController internal constructor(
     }
 
     internal fun onAuthStateChanged(authenticated: Boolean) {
+        if (!authenticated) {
+            pendingLocalTakeoverUntilMs = 0L
+            playReporter.resetAndClear()
+        }
         updatePlayReporterSuppression()
         if (!enabled || released) return
         if (!authenticated) {
@@ -430,13 +460,14 @@ class CloudSyncController internal constructor(
     internal fun release(releaseActivity: Boolean = true) {
         if (released) return
         released = true
+        pendingLocalTakeoverUntilMs = 0L
         cancelBackgroundGraceDisconnect()
         stopRemoteInterpolation()
         remoteHydrationJob?.cancel()
         remoteHydrationJob = null
         snapshotObserverJob?.cancel()
         snapshotObserverJob = null
-        playReporter.onInterrupted((store.playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L))
+        playReporter.onInterrupted(currentPositionMs())
         engineRunning = false
         engine?.stop(releaseActivityIfActive = releaseActivity)
     }
@@ -456,7 +487,7 @@ class CloudSyncController internal constructor(
 
     private fun isLocallyPlaying(): Boolean {
         val st = store._state.value
-        return st.player.isPlaying && !st.cloudSync.isRemoteControlling
+        return st.player.isPlaying && !isRemoteControlling
     }
 
     private fun updatePlayReporterSuppression() {
@@ -464,7 +495,7 @@ class CloudSyncController internal constructor(
         val suppressed = !enabled ||
             released ||
             !st.cloudSyncReportPlays ||
-            st.cloudSync.isRemoteControlling ||
+            isRemoteControlling ||
             store.syncRoomController.isActiveGuest ||
             st.player.trailerMode ||
             st.offlineMode ||
@@ -544,6 +575,7 @@ class CloudSyncController internal constructor(
     }
 
     private fun stopEngine(releaseActivityIfActive: Boolean) {
+        pendingLocalTakeoverUntilMs = 0L
         cancelBackgroundGraceDisconnect()
         stopRemoteInterpolation()
         remoteHydrationJob?.cancel()
@@ -634,11 +666,15 @@ class CloudSyncController internal constructor(
             protectionRetryAtMs = snap.protectionRetryAtMs,
         )
 
+        if (snap.isActive) {
+            pendingLocalTakeoverUntilMs = 0L
+        }
+
         store._state.update { it.copy(cloudSync = nextCloudSync) }
         updatePlayReporterSuppression()
 
         val remoteState = snap.remoteState
-        if (nextCloudSync.isRemoteControlling && remoteState != null) {
+        if (nextCloudSync.isRemoteControlling && !isLocalTakeoverPending() && remoteState != null) {
             handledInitialFullState = true
             projectRemoteSnapshot(snap, remoteState)
             updateRemoteInterpolation(snap)
@@ -922,15 +958,17 @@ class CloudSyncController internal constructor(
         override suspend fun onAdoptHandoverQueue(
             adopted: AdoptedRemoteQueue,
             positionMs: Long,
+            durationMs: Long,
             paused: Boolean,
             speed: Double,
         ) {
             if (released || isBlockedBySyncRoom()) return
+            pendingLocalTakeoverUntilMs = 0L
             val hydrated = resolveRemotePlayables(
                 playables = adopted.trackRefs,
                 currentIndex = adopted.currentIndex,
                 fallbackMeta = adopted.fallbackMeta,
-                currentDurationMs = 0L,
+                currentDurationMs = durationMs,
             )
             val nextRecommended = adopted.nextRecommended?.let { rec ->
                 resolveRemotePlayables(listOf(rec), 0, null, 0L).firstOrNull()
@@ -952,12 +990,16 @@ class CloudSyncController internal constructor(
 
         override suspend fun onRemotePause() {
             if (released || isBlockedBySyncRoom()) return
-            store.pauseFromCloudSync()
+            store.pauseFromCloudSync(publishStatus = true)
         }
 
         override suspend fun onLostActivityStopLocal() {
             if (released || isBlockedBySyncRoom()) return
-            store.pauseFromCloudSync()
+            pendingLocalTakeoverUntilMs = 0L
+            playReporter.onInterrupted(currentPositionMs())
+            playReporter.flushNow()
+            playReporter.setSuppressed(true)
+            store.pauseFromCloudSync(publishStatus = false)
         }
 
         override suspend fun onRemoteSeek(positionMs: Long) {

@@ -5,6 +5,8 @@ import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.RequestClass
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +77,10 @@ class DeliveryOutbox(
         return true
     }
 
+    fun clear() {
+        entries.clear()
+    }
+
     fun snapshot(): List<ReportDelivery> = entries.toList()
 
     companion object {
@@ -100,7 +106,7 @@ class PlayReporter(
 ) {
     private val tracker = PlayTracker(clockMs = clockMs, idGenerator = idGenerator)
     private val pending = Channel<ReportDelivery>(Channel.UNLIMITED)
-    private val outboxMutex = Mutex()
+    private val outboxLock = SyncReLock()
     private val flushMutex = Mutex()
     private val flushLoopMutex = Mutex()
 
@@ -116,6 +122,17 @@ class PlayReporter(
         isSuppressed = suppressed
         if (suppressed) {
             tracker.reset()
+        }
+    }
+
+    fun resetAndClear() {
+        tracker.reset()
+        flushRequested = false
+        outboxLock.withLock {
+            while (pending.tryReceive().isSuccess) {
+                // drain queued deliveries
+            }
+            outbox.clear()
         }
     }
 
@@ -224,12 +241,12 @@ class PlayReporter(
                 flushRequested = false
                 drainPendingToOutbox()
                 if (!canTrack()) {
-                    outboxMutex.withLock { outbox.pruneExpired(clockMs()) }
+                    outboxLock.withLock { outbox.pruneExpired(clockMs()) }
                     break
                 }
                 flushOutboxOnce()
                 drainPendingToOutbox()
-                val hasWork = outboxMutex.withLock {
+                val hasWork = outboxLock.withLock {
                     outbox.pruneExpired(clockMs())
                     outbox.size > 0
                 }
@@ -248,8 +265,8 @@ class PlayReporter(
         }
     }
 
-    private suspend fun drainPendingToOutbox() {
-        outboxMutex.withLock {
+    private fun drainPendingToOutbox() {
+        outboxLock.withLock {
             val nowMs = clockMs()
             while (true) {
                 val item = pending.tryReceive().getOrNull() ?: break
@@ -262,7 +279,7 @@ class PlayReporter(
         flushMutex.withLock {
             while (true) {
                 val nowMs = clockMs()
-                val next = outboxMutex.withLock {
+                val next = outboxLock.withLock {
                     outbox.pruneExpired(nowMs)
                     outbox.peek()
                 } ?: return
@@ -280,13 +297,13 @@ class PlayReporter(
                 }
 
                 if (result.isSuccess) {
-                    outboxMutex.withLock { outbox.removeIfMatches(next) }
+                    outboxLock.withLock { outbox.removeIfMatches(next) }
                     continue
                 }
 
                 val error = result.exceptionOrNull()
                 if (error != null && isPermanentReportingError(error)) {
-                    outboxMutex.withLock { outbox.removeIfMatches(next) }
+                    outboxLock.withLock { outbox.removeIfMatches(next) }
                     continue
                 }
 

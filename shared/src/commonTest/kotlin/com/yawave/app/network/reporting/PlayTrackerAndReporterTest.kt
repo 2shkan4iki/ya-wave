@@ -508,4 +508,33 @@ class PlayTrackerAndReporterTest {
         assertEquals(2, transport.playCalls.size)
         assertEquals(0, reporter.outbox.size)
     }
+
+    @Test
+    fun resetAndClearDropsActiveTrackerAndQueuedOutboxEntriesOnLogout() = runTest {
+        var nowMs = 50_000L
+        var offline = true
+        val transport = FakeTransport()
+        val reporter = PlayReporter(
+            transport = transport,
+            scope = this,
+            clockMs = { nowMs },
+            isOffline = { offline },
+            idGenerator = { "p-logout" },
+        )
+
+        reporter.onTrackStarted(sampleTrack(id = "t-user-a"))
+        runCurrent()
+        assertEquals(1, reporter.outbox.size)
+        assertNotNull(reporter.snapshot())
+
+        // Logout: resetAndClear wipes both tracker and outbox so nothing leaks to next account
+        reporter.resetAndClear()
+        assertEquals(null, reporter.snapshot())
+        assertEquals(0, reporter.outbox.size)
+
+        offline = false
+        reporter.flushNow()
+        runCurrent()
+        assertEquals(0, transport.playCalls.size)
+    }
 }

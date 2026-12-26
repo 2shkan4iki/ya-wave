@@ -27,6 +27,7 @@ import com.yawave.app.network.ynison.YnisonPlayerCommand
 import com.yawave.app.network.ynison.YnisonPlayerOptions
 import com.yawave.app.network.ynison.YnisonPlayerState
 import com.yawave.app.network.ynison.YnisonPlayerStateSnapshot
+import com.yawave.app.network.ynison.YnisonPlayerStateUpdateKind
 import com.yawave.app.network.ynison.YnisonPlayingStatus
 import com.yawave.app.network.ynison.YnisonQueue
 import com.yawave.app.network.ynison.YnisonRedirectResponse
@@ -654,6 +655,302 @@ class CloudSyncControllerTest {
         runCurrent()
         assertEquals(CloudSyncConnectionState.Disconnected, store.state.value.cloudSync.connectionState)
         assertTrue(store.cloudSyncController.playReporter.isSuppressed)
+
+        store.release()
+    }
+
+    @Test
+    fun switchHereFromRemoteControlAdoptsQueueAndStartsLocalAudio() = runTest {
+        val connector = FakeConnector()
+        val reportingTransport = RecordingPlayReportingTransport()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            playReportingTransport = reportingTransport,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+
+        // Remote phone is playing t1, t2
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1", "t2"),
+                currentIndex = 1,
+                paused = false,
+                progressMs = 20_000L,
+            ),
+        )
+        runCurrent()
+        assertTrue(store.cloudSyncController.isRemoteControlling)
+        assertTrue(reportingTransport.reportedPlays.isEmpty())
+
+        // User taps "Switch here"
+        socket.sentRequests.clear()
+        store.cloudSyncController.takeOverPlaybackHere()
+        runCurrent()
+        val activeReq = assertIs<YnisonV2Request.ActiveDevice>(socket.sentRequests.last())
+        assertEquals(myId, activeReq.deviceId)
+
+        // Server confirms activeDeviceId = myId (even with isHandover = false)
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = myId,
+                myDeviceId = myId,
+                trackIds = listOf("t1", "t2"),
+                currentIndex = 1,
+                paused = false,
+                progressMs = 20_000L,
+                isHandover = false,
+            ),
+        )
+        runCurrent()
+
+        assertFalse(store.cloudSyncController.isRemoteControlling)
+        assertEquals("t2", store.state.value.player.currentTrack?.id)
+        assertEquals(20f, store.playbackPositionSec.value, 0.5f)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(
+            reportingTransport.reportedPlays.any { it.trackId == "t2" && it.changeReason == null },
+            "Expected local playback start for t2 after Switch here, got ${reportingTransport.reportedPlays}",
+        )
+
+        store.release()
+    }
+
+    @Test
+    fun activeDevicePublishesStateBackAfterExecutingForwardedRemoteCommands() = runTest {
+        val connector = FakeConnector()
+        val reportingTransport = RecordingPlayReportingTransport()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            playReportingTransport = reportingTransport,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+        socket.emit(fullStateEvent(activeDeviceId = myId, myDeviceId = myId, trackIds = listOf("t1", "t2")))
+        runCurrent()
+
+        store.playQueue(
+            tracks = listOf(
+                Track(id = "t1", title = "Track One", durationMs = 180_000L),
+                Track(id = "t2", title = "Track Two", durationMs = 200_000L),
+            ),
+            startIndex = 0,
+        )
+        runCurrent()
+
+        // Pause command -> publishes UpdatePlayingStatus(paused=true)
+        socket.sentRequests.clear()
+        socket.emit(YnisonV2Event.ForwardedPlayerCommand("c-pause", "", YnisonPlayerCommand.Pause))
+        runCurrent()
+        assertFalse(store.state.value.player.isPlaying)
+        assertTrue(
+            socket.sentRequests.any { req ->
+                val upd = req as? YnisonV2Request.PlayerStateUpdate ?: return@any false
+                val status = upd.command as? YnisonPlayerStateUpdateKind.UpdatePlayingStatus ?: return@any false
+                status.status.paused
+            },
+        )
+
+        // Seek command -> publishes UpdatePlayingStatus(progressMs=45_000)
+        socket.sentRequests.clear()
+        socket.emit(YnisonV2Event.ForwardedPlayerCommand("c-seek", "", YnisonPlayerCommand.Seek(45_000L)))
+        runCurrent()
+        assertTrue(
+            socket.sentRequests.any { req ->
+                val upd = req as? YnisonV2Request.PlayerStateUpdate ?: return@any false
+                val status = upd.command as? YnisonPlayerStateUpdateKind.UpdatePlayingStatus ?: return@any false
+                status.status.progressMs == 45_000L
+            },
+        )
+
+        // Next command -> publishes UpdateState with index 1
+        socket.sentRequests.clear()
+        socket.emit(YnisonV2Event.ForwardedPlayerCommand("c-next", "", YnisonPlayerCommand.Next))
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertTrue(
+            socket.sentRequests.any {
+                it is YnisonV2Request.PlayerStateUpdate &&
+                    it.command is YnisonPlayerStateUpdateKind.UpdateState
+            },
+        )
+
+        // SetRepeatMode command -> publishes UpdateOptions(REPEAT_MODE_ONE)
+        socket.sentRequests.clear()
+        socket.emit(
+            YnisonV2Event.ForwardedPlayerCommand(
+                "c-repeat",
+                "",
+                YnisonPlayerCommand.SetRepeatMode(YnisonRepeatMode.REPEAT_MODE_ONE),
+            ),
+        )
+        runCurrent()
+        assertEquals(RepeatMode.One, store.state.value.player.repeatMode)
+        assertTrue(
+            socket.sentRequests.any { req ->
+                val upd = req as? YnisonV2Request.PlayerStateUpdate ?: return@any false
+                val opts = upd.command as? YnisonPlayerStateUpdateKind.UpdateOptions ?: return@any false
+                opts.options.repeatMode == YnisonRepeatMode.REPEAT_MODE_ONE
+            },
+        )
+
+        store.release()
+    }
+
+    @Test
+    fun nextRecommendedPlayableIsNotDuplicatedInPlayableList() = runTest {
+        val connector = FakeConnector()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            playReportingTransport = RecordingPlayReportingTransport(),
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val t1 = Track(id = "w1", title = "W1", durationMs = 180_000L)
+        val t2 = Track(id = "w2", title = "W2", durationMs = 180_000L)
+        val t3 = Track(id = "w3", title = "W3", durationMs = 180_000L)
+        store.playQueueInternal(tracks = listOf(t1, t2), startIndex = 0, isWave = true)
+        store.activeWaveSessionId = "sess-dup"
+        store.waveController.pendingRemoteWaveRecommended = null
+        runCurrent()
+
+        // Without a pending remote recommendation outside the queue, nextRecommendedTrackForSync must be null
+        assertEquals(null, store.waveController.nextRecommendedTrackForSync())
+
+        // If pendingRemoteWaveRecommended is already in queue, still null
+        store.waveController.pendingRemoteWaveRecommended = t2
+        assertEquals(null, store.waveController.nextRecommendedTrackForSync())
+
+        // If pendingRemoteWaveRecommended is NOT in queue, it is returned
+        store.waveController.pendingRemoteWaveRecommended = t3
+        assertEquals("w3", store.waveController.nextRecommendedTrackForSync()?.id)
+
+        // YnisonQueueMapper also defensively guards against duplication
+        val snap = store.cloudSyncController.buildLocalPlaybackSnapshot().copy(nextRecommendedTrack = t2)
+        val mapped = com.yawave.app.network.ynison.YnisonQueueMapper.toYnisonState(snap)
+        val waveQueue = assertIs<YnisonQueue.WaveQueue>(mapped.state.queue)
+        assertEquals(null, waveQueue.waveEntity?.nextRecommendedPlayable)
+
+        store.release()
+    }
+
+    @Test
+    fun localCatalogPlayQueueFromRemoteControlModeDoesNotDropPlayStartedOrGetOverwritten() = runTest {
+        val connector = FakeConnector()
+        val reportingTransport = RecordingPlayReportingTransport()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            playReportingTransport = reportingTransport,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+
+        // Start in remote-control mode
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1"),
+                paused = false,
+            ),
+        )
+        runCurrent()
+        assertTrue(store.cloudSyncController.isRemoteControlling)
+
+        // User starts local catalog queue while still passive
+        val localTrack = Track(id = "local-99", title = "Local Track", durationMs = 180_000L)
+        store.playQueue(tracks = listOf(localTrack), startIndex = 0)
+        runCurrent()
+
+        // Pending takeover suppresses remote-controlling state & allows PlayStarted
+        assertFalse(store.cloudSyncController.isRemoteControlling)
+        assertTrue(reportingTransport.reportedPlays.any { it.trackId == "local-99" && it.changeReason == null })
+
+        // A passive remote FullState arriving before takeover completes must NOT overwrite local queue
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1", "t2"),
+                paused = false,
+            ),
+        )
+        runCurrent()
+        assertEquals("local-99", store.state.value.player.currentTrack?.id)
+
+        store.release()
+    }
+
+    @Test
+    fun playReporterInterruptsBeforeHandoverFlushAndClearsOutboxOnLogout() = runTest {
+        val connector = FakeConnector()
+        val reportingTransport = RecordingPlayReportingTransport()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            playReportingTransport = reportingTransport,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+        socket.emit(fullStateEvent(activeDeviceId = myId, myDeviceId = myId, trackIds = listOf("t1")))
+        runCurrent()
+
+        // Play locally so PlayReporter has an active play
+        store.playQueue(
+            tracks = listOf(Track(id = "t1", title = "Track One", durationMs = 180_000L)),
+            startIndex = 0,
+        )
+        runCurrent()
+        assertTrue(reportingTransport.reportedPlays.any { it.trackId == "t1" && it.changeReason == null })
+
+        // Transfer playback to another device -> emits in_progress end event before suppressing
+        store.cloudSyncController.transferPlaybackTo("dev-phone")
+        runCurrent()
+        assertTrue(
+            reportingTransport.reportedPlays.any { it.trackId == "t1" && it.changeReason == "in_progress" },
+            "Expected PlayEnded(in_progress) on handover, got ${reportingTransport.reportedPlays}",
+        )
+        assertTrue(store.cloudSyncController.playReporter.isSuppressed)
+
+        // Logout clears outbox completely
+        store.cloudSyncController.onAuthStateChanged(authenticated = false)
+        runCurrent()
+        assertEquals(0, store.cloudSyncController.playReporter.outbox.size)
+        assertEquals(null, store.cloudSyncController.playReporter.snapshot())
 
         store.release()
     }

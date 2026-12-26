@@ -68,7 +68,9 @@ class YnisonTrackResolver(
         val localById = HashMap<String, Track>(localQueue.size)
         for (track in localQueue) {
             localByFullId[track.fullId()] = track
-            localById.putIfAbsent(track.id, track)
+            if (!localById.containsKey(track.id)) {
+                localById[track.id] = track
+            }
         }
 
         val resolved = arrayOfNulls<Track>(playables.size)

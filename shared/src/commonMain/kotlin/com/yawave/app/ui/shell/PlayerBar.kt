@@ -382,8 +382,11 @@ fun DesktopPlayerBar(
     var volumeDragging by remember { mutableStateOf(false) }
     var showTrackMenu by remember { mutableStateOf(false) }
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
-    val currentVolume by rememberUpdatedState(player.volume)
-    val currentMuted by rememberUpdatedState(player.muted)
+    val isRemoteVolume = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
+    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice!!.volume else player.volume
+    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice!!.volume <= 0f else player.muted
+    val currentVolume by rememberUpdatedState(effectiveVolume)
+    val currentMuted by rememberUpdatedState(effectiveMuted)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
     LaunchedEffect(volumeIconHovered, volumePopupHovered, volumeDragging) {
         if (volumeIconHovered || volumePopupHovered || volumeDragging) {
@@ -973,7 +976,7 @@ fun DesktopPlayerBar(
                         },
                 ) {
                     YaIconButton(
-                        icon = if (player.muted || player.volume == 0f) YaIconId.VolumeOff else YaIconId.Volume,
+                        icon = if (effectiveMuted || effectiveVolume == 0f) YaIconId.VolumeOff else YaIconId.Volume,
                         onClick = onToggleMute,
                         size = rightBtnSize,
                         iconSize = playerIconSize,
@@ -1032,8 +1035,8 @@ fun DesktopPlayerBar(
                                 .padding(bottom = 8.dp),
                         ) {
                             YaVerticalVolumeSlider(
-                                volume = player.volume,
-                                muted = player.muted,
+                                volume = effectiveVolume,
+                                muted = effectiveMuted,
                                 onVolumeChange = onVolumeChange,
                                 onToggleMute = onToggleMute,
                                 onDraggingChange = { volumeDragging = it },

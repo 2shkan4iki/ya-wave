@@ -23,13 +23,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 
 interface YnisonSocketConnection {
     val events: ReceiveChannel<YnisonV2Event>
@@ -47,12 +44,26 @@ interface YnisonSocketConnector {
     suspend fun connect(token: String, profile: YnisonDeviceProfile): ConnectedYnisonSocket
 }
 
-class KtorYnisonV2Connector(
+class KtorYnisonV2Connector internal constructor(
     private val clientFactory: (pingIntervalMs: Long) -> HttpClient = { HttpClientFactory.createWebSocketClient(it) },
     private val protectionGuard: ApiProtectionGuard? = null,
     private val clock: () -> Long = ::currentEpochMillis,
     private val connectTimeoutMs: Long = YnisonApi.TIMEOUT_MS,
+    private val redirectFetcher: (suspend (cleanToken: String, profile: YnisonDeviceProfile) -> YnisonRedirectResponse)? = null,
 ) : YnisonSocketConnector {
+
+    constructor(
+        clientFactory: (pingIntervalMs: Long) -> HttpClient = { HttpClientFactory.createWebSocketClient(it) },
+        protectionGuard: ApiProtectionGuard? = null,
+        clock: () -> Long = ::currentEpochMillis,
+        connectTimeoutMs: Long = YnisonApi.TIMEOUT_MS,
+    ) : this(
+        clientFactory = clientFactory,
+        protectionGuard = protectionGuard,
+        clock = clock,
+        connectTimeoutMs = connectTimeoutMs,
+        redirectFetcher = null,
+    )
 
     override suspend fun connect(token: String, profile: YnisonDeviceProfile): ConnectedYnisonSocket {
         if (protectionGuard?.isBlocked(RequestClass.Catalog) == true) {
@@ -61,10 +72,11 @@ class KtorYnisonV2Connector(
         val cleanToken = token.trim().removePrefix("OAuth ").trim()
         require(cleanToken.isNotEmpty()) { "ynison: empty auth token" }
 
-        val redirect = fetchRedirect(cleanToken, profile)
+        val redirect = redirectFetcher?.invoke(cleanToken, profile) ?: fetchRedirect(cleanToken, profile)
         require(YnisonApi.isValidYnisonHost(redirect.host)) { "ynison: invalid redirect host" }
 
-        val stateClient = clientFactory(0L)
+        val pingIntervalMs = redirect.keepAliveParams.keepAliveTimeSeconds.coerceAtLeast(1) * 1_000L
+        val stateClient = clientFactory(pingIntervalMs)
         val stateUrl = "wss://${redirect.host}/ynison_state.v2.YnisonStateService/PutYnisonState"
         val protocolHeader = YnisonV2Codec.encodeHandshakeProtocol(profile, redirect = redirect)
         val session = try {
@@ -83,8 +95,6 @@ class KtorYnisonV2Connector(
         val connection = KtorYnisonSocketConnection(
             client = stateClient,
             session = session,
-            keepAliveParams = redirect.keepAliveParams,
-            clock = clock,
         )
         return ConnectedYnisonSocket(
             connection = connection,
@@ -139,14 +149,11 @@ class KtorYnisonV2Connector(
 private class KtorYnisonSocketConnection(
     private val client: HttpClient,
     private val session: DefaultWebSocketSession,
-    private val keepAliveParams: YnisonKeepAliveParams,
-    private val clock: () -> Long,
 ) : YnisonSocketConnection {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sendMutex = Mutex()
     private val _events = Channel<YnisonV2Event>(Channel.BUFFERED)
-    private val pongSignal = Channel<Long>(Channel.CONFLATED)
 
     @Volatile
     private var closed = false
@@ -154,9 +161,6 @@ private class KtorYnisonSocketConnection(
     override val events: ReceiveChannel<YnisonV2Event> = _events
 
     init {
-        val keepAliveJob = scope.launch {
-            runKeepAliveLoop()
-        }
         scope.launch {
             try {
                 for (frame in session.incoming) {
@@ -167,9 +171,6 @@ private class KtorYnisonSocketConnection(
                                 _events.send(event)
                             }
                         }
-                        is Frame.Pong -> {
-                            pongSignal.trySend(clock())
-                        }
                         is Frame.Close -> break
                         else -> Unit
                     }
@@ -179,36 +180,7 @@ private class KtorYnisonSocketConnection(
             } catch (_: Throwable) {
                 // Socket terminated; reader finishes and closes event channel.
             } finally {
-                keepAliveJob.cancel()
                 cleanup()
-            }
-        }
-    }
-
-    private suspend fun runKeepAliveLoop() {
-        val intervalMs = keepAliveParams.keepAliveTimeSeconds.coerceAtLeast(1) * 1_000L
-        val timeoutMs = keepAliveParams.keepAliveTimeoutSeconds.coerceAtLeast(1) * 1_000L
-        while (scope.isActive && !closed) {
-            delay(intervalMs)
-            if (closed) break
-            while (pongSignal.tryReceive().isSuccess) {
-                // drain stale pongs
-            }
-            val pingSent = runCatching {
-                sendMutex.withLock {
-                    session.send(Frame.Ping(ByteArray(0)))
-                }
-            }.isSuccess
-            if (!pingSent) {
-                close("keepalive_ping_failed")
-                break
-            }
-            val pong = withTimeoutOrNull(timeoutMs) {
-                pongSignal.receive()
-            }
-            if (pong == null) {
-                close("keepalive_pong_timeout")
-                break
             }
         }
     }
@@ -233,7 +205,6 @@ private class KtorYnisonSocketConnection(
     private fun cleanup() {
         closed = true
         _events.close()
-        pongSignal.close()
         runCatching { client.close() }
         scope.cancel()
     }

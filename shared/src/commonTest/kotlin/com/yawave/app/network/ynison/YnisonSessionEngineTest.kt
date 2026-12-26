@@ -74,6 +74,7 @@ class YnisonSessionEngineTest {
     private class RecordingBridge : YnisonLocalPlayerBridge {
         val calls = mutableListOf<String>()
         var lastHandover: Triple<AdoptedRemoteQueue, Long, Boolean>? = null
+        var lastHandoverDurationMs: Long? = null
         var lastHandoverSpeed: Double? = null
         var lastAddedTracks: Triple<List<YnisonTrackRef>, Int?, YnisonTrackSource>? = null
         var lastStartSource: Pair<YnisonPlaybackStartRequest, YnisonAnalyticsContext>? = null
@@ -81,10 +82,12 @@ class YnisonSessionEngineTest {
         override suspend fun onAdoptHandoverQueue(
             adopted: AdoptedRemoteQueue,
             positionMs: Long,
+            durationMs: Long,
             paused: Boolean,
             speed: Double,
         ) {
             lastHandover = Triple(adopted, positionMs, paused)
+            lastHandoverDurationMs = durationMs
             lastHandoverSpeed = speed
             calls.add("adopt:${adopted.currentIndex}:$positionMs:$paused")
         }
@@ -642,12 +645,14 @@ class YnisonSessionEngineTest {
         )
         runCurrent()
 
-        // Switch STANDARD -> PRIVATE_GROUP over existing socket
+        // Switch STANDARD -> PRIVATE_GROUP over existing socket -> immediately flips isActive = true
+        assertFalse(engine.snapshot.value.isActive)
         engine.setConnectionType(YnisonConnectionType.PRIVATE_GROUP)
         runCurrent()
         val paramsReq = assertIs<YnisonV2Request.SessionParams>(firstSocket.sentRequests.last())
         assertEquals(YnisonConnectionType.PRIVATE_GROUP, paramsReq.connectionType)
         assertEquals(YnisonConnectionType.PRIVATE_GROUP, engine.snapshot.value.connectionType)
+        assertTrue(engine.snapshot.value.isActive)
 
         // If socket rejects/fails SessionParams -> reconnects cleanly with new connectionType
         failNextSessionParams = true
@@ -768,6 +773,76 @@ class YnisonSessionEngineTest {
         runCurrent()
         assertEquals(YnisonConnectionState.Displaced, engine.snapshot.value.connectionState)
         assertEquals(2, connector.sockets.size)
+        engine.stop()
+    }
+
+    @Test
+    fun switchHereTakeoverWithNullLocalSnapshotAdoptsServerQueueWithDurationAndExtrapolatedPos() = runTest {
+        var now = 80_000L
+        val connector = FakeConnector()
+        val bridge = RecordingBridge()
+        val engine = YnisonSessionEngine(
+            connector = connector,
+            bridge = bridge,
+            scope = backgroundScope,
+            clockMs = { now },
+        )
+
+        engine.start(
+            tokenProvider = { "tok" },
+            profileProvider = { profile("dev-me") },
+            initialLocalProvider = { null },
+            initialVolumeProvider = { 1.0 },
+        )
+        runCurrent()
+        val socket = connector.sockets.single()
+
+        // Start passive while dev-phone is active
+        socket.emit(
+            YnisonV2Event.FullState(
+                rid = "r-passive",
+                fullState = YnisonFullState(
+                    playerState = YnisonPlayerStateSnapshot(
+                        state = remoteWaveState(progressMs = 15_000L, durationMs = 240_000L, paused = false),
+                        version = YnisonStateVersion("rev-phone", now),
+                    ),
+                    devices = listOf(device("dev-me"), device("dev-phone")),
+                    activeDeviceId = "dev-phone",
+                ),
+            ),
+        )
+        runCurrent()
+        assertFalse(engine.snapshot.value.isActive)
+
+        // User taps "Switch here" -> requestLocalTakeover(null)
+        engine.requestLocalTakeover(null)
+        runCurrent()
+        val activeReq = assertIs<YnisonV2Request.ActiveDevice>(socket.sentRequests.last())
+        assertEquals("dev-me", activeReq.deviceId)
+
+        // Server responds with FullState(activeDeviceId = "dev-me", isHandover = false) 2s later
+        now += 2_000L
+        socket.emit(
+            YnisonV2Event.FullState(
+                rid = "r-switched",
+                isHandover = false,
+                fullState = YnisonFullState(
+                    playerState = YnisonPlayerStateSnapshot(
+                        state = remoteWaveState(progressMs = 15_000L, durationMs = 240_000L, paused = false),
+                        version = YnisonStateVersion("rev-phone", now - 2_000L),
+                    ),
+                    devices = listOf(device("dev-me"), device("dev-phone")),
+                    activeDeviceId = "dev-me",
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(engine.snapshot.value.isActive)
+        val handover = assertNotNull(bridge.lastHandover)
+        assertEquals(17_000L, handover.second)
+        assertFalse(handover.third)
+        assertEquals(240_000L, bridge.lastHandoverDurationMs)
         engine.stop()
     }
 }

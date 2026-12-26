@@ -34,9 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.yawave.app.auth.currentEpochMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -445,6 +447,8 @@ private fun YnisonNoticeCard(
     }
 }
 
+private const val REMOTE_VOLUME_DRAG_THROTTLE_MS = 75L
+
 @Composable
 private fun RemoteDeviceVolumeSlider(
     deviceId: String,
@@ -455,6 +459,7 @@ private fun RemoteDeviceVolumeSlider(
     val colors = YaWaveTheme.colors
     var isDragging by remember(deviceId) { mutableStateOf(false) }
     var localVolume by remember(deviceId) { mutableFloatStateOf(volume.coerceIn(0f, 1f)) }
+    var lastSentAtMs by remember(deviceId) { mutableLongStateOf(0L) }
     LaunchedEffect(volume, isDragging) {
         if (!isDragging) {
             localVolume = volume.coerceIn(0f, 1f)
@@ -492,10 +497,15 @@ private fun RemoteDeviceVolumeSlider(
             onValueChange = { next ->
                 isDragging = true
                 localVolume = next.coerceIn(0f, 1f)
-                onVolumeChange(localVolume)
+                val now = currentEpochMillis()
+                if (now - lastSentAtMs >= REMOTE_VOLUME_DRAG_THROTTLE_MS) {
+                    lastSentAtMs = now
+                    onVolumeChange(localVolume)
+                }
             },
             onValueChangeFinished = {
                 isDragging = false
+                lastSentAtMs = currentEpochMillis()
                 onVolumeChange(localVolume)
             },
             colors = SliderDefaults.colors(

@@ -290,9 +290,14 @@ object YnisonV2Codec {
         put("repeat_mode", options.repeatMode.wireName)
         options.shuffleIndices?.let { indices ->
             put(
-                "shuffle_indices",
-                buildJsonArray {
-                    for (idx in indices) add(JsonPrimitive(idx))
+                "shuffle",
+                buildJsonObject {
+                    put(
+                        "playable_indices",
+                        buildJsonArray {
+                            for (idx in indices) add(JsonPrimitive(idx))
+                        },
+                    )
                 },
             )
         }
@@ -780,7 +785,9 @@ object YnisonV2Codec {
     private fun decodePlayerOptions(obj: JsonObject?): YnisonPlayerOptions {
         if (obj == null) return YnisonPlayerOptions()
         val repeatMode = YnisonRepeatMode.fromWire(obj.field("repeat_mode", "repeatMode")?.asStringFlexible())
-        val shuffleArr = obj.field("shuffle_indices", "shuffleIndices") as? JsonArray
+        val shuffleObj = obj.field("shuffle") as? JsonObject
+        val shuffleArr = (shuffleObj?.field("playable_indices", "playableIndices")
+            ?: obj.field("shuffle_indices", "shuffleIndices")) as? JsonArray
         val shuffleIndices = shuffleArr?.mapNotNull { it.asIntFlexible() }
         return YnisonPlayerOptions(repeatMode = repeatMode, shuffleIndices = shuffleIndices)
     }

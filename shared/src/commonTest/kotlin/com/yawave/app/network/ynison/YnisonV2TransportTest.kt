@@ -4,9 +4,11 @@ import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.ProtectionEventKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class YnisonV2TransportTest {
 
@@ -162,5 +164,61 @@ class YnisonV2TransportTest {
         guard.restorePersistedCooldown(untilEpochMs = now + 45_000L, kind = ProtectionEventKind.RateLimited)
         val guarded = assertIs<YnisonReconnectDecision.Retry>(policy.onDisconnect(now))
         assertEquals(45_000L, guarded.delayMs)
+    }
+
+    @Test
+    fun connectorPassesKeepAlivePingIntervalToStateClientFactory() = runTest {
+        val observedPingIntervals = mutableListOf<Long>()
+        val connector = KtorYnisonV2Connector(
+            clientFactory = { pingMs ->
+                observedPingIntervals.add(pingMs)
+                throw IllegalStateException("stop-after-client-factory")
+            },
+            redirectFetcher = { _, _ ->
+                YnisonRedirectResponse(
+                    host = "ynison.music.yandex.ru",
+                    redirectTicket = "tk-1",
+                    sessionId = 42L,
+                    keepAliveParams = YnisonKeepAliveParams(
+                        keepAliveTimeSeconds = 15,
+                        keepAliveTimeoutSeconds = 10,
+                    ),
+                )
+            },
+        )
+
+        val profile = YnisonDeviceProfile(
+            deviceId = "dev-ping",
+            title = "Ping Test",
+            type = YnisonDeviceType.WEB_DESKTOP,
+        )
+        assertFailsWith<IllegalStateException> {
+            connector.connect("test-token", profile)
+        }
+        assertEquals(listOf(15_000L), observedPingIntervals)
+
+        // Zero/negative keep_alive_time_seconds clamps to 1_000ms
+        observedPingIntervals.clear()
+        val clampedConnector = KtorYnisonV2Connector(
+            clientFactory = { pingMs ->
+                observedPingIntervals.add(pingMs)
+                throw IllegalStateException("stop-after-client-factory")
+            },
+            redirectFetcher = { _, _ ->
+                YnisonRedirectResponse(
+                    host = "ynison.music.yandex.ru",
+                    redirectTicket = "tk-2",
+                    sessionId = 43L,
+                    keepAliveParams = YnisonKeepAliveParams(
+                        keepAliveTimeSeconds = 0,
+                        keepAliveTimeoutSeconds = 5,
+                    ),
+                )
+            },
+        )
+        assertFailsWith<IllegalStateException> {
+            clampedConnector.connect("test-token", profile)
+        }
+        assertEquals(listOf(1_000L), observedPingIntervals)
     }
 }

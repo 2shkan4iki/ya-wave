@@ -2839,7 +2839,7 @@ class AppStore(
             _state.update { it.copy(player = it.player.copy(queue = emptyList(), index = -1)) }
             shuffleOrder = emptyList()
             syncHostQueueToRoom()
-            if (!fromCloudSync) cloudSyncController.onLocalStateChanged()
+            cloudSyncController.onLocalStateChanged()
             return
         }
         val removedBefore = validIndices.count { it < p.index }
@@ -2858,9 +2858,7 @@ class AppStore(
             scheduleNextTrackAnalysisIfNeeded()
             syncHostQueueToRoom()
         }
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalStateChanged()
-        }
+        cloudSyncController.onLocalStateChanged()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int, fromCloudSync: Boolean = false) {
@@ -2895,9 +2893,7 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalStateChanged()
-        }
+        cloudSyncController.onLocalStateChanged()
     }
 
     fun setPlaybackSpeed(speed: Float, fromCloudSync: Boolean = false) {
@@ -2911,15 +2907,13 @@ class AppStore(
         _state.update { st -> st.copy(player = st.player.copy(playbackSpeed = clamped)) }
         audioPlayer?.setPlaybackRate(clamped)
         updateMediaTimeline(positionSec = _playbackPositionSec.value, playbackRate = clamped)
-        if (!fromCloudSync) {
-            val p = _state.value.player
-            cloudSyncController.onLocalPlaybackStatusChanged(
-                isPlaying = p.isPlaying,
-                positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
-                durationMs = p.currentTrack?.durationMs?.coerceAtLeast(0L) ?: 0L,
-                speed = clamped.toDouble(),
-            )
-        }
+        val p = _state.value.player
+        cloudSyncController.onLocalPlaybackStatusChanged(
+            isPlaying = p.isPlaying,
+            positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+            durationMs = p.currentTrack?.durationMs?.coerceAtLeast(0L) ?: 0L,
+            speed = clamped.toDouble(),
+        )
     }
 
     fun play() {
@@ -3090,14 +3084,12 @@ class AppStore(
         if (p.queue.isEmpty()) return
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
-            if (!fromCloudSync) {
-                cloudSyncController.onLocalPlaybackStatusChanged(
-                    isPlaying = true,
-                    positionMs = 0L,
-                    durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
-                    speed = p.playbackSpeed.toDouble(),
-                )
-            }
+            cloudSyncController.onLocalPlaybackStatusChanged(
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                speed = p.playbackSpeed.toDouble(),
+            )
             return
         }
         val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
@@ -3110,9 +3102,7 @@ class AppStore(
                 positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
             )
             selectQueueIndexWithOptionalManualDjMix(nextIdx, recordFeedback = false)
-            if (!fromCloudSync) {
-                cloudSyncController.onLocalStateChanged()
-            }
+            cloudSyncController.onLocalStateChanged()
         } else if (p.isWaveQueue) {
             recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
@@ -3141,9 +3131,7 @@ class AppStore(
             positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
         )
         selectQueueIndexWithOptionalManualDjMix(prevIdx, recordFeedback = true)
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalStateChanged()
-        }
+        cloudSyncController.onLocalStateChanged()
     }
 
     fun selectQueueIndex(index: Int, fromCloudSync: Boolean = false) {
@@ -3176,9 +3164,7 @@ class AppStore(
             )
         }
         selectQueueIndexWithOptionalManualDjMix(index, recordFeedback = true)
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalStateChanged()
-        }
+        cloudSyncController.onLocalStateChanged()
     }
 
     private fun computeSafeCueInSec(rawCueInSec: Float, track: Track?, fadeSec: Float): Float {
@@ -3422,14 +3408,12 @@ class AppStore(
         lastPlayedAtMs = currentEpochMillis()
         persistSettingsDebounced()
         armPlaybackWatchdog()
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalPlaybackStatusChanged(
-                isPlaying = p.isPlaying,
-                positionMs = (clamped * 1000f).toLong().coerceAtLeast(0L),
-                durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
-                speed = p.playbackSpeed.toDouble(),
-            )
-        }
+        cloudSyncController.onLocalPlaybackStatusChanged(
+            isPlaying = p.isPlaying,
+            positionMs = (clamped * 1000f).toLong().coerceAtLeast(0L),
+            durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+            speed = p.playbackSpeed.toDouble(),
+        )
     }
 
     fun setVolume(volume: Float, fromCloudSync: Boolean = false) {
@@ -3496,9 +3480,7 @@ class AppStore(
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
         persistSettingsNow()
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalOptionsChanged()
-        }
+        cloudSyncController.onLocalOptionsChanged()
     }
 
     fun toggleShuffle() {
@@ -3522,9 +3504,7 @@ class AppStore(
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
         persistSettingsNow()
-        if (!fromCloudSync) {
-            cloudSyncController.onLocalOptionsChanged()
-        }
+        cloudSyncController.onLocalOptionsChanged()
     }
 
     fun cycleRepeat() {
@@ -8650,9 +8630,16 @@ class AppStore(
             _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos)) }
             startTicker()
         }
+        val updated = _state.value.player
+        cloudSyncController.onLocalPlaybackStatusChanged(
+            isPlaying = true,
+            positionMs = (currentPos * 1000f).toLong().coerceAtLeast(0L),
+            durationMs = (updated.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+            speed = updated.playbackSpeed.toDouble(),
+        )
     }
 
-    internal fun pauseFromCloudSync() {
+    internal fun pauseFromCloudSync(publishStatus: Boolean = true) {
         val p = _state.value.player
         if (!p.isPlaying) return
         playbackPauseGeneration++
@@ -8669,6 +8656,15 @@ class AppStore(
         }
         lastPlayedAtMs = currentEpochMillis()
         persistSettingsDebounced()
+        if (publishStatus) {
+            val updated = _state.value.player
+            cloudSyncController.onLocalPlaybackStatusChanged(
+                isPlaying = false,
+                positionMs = (pausePos * 1000f).toLong().coerceAtLeast(0L),
+                durationMs = (updated.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                speed = updated.playbackSpeed.toDouble(),
+            )
+        }
     }
 
     internal fun addTracksFromCloudSync(tracks: List<Track>, insertIndex: Int?) {
@@ -8692,6 +8688,7 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
+        cloudSyncController.onLocalStateChanged()
     }
 }
 

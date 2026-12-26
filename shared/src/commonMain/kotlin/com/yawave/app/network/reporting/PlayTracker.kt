@@ -3,6 +3,8 @@ package com.yawave.app.network.reporting
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -144,33 +146,38 @@ class PlayTracker(
         var lastProgressReportWallMs: Long,
     )
 
+    private val lock = SyncReLock()
     private var active: ActivePlay? = null
 
-    fun snapshot(): TrackedPlaySnapshot? = active?.let { a ->
-        TrackedPlaySnapshot(
-            playId = a.playId,
-            trackId = a.track.id,
-            albumId = a.track.albumId?.takeIf { it.isNotBlank() },
-            batchId = a.track.batchId.ifBlank { null },
-            context = a.context,
-            startTimestampMs = a.startTimestampMs,
-            startPositionMs = a.startPositionMs,
-            lastPositionMs = a.lastPositionMs,
-            durationMs = a.durationMs,
-            playedMs = a.playedMs,
-            startedEmitted = a.startedEmitted,
-            isPaused = a.isPaused,
-            wasPaused = a.wasPaused,
-            wasSeeked = a.wasSeeked,
-            isRepeated = a.isRepeated,
-            rememberPosition = a.track.rememberPosition,
-            speed = a.speed,
-            lastProgressReportMs = a.lastProgressReportWallMs,
-        )
+    fun snapshot(): TrackedPlaySnapshot? = lock.withLock {
+        active?.let { a ->
+            TrackedPlaySnapshot(
+                playId = a.playId,
+                trackId = a.track.id,
+                albumId = a.track.albumId?.takeIf { it.isNotBlank() },
+                batchId = a.track.batchId.ifBlank { null },
+                context = a.context,
+                startTimestampMs = a.startTimestampMs,
+                startPositionMs = a.startPositionMs,
+                lastPositionMs = a.lastPositionMs,
+                durationMs = a.durationMs,
+                playedMs = a.playedMs,
+                startedEmitted = a.startedEmitted,
+                isPaused = a.isPaused,
+                wasPaused = a.wasPaused,
+                wasSeeked = a.wasSeeked,
+                isRepeated = a.isRepeated,
+                rememberPosition = a.track.rememberPosition,
+                speed = a.speed,
+                lastProgressReportMs = a.lastProgressReportWallMs,
+            )
+        }
     }
 
     fun reset() {
-        active = null
+        lock.withLock {
+            active = null
+        }
     }
 
     fun onTrackStarted(
@@ -183,7 +190,7 @@ class PlayTracker(
         fromCache: Boolean = false,
         navigationId: String? = null,
         playbackActionId: String? = null,
-    ): List<TrackedPlayEmission> {
+    ): List<TrackedPlayEmission> = lock.withLock {
         val emissions = mutableListOf<TrackedPlayEmission>()
         active?.let { previous ->
             if (previous.startedEmitted) {
@@ -226,7 +233,7 @@ class PlayTracker(
                 ),
             )
         }
-        return emissions
+        emissions
     }
 
     fun onProgress(
@@ -234,8 +241,8 @@ class PlayTracker(
         durationMs: Long = -1L,
         paused: Boolean = false,
         speed: Double = 1.0,
-    ): List<TrackedPlayEmission> {
-        val current = active ?: return emptyList()
+    ): List<TrackedPlayEmission> = lock.withLock {
+        val current = active ?: return@withLock emptyList()
         val now = clockMs()
         val pos = positionMs.coerceAtLeast(0L)
         if (durationMs > 0L) {
@@ -250,13 +257,13 @@ class PlayTracker(
             current.isPaused = paused
             if (paused) {
                 current.wasPaused = true
-                return emptyList()
+                return@withLock emptyList()
             }
             current.startedEmitted = true
             current.startTimestampMs = now
             current.startPositionMs = pos
             current.lastProgressReportWallMs = now
-            return listOf(
+            return@withLock listOf(
                 TrackedPlayEmission.PlayStarted(
                     buildPlayPayload(current, changeReason = null, endPositionMs = pos, nowMs = now),
                 ),
@@ -303,11 +310,11 @@ class PlayTracker(
             current.lastProgressReportWallMs = now
             emissions.add(buildStreamProgress(current, pos, now))
         }
-        return emissions
+        emissions
     }
 
-    fun onPausedChanged(paused: Boolean, positionMs: Long): List<TrackedPlayEmission> {
-        val current = active ?: return emptyList()
+    fun onPausedChanged(paused: Boolean, positionMs: Long): List<TrackedPlayEmission> = lock.withLock {
+        val current = active ?: return@withLock emptyList()
         val now = clockMs()
         val pos = positionMs.coerceAtLeast(0L)
 
@@ -323,9 +330,9 @@ class PlayTracker(
                 current.durationMs >= MIN_PROGRESS_TRACK_DURATION_MS
             ) {
                 current.lastProgressReportWallMs = now
-                return listOf(buildStreamProgress(current, pos, now))
+                return@withLock listOf(buildStreamProgress(current, pos, now))
             }
-            return emptyList()
+            return@withLock emptyList()
         }
 
         current.isPaused = false
@@ -336,19 +343,19 @@ class PlayTracker(
             current.startTimestampMs = now
             current.startPositionMs = pos
             current.lastProgressReportWallMs = now
-            return listOf(
+            return@withLock listOf(
                 TrackedPlayEmission.PlayStarted(
                     buildPlayPayload(current, changeReason = null, endPositionMs = pos, nowMs = now),
                 ),
             )
         }
-        return emptyList()
+        emptyList()
     }
 
-    fun onTrackEnded(reason: PlayChangeReason, positionMs: Long): List<TrackedPlayEmission> {
-        val current = active ?: return emptyList()
+    fun onTrackEnded(reason: PlayChangeReason, positionMs: Long): List<TrackedPlayEmission> = lock.withLock {
+        val current = active ?: return@withLock emptyList()
         active = null
-        if (!current.startedEmitted) return emptyList()
+        if (!current.startedEmitted) return@withLock emptyList()
 
         val now = clockMs()
         val pos = positionMs.coerceAtLeast(0L)
@@ -370,7 +377,7 @@ class PlayTracker(
         if (current.track.rememberPosition && current.durationMs >= MIN_PROGRESS_TRACK_DURATION_MS) {
             emissions.add(buildStreamProgress(current, pos, now))
         }
-        return emissions
+        emissions
     }
 
     fun onInterrupted(positionMs: Long): List<TrackedPlayEmission> =
