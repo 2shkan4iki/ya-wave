@@ -550,6 +550,9 @@ internal class YaSubmenuPopupPositionProvider(
     private val verticalOffsetPx: Int = 0,
     private val edgeMarginPx: Int = 0,
 ) : PopupPositionProvider {
+    var placedLeft by mutableStateOf(false)
+        private set
+
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -569,6 +572,7 @@ internal class YaSubmenuPopupPositionProvider(
 
         val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
         val x = rawX.coerceIn(edgeMarginPx, maxX)
+        placedLeft = (x + popupContentSize.width / 2) < (anchorBounds.left + anchorBounds.width / 2)
 
         val rawY = anchorBounds.top + verticalOffsetPx
         val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
@@ -629,11 +633,12 @@ fun YaSubmenuPopup(
             Column(
                 modifier = Modifier
                     .graphicsLayer {
+                        val isLeft = provider.placedLeft
                         alpha = anim.alpha
                         scaleX = anim.scale
                         scaleY = anim.scale
-                        transformOrigin = TransformOrigin(0f, 0.2f)
-                        translationX = -slideDistancePx * anim.slide
+                        transformOrigin = TransformOrigin(if (isLeft) 1f else 0f, 0.2f)
+                        translationX = (if (isLeft) slideDistancePx else -slideDistancePx) * anim.slide
                     }
                     .widthIn(min = minWidth.coerceAtMost(effectiveMaxWidth), max = maxWidth.coerceAtMost(effectiveMaxWidth))
                     .heightIn(max = effectiveMaxHeight)

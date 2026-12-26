@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class YaPopupPositionProviderTest {
@@ -98,11 +99,13 @@ class YaPopupPositionProviderTest {
         val midAnchor = IntRect(left = 300, top = 260, right = 560, bottom = 296)
         val rightPos = provider.calculatePosition(midAnchor, windowSize, LayoutDirection.Ltr, submenuSize)
         assertEquals(IntOffset(x = 560 + 12, y = 260 - 8), rightPos)
+        assertFalse(provider.placedLeft)
 
         // Near right edge -> flips to the left of trigger
         val edgeAnchor = IntRect(left = 980, top = 260, right = 1240, bottom = 296)
         val leftPos = provider.calculatePosition(edgeAnchor, windowSize, LayoutDirection.Ltr, submenuSize)
         assertEquals(IntOffset(x = 980 - 240 - 12, y = 260 - 8), leftPos)
+        assertTrue(provider.placedLeft)
     }
 
     @Test
