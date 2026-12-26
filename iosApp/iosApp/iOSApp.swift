@@ -314,10 +314,12 @@ struct iOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
     private let nativeAudioAdapter = IosNativeAudioBridgeAdapter()
+    private let systemVolumeAdapter = IosSystemVolumeBridgeAdapter()
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
         IosNativeAudioBridge.shared.register(handler: nativeAudioAdapter)
+        IosSystemVolumeBridge.shared.register(handler: systemVolumeAdapter)
         DownloadLiveActivityManager.shared.registerBackgroundTasks()
         IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }
