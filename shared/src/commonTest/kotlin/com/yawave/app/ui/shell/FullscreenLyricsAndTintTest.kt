@@ -195,4 +195,161 @@ class FullscreenLyricsAndTintTest {
         val finished = computeLyricsSyncState(lrc, 81.0f)
         assertEquals(LyricsPhase.Finished, finished.phase)
     }
+
+    @Test
+    fun mobileTopBarDarkContentAdaptsToLuminanceScrollAndOverlays() {
+        val heroHeightPx = 600f
+
+        // Light cover visible at top in narrow mode -> dark icons
+        assertTrue(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = true,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.None,
+                lyricsFullscreen = false,
+                topLuminance = 0.85f,
+                scrollY = 0f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+
+        // Dark cover -> white icons
+        assertFalse(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = true,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.None,
+                lyricsFullscreen = false,
+                topLuminance = 0.20f,
+                scrollY = 0f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+
+        // Scrolled past 45% of hero onto dark backdrop -> white icons
+        assertFalse(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = true,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.None,
+                lyricsFullscreen = false,
+                topLuminance = 0.90f,
+                scrollY = heroHeightPx * 0.50f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+
+        // Queue open -> white icons
+        assertFalse(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = true,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.Queue,
+                lyricsFullscreen = false,
+                topLuminance = 0.90f,
+                scrollY = 0f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+
+        // Fullscreen lyrics open -> white icons
+        assertFalse(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = true,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.Lyrics,
+                lyricsFullscreen = true,
+                topLuminance = 0.90f,
+                scrollY = 0f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+
+        // Coverless -> white icons
+        assertFalse(
+            resolveMobileTopBarDarkContent(
+                narrow = true,
+                hasHeroCover = false,
+                mobileHeroAlpha = 1f,
+                sidePanel = PlayerSidePanel.None,
+                lyricsFullscreen = false,
+                topLuminance = 0.90f,
+                scrollY = 0f,
+                heroHeightPx = heroHeightPx,
+            ),
+        )
+    }
+
+    @Test
+    fun mobileAuraMaskCenterAndIntensityTransitionSmoothlyAcrossScrollAndOverlays() {
+        val heroHeightPx = 500f
+        val containerHeightPx = 900f
+
+        // At scroll=0 with 3:4 cover covering top ~55% of screen:
+        val (start0, end0) = computeMobileAuraVerticalMaskPx(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+        )
+        assertEquals(heroHeightPx * 0.46f, start0, 0.5f)
+        assertEquals(heroHeightPx * 0.96f, end0, 0.5f)
+
+        val centerY0 = computeMobileAuraCenterYFraction(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+            containerHeightPx = containerHeightPx,
+        )
+        assertTrue(centerY0 in 0.70f..0.77f, "Expected aura centered behind controls (~0.73), got $centerY0")
+
+        val intensity0 = computeMobileAuraIntensity(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+        )
+        assertEquals(0.76f, intensity0, 0.01f)
+
+        // Mid-transition (e.g. opening Queue with mobileHeroAlpha = 0.5f) scales mask upward smoothly:
+        val (startHalf, endHalf) = computeMobileAuraVerticalMaskPx(
+            hasHeroCover = true,
+            mobileHeroAlpha = 0.5f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+        )
+        assertEquals(start0 * 0.5f, startHalf, 0.5f)
+        assertEquals(end0 * 0.5f, endHalf, 0.5f)
+
+        // Scrolled completely past hero -> unmasked full screen, centerY=0.50, full intensity=0.86:
+        val (startScrolled, endScrolled) = computeMobileAuraVerticalMaskPx(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = heroHeightPx,
+            heroHeightPx = heroHeightPx,
+        )
+        assertEquals(0f, startScrolled)
+        assertEquals(0f, endScrolled)
+        assertEquals(
+            0.50f,
+            computeMobileAuraCenterYFraction(true, 1f, heroHeightPx, heroHeightPx, containerHeightPx),
+            0.001f,
+        )
+        assertEquals(0.86f, computeMobileAuraIntensity(true, 1f, heroHeightPx, heroHeightPx), 0.001f)
+
+        // Coverless -> unmasked full screen, centerY=0.50, full intensity=0.86:
+        assertEquals(0f to 0f, computeMobileAuraVerticalMaskPx(false, 1f, 0f, heroHeightPx))
+        assertEquals(
+            0.50f,
+            computeMobileAuraCenterYFraction(false, 1f, 0f, heroHeightPx, containerHeightPx),
+            0.001f,
+        )
+        assertEquals(0.86f, computeMobileAuraIntensity(false, 1f, 0f, heroHeightPx), 0.001f)
+    }
 }

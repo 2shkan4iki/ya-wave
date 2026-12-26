@@ -3,7 +3,11 @@ package com.yawave.app.ui.state
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.likedClips
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
@@ -64,7 +68,7 @@ class AppStoreAndLandingTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private fun sampleTrack(id: String, durationMs: Long = 180_000L): Track =
@@ -86,7 +90,7 @@ class AppStoreAndLandingTest {
         // Ticker should advance positionSec
         advanceTimeBy(1_500L)
         runCurrent()
-        assertTrue(store.state.value.player.positionSec >= 1.0f, "Expected ticker to advance positionSec")
+        assertTrue(store.playbackPositionSec.value >= 1.0f, "Expected ticker to advance positionSec")
         api.close()
     }
 
@@ -121,9 +125,22 @@ class AppStoreAndLandingTest {
     }
 
     @Test
+    fun defaultAudioQualityIsOptimal() {
+        val api = mockApi()
+        try {
+            assertEquals(1, PersistedSettings().audioQuality)
+            assertEquals(1, AppUiState().audioQuality)
+            assertEquals(1, api.quality)
+        } finally {
+            api.close()
+        }
+    }
+
+    @Test
     fun setQualityUpdatesReactiveUiStateAndApi() = runTest {
         val api = mockApi()
-        val store = AppStore(api = api, scope = backgroundScope)
+        val plusAccount = AccountStatusResult(account = AccountInfo(uid = 1L), plus = PlusInfo(hasPlus = true))
+        val store = AppStore(api = api, scope = backgroundScope, initialAccount = plusAccount)
 
         store.setQuality(2)
         assertEquals(2, store.state.value.audioQuality)
@@ -882,6 +899,35 @@ class AppStoreAndLandingTest {
         assertTrue(after.cachedArtistPages.isEmpty())
         assertTrue(after.cachedCollectionSections.isEmpty())
         assertTrue(after.cachedArtistFamiliar.isEmpty())
+        api.close()
+    }
+
+    @Test
+    fun setAppIconUpdatesStatePersistsAndHandlesUnknownIds() = runTest {
+        var persisted = PersistedSettings()
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = persisted
+            override fun save(settings: PersistedSettings) {
+                persisted = settings
+            }
+        }
+        val api = mockApi()
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(AppIconVariant.Default, store.state.value.appIcon)
+
+        store.setAppIcon(AppIconVariant.Teal)
+        assertEquals(AppIconVariant.Teal, store.state.value.appIcon)
+        assertEquals("teal", persisted.appIcon)
+
+        // Restore from persisted settings
+        val restoredStore = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(AppIconVariant.Teal, restoredStore.state.value.appIcon)
+
+        // Unknown persisted IDs fall back gracefully to Default
+        val unknownDecoded = PersistedSettings.decodeOrDefault("""{"appIcon":"non_existent_color"}""")
+        assertEquals(AppIconVariant.Default.id, unknownDecoded.appIcon)
+        assertEquals(AppIconVariant.Default, unknownDecoded.parsedAppIcon())
+
         api.close()
     }
 }

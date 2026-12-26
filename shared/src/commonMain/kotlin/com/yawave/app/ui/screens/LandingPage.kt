@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.LBlock
@@ -60,17 +58,24 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.extractSloplessArtistId
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -87,7 +92,7 @@ fun LandingPage(
     val colors = YaWaveTheme.colors
     val page = state.landings[skeletonId]
     val skeleton = page?.skeleton
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("landing:$skeletonId")
     val scope = rememberCoroutineScope()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
@@ -108,43 +113,43 @@ fun LandingPage(
     } else {
         0
     }
-    val showStickyTabs by remember(hasMultipleTabs) {
+    val showStickyTabs by remember(listState, hasMultipleTabs) {
         derivedStateOf {
-            hasMultipleTabs && (listState.firstVisibleItemIndex >= 2 || (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > 36))
+            hasMultipleTabs && (listState.firstVisibleItemIndex >= 1 || (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 36))
         }
     }
-    val showTopScrollScrim by remember(hasMultipleTabs) {
+    val showTopScrollScrim by remember(listState, hasMultipleTabs) {
         derivedStateOf {
             hasMultipleTabs && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12)
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = if (narrow) topOverlay + 12.dp else 24.dp,
-                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-            if (!narrow) {
-                item(key = "${skeletonId}_header") {
-                    NavArrows(
-                        canBack = state.canBack,
-                        canForward = state.canForward,
-                        onBack = store::back,
-                        onForward = store::forward,
-                        title = sectionTitle,
-                        showBack = state.canBack,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    )
-                }
-            }
+    Column(modifier = modifier.fillMaxSize()) {
+        if (!narrow) {
+            NavArrows(
+                canBack = state.canBack,
+                onBack = store::back,
+                title = sectionTitle,
+                showBack = state.canBack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+            )
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = if (narrow) topOverlay + 12.dp else 8.dp,
+                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(28.dp),
+            ) {
 
             if (page == null || (page.loading && skeleton == null)) {
-                item(key = "${skeletonId}_loading") {
+                item(key = "${skeletonId}_loading", contentType = "loading") {
                     Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
                         YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                     }
@@ -153,7 +158,7 @@ fun LandingPage(
             }
 
             if (skeleton == null) {
-                item(key = "${skeletonId}_error") {
+                item(key = "${skeletonId}_error", contentType = "error") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -180,7 +185,7 @@ fun LandingPage(
             }
 
             if (hasMultipleTabs) {
-                item(key = "${skeletonId}_tabs") {
+                item(key = "${skeletonId}_tabs", contentType = "tabs") {
                     val useRichTabs = skeleton.tabs.any { it.covers.isNotEmpty() || it.subtitle.isNotEmpty() }
                     if (useRichTabs) {
                         RichLandingTabs(
@@ -204,7 +209,7 @@ fun LandingPage(
                     skeleton.tabs.getOrNull(selectedTabIndex)?.blocks.orEmpty()
 
             if (shouldShowFallbackLikesAndHistory(skeletonId, selectedTabIndex, activeBlocks)) {
-                item(key = "${skeletonId}_fallback_likes_history") {
+                item(key = "${skeletonId}_fallback_likes_history", contentType = "likes_history") {
                     LikesAndHistoryRow(
                         block = null,
                         state = state,
@@ -216,10 +221,11 @@ fun LandingPage(
 
             val renderedAny = activeBlocks.any { def ->
                 val data = page.blocks[def.id]
+                if (data?.banner?.ad == true) return@any false
                 def.kind == "LIKES_AND_HISTORY" || (data != null && hasLandingBlockContent(data))
             }
             if (!renderedAny && !page.loading && skeletonId == "concerts") {
-                item(key = "${skeletonId}_empty_concerts") {
+                item(key = "${skeletonId}_empty_concerts", contentType = "empty") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(strings.concertsNotFound, color = colors.controlsColorPrimaryTextEnabled)
                     }
@@ -228,8 +234,9 @@ fun LandingPage(
 
             activeBlocks.forEach { def ->
                 val data = page.blocks[def.id]
+                if (data?.banner?.ad == true) return@forEach
                 if (def.kind == "LIKES_AND_HISTORY") {
-                    item(key = "${skeletonId}_${def.id}") {
+                    item(key = "${skeletonId}_${def.id}", contentType = "likes_history") {
                         LikesAndHistoryRow(
                             block = data,
                             state = state,
@@ -237,8 +244,8 @@ fun LandingPage(
                             narrow = narrow,
                         )
                     }
-                } else if (data != null && hasLandingBlockContent(data) && !(state.disableAds && data.banner?.ad == true)) {
-                    item(key = "${skeletonId}_${def.id}") {
+                } else if (data != null && hasLandingBlockContent(data)) {
+                    item(key = "${skeletonId}_${def.id}", contentType = "section") {
                         LandingBlockView(
                             skeletonId = skeletonId,
                             def = def,
@@ -249,7 +256,7 @@ fun LandingPage(
                         )
                     }
                 } else if (def.text.isNotBlank()) {
-                    item(key = "${skeletonId}_${def.id}_text") {
+                    item(key = "${skeletonId}_${def.id}_text", contentType = "text_section") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -276,7 +283,7 @@ fun LandingPage(
         }
 
         if (skeleton != null && hasMultipleTabs) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showTopScrollScrim,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -287,7 +294,7 @@ fun LandingPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (narrow) topOverlay + 64.dp else 92.dp)
+                        .height(if (narrow) topOverlay + 64.dp else 60.dp)
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.90f),
@@ -298,7 +305,7 @@ fun LandingPage(
                         ),
                 )
             }
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showStickyTabs,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -306,7 +313,7 @@ fun LandingPage(
                     .align(Alignment.TopStart)
                     .padding(
                         start = if (narrow) 16.dp else 24.dp,
-                        top = if (narrow) topOverlay + 6.dp else 14.dp,
+                        top = if (narrow) topOverlay + 6.dp else 8.dp,
                     ),
             ) {
                 StickyCompactTabs(
@@ -318,6 +325,7 @@ fun LandingPage(
                     },
                 )
             }
+        }
         }
     }
 }
@@ -399,9 +407,11 @@ private val WAVE_FALLBACK_PALETTE = listOf(
     Color(0xFF4F5BD5),
 )
 
-internal fun resolveWavePillBackgroundColor(card: LCard): Color =
-    card.bg?.toComposeColor()
-        ?: WAVE_FALLBACK_PALETTE[(card.title.hashCode() and 0x7FFFFFFF) % WAVE_FALLBACK_PALETTE.size]
+internal fun resolveWavePillBackgroundColor(card: LCard, isWinter: Boolean = false): Color {
+    val palette = if (isWinter) WinterPalette.CardWaveFallbackPalette else WAVE_FALLBACK_PALETTE
+    return card.bg?.toComposeColor()
+        ?: palette[(card.title.hashCode() and 0x7FFFFFFF) % palette.size]
+}
 
 internal fun darkenForWhiteText(color: Color): Color {
     val luma = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
@@ -686,7 +696,20 @@ private fun LandingBlockView(
         else -> {
             var selectedBlockTab by remember(def.id) { mutableStateOf(0) }
             val cards: List<LCard> = resolveLandingBlockCards(block, selectedBlockTab)
-            val asGridCards = cards.map { c ->
+            val hideSlopless = LocalSloplessHideFromLists.current
+            val sloplessArtistIds = LocalSloplessAiArtistIds.current
+            val visibleCards = remember(cards, hideSlopless, sloplessArtistIds) {
+                if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+                    cards
+                } else {
+                    cards.filterNot { c ->
+                        val artistId = extractSloplessArtistId(c.target)
+                        artistId != null && artistId in sloplessArtistIds
+                    }
+                }
+            }
+            if (visibleCards.isEmpty() && block.tabs.size <= 1) return
+            val asGridCards = visibleCards.map { c ->
                 Card(
                     title = c.title,
                     subtitle = c.subtitle,
@@ -716,7 +739,7 @@ private fun LandingBlockView(
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                (def.more || !moreTarget.isNullOrBlank()) && cards.isNotEmpty() -> {
+                (def.more || !moreTarget.isNullOrBlank()) && visibleCards.isNotEmpty() -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
@@ -724,7 +747,7 @@ private fun LandingBlockView(
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                cards.size > 6 && !isWaveLandingBlock(def, cards.first()) && !isDonations -> {
+                visibleCards.size > 6 && !isWaveLandingBlock(def, visibleCards.first()) && !isDonations -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
@@ -756,11 +779,12 @@ private fun LandingBlockView(
             Shelf(
                 title = resolvedTitle,
                 subtitle = def.desc,
-                items = cards,
+                items = visibleCards,
                 onMoreClick = onMoreClick,
                 itemSpacing = if (isNewReleases) 20.dp else 16.dp,
                 headerContent = headerTabs,
             ) { _, c ->
+                ObserveSloplessArtist(extractSloplessArtistId(c.target))
                 when {
                     isDonations -> {
                         DonationCard(
@@ -806,11 +830,17 @@ private fun LandingBlockView(
                     else -> {
                         val isLikesCard = isLikesTarget(c.target)
                         val isPlaylistCard = c.target.startsWith("playlist:") || isLikesCard
-                        val isAlbumCard = c.target.startsWith("album:")
                         val isNonMusicAlbum = isNonMusicAlbumCard(c.target, c.kind, skeletonId)
-                        val albumId = if (isAlbumCard) c.target.removePrefix("album:") else ""
-                        val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
-                        val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(c.target)
+                        val album = albumFromTargetOrNull(
+                            target = c.target,
+                            title = c.title,
+                            artists = c.subtitle,
+                            covers = c.covers,
+                            explicit = c.explicit,
+                        )
+                        val isAlbumCard = album != null
+                        val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                        val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(c.target)
                         CardTile(
                             title = c.title,
                             subtitle = c.subtitle,
@@ -848,25 +878,12 @@ private fun LandingBlockView(
                             } else {
                                 null
                             },
-                            onPin = if (isPlaylistCard || isNonMusicAlbum) {
+                            onPin = if (isPlaylistCard || isAlbumCard) {
                                 { store.togglePin(c.target) }
                             } else {
                                 null
                             },
-                            onLike = if (isNonMusicAlbum) {
-                                {
-                                    store.toggleLikeAlbum(
-                                        Album(
-                                            id = albumId,
-                                            title = c.title,
-                                            artists = c.subtitle,
-                                            cover = c.covers.firstOrNull { it.isNotBlank() },
-                                        ),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            onLike = album?.let { { store.toggleLikeAlbum(it) } },
                             moreMenuContent = when {
                                 isPlaylistCard -> {
                                     { dismiss ->
@@ -882,23 +899,14 @@ private fun LandingBlockView(
                                     }
                                 }
 
-                                isNonMusicAlbum -> {
+                                isNonMusicAlbum && album != null -> {
                                     { dismiss ->
                                         PodcastBookCardMenuItems(
                                             target = c.target,
                                             isPinned = isPinned,
                                             isLiked = isAlbumLiked,
                                             onPlay = { store.playTarget(c.target, c.title) },
-                                            onToggleLike = {
-                                                store.toggleLikeAlbum(
-                                                    Album(
-                                                        id = albumId,
-                                                        title = c.title,
-                                                        artists = c.subtitle,
-                                                        cover = c.covers.firstOrNull { it.isNotBlank() },
-                                                    ),
-                                                )
-                                            },
+                                            onToggleLike = { store.toggleLikeAlbum(album) },
                                             onTogglePin = { store.togglePin(c.target) },
                                             onOpen = { store.openTarget(c.target, c.title) },
                                             onDismiss = dismiss,

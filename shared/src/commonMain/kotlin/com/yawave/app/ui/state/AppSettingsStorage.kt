@@ -5,6 +5,9 @@ import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -72,12 +75,18 @@ data class PersistedTrack(
     }
 }
 
+const val WAVE_FPS_VSYNC = 0
+const val DEFAULT_WAVE_FPS = 30
+val WAVE_FPS_OPTIONS = listOf(15, 30, 60, 90, 120, 144, WAVE_FPS_VSYNC)
+
+fun normalizeWaveFps(fps: Int): Int =
+    if (fps in WAVE_FPS_OPTIONS) fps else DEFAULT_WAVE_FPS
+
 @Serializable
 data class PersistedSettings(
     val volume: Float = 0.8f,
     val muted: Boolean = false,
-    val logVolume: Boolean = false,
-    val audioQuality: Int = 0,
+    val audioQuality: Int = 1,
     val eq: AudioEqSettings = AudioEqSettings(),
     val shuffle: Boolean = false,
     val repeatMode: String = RepeatMode.Off.name,
@@ -98,11 +107,15 @@ data class PersistedSettings(
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
     val runInBackground: Boolean = true,
-    val disableAds: Boolean = false,
+    val lightMode: Boolean = false,
+    val autoLightModeInGameMode: Boolean = true,
     val djMix: Boolean = false,
     val djSettings: DjMixSettings = DjMixSettings(),
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val appIcon: String = AppIconVariant.Default.id,
+    val appIconUserSelected: Boolean = false,
+    val newYearThemeEnabled: Boolean = true,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -112,16 +125,20 @@ data class PersistedSettings(
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
     val waveTrackCover: Boolean = false,
+    val waveFps: Int = DEFAULT_WAVE_FPS,
     val sloplessEnabled: Boolean = false,
     val sloplessBlockEnabled: Boolean = false,
+    val sloplessHideFromLists: Boolean = false,
     val sloplessMode: String = SloplessMode.Balanced.name,
     val sloplessArtistThreshold: Int = 10,
     val uncensoredTracks: Boolean = true,
     val bypass451: Boolean = false,
     val bypass451Mode: String = Bypass451Mode.BuiltIn.name,
     val bypass451CustomUrl: String = "",
+    val bypass451PromptShown: Boolean = false,
     val lang: String = "ru",
     val downloadSpeedLimitKbps: Int = 0,
+    val maxParallelDownloads: Int = 2,
     val autoDownloadListened: Boolean = false,
     val offlineMode: Boolean = false,
     val sidebarCollapsed: Boolean = false,
@@ -138,6 +155,14 @@ data class PersistedSettings(
     val lastQueue: List<PersistedTrack> = emptyList(),
     val lastQueueIndex: Int = 0,
     val hotkeys: Map<String, List<String>> = emptyMap(),
+    val offlineRoomEnabled: Boolean = false,
+    val offlineRoomTransportMode: String = OfflineRoomTransportMode.WIFI.name,
+    val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
+    val offlineRoomBluetoothOffsetMs: Long = 0L,
+    val cloudSyncEnabled: Boolean = true,
+    val cloudSyncPrivateGroup: Boolean = false,
+    val cloudSyncDeviceName: String = "",
+    val cloudSyncReportPlays: Boolean = true,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -158,16 +183,23 @@ data class PersistedSettings(
             }
         },
         playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
+        waveFps = normalizeWaveFps(waveFps),
+        appIcon = parsedAppIcon().id,
+        appIconUserSelected = appIconUserSelected || (parsedAppIcon() != AppIconVariant.Default && parsedAppIcon() != AppIconVariant.Winter),
         sloplessMode = parsedSloplessMode().name,
         sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,
         bypass451Mode = parsedBypass451Mode().name,
         bypass451CustomUrl = bypass451CustomUrl.trim(),
         lang = lang.trim().ifEmpty { "ru" },
         downloadSpeedLimitKbps = downloadSpeedLimitKbps.coerceAtLeast(0),
+        maxParallelDownloads = (if (maxParallelDownloads <= 0) 2 else maxParallelDownloads).coerceIn(1, 4),
         lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
         lastQueueIndex = lastQueueIndex.coerceAtLeast(0),
         hotkeys = serializeHotkeyBindings(resolveHotkeyBindings(hotkeys)),
+        offlineRoomTransportMode = parsedOfflineRoomTransportMode().name,
+        offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
+        cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
     )
 
     fun parsedRepeatMode(): RepeatMode =
@@ -177,6 +209,9 @@ data class PersistedSettings(
         ThemeMode.entries.firstOrNull { it.name == themeMode }
             ?: if (darkTheme) ThemeMode.Dark else ThemeMode.Light
 
+    fun parsedAppIcon(): AppIconVariant =
+        AppIconVariant.fromId(appIcon)
+
     fun parsedWaveAnimationStyle(): WaveAnimationStyle =
         WaveAnimationStyle.entries.firstOrNull { it.name == waveAnimationStyle } ?: WaveAnimationStyle.Original
 
@@ -185,6 +220,12 @@ data class PersistedSettings(
 
     fun parsedBypass451Mode(): Bypass451Mode =
         Bypass451Mode.entries.firstOrNull { it.name == bypass451Mode } ?: Bypass451Mode.BuiltIn
+
+    fun parsedOfflineRoomTransportMode(isMobile: Boolean = true): OfflineRoomTransportMode {
+        val parsed = OfflineRoomTransportMode.entries.firstOrNull { it.name == offlineRoomTransportMode }
+            ?: OfflineRoomTransportMode.WIFI
+        return effectiveOfflineRoomTransport(parsed, isMobile = isMobile)
+    }
 
     companion object {
         val json = Json {

@@ -15,6 +15,9 @@ import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.concurrent.Executor
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -31,6 +34,7 @@ internal data class DesktopTrayState(
     val next: String,
     val like: String,
     val dislike: String,
+    val volume: String,
     val exit: String,
     val canPlay: Boolean,
     val canStop: Boolean,
@@ -45,6 +49,12 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
     val track = metadata?.let {
         listOf(it.artists.joinToString(", "), it.title).filter(String::isNotBlank).joinToString(" — ")
     }.orEmpty()
+    val volumePercent = ((state?.player?.volume ?: 0.8f) * 100f).roundToInt().coerceIn(0, 100)
+    val volumeLabel = if (state?.player?.muted == true || volumePercent == 0) {
+        if (english) "${strings.volume}: muted" else "${strings.volume}: без звука"
+    } else {
+        "${strings.volume}: $volumePercent%"
+    }
     return DesktopTrayState(
         tooltip = if (track.isBlank()) "YaWave" else "YaWave · $track",
         show = if (english) "Show window" else "Показать окно",
@@ -56,6 +66,7 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
         dislike = if (metadata != null && metadata.trackId in state.dislikedTrackIds) {
             strings.removeFromDisliked
         } else strings.dislike,
+        volume = volumeLabel,
         exit = if (english) "Exit" else "Выйти",
         canPlay = state != null,
         canStop = metadata != null || (state?.wave?.loading == true && state.wave.activeStation.isNotBlank()),
@@ -64,7 +75,14 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
     )
 }
 
-internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, Exit }
+internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, ToggleMute, Exit }
+
+internal const val TRAY_VOLUME_STEP = 0.05f
+
+internal fun normalizeTrayScrollSteps(delta: Int): Int {
+    if (delta == 0) return 0
+    return if (abs(delta) >= 120) (delta / 120).coerceIn(-4, 4) else delta.sign
+}
 
 internal data class TrayEntry(val action: TrayAction?, val label: String = "", val enabled: Boolean = true)
 
@@ -78,6 +96,8 @@ internal fun DesktopTrayState.menuEntries() = listOf(
     TrayEntry(null),
     TrayEntry(TrayAction.Like, like, hasTrack),
     TrayEntry(TrayAction.Dislike, dislike, hasTrack),
+    TrayEntry(null),
+    TrayEntry(TrayAction.ToggleMute, volume, canPlay),
     TrayEntry(null),
     TrayEntry(TrayAction.Exit, exit),
 )
@@ -95,7 +115,10 @@ class DesktopTray(
 
     private var linux: LinuxTray? = null
     private var linuxAvailable = false
-    val isAvailable: Boolean get() = menu?.available == true || linuxAvailable
+    private var windows: WindowsTray? = null
+    private var windowsAvailable = false
+    private var currentImage: Image? = null
+    val isAvailable: Boolean get() = menu?.available == true || linuxAvailable || windowsAvailable
 
     fun install(image: Image): Boolean {
         val path = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
@@ -105,8 +128,10 @@ class DesktopTray(
     }
 
     internal fun install(image: Image, path: Path?): Boolean {
-        if (menu != null || linux != null) return isAvailable
-        if (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) installAwt(image)
+        if (menu != null || linux != null || windows != null) return isAvailable
+        currentImage = image
+        if (path == null && isWindowsShellOs()) installWindows(image)
+        if (windows == null && (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank())) installAwt(image)
         if (path != null && menu == null) {
             runCatching {
                 lateinit var backend: LinuxTray
@@ -118,10 +143,13 @@ class DesktopTray(
                             if (linux === backend) {
                                 val wasAvailable = isAvailable
                                 linuxAvailable = ready
-                                if (ready) removeAwt() else installAwt(image)
+                                if (ready) removeAwt() else installAwt(currentImage ?: image)
                                 if (wasAvailable && !isAvailable) onUnavailable()
                             }
                         }
+                    },
+                    onScroll = { delta, orientation ->
+                        EventQueue.invokeLater { if (linux === backend) scroll(delta, orientation) }
                     },
                 )
                 linux = backend
@@ -130,6 +158,37 @@ class DesktopTray(
         }
         observePlayer()
         return isAvailable
+    }
+
+    private fun installWindows(image: Image) {
+        if (windows != null) return
+        runCatching {
+            lateinit var backend: WindowsTray
+            backend = WindowsTray(
+                image,
+                desktopTrayState(store?.state?.value, language),
+                activate = { action -> EventQueue.invokeLater { if (windows === backend) activate(action) } },
+                availability = { ready ->
+                    EventQueue.invokeLater {
+                        if (windows === backend) {
+                            val wasAvailable = isAvailable
+                            windowsAvailable = ready
+                            if (ready) removeAwt() else installAwt(currentImage ?: image)
+                            if (wasAvailable && !isAvailable) onUnavailable()
+                        }
+                    }
+                },
+                onScroll = { delta, orientation ->
+                    EventQueue.invokeLater { if (windows === backend) scroll(delta, orientation) }
+                },
+            )
+            if (backend.start()) {
+                windows = backend
+                windowsAvailable = true
+            } else {
+                backend.close()
+            }
+        }
     }
 
     private fun installAwt(image: Image) {
@@ -158,10 +217,11 @@ class DesktopTray(
 
     private fun observePlayer() {
         updates?.cancel()
-        if (menu == null && linux == null) return
+        if (menu == null && linux == null && windows == null) return
         fun update(state: DesktopTrayState) {
             menu?.update(state)
             linux?.update(state)
+            windows?.update(state)
         }
         val activeStore = store
         if (activeStore == null) {
@@ -174,6 +234,22 @@ class DesktopTray(
         }
     }
 
+    fun updateIcon(image: Image) {
+        val applyUpdate = {
+            if (currentImage !== image) {
+                currentImage = image
+                menu?.updateIcon(image)
+                linux?.updateIcon(image)
+                windows?.updateIcon(image)
+            }
+        }
+        if (EventQueue.isDispatchThread()) {
+            applyUpdate()
+        } else {
+            EventQueue.invokeLater(applyUpdate)
+        }
+    }
+
     fun dispose() {
         updates?.cancel()
         updates = null
@@ -182,6 +258,20 @@ class DesktopTray(
         linux?.close()
         linux = null
         linuxAvailable = false
+        windows?.close()
+        windows = null
+        windowsAvailable = false
+    }
+
+    internal fun scroll(delta: Int, orientation: String) {
+        if (delta == 0 || !orientation.equals("vertical", ignoreCase = true)) return
+        val activeStore = store ?: return
+        val steps = -normalizeTrayScrollSteps(delta)
+        if (steps == 0) return
+        val player = activeStore.state.value.player
+        if (player.muted && steps < 0) return
+        val base = if (player.muted) 0f else player.volume
+        activeStore.setVolume((base + steps * TRAY_VOLUME_STEP).coerceIn(0f, 1f))
     }
 
     private fun activate(action: TrayAction) {
@@ -193,6 +283,7 @@ class DesktopTray(
             TrayAction.Next -> store?.nextTrack()
             TrayAction.Like -> store?.let { it.state.value.player.currentTrack?.let(it::toggleLike) }
             TrayAction.Dislike -> store?.let { it.state.value.player.currentTrack?.let(it::toggleDislike) }
+            TrayAction.ToggleMute -> store?.toggleMute()
             TrayAction.Exit -> onExit()
         }
     }
@@ -251,6 +342,10 @@ class DesktopTray(
                     }
                 }
             }
+        }
+
+        fun updateIcon(image: Image) {
+            icon.image = image
         }
     }
 }

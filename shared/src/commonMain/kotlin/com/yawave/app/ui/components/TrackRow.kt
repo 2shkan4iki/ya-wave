@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,8 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -52,11 +54,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yawave.app.getPlatform
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileTopBarController
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -79,9 +85,16 @@ fun TrackRow(
     onTitleClick: ((Track) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
+    val sloplessObserver = LocalSloplessTrackObserver.current
+    if (sloplessObserver != null) {
+        LaunchedEffect(track.id, sloplessObserver) {
+            sloplessObserver(track)
+        }
+    }
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || getPlatform().isMobile
     val interaction = remember { MutableInteractionSource() }
     val interactionHovered by interaction.collectIsHoveredAsState()
     var pointerHovered by remember(track.id) { mutableStateOf(false) }
@@ -164,40 +177,55 @@ fun TrackRow(
                 requestPx = 100,
             )
 
-            val overlayAlpha by animateFloatAsState(
+            val overlayAlphaState = animateFloatAsState(
                 targetValue = if (hovered || isCurrent) 1f else 0f,
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "trackRowOverlayAlpha",
             )
+            val showOverlay by remember { derivedStateOf { overlayAlphaState.value > 0.01f } }
 
-            if (overlayAlpha > 0.01f) {
+            if (showOverlay) {
                 Box(
                     modifier = Modifier
                         .size(coverSize)
-                        .alpha(overlayAlpha)
+                        .graphicsLayer { alpha = overlayAlphaState.value }
                         .clip(RoundedCornerShape(sizes.radiusSizeXs))
                         .background(colors.backgroundColorPrimaryEnabledOverlay),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isCurrent && isPlaying && !hovered) {
-                        val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
+                        if (LocalLightMode.current) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        } else {
+                            val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
 
-                        val bubbleScale by pulseTransition.animateFloat(
-                            initialValue = 1.0f,
-                            targetValue = 1.6f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse,
-                            ),
-                            label = "trackRowBubbleScale",
-                        )
+                            val bubbleScaleState = pulseTransition.animateFloat(
+                                initialValue = 1.0f,
+                                targetValue = 1.6f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "trackRowBubbleScale",
+                            )
 
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .scale(bubbleScale)
-                                .clip(CircleShape)
-                                .background(colors.controlsColorPrimaryDefaultEnabled),
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .graphicsLayer {
+                                        val s = bubbleScaleState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
                     } else {
                         AnimatedContent(
                             targetState = isCurrent && isPlaying,
@@ -228,7 +256,7 @@ fun TrackRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val resolvedTitleClick = onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick
+                val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
                 val titleInteraction = remember { MutableInteractionSource() }
                 val titleHovered by titleInteraction.collectIsHoveredAsState()
 
@@ -282,6 +310,7 @@ fun TrackRow(
 
             if (track.artists.isNotEmpty()) {
                 val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                val artistClickable = !isMobile && onArtistClick != null && artistAction != ArtistClickAction.None
                 var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
                 Box {
                     Text(
@@ -291,7 +320,7 @@ fun TrackRow(
                         lineHeight = typo.fontLineHeightLabelM,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = if (onArtistClick != null && artistAction != ArtistClickAction.None) {
+                        modifier = if (artistClickable) {
                             Modifier
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable {
@@ -305,7 +334,7 @@ fun TrackRow(
                             Modifier
                         },
                     )
-                    if (onArtistClick != null && artistAction is ArtistClickAction.ShowPicker) {
+                    if (artistClickable && artistAction is ArtistClickAction.ShowPicker) {
                         ArtistPickerMenu(
                             artists = artistAction.artists,
                             expanded = artistPickerOpen,
@@ -359,15 +388,23 @@ fun TrackRow(
             )
         }
 
-        if (onDislike != null && (hovered || isDisliked) && !compact) {
-            YaIconButton(
-                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                onClick = onDislike,
-                size = 32.dp,
-                iconSize = 18.dp,
-                tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
-                contentDescription = strings.dislike,
+        if (onDislike != null && !compact) {
+            val dislikeAlpha by animateFloatAsState(
+                targetValue = if (hovered || isDisliked) 1f else 0f,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "trackRowDislikeAlpha",
             )
+            if (dislikeAlpha > 0.01f) {
+                YaIconButton(
+                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                    onClick = onDislike,
+                    size = 32.dp,
+                    iconSize = 18.dp,
+                    tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
+                    contentDescription = strings.dislike,
+                    modifier = Modifier.graphicsLayer { alpha = dislikeAlpha },
+                )
+            }
         }
 
         if (!compact) {

@@ -3,7 +3,6 @@ package com.yawave.app.network
 import com.yawave.app.audio.DetectedAudioFormat
 import com.yawave.app.audio.detectAudioFormatFromMagic
 import com.yawave.app.audio.hasRecognizedAudioExtension
-import com.yawave.app.audio.isGenericBinaryContentType
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -37,13 +36,6 @@ class FckCensorAlbumAndAudioSniffTest {
         assertTrue(hasRecognizedAudioExtension("https://cdn.example.com/tracks/101.m4a#frag"))
         assertFalse(hasRecognizedAudioExtension("https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/138629224"))
         assertFalse(hasRecognizedAudioExtension("https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/151855578?raw=1"))
-
-        assertTrue(isGenericBinaryContentType(null))
-        assertTrue(isGenericBinaryContentType(""))
-        assertTrue(isGenericBinaryContentType("application/octet-stream"))
-        assertTrue(isGenericBinaryContentType("text/plain; charset=utf-8"))
-        assertFalse(isGenericBinaryContentType("audio/mpeg"))
-        assertFalse(isGenericBinaryContentType("audio/flac; charset=binary"))
     }
 
     @Test

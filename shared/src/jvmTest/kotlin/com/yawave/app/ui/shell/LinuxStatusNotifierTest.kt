@@ -1,17 +1,20 @@
 package com.yawave.app.ui.shell
 
 import java.awt.image.BufferedImage
+import java.io.EOFException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LinuxStatusNotifierTest {
     private val actions = mutableListOf<TrayAction>()
+    private val scrolls = mutableListOf<Pair<Int, String>>()
     private val item = LinuxStatusNotifierItem(BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).apply {
         setRGB(0, 0, 0xff123456.toInt())
-    }, actions::add)
+    }, actions::add, { delta, orientation -> scrolls += delta to orientation })
     private val initial = desktopTrayState(null)
 
     private fun get(property: String, menu: Boolean = false): DbusReader {
@@ -63,6 +66,78 @@ class LinuxStatusNotifierTest {
         assertTrue(actions.isEmpty())
         assertEquals("", item.handle(call, initial, 1)?.signature)
         assertEquals(listOf(TrayAction.Show), actions)
+    }
+
+    @Test
+    fun introspectionXmlAdvertisesScrollMethodWithDeltaAndOrientation() {
+        val call = DbusMessage(
+            DbusMessage.TYPE_METHOD_CALL, 0, 1,
+            path = "/StatusNotifierItem",
+            iface = "org.freedesktop.DBus.Introspectable",
+            member = "Introspect",
+        )
+        val reply = requireNotNull(item.handle(call, initial, 1))
+        assertEquals("s", reply.signature)
+        val xml = DbusReader(reply.body, true).readString()
+        assertTrue(
+            xml.contains("""<method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>"""),
+            "Unexpected introspection XML: $xml",
+        )
+    }
+
+    @Test
+    fun scrollDecodesDeltaAndOrientationAndRejectsInvalidPayloads() {
+        fun scrollCall(
+            delta: Int,
+            orientation: String,
+            path: String = "/StatusNotifierItem",
+            signature: String = "is",
+            extraBytes: ByteArray = byteArrayOf(),
+        ) = DbusMessage(
+            DbusMessage.TYPE_METHOD_CALL, 0, 1,
+            path = path,
+            iface = "org.kde.StatusNotifierItem",
+            member = "Scroll",
+            signature = signature,
+            body = DbusWriter().apply {
+                writeUint32(delta)
+                writeString(orientation)
+                writeRaw(extraBytes)
+            }.toByteArray(),
+        )
+
+        for ((delta, orientation) in listOf(120 to "vertical", -120 to "vertical", 1 to "horizontal")) {
+            val reply = requireNotNull(item.handle(scrollCall(delta, orientation), initial, 1))
+            assertEquals("", reply.signature)
+            assertTrue(reply.body.isEmpty())
+        }
+        assertEquals(
+            listOf(120 to "vertical", -120 to "vertical", 1 to "horizontal"),
+            scrolls,
+        )
+
+        assertNull(item.handle(scrollCall(120, "vertical", path = "/Menu"), initial, 1))
+        assertFailsWith<IllegalArgumentException> {
+            item.handle(scrollCall(120, "vertical", signature = "ii"), initial, 1)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            item.handle(scrollCall(120, "vertical", extraBytes = byteArrayOf(0)), initial, 1)
+        }
+        assertFailsWith<EOFException> {
+            item.handle(
+                DbusMessage(
+                    DbusMessage.TYPE_METHOD_CALL, 0, 1,
+                    path = "/StatusNotifierItem",
+                    iface = "org.kde.StatusNotifierItem",
+                    member = "Scroll",
+                    signature = "is",
+                    body = DbusWriter().apply { writeUint32(120) }.toByteArray(),
+                ),
+                initial,
+                1,
+            )
+        }
+        assertEquals(3, scrolls.size)
     }
 
     @Test

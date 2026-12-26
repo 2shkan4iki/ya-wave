@@ -14,8 +14,21 @@ object ApiCrypto {
     /** Salt used for signing MP3 download-info URLs. */
     const val MP3_SALT = "XGRlBW9FXlekgbPrRHuSiA"
 
-    /** Signing key for get-file-info and lyrics requests. */
+    /** Android signing key for get-file-info and lyrics requests. */
     const val SIGN_KEY = "p93jhgh689SBReK6ghtw62"
+
+    /** Desktop signing keys paired with `X-Yandex-Music-Client` headers. */
+    const val DESKTOP_WINDOWS_SIGN_KEY = "kzqU4XhfCaY6B6JTHODeq5"
+    const val DESKTOP_LINUX_SIGN_KEY = "uVNvVMAvdrvjtwN0VlhEt2"
+    const val DESKTOP_DARWIN_SIGN_KEY = "uz0zSpaYCLmgk6C7YLdo5F"
+
+    /** Resolve the HMAC signing key matching the outgoing `X-Yandex-Music-Client` header. */
+    fun signKeyForClient(clientHeader: String): String = when {
+        clientHeader.startsWith("YandexMusicDesktopAppWindows/", ignoreCase = true) -> DESKTOP_WINDOWS_SIGN_KEY
+        clientHeader.startsWith("YandexMusicDesktopAppLinux/", ignoreCase = true) -> DESKTOP_LINUX_SIGN_KEY
+        clientHeader.startsWith("YandexMusicDesktopAppDarwin/", ignoreCase = true) -> DESKTOP_DARWIN_SIGN_KEY
+        else -> SIGN_KEY
+    }
 
     /** Standard Base64-encoded HMAC-SHA256 signature. */
     @OptIn(ExperimentalEncodingApi::class)
@@ -23,6 +36,10 @@ object ApiCrypto {
         val mac = hmacSha256(key.encodeToByteArray(), message.encodeToByteArray())
         return Base64.encode(mac)
     }
+
+    /** Sign a request payload with the HMAC key matching `clientHeader`. */
+    fun signForClient(message: String, clientHeader: String): String =
+        sign(message, signKeyForClient(clientHeader))
 
     /** Build a direct `get-mp3` URL from download-info XML. */
     fun directMp3(xml: String): String {

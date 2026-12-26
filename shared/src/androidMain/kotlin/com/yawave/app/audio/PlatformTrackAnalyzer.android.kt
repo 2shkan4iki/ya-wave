@@ -6,8 +6,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.ui.assets.PlatformAssetStorage
-import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -38,7 +39,15 @@ actual object PlatformTrackAnalyzer {
     private const val MIN_DECODED_DURATION_SEC = 3f
     private const val FLOAT_CHUNK_SIZE = 2048
 
-    private val httpClient by lazy { HttpClient() }
+    private val httpClient by lazy {
+        HttpClientFactory.create {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000
+                socketTimeoutMillis = 15_000
+                requestTimeoutMillis = ANALYSIS_TIMEOUT_MS
+            }
+        }
+    }
 
     private fun resolveAnalyzeCacheDir(): File {
         val base = runCatching { PlatformAssetStorage.resolveConfigDir() }

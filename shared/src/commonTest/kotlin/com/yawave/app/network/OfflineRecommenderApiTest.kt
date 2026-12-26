@@ -30,7 +30,7 @@ class OfflineRecommenderApiTest {
             requests++
             assertEquals(HttpMethod.Post, request.method)
             assertEquals("/rotor/get-offline-recommender", request.url.encodedPath)
-            assertEquals(YaMusicApi.DESKTOP_CLIENT, request.headers["X-Yandex-Music-Client"])
+            assertEquals(YaMusicApi.CLIENT, request.headers["X-Yandex-Music-Client"])
             assertEquals("OAuth test-token", request.headers[HttpHeaders.Authorization])
             val body = request.body as TextContent
             assertEquals(ContentType.Application.Json, body.contentType.withoutParameters())
@@ -41,6 +41,7 @@ class OfflineRecommenderApiTest {
             respondJson("""{"result":{"offlineRecommenderSource":[-2147483648,-1,0,2147483647]}}""")
         })
         val api = YaMusicApi(client, initialToken = "test-token", isAndroid = true)
+        api.setHasPlus(true)
         try {
             assertEquals(
                 listOf(Int.MIN_VALUE, -1, 0, Int.MAX_VALUE),
@@ -77,6 +78,7 @@ class OfflineRecommenderApiTest {
                 )
             })
             val api = YaMusicApi(client)
+            api.setHasPlus(true)
             try {
                 assertTrue(
                     api.offlineRecommenderSource(emptyList(), emptyList(), emptyList()).isFailure,
@@ -96,6 +98,7 @@ class OfflineRecommenderApiTest {
             respondJson("""{"result":{"offlineRecommenderSource":[1]}}""")
         })
         val api = YaMusicApi(client)
+        api.setHasPlus(true)
         api.offlineMode = true
         try {
             assertTrue(api.offlineRecommenderSource(emptyList(), emptyList(), emptyList()).isFailure)
@@ -103,6 +106,45 @@ class OfflineRecommenderApiTest {
         } finally {
             api.offlineMode = false
             api.close()
+        }
+    }
+
+    @Test
+    fun sourceAllowsFreeAccountAndMaps403SubscriptionToSubscriptionRequired() = runTest {
+        var successRequests = 0
+        val okClient = HttpClient(MockEngine {
+            successRequests++
+            respondJson("""{"result":{"offlineRecommenderSource":[1,2,3]}}""")
+        })
+        val okApi = YaMusicApi(okClient)
+        okApi.setSubscriptionTier(SubscriptionTier.Free)
+        try {
+            assertEquals(
+                listOf(1, 2, 3),
+                okApi.offlineRecommenderSource(listOf("1"), emptyList(), emptyList()).getOrThrow(),
+            )
+            assertEquals(1, successRequests)
+        } finally {
+            okApi.close()
+        }
+
+        var forbiddenRequests = 0
+        val forbiddenClient = HttpClient(MockEngine {
+            forbiddenRequests++
+            respond(
+                """{"error":{"name":"subscription-required","message":"no-plus"}}""",
+                HttpStatusCode.Forbidden,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val forbiddenApi = YaMusicApi(forbiddenClient)
+        forbiddenApi.setSubscriptionTier(SubscriptionTier.Free)
+        try {
+            val res = forbiddenApi.offlineRecommenderSource(listOf("1"), emptyList(), emptyList())
+            assertTrue(res.exceptionOrNull() is ApiProtectionException.SubscriptionRequired)
+            assertEquals(1, forbiddenRequests)
+        } finally {
+            forbiddenApi.close()
         }
     }
 

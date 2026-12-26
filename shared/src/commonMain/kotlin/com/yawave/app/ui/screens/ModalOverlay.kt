@@ -6,11 +6,19 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,11 +27,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,14 +47,35 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import coil3.compose.AsyncImage
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -56,6 +89,9 @@ import com.yawave.app.AppBuildInfo
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.sync.ui.OfflineRoomJoinOverlayContent
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AppUpdateSection
 import com.yawave.app.ui.components.CoverImage
@@ -70,11 +106,14 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.YandexIdIcons
+import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.rememberPlatformShare
+import com.yawave.app.ui.shell.shareOrCopyLink
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -103,6 +142,29 @@ fun ModalOverlay(
             expanded = state.activeModal is ActiveModal.TrackMenu,
             state = state,
             store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.TrackShareMenu) {
+        MobileTrackShareModalSheet(
+            track = modal.track,
+            expanded = state.activeModal is ActiveModal.TrackShareMenu,
+            state = state,
+            store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.OfflineRoomJoin && isMobile) {
+        MobileOfflineRoomJoinModalSheet(
+            expanded = state.activeModal is ActiveModal.OfflineRoomJoin,
+            store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.ImageViewer) {
+        ImageViewerLightbox(
+            modal = modal,
+            onDismiss = store::closeModal,
         )
         return
     }
@@ -202,7 +264,23 @@ fun ModalOverlay(
                 ActiveModal.AccountMenu -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(url = state.avatarUrl, size = 44.dp, round = true, requestPx = 100)
+                            val accountTitle = state.accountName.ifEmpty { state.accountLogin.ifEmpty { strings.navProfile } }
+                            CoverImage(
+                                url = state.avatarUrl,
+                                size = 44.dp,
+                                round = true,
+                                requestPx = 100,
+                                modifier = if (!state.avatarUrl.isNullOrBlank()) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            store.openImageViewer(state.avatarUrl, accountTitle, round = true)
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
@@ -360,6 +438,10 @@ fun ModalOverlay(
                 }
 
                 ActiveModal.WaveTune -> {
+                    LaunchedEffect(state.isSyncRoomGuest) {
+                        if (state.isSyncRoomGuest) store.closeModal()
+                    }
+                    val waveTuneEnabled = !state.isSyncRoomGuest
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -393,8 +475,8 @@ fun ModalOverlay(
                                                         if (active) colors.controlsColorPrimaryDefaultEnabled
                                                         else colors.controlsColorSecondaryDefaultEnabled,
                                                     )
-                                                    .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { store.toggleWaveSetting(opt.seed) }
+                                                    .then(if (waveTuneEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                    .clickable(enabled = waveTuneEnabled) { store.toggleWaveSetting(opt.seed) }
                                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
                                                 Text(
@@ -413,12 +495,23 @@ fun ModalOverlay(
                             YaPillButton(
                                 text = strings.apply,
                                 primary = true,
+                                enabled = waveTuneEnabled,
                                 onClick = {
-                                    store.closeModal()
-                                    store.playWave()
+                                    if (waveTuneEnabled) {
+                                        store.closeModal()
+                                        store.playWave()
+                                    }
                                 },
                             )
-                            YaPillButton(text = strings.reset, onClick = store::clearWaveSettings)
+                            YaPillButton(
+                                text = strings.reset,
+                                enabled = waveTuneEnabled,
+                                onClick = {
+                                    if (waveTuneEnabled) {
+                                        store.clearWaveSettings()
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -461,7 +554,11 @@ fun ModalOverlay(
                         Spacer(Modifier.height(4.dp))
                         QualityOptionRow(
                             title = strings.qualitySuperb,
-                            subtitle = strings.qualitySuperbDesc,
+                            subtitle = if (state.hasPlus) {
+                                strings.qualitySuperbDesc
+                            } else {
+                                "${strings.qualitySuperbDesc} · ${strings.qualityLosslessRequiresPlusHint}"
+                            },
                             selected = state.audioQuality == 0,
                             onClick = { store.setQuality(0) },
                         )
@@ -734,6 +831,54 @@ fun ModalOverlay(
                         }
                     }
                 }
+                is ActiveModal.TrackShareMenu -> Unit
+                is ActiveModal.ImageViewer -> Unit
+                ActiveModal.OfflineRoomJoin -> {
+                    val dismissJoin = {
+                        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+                            store.closeModal()
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 580.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.offlineRoomJoinOverlayTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                onClick = dismissJoin,
+                                size = 30.dp,
+                                iconSize = 14.dp,
+                                contentDescription = strings.close,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            OfflineRoomJoinOverlayContent(
+                                store = store,
+                                onDismiss = dismissJoin,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -780,6 +925,7 @@ private fun MobileTrackMenuModalSheet(
     val colors = YaWaveTheme.colors
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val platformShare = rememberPlatformShare()
     val menuCallbacks = LocalTrackMenuCallbacks.current
     val ownPlaylists = menuCallbacks?.ownPlaylists ?: remember(state.userPlaylists, state.collection.data, state.uid) {
         (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })
@@ -789,10 +935,15 @@ private fun MobileTrackMenuModalSheet(
     val liked = track.id in (menuCallbacks?.likedTrackIds ?: state.likedTrackIds)
     val disliked = track.id in (menuCallbacks?.dislikedTrackIds ?: state.dislikedTrackIds)
     val isCurrent = (menuCallbacks?.currentTrackId ?: state.player.currentTrack?.id) == track.id
+    val dismissTrackMenu = {
+        if (store.state.value.activeModal is ActiveModal.TrackMenu) {
+            store.closeModal()
+        }
+    }
 
     YaMobileBottomSheetOverlay(
         expanded = expanded,
-        onDismissRequest = store::closeModal,
+        onDismissRequest = dismissTrackMenu,
         backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
         maxHeightFraction = 0.90f,
     ) {
@@ -803,7 +954,7 @@ private fun MobileTrackMenuModalSheet(
             disliked = disliked,
             isCurrent = isCurrent,
             ownPlaylists = ownPlaylists,
-            onDismiss = store::closeModal,
+            onDismiss = dismissTrackMenu,
             onToggleLike = { (menuCallbacks?.onToggleLike ?: store::toggleLike)(track) },
             onToggleDislike = { (menuCallbacks?.onToggleDislike ?: store::toggleDislike)(track) },
             onStartWave = { (menuCallbacks?.onStartTrackWave ?: store::startTrackWave)(track) },
@@ -822,12 +973,19 @@ private fun MobileTrackMenuModalSheet(
             onAddToPlaylist = { pl -> (menuCallbacks?.onAddToPlaylist ?: store::addTrackToPlaylist)(track, pl) },
             onCreatePlaylist = { menuCallbacks?.onCreatePlaylist?.invoke() ?: store.openModal(ActiveModal.CreatePlaylist) },
             onShare = {
-                val link = ApiLinks.trackLink(track)
-                if (menuCallbacks != null) {
-                    menuCallbacks.onCopyLink(link)
+                val shareAction = menuCallbacks?.onShareTrack
+                if (shareAction != null) {
+                    shareAction(track)
                 } else {
-                    clipboard.setText(AnnotatedString(link))
-                    store.showToast(strings.linkCopied)
+                    val link = ApiLinks.trackLink(track)
+                    shareOrCopyLink(
+                        url = link,
+                        title = track.title,
+                        useSystemShare = com.yawave.app.getPlatform().isMobile,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
                 }
             },
             onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
@@ -862,6 +1020,255 @@ private fun MobileTrackMenuModalSheet(
             },
             onReplaceTrackAudio = { (menuCallbacks?.onReplaceTrackAudio ?: store::replaceTrackAudio)(track) },
             onRemoveLocalAudio = { (menuCallbacks?.onRemoveLocalAudio ?: store::removeLocalTrackAudio)(track) },
+        )
+    }
+}
+
+@Composable
+internal fun MobileOfflineRoomJoinModalSheet(
+    expanded: Boolean,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val dismissJoin = {
+        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+            store.closeModal()
+        }
+    }
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = dismissJoin,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.85f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.offlineRoomJoinOverlayTitle,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    onClick = dismissJoin,
+                    size = 30.dp,
+                    iconSize = 14.dp,
+                    contentDescription = strings.close,
+                )
+            }
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OfflineRoomJoinOverlayContent(
+                    store = store,
+                    onDismiss = dismissJoin,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MobileTrackShareModalSheet(
+    track: Track,
+    expanded: Boolean,
+    state: AppUiState,
+    store: AppStore,
+    isMobilePlatform: Boolean = remember { com.yawave.app.getPlatform().isMobile },
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val platformShare = rememberPlatformShare()
+    val dismissShareMenu = {
+        if (store.state.value.activeModal is ActiveModal.TrackShareMenu) {
+            store.closeModal()
+        }
+    }
+    val artistText = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
+    val isBleTransport = effectiveOfflineRoomTransport(
+        mode = state.offlineRoomTransportMode,
+        isMobile = isMobilePlatform,
+    ) == OfflineRoomTransportMode.BLE
+    val offlineRoomSubtitle = if (isBleTransport) {
+        strings.shareOfflineRoomSubtitleBle
+    } else {
+        strings.shareOfflineRoomSubtitleWifi
+    }
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = dismissShareMenu,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.72f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(
+                    url = track.cover,
+                    size = 52.dp,
+                    cornerRadius = 10.dp,
+                    requestPx = 180,
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = track.title,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (artistText.isNotBlank()) {
+                        Text(
+                            text = artistText,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+            TrackShareOptionRow(
+                icon = YaIconId.Users,
+                title = strings.shareOfflineRoomTitle,
+                subtitle = offlineRoomSubtitle,
+                accented = true,
+                onClick = { store.startOfflineRoomFromShare(track) },
+            )
+
+            TrackShareOptionRow(
+                icon = YaIconId.Share,
+                title = strings.shareLinkOptionTitle,
+                subtitle = strings.shareLinkOptionSubtitle,
+                accented = false,
+                onClick = {
+                    dismissShareMenu()
+                    shareOrCopyLink(
+                        url = ApiLinks.trackLink(track),
+                        title = track.title,
+                        useSystemShare = isMobilePlatform,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackShareOptionRow(
+    icon: YaIconId,
+    title: String,
+    subtitle: String,
+    accented: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val badgeBg = if (accented) {
+        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
+    }
+    val iconTint = if (accented) {
+        colors.controlsColorPrimaryDefaultEnabled
+    } else {
+        colors.controlsColorPrimaryTextEnabledVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.controlsColorSecondaryCardEnabled)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = icon,
+                size = 20.dp,
+                tint = iconTint,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        YaIcon(
+            icon = YaIconId.ArrowRightSmall,
+            size = 16.dp,
+            tint = colors.controlsColorPrimaryTextEnabled,
         )
     }
 }
@@ -986,4 +1393,406 @@ private fun ShortcutRow(
             }
         }
     }
+}
+
+private fun resolveViewerImageUrl(raw: String): String {
+    val trimmed = raw.trim()
+    // Yandex ID avatars only support named presets; islands-200 is the max documented size (200x200).
+    if (trimmed.contains("/get-yapic/") && !trimmed.contains("%%")) {
+        return trimmed.replace(Regex("/islands-[^/?#]+"), "/islands-200")
+    }
+    return resolveCoverUrl(trimmed, requestPx = 1000) ?: trimmed
+}
+
+@Composable
+private fun ImageViewerLightbox(
+    modal: ActiveModal.ImageViewer,
+    onDismiss: () -> Unit,
+) {
+    val resolvedUrls = remember(modal.urls) { modal.urls.map(::resolveViewerImageUrl) }
+    if (resolvedUrls.isEmpty()) return
+
+    val isMulti = resolvedUrls.size > 1
+    val safeInitialIndex = modal.initialIndex.coerceIn(0, resolvedUrls.lastIndex)
+    val pagerState = rememberPagerState(initialPage = safeInitialIndex, pageCount = { resolvedUrls.size })
+    val coroutineScope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    val enterAlpha = remember { Animatable(0f) }
+    val enterScale = remember { Animatable(0.90f) }
+    var zoom by remember(modal.urls, modal.initialIndex) { mutableStateOf(1f) }
+    var pan by remember(modal.urls, modal.initialIndex) { mutableStateOf(Offset.Zero) }
+    var imageSize by remember(modal.urls, modal.initialIndex) { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(modal.urls, modal.initialIndex) {
+        launch {
+            enterAlpha.animateTo(1f, animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
+        }
+        launch {
+            enterScale.animateTo(1f, animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        zoom = 1f
+        pan = Offset.Zero
+        imageSize = IntSize.Zero
+    }
+
+    val handleDoubleTap = {
+        if (zoom > 1.05f) {
+            zoom = 1f
+            pan = Offset.Zero
+        } else {
+            zoom = 2.2f
+            pan = Offset.Zero
+        }
+    }
+
+    val handleTransform: (Offset, Float) -> Unit = { panChange, zoomChange ->
+        val nextZoom = (zoom * zoomChange).coerceIn(1f, 3.5f)
+        if (nextZoom <= 1.01f) {
+            zoom = 1f
+            pan = Offset.Zero
+        } else {
+            val maxX = (imageSize.width * (nextZoom - 1f)) / 2f
+            val maxY = (imageSize.height * (nextZoom - 1f)) / 2f
+            zoom = nextZoom
+            pan = Offset(
+                x = (pan.x + panChange.x).coerceIn(-maxX, maxX),
+                y = (pan.y + panChange.y).coerceIn(-maxY, maxY),
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = enterAlpha.value }
+            .background(Color.Black.copy(alpha = 0.88f))
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (!isMulti || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        if (pagerState.currentPage > 0) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            }
+                        }
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        if (pagerState.currentPage < resolvedUrls.lastIndex) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                if (zoom <= 1.01f) {
+                    onDismiss()
+                }
+            },
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(vertical = 56.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val hasTitle = !modal.title.isNullOrBlank()
+            val footerReserved = (if (hasTitle) 52.dp else 0.dp) + (if (isMulti) 48.dp else 0.dp)
+            val maxImageW = minOf((maxWidth - 48.dp).coerceAtLeast(120.dp), 680.dp)
+            val maxImageH = (maxHeight - footerReserved).coerceAtLeast(120.dp)
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                if (isMulti) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = zoom <= 1.01f,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { pageIndex ->
+                        val isActivePage = pageIndex == pagerState.currentPage
+                        val imageSizing = if (modal.round && pageIndex == 0) {
+                            Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
+                        } else {
+                            Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ImageViewerImage(
+                                url = resolvedUrls[pageIndex],
+                                contentDescription = modal.title,
+                                imageSizing = imageSizing,
+                                enterScale = enterScale.value,
+                                zoom = if (isActivePage) zoom else 1f,
+                                pan = if (isActivePage) pan else Offset.Zero,
+                                isActivePage = isActivePage,
+                                isMulti = true,
+                                isZoomed = zoom > 1.01f,
+                                onSizeChanged = { if (isActivePage) imageSize = it },
+                                onDoubleTap = handleDoubleTap,
+                                onTransform = handleTransform,
+                            )
+                        }
+                    }
+                } else {
+                    val imageSizing = if (modal.round) {
+                        Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
+                    } else {
+                        Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
+                    }
+                    ImageViewerImage(
+                        url = resolvedUrls[0],
+                        contentDescription = modal.title,
+                        imageSizing = imageSizing,
+                        enterScale = enterScale.value,
+                        zoom = zoom,
+                        pan = pan,
+                        isActivePage = true,
+                        isMulti = false,
+                        isZoomed = zoom > 1.01f,
+                        onSizeChanged = { imageSize = it },
+                        onDoubleTap = handleDoubleTap,
+                        onTransform = handleTransform,
+                    )
+                }
+
+                if (hasTitle) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = modal.title.orEmpty(),
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .widthIn(max = maxImageW),
+                    )
+                }
+
+                if (isMulti) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${resolvedUrls.size}",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (resolvedUrls.size <= 12) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                repeat(resolvedUrls.size) { index ->
+                                    val selected = index == pagerState.currentPage
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (selected) 7.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) Color.White
+                                                else Color.White.copy(alpha = 0.35f),
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable {
+                                                coroutineScope.launch {
+                                                    pagerState.animateScrollToPage(index)
+                                                }
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isMulti) {
+            if (pagerState.currentPage > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .safeDrawingPadding()
+                        .padding(start = 16.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.ArrowLeft,
+                        size = 20.dp,
+                        tint = Color.White,
+                    )
+                }
+            }
+            if (pagerState.currentPage < resolvedUrls.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .safeDrawingPadding()
+                        .padding(end = 16.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.ArrowRight,
+                        size = 20.dp,
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(
+                    top = maxOf(16.dp, LocalWindowControlsHeight.current + 8.dp),
+                    end = 16.dp,
+                )
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.CloseSmall,
+                size = 20.dp,
+                tint = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageViewerImage(
+    url: String,
+    contentDescription: String?,
+    imageSizing: Modifier,
+    enterScale: Float,
+    zoom: Float,
+    pan: Offset,
+    isActivePage: Boolean,
+    isMulti: Boolean,
+    isZoomed: Boolean,
+    onSizeChanged: (IntSize) -> Unit,
+    onDoubleTap: () -> Unit,
+    onTransform: (panChange: Offset, zoomChange: Float) -> Unit,
+) {
+    val currentIsZoomed by rememberUpdatedState(isZoomed)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val currentOnTransform by rememberUpdatedState(onTransform)
+
+    AsyncImage(
+        model = url,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        filterQuality = FilterQuality.High,
+        modifier = imageSizing
+            .onSizeChanged(onSizeChanged)
+            .graphicsLayer {
+                val combinedScale = enterScale * zoom
+                scaleX = combinedScale
+                scaleY = combinedScale
+                translationX = pan.x
+                translationY = pan.y
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .pointerInput(url, isActivePage) {
+                detectTapGestures(
+                    onTap = {},
+                    onDoubleTap = {
+                        if (isActivePage) currentOnDoubleTap()
+                    },
+                )
+            }
+            .pointerInput(url, isActivePage, isMulti) {
+                if (!isActivePage) return@pointerInput
+                if (!isMulti) {
+                    detectTransformGestures { _, panChange, zoomChange, _ ->
+                        currentOnTransform(panChange, zoomChange)
+                    }
+                } else {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size >= 2 || currentIsZoomed) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    currentOnTransform(panChange, zoomChange)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+            },
+    )
 }

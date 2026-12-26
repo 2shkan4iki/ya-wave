@@ -74,6 +74,8 @@ class DesktopWindowController(
     @Volatile
     private var store: AppStore? = null
     private var shellUpdates: Job? = null
+    private var gameModeObserverJob: Job? = null
+    private var gameModeMonitor: DesktopGameModeMonitor? = null
     private var jumpListJob: Job? = null
     private var lastJumpListLang: String? = null
     private val pendingCommands = ArrayDeque<WindowsLaunchCommand>()
@@ -245,12 +247,15 @@ class DesktopWindowController(
     private fun observeShellState() {
         shellUpdates?.cancel()
         shellUpdates = null
+        gameModeObserverJob?.cancel()
+        gameModeObserverJob = null
 
         val isWindows = isWindowsShellOs()
         val isLinux = isLinuxDesktopOs() && !GraphicsEnvironment.isHeadless()
 
         val activeStore = store
         if (activeStore == null) {
+            gameModeMonitor?.setEnabled(false)
             if (isWindows) {
                 taskbar.updateState(
                     TaskbarToolbarState(false, false, false, language),
@@ -269,6 +274,25 @@ class DesktopWindowController(
                 }
             }
             return
+        }
+
+        if (isWindows || isLinux) {
+            val monitor = gameModeMonitor ?: DesktopGameModeMonitor(
+                onGameModeChanged = { active ->
+                    store?.setGameModeActive(active)
+                },
+            ).also { gameModeMonitor = it }
+            gameModeObserverJob = CoroutineScope(Dispatchers.IO).launch {
+                activeStore.state
+                    .map { it.autoLightModeInGameMode }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        monitor.setEnabled(enabled)
+                        if (!enabled) {
+                            activeStore.setGameModeActive(false)
+                        }
+                    }
+            }
         }
 
         if (isWindows) {
@@ -349,6 +373,10 @@ class DesktopWindowController(
     fun dispose() {
         shellUpdates?.cancel()
         shellUpdates = null
+        gameModeObserverJob?.cancel()
+        gameModeObserverJob = null
+        runCatching { gameModeMonitor?.close() }
+        gameModeMonitor = null
         jumpListJob?.cancel()
         jumpListJob = null
         runCatching { linuxSingleInstanceServer?.close() }

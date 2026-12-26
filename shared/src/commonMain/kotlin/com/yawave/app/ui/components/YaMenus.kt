@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +85,7 @@ data class TrackMenuCallbacks(
     val onCreatePlaylist: () -> Unit = {},
     val onCopyLink: (String) -> Unit = {},
     val onCopyHtml: (String) -> Unit = {},
+    val onShareTrack: ((Track) -> Unit)? = null,
     val onOpenAlbum: (String, String) -> Unit,
     val onOpenArtist: (String) -> Unit,
     val onOpenTrackAbout: (Track) -> Unit,
@@ -148,7 +151,7 @@ fun TrackDropdownMenu(
                 onOpenLyrics = if (isCurrent) callbacks.onOpenLyrics else null,
                 onAddToPlaylist = { pl -> callbacks.onAddToPlaylist(track, pl) },
                 onCreatePlaylist = callbacks.onCreatePlaylist,
-                onShare = { callbacks.onCopyLink(ApiLinks.trackLink(track)) },
+                onShare = { callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track)) },
                 onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
                     { callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle) }
                 } else {
@@ -250,15 +253,13 @@ fun TrackDropdownMenu(
                 },
             )
 
-            callbacks.ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        callbacks.onAddToPlaylist(track, pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = callbacks.ownPlaylists,
+                onSelect = { pl ->
+                    callbacks.onAddToPlaylist(track, pl)
+                    onDismiss()
+                },
+            )
         }
 
         if (isCurrent) {
@@ -281,8 +282,8 @@ fun TrackDropdownMenu(
                 text = strings.share,
                 icon = YaIconId.Share,
                 onClick = {
-                    callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
+                    callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track))
                 },
             )
         } else {
@@ -517,15 +518,13 @@ fun WaveVibeDropdownMenu(
                 },
             )
 
-            callbacks.ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        callbacks.onAddToPlaylist(track, pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = callbacks.ownPlaylists,
+                onSelect = { pl ->
+                    callbacks.onAddToPlaylist(track, pl)
+                    onDismiss()
+                },
+            )
         }
 
         val directShare = shouldUseDirectSystemShare(
@@ -537,8 +536,8 @@ fun WaveVibeDropdownMenu(
                 text = strings.share,
                 icon = YaIconId.Share,
                 onClick = {
-                    callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
+                    callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track))
                 },
             )
         } else {
@@ -811,15 +810,13 @@ fun ListEntityDropdownMenu(
                 },
             )
 
-            ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        onAddToPlaylist(pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = ownPlaylists,
+                onSelect = { pl ->
+                    onAddToPlaylist(pl)
+                    onDismiss()
+                },
+            )
         }
 
         if (kind == ListEntityKind.Playlist || kind == ListEntityKind.Album) {
@@ -913,6 +910,31 @@ fun ListEntityDropdownMenu(
                     onDismiss()
                     onDeletePlaylist()
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPickerMenuItems(
+    ownPlaylists: List<Playlist>,
+    onSelect: (Playlist) -> Unit,
+) {
+    if (ownPlaylists.isEmpty()) return
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = if (isMobile) 360.dp else 280.dp),
+    ) {
+        itemsIndexed(
+            items = ownPlaylists,
+            key = { idx, pl -> "${pl.uid}_${pl.kind}_$idx" },
+            contentType = { _, _ -> "playlist_item" },
+        ) { _, pl ->
+            YaDropdownMenuItem(
+                text = pl.title,
+                onClick = { onSelect(pl) },
             )
         }
     }
@@ -1053,24 +1075,59 @@ fun AccountDropdownMenu(
     onOpenSettings: () -> Unit,
     onOpenShortcuts: () -> Unit,
     onLogout: () -> Unit,
+    onOpenAvatar: (() -> Unit)? = null,
     preferAbove: Boolean = true,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
 ) {
     val strings = LocalStrings.current
     val isDark = YaWaveTheme.isDark
-    val ink = if (isDark) Color.White else Color(0xFF262633)
-    val bg = if (isDark) Color(0xFF1F1F24) else Color.White
-    val bgSub = if (isDark) Color(0xFF3A3A42) else Color.White
-    val hoverBg = if (isDark) Color(0x24FAFAFF) else Color(0x42B4B8CC)
-    val subHoverBg = if (isDark) Color(0x1AFAFAFF) else Color(0x33B4B8CC)
-    val dividerColor = Color(0x47B4B8CC)
-    val subtitleColor = Color(0xFF8F8FA3)
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val ink = when {
+        isDark -> Color.White
+        isWinter -> Color(0xFF152C44)
+        else -> Color(0xFF262633)
+    }
+    val bg = when {
+        isWinter && isDark -> Color(0xFF102236)
+        isWinter -> Color(0xFFF5FAFF)
+        isDark -> Color(0xFF1F1F24)
+        else -> Color.White
+    }
+    val bgSub = when {
+        isWinter && isDark -> Color(0xFF18314D)
+        isWinter -> Color(0xFFEAF4FC)
+        isDark -> Color(0xFF3A3A42)
+        else -> Color.White
+    }
+    val hoverBg = when {
+        isWinter && isDark -> Color(0xFF152C44)
+        isWinter -> Color(0xFFD5E9FA)
+        isDark -> Color(0x24FAFAFF)
+        else -> Color(0x42B4B8CC)
+    }
+    val subHoverBg = when {
+        isWinter && isDark -> Color(0x24B8E2FF)
+        isWinter -> Color(0xFFD5E9FA)
+        isDark -> Color(0x1AFAFAFF)
+        else -> Color(0x33B4B8CC)
+    }
+    val dividerColor = when {
+        isWinter && isDark -> Color(0x478CB4D8)
+        isWinter -> Color(0xFFD5E9FA)
+        else -> Color(0x47B4B8CC)
+    }
+    val subtitleColor = when {
+        isWinter && isDark -> Color(0xFF8CB4D8)
+        isWinter -> Color(0xFF476480)
+        else -> Color(0xFF8F8FA3)
+    }
 
     // -1 = закрыто, 0 = подменю языка, 1 = подменю внешнего вида
     var activeSubmenu by remember(expanded) { mutableStateOf(-1) }
     val langLabel = if (lang == "en") "English" else "Русский"
     val cardShape = RoundedCornerShape(24.dp)
     val subShape = RoundedCornerShape(20.dp)
+    val avatarClickable = onOpenAvatar != null && !avatarUrl.isNullOrBlank()
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
@@ -1119,7 +1176,24 @@ fun AccountDropdownMenu(
                         .padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CoverImage(url = avatarUrl, size = 48.dp, round = true, requestPx = 100)
+                    CoverImage(
+                        url = avatarUrl,
+                        size = 48.dp,
+                        round = true,
+                        requestPx = 100,
+                        modifier = if (avatarClickable) {
+                            Modifier
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    activeSubmenu = -1
+                                    onDismiss()
+                                    onOpenAvatar()
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1388,7 +1462,24 @@ fun AccountDropdownMenu(
                         .padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CoverImage(url = avatarUrl, size = 48.dp, round = true, requestPx = 100)
+                    CoverImage(
+                        url = avatarUrl,
+                        size = 48.dp,
+                        round = true,
+                        requestPx = 100,
+                        modifier = if (avatarClickable) {
+                            Modifier
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    activeSubmenu = -1
+                                    onDismiss()
+                                    onOpenAvatar()
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
                     Spacer(Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -1621,44 +1712,6 @@ fun AccountDropdownMenu(
 }
 
 @Composable
-private fun YandexIdSpriteRow(
-    icon: YaIconId,
-    text: String,
-    ink: Color,
-    hoverBg: Color,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (hovered || active) hoverBg else Color.Transparent)
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        YaIcon(icon = icon, size = 22.dp, tint = ink)
-        Spacer(Modifier.width(16.dp))
-
-        Text(
-            text = text,
-            color = ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
 private fun YandexIdVectorRow(
     icon: ImageVector,
     text: String,
@@ -1747,139 +1800,6 @@ private fun YandexIdPickRow(
             Spacer(Modifier.width(8.dp))
             YaIcon(icon = YaIconId.Check, size = 18.dp, tint = ink)
         }
-    }
-}
-
-/**
- * The 'Sound Settings' dropdown panel above the button in the player.
- */
-@Composable
-fun SoundSettingsDropdown(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    selectedQuality: Int,
-    onSelectQuality: (Int) -> Unit,
-    preferAbove: Boolean = true,
-    horizontalAlignment: Alignment.Horizontal = Alignment.End,
-) {
-    val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-    val shape = RoundedCornerShape(16.dp)
-    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
-    val options = listOf(
-        Triple(0, strings.qualitySuperb, strings.qualitySuperbMenuDesc),
-        Triple(1, strings.qualityOptimal, strings.qualityOptimalDesc),
-        Triple(2, strings.qualityEconomy, strings.qualityEconomyDesc),
-    )
-
-    val soundSettingsBody: @Composable ColumnScope.() -> Unit = {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = strings.soundSettings,
-                fontFamily = typo.headlineFontFamily,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = typo.fontSizeHeadlineXs,
-                fontWeight = FontWeight.Bold,
-            )
-
-            YaIconButton(
-                icon = YaIconId.CloseSmall,
-                onClick = onDismiss,
-                size = 28.dp,
-                iconSize = 16.dp,
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-        options.forEach { (idx, title, desc) ->
-            val active = idx == selectedQuality
-            val interaction = remember { MutableInteractionSource() }
-            val hovered by interaction.collectIsHoveredAsState()
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = interaction, indication = null) {
-                        onSelectQuality(idx)
-                        onDismiss()
-                    }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = typo.fontSizeLabelM,
-                        fontWeight = FontWeight.Medium,
-                    )
-
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = desc,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelXs,
-                        maxLines = 2,
-                    )
-                }
-
-                if (active) {
-                    Spacer(Modifier.width(10.dp))
-                    YaIcon(
-                        icon = YaIconId.Check,
-                        size = 18.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                    )
-                }
-            }
-        }
-    }
-
-    if (isMobile) {
-        YaMobileBottomSheetOverlay(
-            expanded = expanded,
-            onDismissRequest = onDismiss,
-            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp)
-                    .padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                content = soundSettingsBody,
-            )
-        }
-        return
-    }
-
-    YaAnchoredPopup(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        preferAbove = preferAbove,
-        horizontalAlignment = horizontalAlignment,
-        gap = 8.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 260.dp, max = 340.dp)
-                .shadow(16.dp, shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .padding(vertical = 12.dp),
-            content = soundSettingsBody,
-        )
     }
 }
 
@@ -2365,8 +2285,8 @@ fun MobileTrackMenuSheetContent(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable {
-                            onShare()
                             onDismiss()
+                            onShare()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2448,7 +2368,14 @@ fun MobileTrackMenuSheetContent(
         if (onStartWave != null) {
             Spacer(Modifier.height(14.dp))
             val bannerShape = RoundedCornerShape(14.dp)
-            val bannerBgStops = if (isDark) {
+            val isWinter = YaWaveTheme.isNewYearTheme
+            val bannerBgStops = if (isWinter && isDark) {
+                listOf(
+                    Color(0xFF122D48),
+                    lerp(Color(0xFF1E4F7A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
+                    Color(0xFF122D48),
+                )
+            } else if (isDark) {
                 listOf(
                     Color(0xFF2B223C),
                     lerp(Color(0xFF42305A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
@@ -2602,16 +2529,14 @@ fun MobileTrackMenuSheetContent(
                         onCreatePlaylist()
                     },
                 )
-                ownPlaylists.forEach { pl ->
-                    YaDropdownMenuItem(
-                        text = pl.title,
-                        onClick = {
-                            playlistSubmenuOpen = false
-                            onAddToPlaylist(pl)
-                            onDismiss()
-                        },
-                    )
-                }
+                PlaylistPickerMenuItems(
+                    ownPlaylists = ownPlaylists,
+                    onSelect = { pl ->
+                        playlistSubmenuOpen = false
+                        onAddToPlaylist(pl)
+                        onDismiss()
+                    },
+                )
             }
 
             YaDropdownMenuItem(

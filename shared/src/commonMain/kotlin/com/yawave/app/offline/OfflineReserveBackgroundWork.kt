@@ -2,15 +2,20 @@ package com.yawave.app.offline
 
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
+import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionEventKind
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Reconcile OS scheduling after authentication, policy or durable queue changes. */
@@ -20,12 +25,10 @@ expect fun cancelOfflineReserveBackgroundWork()
 /** Finite OS entry point. Restores only durable jobs and never creates UI or audio state. */
 suspend fun runOfflineReserveBackgroundWork(
     expectedUid: String? = null,
-    isManualDownloadActive: () -> Boolean = { false },
 ): OfflineReserveRunResult =
     withContext(Dispatchers.Default) {
         runOfflineReserveBackgroundWork(
             expectedUid, createTokenStorage(), createAppSettingsStorage(), createOfflineWaveStore(),
-            isManualDownloadActive = isManualDownloadActive,
         )
     }
 
@@ -39,8 +42,7 @@ internal suspend fun runOfflineReserveBackgroundWork(
         YaMusicApi(initialToken = token, deviceIdProvider = deviceId)
     },
     downloader: (suspend (Track, OfflineTrackOwner) -> OfflineReserveDownload)? = null,
-    @Suppress("UNUSED_PARAMETER")
-    isManualDownloadActive: () -> Boolean = { false },
+    nowMs: () -> Long = ::currentEpochMillis,
 ): OfflineReserveRunResult {
     val session = tokens.loadSession() ?: return OfflineReserveRunResult(cancelled = true)
     val uid = session.accountStatus?.account?.uid?.takeIf { it > 0L }?.toString()
@@ -50,7 +52,8 @@ internal suspend fun runOfflineReserveBackgroundWork(
     }
     fun accountActive(): Boolean = runCatching {
         val latest = tokens.loadSession()
-        latest?.accessToken == session.accessToken && latest.accountStatus?.account?.uid?.toString() == uid
+        latest?.accessToken == session.accessToken &&
+            latest.accountStatus?.account?.uid?.toString() == uid
     }.getOrDefault(false)
     fun networkAllowed(): Boolean = runCatching {
         !HttpClientFactory.offlineMode && !settingsStorage.load().offlineMode
@@ -59,6 +62,9 @@ internal suspend fun runOfflineReserveBackgroundWork(
     val snapshot = store.load(uid)
     if (!snapshot.settings.autoWaveEnabled && !snapshot.settings.autoLikesEnabled) return OfflineReserveRunResult()
     if (snapshot.downloadJobs.isEmpty()) return OfflineReserveRunResult()
+    if (snapshot.apiCooldownUntilMs > nowMs()) {
+        return OfflineReserveRunResult(cancelled = true, blockedUntilMs = snapshot.apiCooldownUntilMs)
+    }
     if (!accountActive() || !networkAllowed()) return OfflineReserveRunResult(cancelled = true)
     val settings = settingsStorage.load().normalized()
     val api = createApi(session.accessToken, tokens::getOrCreateDeviceId)
@@ -67,7 +73,14 @@ internal suspend fun runOfflineReserveBackgroundWork(
         // must never turn it off while restoring its own client.
         api.quality = settings.audioQuality
         api.setLang(settings.lang)
-        session.accountStatus.plus?.let { api.setHasPlus(it.hasPlus) }
+        session.clientHeader?.takeIf { it.isNotBlank() }?.let(api::setClientHeader)
+        api.setSubscriptionTier(session.resolveTruthfulSubscriptionTier())
+        val persistedKind = snapshot.apiCooldownKind.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { ProtectionEventKind.valueOf(raw) }.getOrNull()
+        } ?: ProtectionEventKind.None
+        if (snapshot.apiCooldownUntilMs > 0L && persistedKind != ProtectionEventKind.None) {
+            api.protectionGuard.restorePersistedCooldown(snapshot.apiCooldownUntilMs, persistedKind)
+        }
         if (settings.bypass451) {
             when (settings.parsedBypass451Mode()) {
                 Bypass451Mode.BuiltIn -> api.setBypass451(true)
@@ -76,23 +89,47 @@ internal suspend fun runOfflineReserveBackgroundWork(
                 )
             }
         }
-        val limiter = DownloadSpeedLimiter()
-        val coordinator = OfflineReserveCoordinator(
-            uid = uid, store = store, catalog = catalog(uid),
-            isAccountActive = ::accountActive, canRun = ::networkAllowed,
-            downloader = downloader ?: { track, owner ->
-                downloadOfflineReserveTrack(
-                    api, uid, track, owner,
-                    speedLimitKbps = { settingsStorage.load().downloadSpeedLimitKbps },
-                    speedLimiter = limiter,
-                    onProgress = { _ -> },
-                    canContinue = { accountActive() && networkAllowed() },
-                    uncensoredTracks = settingsStorage.load().normalized().uncensoredTracks,
-                )
-            },
-        )
-        return coordinator.runPending()
+        return coroutineScope {
+            val persistScope = this
+            api.protectionGuard.onCooldownChanged = { untilEpochMs, kind ->
+                persistScope.launch {
+                    try {
+                        store.update(uid) { state ->
+                            if (kind == ProtectionEventKind.None) {
+                                state.copy(apiCooldownUntilMs = 0L, apiCooldownKind = "")
+                            } else if (untilEpochMs > state.apiCooldownUntilMs) {
+                                state.copy(apiCooldownUntilMs = untilEpochMs, apiCooldownKind = kind.name)
+                            } else {
+                                state
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            val limiter = DownloadSpeedLimiter()
+            val coordinator = OfflineReserveCoordinator(
+                uid = uid, store = store, catalog = catalog(uid),
+                nowMs = nowMs,
+                protectionGuard = api.protectionGuard,
+                isAccountActive = ::accountActive, canRun = ::networkAllowed,
+                downloader = downloader ?: { track, owner ->
+                    downloadOfflineReserveTrack(
+                        api, uid, track, owner,
+                        speedLimitKbps = { settingsStorage.load().downloadSpeedLimitKbps },
+                        speedLimiter = limiter,
+                        onProgress = { _ -> },
+                        canContinue = { accountActive() && networkAllowed() },
+                        uncensoredTracks = settingsStorage.load().normalized().uncensoredTracks,
+                    )
+                },
+            )
+            coordinator.runPending()
+        }
     } finally {
+        api.protectionGuard.onCooldownChanged = null
         api.close()
     }
 }

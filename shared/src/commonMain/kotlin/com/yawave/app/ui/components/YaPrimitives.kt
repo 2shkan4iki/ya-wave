@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -16,7 +17,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
@@ -197,104 +197,6 @@ fun YaSwitch(
                 .clip(CircleShape)
                 .background(thumbColor),
         )
-    }
-}
-
-/**
- * Native horizontal slider of Yandex Music.
- */
-@Composable
-fun YaSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    trackHeight: Dp = 4.dp,
-    activeColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
-    inactiveColor: Color = YaWaveTheme.colors.sliderColorPrimaryProgress,
-    onValueChangeFinished: (() -> Unit)? = null,
-) {
-    val clamped = value.coerceIn(0f, 1f)
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    var dragging by remember { mutableStateOf(false) }
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-
-    Box(
-        modifier = modifier
-            .height(22.dp)
-            .fillMaxWidth()
-            .hoverable(interactionSource = interaction, enabled = enabled)
-            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures { offset ->
-                    if (size.width > 0) {
-                        currentOnValueChange((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
-                        currentOnValueChangeFinished?.invoke()
-                    }
-                }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        dragging = true
-                        if (size.width > 0) {
-                            currentOnValueChange((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
-                        }
-                    },
-                    onDragEnd = {
-                        dragging = false
-                        currentOnValueChangeFinished?.invoke()
-                    },
-                    onDragCancel = {
-                        dragging = false
-                        currentOnValueChangeFinished?.invoke()
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        if (size.width > 0) {
-                            currentOnValueChange((change.position.x / size.width.toFloat()).coerceIn(0f, 1f))
-                        }
-                    },
-                )
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(22.dp)) {
-            val h = trackHeight.toPx()
-            val cy = size.height / 2f
-            val r = h / 2f
-
-            drawRoundRect(
-                color = inactiveColor,
-                topLeft = Offset(0f, cy - r),
-                size = Size(size.width, h),
-                cornerRadius = CornerRadius(r, r),
-            )
-
-            val fillW = (size.width * clamped).coerceIn(0f, size.width)
-            if (fillW > 0f) {
-                drawRoundRect(
-                    color = activeColor,
-                    topLeft = Offset(0f, cy - r),
-                    size = Size(fillW, h),
-                    cornerRadius = CornerRadius(r, r),
-                )
-            }
-
-            if (hovered || dragging) {
-                val thumbR = 6.dp.toPx()
-                val cx = fillW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
-                drawCircle(
-                    color = activeColor,
-                    radius = thumbR,
-                    center = Offset(cx, cy),
-                )
-            }
-        }
     }
 }
 
@@ -1002,18 +904,28 @@ fun YaDropdownMenuItem(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
-    val ink = when {
-        destructive -> colors.messageColorErrorTextEnabled
-        hovered || checked -> colors.controlsColorPrimaryTextEnabledVariant
-        else -> colors.controlsColorPrimaryTextEnabled
-    }
+    val ink by animateColorAsState(
+        targetValue = when {
+            destructive -> colors.messageColorErrorTextEnabled
+            hovered || checked -> colors.controlsColorPrimaryTextEnabledVariant
+            else -> colors.controlsColorPrimaryTextEnabled
+        },
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "dropdownItemInk",
+    )
+
+    val itemBg by animateColorAsState(
+        targetValue = if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "dropdownItemBg",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier.height(36.dp))
             .clip(RoundedCornerShape(if (isMobile) 12.dp else 8.dp))
-            .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+            .background(itemBg)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = if (isMobile) 12.dp else 0.dp),
@@ -1063,12 +975,33 @@ fun YaTooltipPopup(
         )
     }
 
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        shown = true
+    }
+    val tooltipAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "tooltipAlpha",
+    )
+    val tooltipScale by animateFloatAsState(
+        targetValue = if (shown) 1f else 0.94f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "tooltipScale",
+    )
+
     Popup(
         popupPositionProvider = provider,
         properties = PopupProperties(focusable = false),
     ) {
         Box(
             modifier = Modifier
+                .graphicsLayer {
+                    alpha = tooltipAlpha
+                    scaleX = tooltipScale
+                    scaleY = tooltipScale
+                    transformOrigin = TransformOrigin(0.5f, if (preferAbove) 1f else 0f)
+                }
                 .shadow(elevation = 12.dp, shape = shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000))
                 .clip(shape)
                 .background(colors.backgroundColorPrimaryEnabledPopover)

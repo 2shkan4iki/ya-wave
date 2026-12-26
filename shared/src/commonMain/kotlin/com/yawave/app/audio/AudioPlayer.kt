@@ -1,5 +1,6 @@
 package com.yawave.app.audio
 
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,28 +14,71 @@ enum class PlaybackStatus {
     Error,
 }
 
-/**
- * Volume loudness curve.
- * - [Square]: quadratic slider mapping (`v * v`)
- * - [Decibels]: 50 dB logarithmic scale (`10^((v - 1) * 50 / 20)`)
- */
-enum class AudioLoudness {
-    Square,
-    Decibels;
+/** Standard perceived-loudness square volume curve (`v * v`). */
+fun volumeToGain(volume: Float): Float {
+    val v = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0f
+    return v * v
+}
 
-    fun gainFor(volume: Float): Float {
-        val v = volume.coerceIn(0f, 1f)
-        return when (this) {
-            Square -> v * v
-            Decibels -> if (v <= 0f) 0f else 10.0.pow(((v - 1f) * 50f / 20f).toDouble()).toFloat()
+/** EBU R128 loudness normalization target in LUFS. */
+const val NORMALIZATION_TARGET_LUFS = -14.0f
+
+/**
+ * Computes per-track loudness normalization gain in dB for EBU R128 metadata:
+ * targets [NORMALIZATION_TARGET_LUFS], clamps raw gain to `[-12, +6]` dB, and
+ * respects `-1.0 dBTP` true-peak headroom when [r128Tp] is provided.
+ */
+fun computeTrackNormalizationGainDb(r128I: Float?, r128Tp: Float? = null): Float {
+    if (r128I == null || !r128I.isFinite()) return 0f
+    val rawGainDb = (NORMALIZATION_TARGET_LUFS - r128I).coerceIn(-12f, 6f)
+    return if (r128Tp != null && r128Tp.isFinite()) {
+        minOf(rawGainDb, -1.0f - r128Tp).coerceAtLeast(-12f)
+    } else {
+        rawGainDb
+    }
+}
+
+/**
+ * Conservative fallback normalization attenuation (dB) when a track has neither API `r128`
+ * metadata nor an analyzed audio profile. Commercial masters cluster around `-8..-10 LUFS`,
+ * so `-4.0 dB` avoids sudden `+6..+8 dB` loudness jumps next to `-14 LUFS`-normalized tracks.
+ */
+const val DEFAULT_MISSING_R128_FALLBACK_DB = -4.0f
+
+/**
+ * Resolves the effective normalization gain in dB for a track:
+ * 1. Exact EBU R128 metadata (`r128I`, `r128Tp`) when present;
+ * 2. Analyzed loudness (`analyzedLoudnessDb`) when finite;
+ * 3. Approximate integrated loudness from `meanRms` (`20 * log10(rms) - 0.691`);
+ * 4. Conservative fallback [missingMetadataFallbackDb] instead of `0 dB` so tracks lacking
+ *    metadata do not blast louder than `-14 LUFS`-normalized tracks.
+ */
+fun resolveEffectiveNormalizationGainDb(
+    r128I: Float?,
+    r128Tp: Float? = null,
+    analyzedLoudnessDb: Float? = null,
+    meanRms: Float? = null,
+    missingMetadataFallbackDb: Float = DEFAULT_MISSING_R128_FALLBACK_DB,
+): Float {
+    if (r128I != null && r128I.isFinite()) {
+        return computeTrackNormalizationGainDb(r128I, r128Tp)
+    }
+    if (analyzedLoudnessDb != null && analyzedLoudnessDb.isFinite() && analyzedLoudnessDb < 0f) {
+        return computeTrackNormalizationGainDb(analyzedLoudnessDb, r128Tp)
+    }
+    if (meanRms != null && meanRms.isFinite() && meanRms > 1e-4f) {
+        val approxLufs = (20.0 * log10(meanRms.toDouble()) - 0.691).toFloat()
+        if (approxLufs.isFinite()) {
+            return computeTrackNormalizationGainDb(approxLufs, r128Tp)
         }
     }
+    return if (missingMetadataFallbackDb.isFinite()) missingMetadataFallbackDb.coerceIn(-12f, 6f) else 0f
+}
 
-    fun gainDbFor(volume: Float): Double {
-        val gain = gainFor(volume)
-        if (gain <= 0.0001f) return -100.0
-        return 20.0 * log10(gain.toDouble())
-    }
+/** Converts a gain in decibels to a linear amplitude multiplier. */
+fun dbToLinearGain(db: Float): Float {
+    if (!db.isFinite()) return 1f
+    return 10.0.pow(db.toDouble() / 20.0).toFloat()
 }
 
 data class AudioPlaybackState(
@@ -46,6 +90,7 @@ data class AudioPlaybackState(
     val buffering: Boolean = false,
     val playbackInstanceId: Long = 0L,
     val bufferedPositionSec: Float = 0f,
+    val playbackRate: Float = 1f,
 )
 
 /**
@@ -62,6 +107,42 @@ interface AudioPlayer {
         expectFlac: Boolean = false,
     )
 
+    /** Load an audio stream with explicit EBU R128 normalization gain in dB. */
+    fun load(
+        url: String,
+        userAgent: String = "",
+        autoPlay: Boolean = true,
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        setTrackNormalizationGainDb(normalizationGainDb)
+        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac)
+    }
+
+    /**
+     * Load an audio stream with explicit EBU R128 normalization gain in dB and an optional
+     * [startPositionSec] that implementations should seek to BEFORE starting audible playback.
+     */
+    fun load(
+        url: String,
+        userAgent: String = "",
+        autoPlay: Boolean = true,
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) {
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = normalizationGainDb,
+        )
+        if (startPositionSec.isFinite() && startPositionSec > 0f) {
+            seekTo(startPositionSec)
+        }
+    }
+
     /**
      * Crossfade from the currently playing stream into [url] over [durationSec] seconds.
      * When [djMode] is true, applies 3-band bass-swap crossover curves.
@@ -74,6 +155,24 @@ interface AudioPlayer {
         djMode: Boolean = false,
     ) {
         load(url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac)
+    }
+
+    /** Crossfade into [url] with explicit incoming EBU R128 normalization gain in dB. */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+        )
     }
 
     /**
@@ -128,6 +227,37 @@ interface AudioPlayer {
         )
     }
 
+    /**
+     * Extended DJ Mix v2 crossfade entry point supporting [DjMixSettings], intro cue seek,
+     * outgoing/incoming BPM tempo sync, exact auto-gain trim, and incoming EBU R128 normalization gain.
+     */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+        djSettings: DjMixSettings,
+        seekToSec: Float = 0f,
+        outgoingBpm: Float? = null,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
+        )
+    }
+
     /** Updates active DJ Mix studio settings for the player. */
     fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {}
 
@@ -141,11 +271,11 @@ interface AudioPlayer {
     /** Volume in the 0f..1f range. */
     fun setVolume(volume: Float)
 
-    /** Volume loudness curve mode. */
-    fun setLoudness(loudness: AudioLoudness) {}
-
-    /** Enable or disable loudness normalization (ReplayGain / dynamic normalization). */
+    /** Enable or disable EBU R128 loudness normalization. */
     fun setNormalizeVolume(enabled: Boolean) {}
+
+    /** Update the current track's EBU R128 normalization gain in dB immediately. */
+    fun setTrackNormalizationGainDb(gainDb: Float) {}
 
     /** 10-band equalizer and preamp settings. */
     fun setEqualizer(settings: AudioEqSettings) {}
@@ -160,11 +290,36 @@ interface AudioPlayer {
         expectFlac: Boolean = false,
     ) {}
 
+    /** Preload the upcoming track stream with explicit EBU R128 normalization gain in dB. */
+    fun preloadNext(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        preloadNext(url = url, userAgent = userAgent, expectFlac = expectFlac)
+    }
+
     /** Evict any preloaded upcoming track from memory. */
     fun clearPreload() {}
 
     /** Release underlying system audio resources. */
     fun release()
+
+    /** Whether this player engine supports smooth playback rate adjustments for sync drift control. */
+    val supportsPlaybackRateControl: Boolean get() = false
+
+    /** Optional override for fallback hard-seek drift threshold when rate control is unavailable. */
+    val recommendedFallbackHardSeekThresholdMs: Long? get() = null
+
+    /** Adjusts playback speed (e.g. 0.98f..1.02f) for sync drift control (varispeed resampling when `preservePitch` is false). */
+    fun setPlaybackRate(rate: Float, preservePitch: Boolean = true) {}
+
+    /** Synchronous high-precision current playback position in milliseconds (bypassing 250ms StateFlow polling). */
+    fun exactPositionMs(): Long = (state.value.positionSec * 1000f).toLong()
+
+    /** Estimated hardware audio output latency in milliseconds, if reported by the OS. */
+    fun estimatedOutputLatencyMs(): Long = 0L
 }
 
 internal data class DetectedAudioFormat(
@@ -181,15 +336,6 @@ internal fun hasRecognizedAudioExtension(url: String): Boolean {
     val lastSeg = path.substringAfterLast('/')
     val ext = lastSeg.substringAfterLast('.', missingDelimiterValue = "").lowercase()
     return ext in RECOGNIZED_AUDIO_EXTENSIONS
-}
-
-internal fun isGenericBinaryContentType(contentType: String?): Boolean {
-    val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    if (ct.isEmpty()) return true
-    return ct == "application/octet-stream" ||
-        ct == "binary/octet-stream" ||
-        ct == "text/plain" ||
-        !ct.startsWith("audio/")
 }
 
 internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? {
@@ -233,14 +379,15 @@ internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? 
 }
 
 /**
- * Computes a shared linear multiplier in `(0f..1f]` so two overlapping crossfade decks
- * never sum above `1.0f` (`0 dBFS`).
+ * Computes a shared linear multiplier in `(0f..1f]` based on combined RMS energy
+ * so uncorrelated equal-power crossfade decks (`0.707, 0.707`) preserve unity loudness
+ * (`1.0`, no `-3 dB` midpoint dip) while still capping combined RMS above `1.0f`.
  */
 internal fun crossfadePairHeadroom(outgoingGain: Float, incomingGain: Float): Float {
     val safeOut = if (outgoingGain.isFinite()) outgoingGain.coerceAtLeast(0f) else 0f
     val safeIn = if (incomingGain.isFinite()) incomingGain.coerceAtLeast(0f) else 0f
-    val sum = safeOut + safeIn
-    return if (sum > 1f) 1f / sum else 1f
+    val rms = hypot(safeOut.toDouble(), safeIn.toDouble()).toFloat()
+    return if (rms > 1f) 1f / rms else 1f
 }
 
 expect fun createAudioPlayer(): AudioPlayer

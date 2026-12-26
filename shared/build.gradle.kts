@@ -65,6 +65,7 @@ kotlin {
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
+    applyDefaultHierarchyTemplate()
     listOf(
         iosArm64(),
         iosSimulatorArm64()
@@ -100,12 +101,22 @@ kotlin {
         }
     }
     sourceSets {
-        androidMain.dependencies {
-            implementation(libs.androidx.activity.compose)
-            implementation(libs.androidx.appcompat)
-            implementation(libs.androidx.work.runtime)
-            implementation(libs.compose.uiToolingPreview)
-            implementation(libs.ktor.client.okhttp)
+        val skikoMain = create("skikoMain") {
+            dependsOn(commonMain.get())
+        }
+        val jvmAndAndroidMain = create("jvmAndAndroidMain") {
+            dependsOn(commonMain.get())
+        }
+        androidMain {
+            dependsOn(jvmAndAndroidMain)
+            dependencies {
+                implementation(project(":native-audio"))
+                implementation(libs.androidx.activity.compose)
+                implementation(libs.androidx.appcompat)
+                implementation(libs.androidx.work.runtime)
+                implementation(libs.compose.uiToolingPreview)
+                implementation(libs.ktor.client.okhttp)
+            }
         }
         commonMain {
             kotlin.srcDir(generateAppBuildInfo.map { it.outputDir })
@@ -125,16 +136,28 @@ kotlin {
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.serialization.kotlinx.json)
+            implementation(libs.ktor.server.core)
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.websockets)
+            implementation(libs.ktor.server.partial.content)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
             implementation(libs.coil.svg)
         }
-        jvmMain.dependencies {
-            implementation(libs.ktor.client.okhttp)
-            implementation(libs.jna)
+        jvmMain {
+            dependsOn(skikoMain)
+            dependsOn(jvmAndAndroidMain)
+            dependencies {
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.jna)
+                implementation(libs.jmdns)
+            }
         }
-        iosMain.dependencies {
-            implementation(libs.ktor.client.darwin)
+        iosMain {
+            dependsOn(skikoMain)
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

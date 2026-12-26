@@ -16,6 +16,9 @@ fun pic(uri: String, size: Int): String {
     if (uri.startsWith("file:/", ignoreCase = true)) {
         return "file:///" + uri.substring(6).trimStart('/')
     }
+    if ((uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)) && !uri.contains("%%")) {
+        return uri
+    }
     val clean = uri.removePrefix("https://").removePrefix("http://").removePrefix("//")
 
     val resolvedSize = when {
@@ -88,6 +91,7 @@ data class Track(
     val backgroundVideoUri: String? = null,
     val clipIds: List<String> = emptyList(),
     val r128I: Float? = null,
+    val r128Tp: Float? = null,
     val fadeInStartSec: Float? = null,
     val fadeInStopSec: Float? = null,
     val fadeOutStartSec: Float? = null,
@@ -233,6 +237,7 @@ data class WheelItem(
     val cover: String? = null,
     val round: Boolean = false,
     val controlAccent: Boolean = false,
+    val entityType: String? = null,
     val seeds: List<String> = emptyList(),
     val color: RgbColor? = null,
 ) {
@@ -246,6 +251,54 @@ data class WheelItem(
     }
 
     fun isDefaultWave(): Boolean = seeds.isEmpty() || seeds == listOf(WAVE)
+
+    /**
+     * Whether this wheel item uses a flat monochrome Yandex Wave preset icon (such as
+     * "Back to familiar", "Shake up My Wave", or other control-accent presets) rather
+     * than an entity photo cover.
+     */
+    fun isPresetIcon(): Boolean {
+        if (round) return false
+        if (entityType?.lowercase() in PHOTO_ENTITY_TYPES) return false
+        val coverLower = cover?.lowercase().orEmpty()
+        if (PHOTO_COVER_PATH_MARKERS.any { coverLower.contains(it) }) return false
+        if (seeds.any { it.equals("diversity:favorite", ignoreCase = true) || it.equals("settingDiversity:favorite", ignoreCase = true) }) {
+            return false
+        }
+        if (seeds.any { it != WAVE && ENTITY_SEED_PREFIXES.any { prefix -> it.startsWith(prefix) } }) {
+            return false
+        }
+        return controlAccent || isDefaultWave() || seeds.any { it.equals("diversity:reshuffle", ignoreCase = true) }
+    }
+
+    companion object {
+        private val PHOTO_ENTITY_TYPES = setOf(
+            "artist",
+            "album",
+            "playlist",
+            "track",
+            "podcast",
+            "audiobook",
+            "clip",
+            "user",
+        )
+        private val PHOTO_COVER_PATH_MARKERS = listOf(
+            "/get-music-content/",
+            "/get-music-user-playlist/",
+            "/get-yapic/",
+        )
+        private val ENTITY_SEED_PREFIXES = listOf(
+            "artist:",
+            "artist-tracks:",
+            "album:",
+            "playlist:",
+            "track:",
+            "podcast:",
+            "audiobook:",
+            "multivibe:",
+            "user:",
+        )
+    }
 }
 
 @Immutable

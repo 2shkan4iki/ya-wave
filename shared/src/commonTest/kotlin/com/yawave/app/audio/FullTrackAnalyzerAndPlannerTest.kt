@@ -429,4 +429,63 @@ class FullTrackAnalyzerAndPlannerTest {
         assertEquals(207.5f, metaProfile.endOfAudioSec, 0.01f)
         assertEquals(-9.4f, metaProfile.integratedDb, 0.01f)
     }
+
+    @Test
+    fun planManualSkipUsesExactSkipMomentStartOfNextTrackAndLiveGainWindow() {
+        val sr = 8000
+        val pcm = synthesizeDanceTrackPcm16(sr)
+        val analyzerA = StreamingTrackAnalyzer(sr)
+        analyzerA.feedPcm16(pcm)
+        val profileA = analyzerA.finish("track-a")
+
+        val analyzerB = StreamingTrackAnalyzer(sr)
+        analyzerB.feedPcm16(pcm)
+        val profileB = analyzerB.finish("track-b")
+
+        val settings = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Auto,
+            autoScope = DjAutoScope.HighlightParty,
+            autoAllowMidTrackOut = true,
+            autoAllowMidTrackIn = true,
+            autoGainMatch = true,
+            mixOnManualSkip = true,
+            manualSkipDurationSec = 4.5f,
+        )
+
+        val autoPlan = AutoDjPlanner.plan(profileA, profileB, settings)
+        assertTrue(autoPlan.mixOutSec > 35f, "Expected auto plan mixOutSec > 35s, got ${autoPlan.mixOutSec}")
+
+        // Skip in loud chorus/drop section (30s) vs quiet breakdown section (68s)
+        val loudSkipPlan = AutoDjPlanner.planManualSkip(
+            currentProfile = profileA,
+            nextProfile = profileB,
+            currentPosSec = 30f,
+            settings = settings,
+        )
+        val quietSkipPlan = AutoDjPlanner.planManualSkip(
+            currentProfile = profileA,
+            nextProfile = profileB,
+            currentPosSec = 68f,
+            settings = settings,
+        )
+
+        assertEquals(30f, loudSkipPlan.mixOutSec, 0.001f)
+        assertEquals(0f, loudSkipPlan.mixInSec, 0.001f)
+        assertEquals(4.5f, loudSkipPlan.durationSec, 0.001f)
+        assertEquals(4.5f, loudSkipPlan.resolvedSettings.durationSec, 0.001f)
+        assertEquals(DjCuePointKind.Start, loudSkipPlan.mixInKind)
+        assertTrue(abs(loudSkipPlan.mixOutSec - autoPlan.mixOutSec) > 5f)
+
+        assertEquals(68f, quietSkipPlan.mixOutSec, 0.001f)
+        assertEquals(0f, quietSkipPlan.mixInSec, 0.001f)
+        assertEquals(4.5f, quietSkipPlan.durationSec, 0.001f)
+        assertEquals(4.5f, quietSkipPlan.resolvedSettings.durationSec, 0.001f)
+
+        // Gain trim reflects the live outgoing RMS at the skip moment (drop is louder than breakdown)
+        assertTrue(
+            loudSkipPlan.incomingGainTrim > quietSkipPlan.incomingGainTrim,
+            "Expected loud section gain trim (${loudSkipPlan.incomingGainTrim}) > quiet section (${quietSkipPlan.incomingGainTrim})",
+        )
+    }
 }

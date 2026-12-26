@@ -7,8 +7,10 @@ import com.yawave.app.network.like
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.PersistedTrack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -209,48 +211,70 @@ class OfflineReactions(
     suspend fun sync(api: YaMusicApi): Result<Unit> = syncMutex.withLock {
         try {
             val actions = mutex.withLock { load().pending.values.toList() }
-            for (action in actions) {
-                try {
-                    if (action.liked) {
-                        api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
-                        api.like(uid, action.trackFullId, remove = false).getOrThrow()
-                    } else if (action.disliked) {
-                        api.like(uid, action.trackFullId, remove = true).getOrThrow()
-                        api.dislike(uid, action.trackFullId, remove = false).getOrThrow()
-                    } else {
-                        api.like(uid, action.trackFullId, remove = true).getOrThrow()
-                        api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
-                    }
-                    mutex.withLock {
-                        val latest = load()
-                        if (latest.pending[action.trackId]?.revision == action.revision) {
-                            save(latest.copy(
-                                pending = latest.pending - action.trackId,
-                                acknowledged = latest.acknowledged + (action.trackId to action),
-                            ))
+            if (actions.isEmpty()) return@withLock Result.success(Unit)
+            val acknowledged = mutableListOf<PendingTrackReaction>()
+            val permanentlyRejected = mutableListOf<PendingTrackReaction>()
+            try {
+                for (action in actions) {
+                    try {
+                        if (action.liked) {
+                            api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
+                            api.like(uid, action.trackFullId, remove = false).getOrThrow()
+                        } else if (action.disliked) {
+                            api.like(uid, action.trackFullId, remove = true).getOrThrow()
+                            api.dislike(uid, action.trackFullId, remove = false).getOrThrow()
+                        } else {
+                            api.like(uid, action.trackFullId, remove = true).getOrThrow()
+                            api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
                         }
+                        acknowledged += action
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (!isPermanentTrackRejection(error)) throw error
+                        permanentlyRejected += action
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (!isPermanentTrackRejection(error)) throw error
-                    mutex.withLock {
-                        val latest = load()
-                        if (latest.pending[action.trackId]?.revision == action.revision) {
-                            val nextLocalLikes = when {
-                                action.liked && action.track != null ->
-                                    latest.localLikedTracks + (action.trackId to action.track)
-                                !action.liked ->
-                                    latest.localLikedTracks - action.trackId
-                                else ->
-                                    latest.localLikedTracks
+                }
+            } finally {
+                if (acknowledged.isNotEmpty() || permanentlyRejected.isNotEmpty()) {
+                    withContext(NonCancellable) {
+                        mutex.withLock {
+                            val latest = load()
+                            var nextPending = latest.pending
+                            var nextAcknowledged = latest.acknowledged
+                            var nextLocalLikes = latest.localLikedTracks
+                            var changed = false
+                            var needsOverlay = false
+                            for (action in acknowledged) {
+                                if (nextPending[action.trackId]?.revision == action.revision) {
+                                    nextPending = nextPending - action.trackId
+                                    nextAcknowledged = nextAcknowledged + (action.trackId to action)
+                                    changed = true
+                                }
                             }
-                            save(
-                                latest.copy(
-                                    pending = latest.pending - action.trackId,
+                            for (action in permanentlyRejected) {
+                                if (nextPending[action.trackId]?.revision == action.revision) {
+                                    nextPending = nextPending - action.trackId
+                                    nextLocalLikes = when {
+                                        action.liked && action.track != null ->
+                                            nextLocalLikes + (action.trackId to action.track)
+                                        !action.liked ->
+                                            nextLocalLikes - action.trackId
+                                        else ->
+                                            nextLocalLikes
+                                    }
+                                    changed = true
+                                    needsOverlay = true
+                                }
+                            }
+                            if (changed) {
+                                val updated = latest.copy(
+                                    pending = nextPending,
+                                    acknowledged = nextAcknowledged,
                                     localLikedTracks = nextLocalLikes,
-                                ).overlay(latest.likedIds, latest.dislikedIds),
-                            )
+                                )
+                                save(if (needsOverlay) updated.overlay(latest.likedIds, latest.dislikedIds) else updated)
+                            }
                         }
                     }
                 }

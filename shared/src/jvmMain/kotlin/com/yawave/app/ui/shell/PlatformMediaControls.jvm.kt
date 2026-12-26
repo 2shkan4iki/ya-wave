@@ -11,8 +11,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlin.math.roundToLong
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
@@ -34,6 +36,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal actual fun clearPlatformMediaCaches(): Int = 0
 
 /**
  * Maps raw AWT KeyEvent media key codes that Compose Desktop may not bind directly to `Key.Media*`.
@@ -139,6 +143,7 @@ internal actual fun PlatformMediaControlsEffect(
     onSetShuffle: (Boolean) -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
+    timelineFlow: StateFlow<MediaTimelineState>?,
     api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
@@ -198,7 +203,7 @@ internal actual fun PlatformMediaControlsEffect(
             mprisController = controller
             notificationsClient = notifClient
             try {
-                val initialMeta = latestMetadata
+                val initialMeta = latestMetadata?.withTimeline(timelineFlow?.value)
                 val initialArtUri = initialMeta?.coverUrl?.let { url ->
                     cachedLinuxCover?.takeIf { it.first == url }?.second
                 }
@@ -234,7 +239,7 @@ internal actual fun PlatformMediaControlsEffect(
             }
             windowsController = controller
             try {
-                val initialMeta = latestMetadata
+                val initialMeta = latestMetadata?.withTimeline(timelineFlow?.value)
                 val initialCover = initialMeta?.coverUrl?.let { url ->
                     cachedCover?.takeIf { it.first == url }?.second
                 }
@@ -276,7 +281,7 @@ internal actual fun PlatformMediaControlsEffect(
     }
 
     SideEffect {
-        val meta = metadata
+        val meta = metadata?.withTimeline(timelineFlow?.value)
         val linuxController = mprisController
         if (linuxController != null) {
             linuxController.updatePositionSnapshot(meta)
@@ -314,7 +319,7 @@ internal actual fun PlatformMediaControlsEffect(
         } ?: return@LaunchedEffect
 
         cachedLinuxCover = url to localUri
-        val meta = latestMetadata
+        val meta = latestMetadata?.withTimeline(timelineFlow?.value)
         if (meta != null && meta.coverUrl == url) {
             withContext(Dispatchers.IO) {
                 controller.updateMetadata(meta, localUri)
@@ -337,11 +342,12 @@ internal actual fun PlatformMediaControlsEffect(
         metadata?.repeatMode,
     ) {
         val controller = mprisController ?: return@LaunchedEffect
-        val localUri = metadata?.coverUrl?.let { url ->
+        val meta = metadata?.withTimeline(timelineFlow?.value)
+        val localUri = meta?.coverUrl?.let { url ->
             cachedLinuxCover?.takeIf { it.first == url }?.second
         }
         withContext(Dispatchers.IO) {
-            controller.updateMetadata(metadata, localUri)
+            controller.updateMetadata(meta, localUri)
         }
     }
 
@@ -430,7 +436,7 @@ internal actual fun PlatformMediaControlsEffect(
         } ?: return@LaunchedEffect
 
         cachedCover = url to bytes
-        val meta = latestMetadata
+        val meta = latestMetadata?.withTimeline(timelineFlow?.value)
         if (meta != null && meta.coverUrl == url) {
             controller.updateMetadata(meta, bytes)
             timelineCoordinator.recordMetadataPublished(meta)
@@ -452,11 +458,52 @@ internal actual fun PlatformMediaControlsEffect(
         metadata?.repeatMode,
     ) {
         val controller = windowsController ?: return@LaunchedEffect
-        val coverBytes = metadata?.coverUrl?.let { url ->
+        val meta = metadata?.withTimeline(timelineFlow?.value)
+        val coverBytes = meta?.coverUrl?.let { url ->
             cachedCover?.takeIf { it.first == url }?.second
         }
-        controller.updateMetadata(metadata, coverBytes)
-        timelineCoordinator.recordMetadataPublished(metadata)
+        controller.updateMetadata(meta, coverBytes)
+        timelineCoordinator.recordMetadataPublished(meta)
+    }
+
+    LaunchedEffect(mprisController, windowsController, timelineFlow) {
+        val flow = timelineFlow ?: return@LaunchedEffect
+        val linuxController = mprisController
+        val winController = windowsController
+        if (linuxController == null && winController == null) return@LaunchedEffect
+        flow.collect { timeline ->
+            val base = latestMetadata ?: return@collect
+            val merged = base.withTimeline(timeline)
+            if (linuxController != null) {
+                linuxController.updatePositionSnapshot(merged)
+                val key = merged.toPublishKey()
+                val prevKey = lastMprisSeekKey
+                if (key != prevKey) {
+                    val rateOrBufferChanged = prevKey != null &&
+                        prevKey.trackId == key.trackId &&
+                        prevKey.isPlaying == key.isPlaying &&
+                        (prevKey.rateHundredths != key.rateHundredths || prevKey.isBuffering != key.isBuffering)
+                    mprisSeekTracker.recordPublished(merged)
+                    lastMprisSeekKey = key
+                    if (rateOrBufferChanged) {
+                        val localUri = merged.coverUrl?.let { url ->
+                            cachedLinuxCover?.takeIf { it.first == url }?.second
+                        }
+                        withContext(Dispatchers.IO) {
+                            linuxController.updateMetadata(merged, localUri)
+                            linuxController.emitSeeked(merged.positionMs)
+                        }
+                    }
+                } else if (mprisSeekTracker.shouldPublish(merged)) {
+                    withContext(Dispatchers.IO) {
+                        linuxController.emitSeeked(merged.positionMs)
+                    }
+                }
+            }
+            if (winController != null && timelineCoordinator.shouldPushTimelineOnly(merged)) {
+                winController.updateTimeline(merged)
+            }
+        }
     }
 
     LaunchedEffect(windowsController, metadata?.trackId, metadata?.isPlaying) {
@@ -464,11 +511,26 @@ internal actual fun PlatformMediaControlsEffect(
         if (metadata?.isPlaying != true) return@LaunchedEffect
         while (true) {
             delay(4_500L)
-            val meta = latestMetadata ?: break
-            if (!meta.isPlaying) break
+            val base = latestMetadata ?: break
+            if (!base.isPlaying) break
+            val meta = base.withTimeline(timelineFlow?.value)
             if (timelineCoordinator.shouldPushTimelineOnly(meta)) {
                 controller.updateTimeline(meta)
             }
         }
     }
+}
+
+private fun PlatformMediaMetadata.withTimeline(timeline: MediaTimelineState?): PlatformMediaMetadata {
+    if (timeline == null) return this
+    val posMs = timeline.positionSec.takeIf { it.isFinite() && it >= 0f }
+        ?.let { (it * 1000f).roundToLong() }
+        ?: positionMs
+    val rate = timeline.playbackRate.takeIf { it.isFinite() && it > 0f } ?: playbackRate
+    return copy(
+        positionMs = posMs,
+        playbackRate = rate,
+        isBuffering = timeline.isBuffering,
+        syncEpoch = timeline.syncEpoch,
+    )
 }

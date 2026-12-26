@@ -57,12 +57,8 @@ actual object OfflineDownloadBridge {
     var isMusicPlaying: Boolean = false
         internal set
 
-    @Volatile
-    var cancelHandler: (() -> Unit)? = null
-        private set
-
     actual fun bindCancelHandler(handler: (() -> Unit)?) {
-        cancelHandler = handler
+        // iOS Live Activity cancel action is not wired to OfflineDownloadBridge yet.
     }
 
     actual fun updateProgress(

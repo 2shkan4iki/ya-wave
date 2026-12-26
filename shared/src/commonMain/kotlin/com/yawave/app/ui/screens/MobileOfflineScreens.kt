@@ -65,7 +65,13 @@ import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LazyColumnScrollbar
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.LocalArtistCoverLoader
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.ObserveSloplessArtist
+import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaAnchoredPopup
@@ -79,6 +85,7 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -87,7 +94,7 @@ import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
-private enum class OfflineTrackFilter {
+internal enum class OfflineTrackFilter {
     Mine,
     Auto,
     All,
@@ -139,7 +146,7 @@ private fun MobileOfflineHubScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_hub")
     val scrolledPastHeader by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
@@ -163,14 +170,15 @@ private fun MobileOfflineHubScreen(
     val sortedMetas = remember(state.downloadedTrackMetas) {
         state.downloadedTrackMetas.sortedByDescending { it.savedAtMs }
     }
-    val filteredMetas = remember(sortedMetas, selectedFilter) {
-        filterOfflineMetas(sortedMetas, selectedFilter)
+    val filteredMetas = remember(sortedMetas, selectedFilter, state.likedTrackIds) {
+        filterOfflineMetas(sortedMetas, selectedFilter, state.likedTrackIds)
     }
     val filteredTracks = remember(filteredMetas) {
         filteredMetas.map(OfflineTrackMeta::toTrack)
     }
-    val totalFilteredDurationMs = remember(filteredMetas) {
-        filteredMetas.sumOf { it.durationMs.coerceAtLeast(0L) }
+    val visibleFilteredTracks = rememberSloplessFilteredTracks(filteredTracks)
+    val totalFilteredDurationMs = remember(visibleFilteredTracks) {
+        visibleFilteredTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
     }
 
     val metaDurationById = remember(state.downloadedTrackMetas) {
@@ -222,61 +230,81 @@ private fun MobileOfflineHubScreen(
             }
         }
     }
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleMatchingTracks = rememberSloplessFilteredTracks(matchingTracks)
+    val visibleMatchingArtists = remember(matchingArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            matchingArtists
+        } else {
+            matchingArtists.filterNot { isArtistIdHiddenBySlopless(it.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
+    val visibleDownloadedArtists = remember(state.downloadedArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            state.downloadedArtists
+        } else {
+            state.downloadedArtists.filterNot { isArtistIdHiddenBySlopless(it.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
 
-    LazyColumn(
-        state = listState,
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay else 18.dp,
-            bottom = if (narrow) bottomOverlay + 16.dp else 24.dp,
-        ),
     ) {
-        item(key = "hub_header") {
-            if (narrow) {
-                Text(
-                    text = strings.offlineHubTitle,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .padding(top = 4.dp, bottom = 14.dp),
-                )
-            } else {
-                DesktopOfflineHeader(
-                    title = strings.offlineHubTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 18.dp),
-                    trailingAction = if (state.downloadedTracks.isNotEmpty()) {
-                        {
-                            YaPillButton(
-                                text = strings.offlineClearAll,
-                                icon = YaIconId.BucketSmall,
-                                onClick = store::clearOfflineDownloads,
-                                height = 38.dp,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineHubTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = if (state.downloadedTracks.isNotEmpty()) {
+                    {
+                        YaPillButton(
+                            text = strings.offlineClearAll,
+                            icon = YaIconId.BucketSmall,
+                            onClick = store::clearOfflineDownloads,
+                            height = 38.dp,
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
         }
 
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay else 4.dp,
+                bottom = if (narrow) bottomOverlay + 16.dp else 24.dp,
+            ),
+        ) {
+            if (narrow) {
+                item(key = "hub_header", contentType = "header") {
+                    Text(
+                        text = strings.offlineHubTitle,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(top = 4.dp, bottom = 14.dp),
+                    )
+                }
+            }
+
         if (isSearching) {
-            if (matchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && matchingArtists.isEmpty()) {
-                item(key = "search_empty") {
+            if (visibleMatchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && visibleMatchingArtists.isEmpty()) {
+                item(key = "search_empty", contentType = "empty") {
                     Text(
                         text = strings.searchNothingFound,
                         color = colors.controlsColorPrimaryTextEnabled,
@@ -288,13 +316,14 @@ private fun MobileOfflineHubScreen(
                     )
                 }
             } else {
-                if (matchingTracks.isNotEmpty()) {
-                    item(key = "search_tracks_header") {
+                if (visibleMatchingTracks.isNotEmpty()) {
+                    item(key = "search_tracks_header", contentType = "section_header") {
                         OfflineSectionTitle(title = strings.offlineTracksTitle, horizontalPadding = hPad)
                     }
                     itemsIndexed(
-                        items = matchingTracks,
+                        items = visibleMatchingTracks,
                         key = { idx, t -> "search_track_${t.id}_$idx" },
+                        contentType = { _, _ -> "track_row" },
                     ) { idx, track ->
                         MobileOfflineTrackRow(
                             track = track,
@@ -302,7 +331,7 @@ private fun MobileOfflineHubScreen(
                             isDownloading = track.id in state.downloadingTrackIds,
                             onPlay = {
                                 store.playOrToggleQueueTrack(
-                                    tracks = matchingTracks,
+                                    tracks = visibleMatchingTracks,
                                     startIndex = idx,
                                     sourceTitle = strings.offlineHubTitle,
                                     sourceTarget = "offline",
@@ -314,14 +343,15 @@ private fun MobileOfflineHubScreen(
                     }
                 }
                 if (matchingPlaylists.isNotEmpty()) {
-                    item(key = "search_playlists_header") {
+                    item(key = "search_playlists_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.playlists, horizontalPadding = hPad)
                     }
-                    items(
+                    itemsIndexed(
                         items = matchingPlaylists,
-                        key = { "search_pl_${it.target}" },
-                    ) { playlist ->
+                        key = { idx, it -> "search_pl_${it.target}_$idx" },
+                        contentType = { _, _ -> "playlist_row" },
+                    ) { _, playlist ->
                         OfflinePlaylistRow(
                             playlist = playlist,
                             onClick = { store.openTarget(playlist.target, playlist.title) },
@@ -330,14 +360,15 @@ private fun MobileOfflineHubScreen(
                     }
                 }
                 if (matchingAlbums.isNotEmpty()) {
-                    item(key = "search_albums_header") {
+                    item(key = "search_albums_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.albums, horizontalPadding = hPad)
                     }
-                    items(
+                    itemsIndexed(
                         items = matchingAlbums,
-                        key = { "search_alb_${it.id}" },
-                    ) { album ->
+                        key = { idx, it -> "search_alb_${it.id}_$idx" },
+                        contentType = { _, _ -> "album_row" },
+                    ) { _, album ->
                         OfflineAlbumRow(
                             album = album,
                             onClick = { store.openTarget("album:${album.id}", album.title) },
@@ -345,15 +376,16 @@ private fun MobileOfflineHubScreen(
                         )
                     }
                 }
-                if (matchingArtists.isNotEmpty()) {
-                    item(key = "search_artists_header") {
+                if (visibleMatchingArtists.isNotEmpty()) {
+                    item(key = "search_artists_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.offlineArtistsTitle, horizontalPadding = hPad)
                     }
-                    items(
-                        items = matchingArtists,
-                        key = { "search_art_${it.id}_${it.name}" },
-                    ) { artist ->
+                    itemsIndexed(
+                        items = visibleMatchingArtists,
+                        key = { idx, it -> "search_art_${it.id}_${it.name}_$idx" },
+                        contentType = { _, _ -> "artist_row" },
+                    ) { _, artist ->
                         OfflineArtistRow(
                             artist = artist,
                             onClick = {
@@ -368,7 +400,7 @@ private fun MobileOfflineHubScreen(
             }
         } else {
             // Section 1: "Скачанные треки >"
-            item(key = "tracks_section") {
+            item(key = "tracks_section", contentType = "section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OfflineSectionNavHeader(
                         title = strings.offlineDownloads,
@@ -376,7 +408,7 @@ private fun MobileOfflineHubScreen(
                         horizontalPadding = hPad,
                     )
                     Text(
-                        text = "${strings.tracksCountFormatted(filteredTracks.size)} · ${strings.offlineDurationFormatted(totalFilteredDurationMs)}",
+                        text = "${strings.tracksCountFormatted(visibleFilteredTracks.size)} · ${strings.offlineDurationFormatted(totalFilteredDurationMs)}",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -390,7 +422,7 @@ private fun MobileOfflineHubScreen(
                         modifier = Modifier.padding(horizontal = hPad),
                     )
                     Spacer(Modifier.height(12.dp))
-                    if (filteredTracks.isEmpty()) {
+                    if (visibleFilteredTracks.isEmpty()) {
                         Text(
                             text = if (sortedMetas.isEmpty()) strings.offlineEmpty else strings.offlineEmptyFilter,
                             color = colors.controlsColorPrimaryTextEnabled,
@@ -399,12 +431,12 @@ private fun MobileOfflineHubScreen(
                         )
                     } else {
                         OfflineHubTracksColumns(
-                            tracks = filteredTracks,
+                            tracks = visibleFilteredTracks,
                             currentTrackId = state.player.currentTrack?.id,
                             downloadingTrackIds = state.downloadingTrackIds,
                             onPlayTrack = { idx ->
                                 store.playOrToggleQueueTrack(
-                                    tracks = filteredTracks,
+                                    tracks = visibleFilteredTracks,
                                     startIndex = idx,
                                     sourceTitle = strings.offlineDownloads,
                                     sourceTarget = "offline",
@@ -419,7 +451,7 @@ private fun MobileOfflineHubScreen(
 
             // Section 2: "Ещё в скачанном"
             if (state.downloadedPlaylists.isNotEmpty() || state.downloadedAlbums.isNotEmpty()) {
-                item(key = "more_section") {
+                item(key = "more_section", contentType = "shelf") {
                     Spacer(Modifier.height(22.dp))
                     OfflineSectionTitle(title = strings.offlineMoreTitle, horizontalPadding = hPad)
                     Spacer(Modifier.height(12.dp))
@@ -428,7 +460,7 @@ private fun MobileOfflineHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         if (state.downloadedPlaylists.isNotEmpty()) {
-                            item(key = "more_playlists") {
+                            item(key = "more_playlists", contentType = "summary_tile") {
                                 val firstPlaylist = state.downloadedPlaylists.first()
                                 OfflineMoreSummaryTile(
                                     title = strings.playlists,
@@ -440,7 +472,7 @@ private fun MobileOfflineHubScreen(
                             }
                         }
                         if (state.downloadedAlbums.isNotEmpty()) {
-                            item(key = "more_albums") {
+                            item(key = "more_albums", contentType = "summary_tile") {
                                 val firstAlbum = state.downloadedAlbums.first()
                                 OfflineMoreSummaryTile(
                                     title = strings.albums,
@@ -456,8 +488,8 @@ private fun MobileOfflineHubScreen(
             }
 
             // Section 3: "Исполнители >"
-            if (state.downloadedArtists.isNotEmpty()) {
-                item(key = "artists_section") {
+            if (visibleDownloadedArtists.isNotEmpty()) {
+                item(key = "artists_section", contentType = "shelf") {
                     Spacer(Modifier.height(24.dp))
                     OfflineSectionNavHeader(
                         title = strings.offlineArtistsTitle,
@@ -469,10 +501,11 @@ private fun MobileOfflineHubScreen(
                         contentPadding = PaddingValues(horizontal = hPad),
                         horizontalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
                     ) {
-                        items(
-                            items = state.downloadedArtists,
-                            key = { "hub_artist_${it.id}_${it.name}" },
-                        ) { artist ->
+                        itemsIndexed(
+                            items = visibleDownloadedArtists,
+                            key = { idx, it -> "hub_artist_${it.id}_${it.name}_$idx" },
+                            contentType = { _, _ -> "artist_card" },
+                        ) { _, artist ->
                             OfflineHubArtistCard(
                                 artist = artist,
                                 avatarSize = if (narrow) 144.dp else 160.dp,
@@ -486,6 +519,7 @@ private fun MobileOfflineHubScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -524,7 +558,8 @@ private fun OfflineHubTracksColumns(
         ) {
             itemsIndexed(
                 items = columns,
-                key = { colIdx, colTracks -> colTracks.firstOrNull()?.id ?: colIdx },
+                key = { colIdx, colTracks -> colTracks.firstOrNull()?.id?.let { "${it}_$colIdx" } ?: colIdx },
+                contentType = { _, _ -> "track_column" },
             ) { colIdx, colTracks ->
                 Column(
                     modifier = Modifier.width(columnWidth),
@@ -606,6 +641,7 @@ private fun OfflineHubArtistCard(
     avatarSize: Dp = 144.dp,
     onClick: () -> Unit,
 ) {
+    ObserveSloplessArtist(artist.id.takeIf { it.isNotBlank() })
     val colors = YaWaveTheme.colors
     val resolvedCover = rememberResolvedArtistCover(artist)
     Column(
@@ -653,7 +689,7 @@ private fun MobileOfflineTracksScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_tracks")
     val coroutineScope = rememberCoroutineScope()
     val isScrolled by remember {
         derivedStateOf {
@@ -698,8 +734,8 @@ private fun MobileOfflineTracksScreen(
     }
 
     val trimmedQuery = searchQuery.trim()
-    val displayedTracks = remember(state.downloadedTrackMetas, selectedFilter, selectedSort, trimmedQuery) {
-        val byFilter = filterOfflineMetas(state.downloadedTrackMetas, selectedFilter)
+    val displayedTracks = remember(state.downloadedTrackMetas, selectedFilter, selectedSort, trimmedQuery, state.likedTrackIds) {
+        val byFilter = filterOfflineMetas(state.downloadedTrackMetas, selectedFilter, state.likedTrackIds)
         val byQuery = if (trimmedQuery.isEmpty()) {
             byFilter
         } else {
@@ -714,59 +750,60 @@ private fun MobileOfflineTracksScreen(
         }
         sorted.map(OfflineTrackMeta::toTrack)
     }
+    val visibleTracks = rememberSloplessFilteredTracks(displayedTracks)
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.backgroundColorPrimaryEnabledContent),
-            contentPadding = PaddingValues(
-                top = if (narrow) topOverlay + 8.dp else 18.dp,
-                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-            ),
-        ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundColorPrimaryEnabledContent),
+    ) {
         if (!narrow) {
-            item(key = "tracks_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlineTracksTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(
-                                OfflineSortOption.Recent,
-                                OfflineSortOption.ByArtist,
-                                OfflineSortOption.Alphabetical,
-                            ),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
-        }
-
-        item(key = "tracks_filter_chips") {
-            OfflineFilterChipsRow(
-                selected = selectedFilter,
-                onSelect = { selectedFilter = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad)
-                    .padding(bottom = 12.dp),
+            DesktopOfflineHeader(
+                title = strings.offlineTracksTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(
+                            OfflineSortOption.Recent,
+                            OfflineSortOption.ByArtist,
+                            OfflineSortOption.Alphabetical,
+                        ),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
             )
+        } else {
+            Spacer(Modifier.height(topOverlay + 8.dp))
         }
 
-        if (displayedTracks.isEmpty()) {
-            item(key = "tracks_empty") {
+        OfflineFilterChipsRow(
+            selected = selectedFilter,
+            onSelect = { selectedFilter = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
+                .padding(bottom = 12.dp),
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = 4.dp,
+                    bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+                ),
+            ) {
+
+        if (visibleTracks.isEmpty()) {
+            item(key = "tracks_empty", contentType = "empty") {
                 Text(
                     text = when {
                         trimmedQuery.isNotEmpty() -> strings.searchNothingFound
@@ -783,8 +820,9 @@ private fun MobileOfflineTracksScreen(
             }
         } else {
             itemsIndexed(
-                items = displayedTracks,
+                items = visibleTracks,
                 key = { idx, t -> "offline_track_${t.id}_$idx" },
+                contentType = { _, _ -> "track_row" },
             ) { idx, track ->
                 MobileOfflineTrackRow(
                     track = track,
@@ -792,7 +830,7 @@ private fun MobileOfflineTracksScreen(
                     isDownloading = track.id in state.downloadingTrackIds,
                     onPlay = {
                         store.playOrToggleQueueTrack(
-                            tracks = displayedTracks,
+                            tracks = visibleTracks,
                             startIndex = idx,
                             sourceTitle = strings.offlineTracksTitle,
                             sourceTarget = "offline",
@@ -807,11 +845,11 @@ private fun MobileOfflineTracksScreen(
 
         LazyColumnScrollbar(
             listState = listState,
-            topPadding = if (narrow) topOverlay + 6.dp else 8.dp,
+            topPadding = 6.dp,
             bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
-            startAfterItemKey = "tracks_filter_chips",
             modifier = Modifier.align(Alignment.CenterEnd),
         )
+        }
     }
 }
 
@@ -869,54 +907,57 @@ private fun MobileOfflinePlaylistsScreen(
         }
     }
 
-    LazyColumn(
+    val listState = rememberRestorableLazyListState("offline_playlists")
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 8.dp else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
         if (!narrow) {
-            item(key = "playlists_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlinePlaylistsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+            DesktopOfflineHeader(
+                title = strings.offlinePlaylistsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
+        } else {
+            Spacer(Modifier.height(topOverlay + 8.dp))
         }
 
-        item(key = "playlists_tabs") {
-            OfflineTwoPillTabs(
-                leftLabel = strings.offlinePlaylistTabCollected,
-                rightLabel = strings.offlinePlaylistTabLiked,
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad)
-                    .padding(bottom = 12.dp),
-            )
-        }
+        OfflineTwoPillTabs(
+            leftLabel = strings.offlinePlaylistTabCollected,
+            rightLabel = strings.offlinePlaylistTabLiked,
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
+                .padding(bottom = 12.dp),
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
 
         if (displayedPlaylists.isEmpty()) {
-            item(key = "playlists_empty") {
+            item(key = "playlists_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -928,10 +969,11 @@ private fun MobileOfflinePlaylistsScreen(
                 )
             }
         } else {
-            items(
+            itemsIndexed(
                 items = displayedPlaylists,
-                key = { "offline_pl_${it.target}" },
-            ) { playlist ->
+                key = { idx, it -> "offline_pl_${it.target}_$idx" },
+                contentType = { _, _ -> "playlist_row" },
+            ) { _, playlist ->
                 OfflinePlaylistRow(
                     playlist = playlist,
                     fallbackOwner = if (playlist.isLikes || playlist.isCreatedByUser) {
@@ -943,6 +985,7 @@ private fun MobileOfflinePlaylistsScreen(
                     horizontalPadding = hPad,
                 )
             }
+        }
         }
     }
 }
@@ -964,7 +1007,7 @@ private fun MobileOfflineAlbumsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_albums")
     val scrolledPastHeader by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
@@ -1017,60 +1060,63 @@ private fun MobileOfflineAlbumsScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
-        item(key = "albums_header") {
-            if (narrow) {
-                Text(
-                    text = strings.offlineAlbumsTitle,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .padding(top = 4.dp, bottom = 12.dp),
-                )
-            } else {
-                DesktopOfflineHeader(
-                    title = strings.offlineAlbumsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(
-                                OfflineSortOption.Recent,
-                                OfflineSortOption.ByArtist,
-                                OfflineSortOption.Alphabetical,
-                            ),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineAlbumsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(
+                            OfflineSortOption.Recent,
+                            OfflineSortOption.ByArtist,
+                            OfflineSortOption.Alphabetical,
+                        ),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
         }
 
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay else 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
+            if (narrow) {
+                item(key = "albums_header", contentType = "header") {
+                    Text(
+                        text = strings.offlineAlbumsTitle,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(top = 4.dp, bottom = 12.dp),
+                    )
+                }
+            }
+
         if (displayedAlbums.isEmpty()) {
-            item(key = "albums_empty") {
+            item(key = "albums_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -1082,16 +1128,18 @@ private fun MobileOfflineAlbumsScreen(
                 )
             }
         } else {
-            items(
+            itemsIndexed(
                 items = displayedAlbums,
-                key = { "offline_alb_${it.id}" },
-            ) { album ->
+                key = { idx, it -> "offline_alb_${it.id}_$idx" },
+                contentType = { _, _ -> "album_row" },
+            ) { _, album ->
                 OfflineAlbumRow(
                     album = album,
                     onClick = { store.openTarget("album:${album.id}", album.title) },
                     horizontalPadding = hPad,
                 )
             }
+        }
         }
     }
 }
@@ -1146,42 +1194,54 @@ private fun MobileOfflineArtistsScreen(
             else -> byQuery.sortedByDescending { it.latestSavedAtMs }
         }
     }
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleArtists = remember(displayedArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            displayedArtists
+        } else {
+            displayedArtists.filterNot { isArtistIdHiddenBySlopless(it.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
 
-    LazyColumn(
+    val listState = rememberRestorableLazyListState("offline_artists")
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 8.dp else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
         if (!narrow) {
-            item(key = "artists_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlineArtistsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+            DesktopOfflineHeader(
+                title = strings.offlineArtistsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
         }
 
-        if (displayedArtists.isEmpty()) {
-            item(key = "artists_empty") {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 8.dp else 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
+
+        if (visibleArtists.isEmpty()) {
+            item(key = "artists_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -1193,10 +1253,11 @@ private fun MobileOfflineArtistsScreen(
                 )
             }
         } else {
-            items(
-                items = displayedArtists,
-                key = { "offline_art_${it.id}_${it.name}" },
-            ) { artist ->
+            itemsIndexed(
+                items = visibleArtists,
+                key = { idx, it -> "offline_art_${it.id}_${it.name}_$idx" },
+                contentType = { _, _ -> "artist_row" },
+            ) { _, artist ->
                 OfflineArtistRow(
                     artist = artist,
                     onClick = {
@@ -1207,6 +1268,7 @@ private fun MobileOfflineArtistsScreen(
                     horizontalPadding = hPad,
                 )
             }
+        }
         }
     }
 }
@@ -1229,9 +1291,7 @@ private fun DesktopOfflineHeader(
     ) {
         NavArrows(
             canBack = state.canBack,
-            canForward = state.canForward,
             onBack = store::back,
-            onForward = store::forward,
             title = title,
             modifier = Modifier.weight(1f),
         )
@@ -1523,9 +1583,17 @@ private fun OfflineArtistRow(
     onClick: () -> Unit,
     horizontalPadding: Dp = 16.dp,
 ) {
+    ObserveSloplessArtist(artist.id.takeIf { it.isNotBlank() })
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val resolvedCover = rememberResolvedArtistCover(artist)
+    val subtitleText = remember(artist.trackIds.size, artist.albumCount, strings) {
+        if (artist.albumCount > 0) {
+            "${strings.tracksCountFormatted(artist.trackIds.size)} · ${strings.albumsCountFormatted(artist.albumCount)}"
+        } else {
+            strings.tracksCountFormatted(artist.trackIds.size)
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1552,7 +1620,7 @@ private fun OfflineArtistRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = strings.tracksCountFormatted(artist.trackIds.size),
+                text = subtitleText,
                 color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 14.sp,
                 maxLines = 1,
@@ -1582,6 +1650,10 @@ private fun MobileOfflineTrackRow(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val menuCallbacks = LocalTrackMenuCallbacks.current
+    val sloplessObserver = LocalSloplessTrackObserver.current
+    LaunchedEffect(track.id, sloplessObserver) {
+        sloplessObserver?.invoke(track)
+    }
     var menuOpen by remember(track.id) { mutableStateOf(false) }
 
     Row(
@@ -1829,12 +1901,13 @@ private fun rememberResolvedArtistCover(artist: OfflineArtistSummary): String? {
     return resolved
 }
 
-private fun filterOfflineMetas(
+internal fun filterOfflineMetas(
     metas: List<OfflineTrackMeta>,
     filter: OfflineTrackFilter,
+    likedTrackIds: Set<String> = emptySet(),
 ): List<OfflineTrackMeta> = when (filter) {
-    OfflineTrackFilter.Mine -> metas.filter { it.hasManualOwnership }
-    OfflineTrackFilter.Auto -> metas.filter { it.hasAutomaticOwnership }
+    OfflineTrackFilter.Mine -> metas.filter { it.hasManualOwnership || it.id in likedTrackIds }
+    OfflineTrackFilter.Auto -> metas.filter { it.hasAutomaticOwnership && it.id !in likedTrackIds }
     OfflineTrackFilter.All -> metas
 }
 

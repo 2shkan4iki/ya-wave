@@ -1,6 +1,7 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.model.Batch
@@ -24,7 +25,7 @@ class OfflineWaveProgramSync(
     private val executionDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val mutex = Mutex()
-    private var lastFailureAtMs: Long? = null
+    private var failureCooldownUntilMs: Long = 0L
 
     init { require(uid.isNotBlank()) { "Offline wave requires a known account UID" } }
 
@@ -71,7 +72,7 @@ class OfflineWaveProgramSync(
         val now = nowMs()
         val hasProgram = snapshot.program.isNotEmpty() && !snapshot.programHash.isNullOrBlank()
         if (hasProgram && now - snapshot.programSavedAtMs < REFRESH_INTERVAL_MS) return@withLock
-        if (lastFailureAtMs?.let { now - it < FAILURE_COOLDOWN_MS } == true) return@withLock
+        if (now < failureCooldownUntilMs) return@withLock
         val entries = downloads().filter { it.visibleTo(uid) }
         fun ids(owner: OfflineTrackOwner) = entries.asSequence()
             .filter { owner in it.owners }.map { it.id }.distinct().take(MAX_TRACK_IDS).toList()
@@ -93,12 +94,21 @@ class OfflineWaveProgramSync(
                 }
                 allowed()
             } ?: false
-            if (installed) lastFailureAtMs = null
-            else if (allowed()) lastFailureAtMs = nowMs()
+            if (installed) failureCooldownUntilMs = 0L
+            else if (allowed()) failureCooldownUntilMs = nowMs() + FAILURE_COOLDOWN_MS
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (err: ApiProtectionException) {
+            if (allowed()) {
+                val nowAfter = nowMs()
+                failureCooldownUntilMs = if (err is ApiProtectionException.SubscriptionRequired) {
+                    maxOf(nowAfter + REFRESH_INTERVAL_MS, err.retryAtEpochMs ?: 0L)
+                } else {
+                    maxOf(nowAfter + FAILURE_COOLDOWN_MS, err.retryAtEpochMs ?: 0L)
+                }
+            }
         } catch (_: Exception) {
-            if (allowed()) lastFailureAtMs = nowMs()
+            if (allowed()) failureCooldownUntilMs = nowMs() + FAILURE_COOLDOWN_MS
         }
     }
 

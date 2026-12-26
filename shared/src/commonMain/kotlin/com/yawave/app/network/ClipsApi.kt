@@ -6,6 +6,8 @@ import com.yawave.app.network.JsonParsers.asObj
 import com.yawave.app.network.JsonParsers.asStr
 import com.yawave.app.network.JsonParsers.pointer
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -94,20 +96,25 @@ class ClipsApi(
     }
 
     private val urlCache = LinkedHashMap<String, String?>()
+    private val urlCacheLock = SyncReLock()
 
     suspend fun resolveVideoUrl(api: YaMusicApi, track: Track): String? {
         val cacheKey = track.id.substringBefore(':').ifBlank { track.id }
-        if (urlCache.containsKey(cacheKey)) {
-            val hit = urlCache.remove(cacheKey)
-            urlCache[cacheKey] = hit
-            return hit
+        urlCacheLock.withLock {
+            if (urlCache.containsKey(cacheKey)) {
+                val hit = urlCache.remove(cacheKey)
+                urlCache[cacheKey] = hit
+                return hit
+            }
         }
         val resolved = resolveUncached(api, track)
-        while (urlCache.size >= 64) {
-            val oldest = urlCache.keys.firstOrNull() ?: break
-            urlCache.remove(oldest)
+        urlCacheLock.withLock {
+            while (urlCache.size >= 64) {
+                val oldest = urlCache.keys.firstOrNull() ?: break
+                urlCache.remove(oldest)
+            }
+            urlCache[cacheKey] = resolved
         }
-        urlCache[cacheKey] = resolved
         return resolved
     }
 

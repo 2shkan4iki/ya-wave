@@ -54,6 +54,7 @@ class SplashScreenTest {
     fun splashHostRendersContentUnderneathAndUnmountsAfterCompletion() {
         var childComposed = false
         var splashVisibleInsideChild = false
+        var readyToMountCalled = false
         var finishedCalled = false
 
         val scene = ImageComposeScene(
@@ -64,6 +65,7 @@ class SplashScreenTest {
             SplashScreenHost(
                 dark = true,
                 smoothMotion = true,
+                onReadyToMountContent = { readyToMountCalled = true },
                 onFinished = { finishedCalled = true },
             ) {
                 childComposed = true
@@ -77,6 +79,7 @@ class SplashScreenTest {
             scene.render(0L)
             assertTrue(childComposed, "App content must initialize in parallel underneath splash")
             assertTrue(splashVisibleInsideChild, "LocalSplashVisible should be true while splash runs")
+            assertFalse(readyToMountCalled)
             assertFalse(finishedCalled)
 
             // Warm-up frames (window mapping) + simulated 5-second cold-start stall:
@@ -85,15 +88,17 @@ class SplashScreenTest {
             scene.render(32_000_000L)
             scene.render(5_032_000_000L)
             assertTrue(splashVisibleInsideChild, "A 5s cold-start frame stall must not skip the splash")
+            assertFalse(readyToMountCalled)
             assertFalse(finishedCalled)
 
-            // Step through the remaining 3000ms animation + 200ms fade-out in 50ms frames
+            // Step through the remaining 3000ms animation (including simultaneous 0.92..1.00 dissolve) in 20ms frames
             var nowNanos = 5_032_000_000L
-            repeat(70) {
-                nowNanos += 50_000_000L
+            repeat(160) {
+                nowNanos += 20_000_000L
                 scene.render(nowNanos)
             }
-            assertTrue(finishedCalled, "Splash should finish after 3.0s animation + 0.2s fade-out")
+            assertTrue(readyToMountCalled, "Content mount callback should fire during Hold phase")
+            assertTrue(finishedCalled, "Splash should finish after 3.0s animation")
             assertFalse(splashVisibleInsideChild, "LocalSplashVisible should become false after fade-out")
         } finally {
             scene.close()

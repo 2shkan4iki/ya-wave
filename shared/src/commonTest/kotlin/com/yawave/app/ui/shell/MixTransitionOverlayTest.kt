@@ -7,7 +7,9 @@ import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
+import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
@@ -132,7 +134,7 @@ class MixTransitionOverlayTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test
@@ -402,5 +404,86 @@ class MixTransitionOverlayTest {
             store.release()
             api.close()
         }
+    }
+
+    @Test
+    fun mixWavefrontPositionBoundsMonotonicityAndNonFiniteSafety() {
+        assertEquals(0f, mixWavefrontPosition(-0.5f))
+        assertEquals(0f, mixWavefrontPosition(0f))
+        assertEquals(0f, mixWavefrontPosition(Float.NaN))
+        assertEquals(0f, mixWavefrontPosition(Float.NEGATIVE_INFINITY))
+        assertEquals(1f, mixWavefrontPosition(1f))
+        assertEquals(1f, mixWavefrontPosition(1.5f))
+        assertEquals(1f, mixWavefrontPosition(Float.POSITIVE_INFINITY))
+        assertTrue(abs(mixWavefrontPosition(0.5f) - 0.5f) < 1e-5f)
+
+        var prev = 0f
+        for (i in 1..50) {
+            val p = i / 50f
+            val pos = mixWavefrontPosition(p)
+            assertTrue(pos.isFinite(), "Wavefront position must be finite at $p")
+            assertTrue(pos in 0f..1f, "Wavefront position out of bounds at $p: $pos")
+            assertTrue(pos >= prev, "Expected monotonic wavefront at $p: $pos < $prev")
+            prev = pos
+        }
+        assertEquals(1f, prev)
+    }
+
+    @Test
+    fun mixShockwaveProgressWindowBoundsAndSafety() {
+        for (p in listOf(-1f, 0f, 0.25f, 0.38f, 0.86f, 1f, 1.5f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            assertEquals(0f, mixShockwaveProgress(p), "Expected 0f outside shockwave window at $p")
+        }
+
+        var prev = 0f
+        for (i in 39..85) {
+            val p = i / 100f
+            val shock = mixShockwaveProgress(p)
+            assertTrue(shock.isFinite(), "Shockwave progress must be finite at $p")
+            assertTrue(shock > 0f && shock < 1f, "Expected shockwave in (0, 1) at $p, got $shock")
+            assertTrue(shock >= prev, "Expected monotonic shockwave expansion at $p: $shock < $prev")
+            prev = shock
+        }
+    }
+
+    @Test
+    fun mixFusionIntensityPeakSafetyAndStyleDifferentiation() {
+        for (p in listOf(-0.2f, 0f, 1f, 1.4f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            assertEquals(0f, mixFusionIntensity(p, isDjMix = true, djStyle = DjTransitionStyle.DropSlam))
+            assertEquals(0f, mixFusionIntensity(p, isDjMix = false, djStyle = null))
+        }
+
+        val allStyles = listOf<DjTransitionStyle?>(null) + DjTransitionStyle.entries
+        for (style in allStyles) {
+            for (isDj in listOf(false, true)) {
+                for (i in 0..20) {
+                    val p = i / 20f
+                    val value = mixFusionIntensity(p, isDjMix = isDj, djStyle = style)
+                    assertTrue(value.isFinite(), "Fusion intensity must be finite for style=$style isDj=$isDj p=$p")
+                    assertTrue(value in 0f..1f, "Fusion intensity out of [0,1] for style=$style isDj=$isDj p=$p: $value")
+                }
+                val mid = mixFusionIntensity(0.5f, isDjMix = isDj, djStyle = style)
+                val early = mixFusionIntensity(0.2f, isDjMix = isDj, djStyle = style)
+                val late = mixFusionIntensity(0.8f, isDjMix = isDj, djStyle = style)
+                assertTrue(mid > early && mid > late, "Expected midpoint peak for style=$style isDj=$isDj")
+            }
+        }
+
+        // Midpoint intensity hierarchy: DropSlam > BassSwap > HybridClub > classic crossfade
+        val dropMid = mixFusionIntensity(0.5f, isDjMix = true, djStyle = DjTransitionStyle.DropSlam)
+        val bassMid = mixFusionIntensity(0.5f, isDjMix = true, djStyle = DjTransitionStyle.BassSwap)
+        val hybridMid = mixFusionIntensity(0.5f, isDjMix = true, djStyle = DjTransitionStyle.HybridClub)
+        val crossfadeMid = mixFusionIntensity(0.5f, isDjMix = false, djStyle = null)
+        assertTrue(dropMid > bassMid, "Expected DropSlam ($dropMid) > BassSwap ($bassMid)")
+        assertTrue(bassMid > hybridMid, "Expected BassSwap ($bassMid) > HybridClub ($hybridMid)")
+        assertTrue(hybridMid > crossfadeMid, "Expected HybridClub ($hybridMid) > crossfade ($crossfadeMid)")
+
+        // EchoWash sustains a wider tail than sharp DropSlam
+        val echoEarly = mixFusionIntensity(0.25f, isDjMix = true, djStyle = DjTransitionStyle.EchoWash)
+        val dropEarly = mixFusionIntensity(0.25f, isDjMix = true, djStyle = DjTransitionStyle.DropSlam)
+        val echoLate = mixFusionIntensity(0.75f, isDjMix = true, djStyle = DjTransitionStyle.EchoWash)
+        val dropLate = mixFusionIntensity(0.75f, isDjMix = true, djStyle = DjTransitionStyle.DropSlam)
+        assertTrue(echoEarly > dropEarly, "Expected EchoWash early tail ($echoEarly) > DropSlam ($dropEarly)")
+        assertTrue(echoLate > dropLate, "Expected EchoWash late tail ($echoLate) > DropSlam ($dropLate)")
     }
 }

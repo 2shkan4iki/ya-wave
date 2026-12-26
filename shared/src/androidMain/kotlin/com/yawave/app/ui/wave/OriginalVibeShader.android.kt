@@ -3,6 +3,8 @@ package com.yawave.app.ui.wave
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 
@@ -20,6 +22,16 @@ private class AndroidOriginalVibeGpuShader(
         side: Float,
         opacity: Float,
     ) {
+        val bounds = computeVibeBoundingRect(
+            canvasW = scope.size.width,
+            canvasH = scope.size.height,
+            centerX = centerX,
+            centerY = centerY,
+            side = side,
+            uniforms = uniforms,
+        )
+        if (bounds.isEmpty) return
+
         shader.setFloatUniform("uCenter", centerX, centerY)
         shader.setFloatUniform("uSide", side)
         shader.setFloatUniform("uTime", uniforms.time)
@@ -33,7 +45,11 @@ private class AndroidOriginalVibeGpuShader(
         shader.setFloatUniform("uColor3", c[9], c[10], c[11])
         shader.setFloatUniform("uColor4", c[12], c[13], c[14])
         shader.setFloatUniform("uColor5", c[15], c[16], c[17])
-        scope.drawRect(brush = brush)
+        scope.drawRect(
+            brush = brush,
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(bounds.width, bounds.height),
+        )
     }
 }
 

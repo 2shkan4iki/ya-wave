@@ -1,58 +1,15 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.yawave.app.audio
 
 import com.yawave.app.network.OfflineDownloadBridge
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
-import io.ktor.client.request.header
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.http.contentLength
-import io.ktor.http.isSuccess
-import io.ktor.utils.io.readAvailable
-import kotlin.coroutines.coroutineContext
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
-import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.FloatVar
+import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.ObjCObjectVar
-import kotlinx.cinterop.ShortVar
-import kotlinx.cinterop.StableRef
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.asStableRef
-import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.objcPtr
-import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.readValue
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.set
-import kotlinx.cinterop.staticCFunction
-import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
@@ -61,6 +18,7 @@ import platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume
 import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
 import platform.AVFAudio.AVAudioSessionInterruptionTypeEnded
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
+import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
 import platform.AVFAudio.AVAudioSessionModeDefault
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
@@ -68,1298 +26,144 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
-import platform.AVFoundation.AVAssetTrack
-import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
-import platform.AVFoundation.AVAudioTimePitchAlgorithmVarispeed
-import platform.AVFoundation.AVMediaTypeAudio
-import platform.AVFoundation.AVMutableAudioMix
-import platform.AVFoundation.AVMutableAudioMixInputParameters
-import platform.AVFoundation.AVPlayer
-import platform.AVFoundation.AVPlayerItem
-import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
-import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeErrorKey
-import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
-import platform.AVFoundation.AVPlayerItemStatusFailed
-import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
-import platform.AVFoundation.AVPlayerItemTrack
-import platform.AVFoundation.AVPlayerStatusFailed
-import platform.AVFoundation.AVPlayerTimeControlStatusPaused
-import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
-import platform.AVFoundation.AVURLAsset
-import platform.AVFoundation.AVURLAssetHTTPUserAgentKey
-import platform.AVFoundation.allowsExternalPlayback
-import platform.AVFoundation.asset
-import platform.AVFoundation.audioMix
-import platform.AVFoundation.audioTimePitchAlgorithm
-import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
-import platform.AVFoundation.cancelLoading
-import platform.AVFoundation.cancelPendingSeeks
-import platform.AVFoundation.currentItem
-import platform.AVFoundation.currentTime
-import platform.AVFoundation.duration
-import platform.AVFoundation.loadValuesAsynchronouslyForKeys
-import platform.AVFoundation.mediaType
-import platform.AVFoundation.muted
-import platform.AVFoundation.pause
-import platform.AVFoundation.play
-import platform.AVFoundation.preferredForwardBufferDuration
-import platform.AVFoundation.rate
-import platform.AVFoundation.replaceCurrentItemWithPlayerItem
-import platform.AVFoundation.seekToTime
-import platform.AVFoundation.tracks
-import platform.AVFoundation.tracksWithMediaType
-import platform.AVFoundation.timeControlStatus
-import platform.AVFoundation.volume
-import platform.CoreAudioTypes.AudioBufferList
-import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
-import platform.CoreAudioTypes.kAudioFormatFlagIsNonInterleaved
-import platform.CoreAudioTypes.kAudioFormatFlagIsSignedInteger
-import platform.CoreFoundation.CFRelease
-import platform.CoreFoundation.kCFAllocatorDefault
-import platform.CoreMedia.CMTimeGetSeconds
-import platform.CoreMedia.CMTimeMakeWithSeconds
-import platform.CoreMedia.kCMTimeZero
-import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSError
-import platform.Foundation.NSFileManager
 import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
-import platform.Foundation.NSSearchPathForDirectoriesInDomains
-import platform.Foundation.NSURL
-import platform.Foundation.NSURLErrorDomain
-import platform.Foundation.NSURLErrorNotConnectedToInternet
-import platform.Foundation.NSUUID
-import platform.Foundation.NSUserDomainMask
-import platform.MediaToolbox.MTAudioProcessingTapCallbacks
-import platform.MediaToolbox.MTAudioProcessingTapCreate
-import platform.MediaToolbox.MTAudioProcessingTapGetSourceAudio
-import platform.MediaToolbox.MTAudioProcessingTapGetStorage
-import platform.MediaToolbox.MTAudioProcessingTapRef
-import platform.MediaToolbox.MTAudioProcessingTapRefVar
-import platform.MediaToolbox.kMTAudioProcessingTapCallbacksVersion_0
-import platform.MediaToolbox.kMTAudioProcessingTapCreationFlag_PostEffects
-import platform.darwin.NSObject
 import platform.darwin.NSObjectProtocol
-import platform.posix.FILE
-import platform.posix.fclose
-import platform.posix.fopen
-import platform.posix.fwrite
 
 actual fun createAudioPlayer(): AudioPlayer = IosAudioPlayer()
 
-internal class IosAudioPlayer : AudioPlayer {
-    private val _state = MutableStateFlow(AudioPlaybackState())
-    override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+/**
+ * Thin iOS [AudioPlayer] shell delegating playback, DSP, crossfade,
+ * and bass telemetry to [NativeAudioPlayer] backed by `YWNativeAudioEngine`
+ * (`AVAudioEngine` + `AVAudioSourceNode` + `native-audio-core`).
+ */
+private class IosAudioPlayer private constructor(
+    private val delegate: NativeAudioPlayer,
+) : AudioPlayer by delegate {
 
-    private companion object {
-        private const val MAX_FALLBACK_DOWNLOAD_BYTES = 25L * 1024L * 1024L
-        private const val FALLBACK_BUFFER_SIZE = 16_384
-    }
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val httpClient by lazy {
-        HttpClient {
-            install(HttpTimeout) {
-                connectTimeoutMillis = 5_000
-                requestTimeoutMillis = 10_000
-                socketTimeoutMillis = 8_000
+    companion object {
+        operator fun invoke(): IosAudioPlayer {
+            val handler = IosNativeAudioBridge.handler()
+            val backend: NativeAudioBackend = if (handler != null) {
+                IosNativeAudioBackend(handler)
+            } else {
+                NSLog("[IosAudioPlayer] IosNativeAudioBridge handler not registered; using fallback backend")
+                UnavailableIosNativeAudioBackend()
             }
+            val lifecycleHook = IosAudioLifecycleHook(handler)
+            val player = NativeAudioPlayer(
+                backend = backend,
+                lifecycleHook = lifecycleHook,
+            )
+            lifecycleHook.attach(player)
+            return IosAudioPlayer(player)
         }
     }
-    private var player: AVPlayer? = null
-    private var outgoingPlayer: AVPlayer? = null
-    private var fadeJob: Job? = null
-    private var fadeDurationMs = 0L
-    private var fadeElapsedMs = 0L
-    private var fadeDjMode = false
-    private var djMixEnabled = false
-    private var activeDjSettings: DjMixSettings = DjMixSettings()
-    private var fadeDjSettings: DjMixSettings = DjMixSettings()
-    private var fadeQuantizedSwapPoint: Float? = null
-    private var fadeOutgoingBpm: Float? = null
-    private var fadeIncomingBpm: Float? = null
-    private var fadeIncomingGainTrim: Float = 1f
-    private var incomingTrimLatched: Boolean = false
-    private var pendingCueInSec: Float = 0f
-    private var lastIncomingRate: Float = 1f
-    private var lastIncomingPreservePitch: Boolean = true
-    private var lastIncomingRateUpdateMark: TimeMark? = null
-    private var lastOutgoingRate: Float = 1f
-    private var lastOutgoingPreservePitch: Boolean = true
-    private var lastOutgoingRateUpdateMark: TimeMark? = null
-    private var incomingGain = 1f
-    private var outgoingGain = 1f
-    private var endObserver: NSObjectProtocol? = null
-    private var failedObserver: NSObjectProtocol? = null
+}
+
+private class IosAudioLifecycleHook(
+    private val handler: IosNativeAudioHandler?,
+) : NativeAudioLifecycleHook {
+
+    @Volatile
+    private var player: NativeAudioPlayer? = null
+
+    @Volatile
+    private var audioSessionConfigured: Boolean = false
+
+    @Volatile
+    private var audioSessionActive: Boolean = false
+
+    @Volatile
+    private var wasPlayingBeforeInterruption: Boolean = false
+
     private var interruptionObserver: NSObjectProtocol? = null
     private var routeChangeObserver: NSObjectProtocol? = null
-    private var positionJob: Job? = null
-    private var prepareJob: Job? = null
-    private var loadGeneration: Long = 0L
-    private var playbackStartedGen: Long = -1L
-    private var pendingSeekGen: Long = -1L
-    private var cueInAppliedGen: Long = -1L
-    private var audioTapAttachedGen: Long = -1L
-    private var audioTapAttemptedGen: Long = -1L
-    private var tapDisabledForGen: Long = -1L
-    private var tapFreeRetryAttemptedForGen: Long = -1L
-    private var stalledPlayRetryGen: Long = -1L
-    private var lastProbeSucceededForGen: Long = -1L
-    private var directStreamOfflineBypassUntil: TimeMark? = null
-    private var activeTapState: IosBeatTapState? = null
-    private var incomingTapState: IosBeatTapState? = null
-    private var outgoingTapState: IosBeatTapState? = null
-    private var currentLoadUrl: String? = null
-    private var currentUserAgent: String = ""
-    private var currentExpectFlac: Boolean = false
-    private var currentDetectedFormat: DetectedAudioFormat? = null
-    private var fallbackDownloadAttempted: Boolean = false
-    private var lastTempFilePath: String? = null
-    private var outgoingTempFilePath: String? = null
-    private var preloadedUrl: String? = null
-    private var preloadedItem: AVPlayerItem? = null
-    private var preloadPlayer: AVPlayer? = null
-    private var preloadedDetectedFormat: DetectedAudioFormat? = null
-    private var preloadJob: Job? = null
+    private var mediaResetObserver: NSObjectProtocol? = null
 
-    private data class ProbeResult(
-        val format: DetectedAudioFormat?,
-        val httpSucceeded: Boolean,
-    )
-    private var desiredPlaying: Boolean = false
-    private var wasPlayingBeforeInterruption: Boolean = false
-    private var volume: Float = 0.8f
-    private var loudness: AudioLoudness = AudioLoudness.Square
-    private var muted: Boolean = false
-
-    private val streamCacheDir: String? by lazy {
-        val caches = NSSearchPathForDirectoriesInDomains(
-            NSCachesDirectory,
-            NSUserDomainMask,
-            true,
-        ).firstOrNull() as? String ?: return@lazy null
-        val dir = "$caches/ya-wave-stream-cache"
-        NSFileManager.defaultManager.createDirectoryAtPath(
-            path = dir,
-            withIntermediateDirectories = true,
-            attributes = null,
-            error = null,
-        )
-        dir
-    }
-
-    init {
-        configureAudioSession()
+    fun attach(nativePlayer: NativeAudioPlayer) {
+        player = nativePlayer
         registerSessionObservers()
     }
 
-    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
-        activeDjSettings = settings.sanitized()
-        djMixEnabled = enabled
-    }
-
-    override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        pendingCueInSec = 0f
-        beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-    ) {
-        crossfadeTo(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            durationSec = durationSec,
-            djMode = djMode,
-            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
-            seekToSec = 0f,
-            outgoingBpm = null,
-        )
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-        djSettings: DjMixSettings,
-        seekToSec: Float,
-        outgoingBpm: Float?,
-    ) {
-        crossfadeTo(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            durationSec = durationSec,
-            djMode = djMode,
-            djSettings = djSettings,
-            seekToSec = seekToSec,
-            outgoingBpm = outgoingBpm,
-            incomingBpm = null,
-            incomingGainTrim = null,
-        )
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-        djSettings: DjMixSettings,
-        seekToSec: Float,
-        outgoingBpm: Float?,
-        incomingBpm: Float?,
-        incomingGainTrim: Float?,
-    ) {
-        val current = player
-        if (current == null || _state.value.status != PlaybackStatus.Playing ||
-            !durationSec.isFinite() || durationSec <= 0f
-        ) {
-            load(url, userAgent, autoPlay = true, expectFlac = expectFlac)
-            return
-        }
-        finishCrossfade()
-        DjTelemetryBus.snapshotOutgoingTelemetry()
-        val cleanSettings = djSettings.sanitized()
-        fadeDjSettings = cleanSettings
-        fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
-        fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
-        fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
-            settings = cleanSettings,
-            beatPhase01 = DjTelemetryBus.beatPhase01,
-            beatConfidence = DjTelemetryBus.bpmConfidence,
-        )
-        if (incomingGainTrim != null && incomingGainTrim.isFinite()) {
-            fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
-            incomingTrimLatched = true
-        } else {
-            fadeIncomingGainTrim = 1f
-            incomingTrimLatched = false
-        }
-        pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingRateUpdateMark = null
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingRateUpdateMark = null
-        DjTelemetryBus.resetTrack()
-        outgoingPlayer = current
-        outgoingTempFilePath = lastTempFilePath
-        lastTempFilePath = null
-        outgoingTapState = activeTapState
-        outgoingTapState?.isActive = false
-        activeTapState = null
-        incomingTapState = null
-        fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
-        fadeElapsedMs = 0L
-        fadeDjMode = djMode
-        incomingGain = 0f
-        outgoingGain = 1f
-        player = null
-        if (djMode && outgoingTapState == null) {
-            current.currentItem?.let(::attachBeatAudioTap)
-        }
-        beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
-    }
-
-    private fun beginLoad(
-        url: String,
-        userAgent: String,
-        autoPlay: Boolean,
-        expectFlac: Boolean,
-        preserveOutgoing: Boolean,
-    ) {
-        if (!preserveOutgoing) finishCrossfade()
-        val gen = ++loadGeneration
-        playbackStartedGen = -1L
-        pendingSeekGen = -1L
-        cueInAppliedGen = -1L
-        tapDisabledForGen = -1L
-        tapFreeRetryAttemptedForGen = -1L
-        stalledPlayRetryGen = -1L
-        lastProbeSucceededForGen = -1L
-        prepareJob?.cancel()
-        prepareJob = null
-        clearItemObservers()
-        if (!preserveOutgoing) {
-            activeTapState?.isActive = false
-            activeTapState = null
-            incomingTapState = null
-            outgoingTapState = null
-            BassMeterBus.reset()
-        }
-        wasPlayingBeforeInterruption = false
-        desiredPlaying = autoPlay
-        currentLoadUrl = url
-        currentUserAgent = userAgent
-        currentExpectFlac = expectFlac
-        currentDetectedFormat = null
-        fallbackDownloadAttempted = false
-
-        val candidateItem = if (preloadedUrl == url) preloadedItem else null
-        val candidatePlayer = if (candidateItem != null) preloadPlayer else null
-        val canPromotePreload = candidateItem != null &&
-            candidatePlayer != null &&
-            candidateItem.status != AVPlayerItemStatusFailed
-        val readyPreloadedItem = if (canPromotePreload) candidateItem else null
-        val readyPreloadedPlayer = if (canPromotePreload) candidatePlayer else null
-        val readyPreloadedFormat = if (canPromotePreload) preloadedDetectedFormat else null
-        if (canPromotePreload) {
-            preloadedUrl = null
-            preloadedItem = null
-            preloadPlayer = null
-            preloadedDetectedFormat = null
-            preloadJob?.cancel()
-            preloadJob = null
-        } else {
-            clearPreload()
-        }
-        if (!preserveOutgoing) {
-            deleteTempFile(lastTempFilePath)
-            lastTempFilePath = null
-        }
-
-        val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
-        val nsUrl = if (url.startsWith("/")) {
-            NSURL.fileURLWithPath(url)
-        } else {
-            NSURL.URLWithString(url)
-        }
-        if (nsUrl == null) {
-            readyPreloadedPlayer?.pause()
-            readyPreloadedPlayer?.replaceCurrentItemWithPlayerItem(null)
-            readyPreloadedItem?.let(::evictPlayerItem)
-            reportError("Некорректная ссылка на аудио")
-            return
-        }
-
-        OfflineDownloadBridge.isMusicPlaying = autoPlay
-        if (autoPlay) {
-            configureAudioSession()
-        }
-        _state.value = AudioPlaybackState(
-            status = PlaybackStatus.Loading,
-            buffering = autoPlay,
-            playbackInstanceId = gen,
-        )
-
-        if (readyPreloadedItem != null && readyPreloadedPlayer != null) {
-            currentDetectedFormat = readyPreloadedFormat
-            readyPreloadedItem.preferredForwardBufferDuration = 15.0
-            attachAndStartItem(
-                gen = gen,
-                nsUrl = nsUrl,
-                userAgent = "",
-                overrideMimeType = null,
-                autoPlay = autoPlay,
-                readyItem = readyPreloadedItem,
-                readyPlayer = readyPreloadedPlayer,
-            )
-            return
-        }
-
-        val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
-        if (isRemote && !expectFlac && directStreamOfflineBypassUntil?.let { it.elapsedNow() < 5.minutes } == true) {
-            player?.pause()
-            if (!preserveOutgoing) {
-                player?.currentItem?.let(::evictPlayerItem)
-                player?.replaceCurrentItemWithPlayerItem(null)
-            }
-            if (tryFallbackDownload(gen, "Не удалось загрузить аудио")) {
-                return
-            }
-        }
-        if (!isRemote || hasRecognizedAudioExtension(url)) {
-            attachAndStartItem(
-                gen = gen,
-                nsUrl = nsUrl,
-                userAgent = if (isRemote) userAgent else "",
-                overrideMimeType = null,
-                autoPlay = autoPlay,
-            )
-            return
-        }
-
-        // Extensionless remote URL (e.g. FckCensorData raw.githubusercontent.com/tracks/<id>
-        // served with Content-Type: application/octet-stream). Probe headers & magic bytes so
-        // AVURLAsset receives an explicit audio MIME type instead of failing with "Cannot Open".
-        player?.pause()
-        if (!preserveOutgoing) {
-            player?.currentItem?.let(::evictPlayerItem)
-            player?.replaceCurrentItemWithPlayerItem(null)
-        }
-        prepareJob = scope.launch {
-            val probed = probeRemoteFormat(url, userAgent, expectFlac)
-            if (gen != loadGeneration) return@launch
-            if (probed.httpSucceeded) {
-                lastProbeSucceededForGen = gen
-            }
-            currentDetectedFormat = probed.format
-            attachAndStartItem(
-                gen = gen,
-                nsUrl = nsUrl,
-                userAgent = userAgent,
-                overrideMimeType = probed.format?.mimeType,
-                autoPlay = desiredPlaying,
-            )
-        }
-    }
-
-    private fun createPlayerItem(
-        nsUrl: NSURL,
-        userAgent: String,
-        overrideMimeType: String?,
-        forwardBufferDurationSec: Double,
-    ): AVPlayerItem {
-        val options = buildMap<Any?, Any?> {
-            if (userAgent.isNotBlank()) {
-                put(AVURLAssetHTTPUserAgentKey, userAgent)
-            }
-            if (!overrideMimeType.isNullOrBlank()) {
-                put("AVURLAssetOverrideMIMETypeKey", overrideMimeType)
-            }
-        }
-        val item = if (options.isNotEmpty()) {
-            val asset = AVURLAsset.URLAssetWithURL(nsUrl, options = options)
-            AVPlayerItem.playerItemWithAsset(asset)
-        } else {
-            AVPlayerItem.playerItemWithURL(nsUrl)
-        }
-        item.preferredForwardBufferDuration = forwardBufferDurationSec
-        return item
-    }
-
-    private fun attachAndStartItem(
-        gen: Long,
-        nsUrl: NSURL,
-        userAgent: String,
-        overrideMimeType: String?,
-        autoPlay: Boolean,
-        readyItem: AVPlayerItem? = null,
-        readyPlayer: AVPlayer? = null,
-    ) {
-        if (gen != loadGeneration) {
-            readyPlayer?.pause()
-            readyPlayer?.replaceCurrentItemWithPlayerItem(null)
-            readyItem?.let(::evictPlayerItem)
-            return
-        }
-        clearItemObservers()
-        if (autoPlay || desiredPlaying) {
-            configureAudioSession()
-        }
-
-        val avPlayer: AVPlayer
-        val item: AVPlayerItem
-        if (readyPlayer != null && readyItem != null) {
-            // Promote the preloaded AVPlayer directly: AVFoundation throws
-            // NSInvalidArgumentException if an AVPlayerItem is attached to a second AVPlayer.
-            player?.let { oldPlayer ->
-                oldPlayer.pause()
-                oldPlayer.currentItem?.let(::evictPlayerItem)
-                oldPlayer.replaceCurrentItemWithPlayerItem(null)
-            }
-            readyPlayer.allowsExternalPlayback = true
-            readyPlayer.pause()
-            player = readyPlayer
-            avPlayer = readyPlayer
-            item = readyItem
-        } else {
-            item = readyItem ?: createPlayerItem(
-                nsUrl = nsUrl,
-                userAgent = userAgent,
-                overrideMimeType = overrideMimeType,
-                forwardBufferDurationSec = 15.0,
-            )
-            avPlayer = player ?: AVPlayer().also {
-                it.allowsExternalPlayback = true
-                player = it
-            }
-            avPlayer.pause()
-            avPlayer.currentItem?.let { oldItem ->
-                if (!sameObjC(oldItem, item)) {
-                    evictPlayerItem(oldItem)
-                }
-            }
-            avPlayer.replaceCurrentItemWithPlayerItem(item)
-        }
-        avPlayer.volume = loudness.gainFor(volume) * incomingGain
-        avPlayer.muted = muted
-
-        observePlayerItem(item, gen)
-
-        if (autoPlay && item.status == AVPlayerItemStatusReadyToPlay) {
-            startReadyPlayer(avPlayer, item, gen)
-        } else if (!autoPlay) {
-            avPlayer.pause()
-        }
-        startPolling(gen)
-    }
-
-    private suspend fun probeRemoteFormat(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-    ): ProbeResult = withContext(Dispatchers.Default) {
-        val fallback = if (expectFlac) {
-            null
-        } else {
-            DetectedAudioFormat("audio/mpeg", "mp3")
-        }
-        try {
-            httpClient.prepareGet(url) {
-                header(HttpHeaders.Range, "bytes=0-15")
-                if (userAgent.isNotBlank()) {
-                    header(HttpHeaders.UserAgent, userAgent)
-                }
-            }.execute { resp ->
-                if (!resp.status.isSuccess()) return@execute ProbeResult(format = null, httpSucceeded = false)
-                val ct = resp.headers[HttpHeaders.ContentType]
-                if (!isGenericBinaryContentType(ct)) {
-                    return@execute ProbeResult(format = null, httpSucceeded = true)
-                }
-                val channel = resp.bodyAsChannel()
-                val buf = ByteArray(16)
-                var total = 0
-                while (total < buf.size) {
-                    coroutineContext.ensureActive()
-                    val n = channel.readAvailable(buf, total, buf.size - total)
-                    if (n < 0) break
-                    if (n == 0) {
-                        if (channel.isClosedForRead) break
-                        continue
-                    }
-                    total += n
-                }
-                channel.cancel(null)
-                if (total <= 0) return@execute ProbeResult(format = null, httpSucceeded = true)
-                val bytes = if (total == buf.size) buf else buf.copyOf(total)
-                ProbeResult(format = detectAudioFormatFromMagic(bytes) ?: fallback, httpSucceeded = true)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            ProbeResult(format = null, httpSucceeded = false)
-        }
-    }
-
-    private fun tryFallbackDownload(gen: Long, originalError: String): Boolean {
-        if (gen != loadGeneration || fallbackDownloadAttempted) return false
-        if (currentExpectFlac) return false
-        val remoteUrl = currentLoadUrl ?: return false
-        if (!remoteUrl.startsWith("http://", ignoreCase = true) && !remoteUrl.startsWith("https://", ignoreCase = true)) {
-            return false
-        }
-
-        fallbackDownloadAttempted = true
-        finishCrossfade()
-        clearItemObservers()
-        incomingTapState?.let {
-            it.clearDjFrame()
-            it.isActive = false
-        }
-        incomingTapState = null
-        activeTapState?.isActive = false
-        activeTapState = null
-        BassMeterBus.reset()
-        player?.currentItem?.audioMix = null
-        player?.pause()
-        _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
-
-        val ua = currentUserAgent
-        val prevFormat = currentDetectedFormat
-        prepareJob?.cancel()
-        prepareJob = scope.launch {
-            val localPath = withContext(Dispatchers.Default) {
-                downloadToTempAudioFile(remoteUrl, ua, prevFormat)
-            }
-            if (gen != loadGeneration) {
-                if (localPath != null && localPath != lastTempFilePath) {
-                    runCatching { NSFileManager.defaultManager.removeItemAtPath(localPath, error = null) }
-                }
-                return@launch
-            }
-            if (localPath != null) {
-                val prevPath = lastTempFilePath
-                if (prevPath != null && prevPath != localPath) {
-                    runCatching { NSFileManager.defaultManager.removeItemAtPath(prevPath, error = null) }
-                }
-                lastTempFilePath = localPath
-                attachAndStartItem(
-                    gen = gen,
-                    nsUrl = NSURL.fileURLWithPath(localPath),
-                    userAgent = "",
-                    overrideMimeType = null,
-                    autoPlay = desiredPlaying,
-                )
-            } else {
-                directStreamOfflineBypassUntil = null
-                reportError(originalError)
-            }
-        }
+    override fun onWillStartPlayback(): Boolean {
+        activateAudioSession(force = false)
         return true
     }
 
-    private suspend fun downloadToTempAudioFile(
-        url: String,
-        userAgent: String,
-        hintedFormat: DetectedAudioFormat?,
-    ): String? {
-        val dir = streamCacheDir ?: return null
-        var createdPath: String? = null
-        var succeeded = false
-        try {
-            val resultPath = httpClient.prepareGet(url) {
-                if (userAgent.isNotBlank()) {
-                    header(HttpHeaders.UserAgent, userAgent)
-                }
-                timeout {
-                    connectTimeoutMillis = 5_000
-                    requestTimeoutMillis = 30_000
-                    socketTimeoutMillis = 15_000
-                }
-            }.execute { resp ->
-                if (!resp.status.isSuccess()) return@execute null
-                val expectedLen = resp.contentLength()
-                if (expectedLen != null && expectedLen > MAX_FALLBACK_DOWNLOAD_BYTES) {
-                    return@execute null
-                }
-
-                val channel = resp.bodyAsChannel()
-                val chunk = ByteArray(FALLBACK_BUFFER_SIZE)
-                var firstLen = 0
-                while (firstLen < 16) {
-                    coroutineContext.ensureActive()
-                    val n = channel.readAvailable(chunk, firstLen, chunk.size - firstLen)
-                    if (n < 0) break
-                    if (n == 0) {
-                        if (channel.isClosedForRead) break
-                        continue
-                    }
-                    firstLen += n
-                }
-                if (firstLen <= 0) {
-                    channel.cancel(null)
-                    return@execute null
-                }
-
-                val magicSlice = if (firstLen >= 16) chunk.copyOf(16) else chunk.copyOf(firstLen)
-                val fmt = detectAudioFormatFromMagic(magicSlice)
-                    ?: hintedFormat
-                    ?: DetectedAudioFormat("audio/mpeg", "mp3")
-                val nonce = NSUUID().UUIDString.lowercase().take(8)
-                val fileName = "stream_${url.hashCode().toUInt().toString(16)}_$nonce.${fmt.extension}"
-                val targetPath = "$dir/$fileName"
-                createdPath = targetPath
-
-                val file = fopen(targetPath, "wb") ?: run {
-                    channel.cancel(null)
-                    return@execute null
-                }
-                var fileClosed = false
-                try {
-                    if (!writeBytes(file, chunk, firstLen)) {
-                        channel.cancel(null)
-                        return@execute null
-                    }
-                    var totalBytes = firstLen.toLong()
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val n = channel.readAvailable(chunk, 0, chunk.size)
-                        if (n < 0) break
-                        if (n == 0) {
-                            if (channel.isClosedForRead) break
-                            continue
-                        }
-                        totalBytes += n.toLong()
-                        if (totalBytes > MAX_FALLBACK_DOWNLOAD_BYTES) {
-                            channel.cancel(null)
-                            return@execute null
-                        }
-                        if (!writeBytes(file, chunk, n)) {
-                            channel.cancel(null)
-                            return@execute null
-                        }
-                    }
-                    if (fclose(file) != 0) return@execute null
-                    fileClosed = true
-                    targetPath
-                } finally {
-                    if (!fileClosed) {
-                        runCatching { fclose(file) }
-                    }
-                }
-            }
-            succeeded = resultPath != null
-            return resultPath
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            return null
-        } finally {
-            if (!succeeded) {
-                deleteTempFile(createdPath)
-            }
-        }
-    }
-
-    private fun writeBytes(file: CPointer<FILE>, bytes: ByteArray, length: Int): Boolean {
-        if (length <= 0) return true
-        return bytes.usePinned { pinned ->
-            fwrite(pinned.addressOf(0), 1uL, length.toULong(), file) == length.toULong()
-        }
-    }
-
-    private fun startCrossfade() {
-        val incoming = player ?: return
-        val outgoing = outgoingPlayer ?: return
-        if (fadeJob?.isActive == true) return
-        fadeJob?.cancel()
-        val elapsedBeforeStart = fadeElapsedMs
-        val startedAt = TimeSource.Monotonic.markNow()
-        fadeJob = scope.launch {
-            while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
-                fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
-                val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
-                applyCrossfadeProgress(progress)
-                if (progress >= 1f) {
-                    finishCrossfade()
-                    return@launch
-                }
-                delay(25L)
-            }
-        }
-    }
-
-    private fun applyCrossfadeProgress(progress: Float) {
-        val incoming = player ?: return
-        val outgoing = outgoingPlayer ?: return
-        val baseVolume = loudness.gainFor(volume)
-        if (!fadeDjMode) {
-            incomingGain = progress
-            outgoingGain = 1f - progress
-            val headroom = crossfadePairHeadroom(outgoingGain, incomingGain)
-            incoming.volume = (baseVolume * incomingGain * headroom).coerceIn(0f, 1f)
-            outgoing.volume = (baseVolume * outgoingGain * headroom).coerceIn(0f, 1f)
-            return
-        }
-
-        val liveIncomingBpm = DjTelemetryBus.detectedBpm.takeIf { it.isFinite() && it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
-        if (!incomingTrimLatched && fadeDjSettings.autoGainMatch && fadeDjSettings.engineVersion == DjEngineVersion.V2) {
-            val outRms = DjTelemetryBus.lastOutgoingRms
-            val inRms = DjTelemetryBus.recentRms
-            if (outRms != null && outRms > 1e-4f && inRms > 1e-4f) {
-                fadeIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outRms, inRms)
-                incomingTrimLatched = true
-            }
-        }
-        val pair = DjMixEvaluator.evaluate(
-            settings = fadeDjSettings,
-            progress = progress,
-            outgoingBpm = fadeOutgoingBpm,
-            incomingBpm = fadeIncomingBpm ?: liveIncomingBpm,
-            quantizedSwapPoint = fadeQuantizedSwapPoint,
-            incomingGainTrim = fadeIncomingGainTrim,
-        )
-        incomingTapState?.setDjFrame(pair.incoming)
-        outgoingTapState?.setDjFrame(pair.outgoing)
-        if (fadeDjSettings.engineVersion == DjEngineVersion.V2) {
-            DjTelemetryBus.onTransitionState(
-                active = true,
-                progress = progress,
-                style = fadeDjSettings.transitionStyle,
-            )
-        }
-        incomingGain = pair.incoming.volume
-        outgoingGain = pair.outgoing.volume
-        val inTapActive = incomingTapState?.canProcessDjBands == true
-        val outTapActive = outgoingTapState?.canProcessDjBands == true
-        val incomingPlayerGain = if (inTapActive) 1f else pair.incoming.weightedScalarGain()
-        val outgoingPlayerGain = if (outTapActive) 1f else pair.outgoing.weightedScalarGain()
-        val effectiveInGain = if (inTapActive) pair.incoming.volume else incomingPlayerGain
-        val effectiveOutGain = if (outTapActive) pair.outgoing.volume else outgoingPlayerGain
-        val headroom = crossfadePairHeadroom(effectiveOutGain, effectiveInGain)
-        incoming.volume = (baseVolume * incomingPlayerGain * headroom).coerceIn(0f, 1f)
-        outgoing.volume = (baseVolume * outgoingPlayerGain * headroom).coerceIn(0f, 1f)
-        if (fadeDjSettings.engineVersion == DjEngineVersion.V2) {
-            applyPlayerRateAndPitch(incoming, pair.incoming.playbackRate, pair.incoming.preservePitch, isIncoming = true)
-            applyPlayerRateAndPitch(outgoing, pair.outgoing.playbackRate, pair.outgoing.preservePitch, isIncoming = false)
-        }
-    }
-
-    private fun applyPlayerRateAndPitch(
-        avPlayer: AVPlayer,
-        rate: Float,
-        preservePitch: Boolean,
-        isIncoming: Boolean,
+    override fun onPlaybackStateChanged(
+        isPlaying: Boolean,
+        isAudible: Boolean,
+        status: PlaybackStatus,
     ) {
-        val targetRate = rate.coerceIn(0.2f, 1.5f)
-        val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
-        val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
-        val rateDiffersFromCached = abs(targetRate - prevRate) >= 0.015f
-        val rateDiffersFromPlayer = avPlayer.rate > 0f && abs(targetRate - avPlayer.rate) >= 0.015f
-        if (!rateDiffersFromCached && !rateDiffersFromPlayer && preservePitch == prevPreserve) return
-
-        val pitchChanged = preservePitch != prevPreserve
-        val item = avPlayer.currentItem
-        if (item != null && pitchChanged) {
-            item.audioTimePitchAlgorithm = if (preservePitch) {
-                AVAudioTimePitchAlgorithmTimeDomain
-            } else {
-                AVAudioTimePitchAlgorithmVarispeed
-            }
-            if (isIncoming) {
-                lastIncomingPreservePitch = preservePitch
-            } else {
-                lastOutgoingPreservePitch = preservePitch
-            }
-        }
-        if (avPlayer.rate > 0f && (rateDiffersFromCached || rateDiffersFromPlayer)) {
-            val prevMark = if (isIncoming) lastIncomingRateUpdateMark else lastOutgoingRateUpdateMark
-            if (!pitchChanged && prevMark != null && prevMark.elapsedNow().inWholeMilliseconds < 100L) {
-                return
-            }
-            avPlayer.rate = targetRate
-            val nowMark = TimeSource.Monotonic.markNow()
-            if (isIncoming) {
-                lastIncomingRate = targetRate
-                lastIncomingRateUpdateMark = nowMark
-            } else {
-                lastOutgoingRate = targetRate
-                lastOutgoingRateUpdateMark = nowMark
-            }
+        OfflineDownloadBridge.isMusicPlaying = isPlaying
+        if (status == PlaybackStatus.Idle ||
+            status == PlaybackStatus.Ended ||
+            status == PlaybackStatus.Error
+        ) {
+            deactivateAudioSession()
         }
     }
 
-    private fun startReadyPlayer(avPlayer: AVPlayer, item: AVPlayerItem, gen: Long) {
-        if (gen != loadGeneration || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
-        if (playbackStartedGen == gen || pendingSeekGen == gen) return
-        tryAttachOptionalAudioTap(item, gen)
-        activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
-
-        fun finishStart() {
-            if (gen != loadGeneration || !desiredPlaying || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
-            if (playbackStartedGen == gen) return
-            if (outgoingPlayer != null && fadeDjMode) {
-                applyCrossfadeProgress(currentCrossfadeProgress())
-            }
-            avPlayer.play()
-            playbackStartedGen = gen
-            if (outgoingPlayer != null && fadeDjMode) {
-                applyCrossfadeProgress(currentCrossfadeProgress())
-            }
-            startCrossfade()
-            _state.update {
-                if (it.playbackInstanceId != gen) it else it.copy(
-                    status = PlaybackStatus.Playing,
-                    error = null,
-                    buffering = avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
-                )
-            }
-        }
-
-        val cue = if (cueInAppliedGen != gen) pendingCueInSec else 0f
-        pendingCueInSec = 0f
-        cueInAppliedGen = gen
-        if (!cue.isFinite() || cue <= 0.05f) {
-            finishStart()
-            return
-        }
-        val durSec = CMTimeGetSeconds(item.duration)
-        val fadeDurSec = fadeDurationMs / 1000.0
-        val clamped = if (durSec.isFinite() && durSec > 0.0) {
-            val maxCue = (durSec - fadeDurSec - 2.0).coerceAtLeast(0.0)
-            cue.toDouble().coerceIn(0.0, maxCue)
-        } else {
-            cue.coerceIn(0f, 360f).toDouble()
-        }
-        if (clamped <= 0.05) {
-            finishStart()
-            return
-        }
-        pendingSeekGen = gen
-        avPlayer.seekToTime(
-            CMTimeMakeWithSeconds(clamped, 1000),
-            toleranceBefore = kCMTimeZero.readValue(),
-            toleranceAfter = kCMTimeZero.readValue(),
-            completionHandler = { finished ->
-                scope.launch {
-                    if (pendingSeekGen == gen) {
-                        pendingSeekGen = -1L
-                    }
-                    if (finished && gen == loadGeneration && desiredPlaying &&
-                        sameObjC(player, avPlayer) && sameObjC(avPlayer.currentItem, item)
-                    ) {
-                        finishStart()
-                    }
-                }
-            },
-        )
-    }
-
-    private fun currentCrossfadeProgress(): Float =
-        if (fadeDurationMs <= 0L) 0f else (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
-
-    private fun finishCrossfade() {
-        fadeJob?.cancel()
-        fadeJob = null
-        incomingTapState?.clearDjFrame(smooth = true)
-        outgoingTapState?.clearDjFrame(smooth = false)
-        outgoingTapState?.isActive = false
-        if (outgoingTapState != null && activeTapState === outgoingTapState) {
-            activeTapState = incomingTapState
-        }
-        incomingTapState = null
-        outgoingTapState = null
-        val outgoing = outgoingPlayer
-        outgoingPlayer = null
-        outgoing?.pause()
-        outgoing?.currentItem?.let(::evictPlayerItem)
-        outgoing?.replaceCurrentItemWithPlayerItem(null)
-        deleteTempFile(outgoingTempFilePath)
-        outgoingTempFilePath = null
-        incomingGain = 1f
-        outgoingGain = 1f
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingRateUpdateMark = null
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingRateUpdateMark = null
-        fadeIncomingBpm = null
-        player?.let { current ->
-            current.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
-            if (current.rate > 0f) {
-                current.rate = 1f
-            }
-            current.volume = loudness.gainFor(volume)
-        }
-        DjTelemetryBus.onTransitionState(false, 0f, null)
-    }
-
-    override fun play() {
-        if (prepareJob?.isActive == true) {
-            wasPlayingBeforeInterruption = false
-            desiredPlaying = true
-            OfflineDownloadBridge.isMusicPlaying = true
-            configureAudioSession()
-            outgoingPlayer?.play()
-            _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
-            return
-        }
-        val avPlayer = player
-        val item = avPlayer?.currentItem
-        if (avPlayer == null || item == null) return
-        if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
-            logPlayerError("AVPlayerItem failed (play)", item.error ?: avPlayer.error)
-            if (tryRetryWithoutAudioTap(item, loadGeneration)) return
-            reportError(item.error?.localizedDescription ?: avPlayer.error?.localizedDescription ?: "Ошибка воспроизведения аудио")
-            return
-        }
-        wasPlayingBeforeInterruption = false
-        desiredPlaying = true
-        OfflineDownloadBridge.isMusicPlaying = true
-        configureAudioSession()
-        outgoingPlayer?.play()
-        if (_state.value.status == PlaybackStatus.Ended) {
-            avPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
-        }
-        val itemReady = item.status == AVPlayerItemStatusReadyToPlay
-        if (itemReady) {
-            startReadyPlayer(avPlayer, item, loadGeneration)
-        }
-        val nextStatus = if (itemReady && playbackStartedGen == loadGeneration) {
-            PlaybackStatus.Playing
-        } else {
-            PlaybackStatus.Loading
-        }
-        _state.update {
-            it.copy(
-                status = nextStatus,
-                error = null,
-                buffering = avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
-            )
-        }
-        startPolling(loadGeneration)
-    }
-
-    override fun pause() {
-        wasPlayingBeforeInterruption = false
-        desiredPlaying = false
-        playbackStartedGen = -1L
-        stalledPlayRetryGen = -1L
-        OfflineDownloadBridge.isMusicPlaying = false
-        player?.pause()
-        fadeJob?.cancel()
-        fadeJob = null
-        outgoingPlayer?.pause()
-        lastIncomingRate = 1f
-        lastIncomingRateUpdateMark = null
-        lastOutgoingRate = 1f
-        lastOutgoingRateUpdateMark = null
-        positionJob?.cancel()
-        activeTapState?.isActive = false
-        BassMeterBus.reset()
-        if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
-            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
-        }
-    }
-
-    override fun stop() {
-        pendingCueInSec = 0f
-        finishCrossfade()
-        clearPreload()
-        loadGeneration++
-        playbackStartedGen = -1L
-        pendingSeekGen = -1L
-        cueInAppliedGen = -1L
-        tapDisabledForGen = -1L
-        tapFreeRetryAttemptedForGen = -1L
-        stalledPlayRetryGen = -1L
-        lastProbeSucceededForGen = -1L
-        prepareJob?.cancel()
-        prepareJob = null
-        wasPlayingBeforeInterruption = false
-        desiredPlaying = false
-        OfflineDownloadBridge.isMusicPlaying = false
-        clearItemObservers()
-        activeTapState?.isActive = false
-        activeTapState = null
-        BassMeterBus.reset()
-        player?.pause()
-        player?.currentItem?.let(::evictPlayerItem)
-        player?.replaceCurrentItemWithPlayerItem(null)
-        deleteTempFile(lastTempFilePath)
-        lastTempFilePath = null
-        deleteTempFile(outgoingTempFilePath)
-        outgoingTempFilePath = null
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = loadGeneration)
-    }
-
-    override fun seekTo(positionSec: Float) {
-        if (!positionSec.isFinite()) return
-        finishCrossfade()
-        pendingCueInSec = 0f
-        cueInAppliedGen = loadGeneration
-        val clamped = positionSec.coerceAtLeast(0f)
-        _state.update { cur ->
-            val nextStatus = if (cur.status == PlaybackStatus.Ended && (cur.durationSec <= 0f || clamped < cur.durationSec)) {
-                PlaybackStatus.Paused
-            } else {
-                cur.status
-            }
-            cur.copy(status = nextStatus, positionSec = clamped)
-        }
-        player?.seekToTime(CMTimeMakeWithSeconds(clamped.toDouble(), 1000))
-    }
-
-    override fun setVolume(volume: Float) {
-        this.volume = volume.coerceIn(0f, 1f)
-        if (outgoingPlayer != null) {
-            applyCrossfadeProgress(currentCrossfadeProgress())
-        } else {
-            player?.volume = loudness.gainFor(this.volume)
-        }
-    }
-
-    override fun setLoudness(loudness: AudioLoudness) {
-        this.loudness = loudness
-        if (outgoingPlayer != null) {
-            applyCrossfadeProgress(currentCrossfadeProgress())
-        } else {
-            player?.volume = loudness.gainFor(this.volume)
-        }
-    }
-
-    override fun setMuted(muted: Boolean) {
-        this.muted = muted
-        player?.muted = muted
-        outgoingPlayer?.muted = muted
-    }
-
-    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
-        if (url.isBlank() || url == currentLoadUrl || url == preloadedUrl) return
-        clearPreload()
-
-        val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
-        val nsUrl = if (url.startsWith("/")) {
-            NSURL.fileURLWithPath(url)
-        } else {
-            NSURL.URLWithString(url)
-        } ?: return
-
-        val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
-        preloadedUrl = url
-        if (!isRemote || hasRecognizedAudioExtension(url)) {
-            preloadedDetectedFormat = null
-            preparePreloadedItem(
-                createPlayerItem(
-                    nsUrl = nsUrl,
-                    userAgent = if (isRemote) userAgent else "",
-                    overrideMimeType = null,
-                    forwardBufferDurationSec = 10.0,
-                ),
-            )
-            return
-        }
-
-        preloadJob = scope.launch {
-            val probed = probeRemoteFormat(url, userAgent, expectFlac)
-            if (!isActive || preloadedUrl != url) return@launch
-            preloadedDetectedFormat = probed.format
-            preparePreloadedItem(
-                createPlayerItem(
-                    nsUrl = nsUrl,
-                    userAgent = userAgent,
-                    overrideMimeType = probed.format?.mimeType,
-                    forwardBufferDurationSec = 10.0,
-                ),
-            )
-            preloadJob = null
-        }
-    }
-
-    private fun preparePreloadedItem(item: AVPlayerItem) {
-        preloadPlayer?.let { oldPreload ->
-            oldPreload.pause()
-            oldPreload.currentItem?.let(::evictPlayerItem)
-            oldPreload.replaceCurrentItemWithPlayerItem(null)
-        }
-        item.preferredForwardBufferDuration = 10.0
-        item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration"), completionHandler = null)
-        val warmPlayer = AVPlayer().also {
-            it.allowsExternalPlayback = true
-            it.muted = true
-            it.automaticallyWaitsToMinimizeStalling = true
-            it.pause()
-        }
-        warmPlayer.replaceCurrentItemWithPlayerItem(item)
-        warmPlayer.pause()
-        preloadPlayer = warmPlayer
-        preloadedItem = item
-    }
-
-    override fun clearPreload() {
-        preloadJob?.cancel()
-        preloadJob = null
-        preloadPlayer?.pause()
-        preloadPlayer?.replaceCurrentItemWithPlayerItem(null)
-        preloadedItem?.let(::evictPlayerItem)
-        preloadPlayer = null
-        preloadedUrl = null
-        preloadedItem = null
-        preloadedDetectedFormat = null
-    }
-
-    override fun release() {
-        finishCrossfade()
-        clearPreload()
-        loadGeneration++
-        playbackStartedGen = -1L
-        pendingSeekGen = -1L
-        cueInAppliedGen = -1L
-        tapDisabledForGen = -1L
-        tapFreeRetryAttemptedForGen = -1L
-        stalledPlayRetryGen = -1L
-        lastProbeSucceededForGen = -1L
-        prepareJob?.cancel()
-        prepareJob = null
-        OfflineDownloadBridge.isMusicPlaying = false
-        clearItemObservers()
+    override fun onReleased() {
         clearSessionObservers()
-        activeTapState?.isActive = false
-        activeTapState = null
+        wasPlayingBeforeInterruption = false
+        OfflineDownloadBridge.isMusicPlaying = false
         BassMeterBus.reset()
-        player?.pause()
-        player?.currentItem?.let(::evictPlayerItem)
-        player?.replaceCurrentItemWithPlayerItem(null)
-        player = null
-        deleteTempFile(lastTempFilePath)
-        lastTempFilePath = null
-        deleteTempFile(outgoingTempFilePath)
-        outgoingTempFilePath = null
-        runCatching { httpClient.close() }
         deactivateAudioSession()
-        scope.cancel()
+        player = null
     }
 
-    private fun evictPlayerItem(item: AVPlayerItem) {
-        item.audioMix = null
-        item.cancelPendingSeeks()
-        (item.asset as? AVURLAsset)?.cancelLoading()
-    }
-
-    private fun sameObjC(a: NSObject?, b: NSObject?): Boolean = when {
-        a == null && b == null -> true
-        a == null || b == null -> false
-        else -> a.objcPtr() == b.objcPtr()
-    }
-
-    private fun logPlayerError(context: String, nsError: NSError?) {
-        val text = if (nsError == null) {
-            "[IosAudioPlayer] $context: unknown error"
-        } else {
-            "[IosAudioPlayer] $context: domain=${nsError.domain} code=${nsError.code} desc=${nsError.localizedDescription}"
-        }
-        NSLog(text.replace("%", "%%"))
-    }
-
-    private fun maybeActivateDirectStreamOfflineBypass(gen: Long, nsError: NSError?) {
-        if (nsError == null || lastProbeSucceededForGen != gen) return
-        if (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorNotConnectedToInternet) {
-            directStreamOfflineBypassUntil = TimeSource.Monotonic.markNow()
-        }
-    }
-
-    private fun deleteTempFile(path: String?) {
-        if (path == null) return
-        runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
-    }
-
-    private fun configureAudioSession() {
+    private fun activateAudioSession(force: Boolean = false) {
+        if (!force && audioSessionConfigured && audioSessionActive) return
         val session = AVAudioSession.sharedInstance()
         memScoped {
             val errorPtr = alloc<ObjCObjectVar<NSError?>>()
-            val ok = session.setCategory(
-                category = AVAudioSessionCategoryPlayback,
-                mode = AVAudioSessionModeDefault,
-                routeSharingPolicy = AVAudioSessionRouteSharingPolicyLongFormAudio,
-                options = 0uL,
-                error = errorPtr.ptr,
-            )
-            if (!ok || errorPtr.value != null) {
-                logPlayerError("AVAudioSession setCategory(LongFormAudio) failed", errorPtr.value)
-                errorPtr.value = null
-                val fallbackOk = session.setCategory(
-                    AVAudioSessionCategoryPlayback,
+            if (force || !audioSessionConfigured) {
+                val ok = session.setCategory(
+                    category = AVAudioSessionCategoryPlayback,
+                    mode = AVAudioSessionModeDefault,
+                    routeSharingPolicy = AVAudioSessionRouteSharingPolicyLongFormAudio,
+                    options = 0uL,
                     error = errorPtr.ptr,
                 )
-                if (!fallbackOk || errorPtr.value != null) {
-                    logPlayerError("AVAudioSession setCategory(Playback) fallback failed", errorPtr.value)
+                if (ok && errorPtr.value == null) {
+                    audioSessionConfigured = true
+                } else {
+                    logSessionError("setCategory(LongFormAudio) failed", errorPtr.value)
+                    errorPtr.value = null
+                    val fallbackOk = session.setCategory(
+                        AVAudioSessionCategoryPlayback,
+                        error = errorPtr.ptr,
+                    )
+                    if (fallbackOk && errorPtr.value == null) {
+                        audioSessionConfigured = true
+                    } else {
+                        logSessionError("setCategory(Playback) fallback failed", errorPtr.value)
+                    }
                 }
             }
-            errorPtr.value = null
-            val activeOk = session.setActive(true, error = errorPtr.ptr)
-            if (!activeOk || errorPtr.value != null) {
-                logPlayerError("AVAudioSession setActive(true) failed", errorPtr.value)
+            if (force || !audioSessionActive) {
+                errorPtr.value = null
+                val activeOk = session.setActive(true, error = errorPtr.ptr)
+                if (activeOk && errorPtr.value == null) {
+                    audioSessionActive = true
+                } else {
+                    logSessionError("setActive(true) failed", errorPtr.value)
+                }
             }
         }
     }
 
     private fun deactivateAudioSession() {
-        // Keep the audio session active while offline track downloads are in progress
-        // so iOS does not suspend the background download keep-alive.
-        if (com.yawave.app.network.OfflineDownloadBridge.isDownloadActive) return
+        // Keep the audio session active while offline track downloads or sync sessions
+        // are in progress so iOS does not suspend the background keep-alive.
+        if (OfflineDownloadBridge.isDownloadActive || PlatformSyncSessionKeeper.hasActiveSession) {
+            return
+        }
         val session = AVAudioSession.sharedInstance()
         memScoped {
             val errorPtr = alloc<ObjCObjectVar<NSError?>>()
@@ -1369,6 +173,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 error = errorPtr.ptr,
             )
         }
+        audioSessionActive = false
     }
 
     private fun registerSessionObservers() {
@@ -1383,34 +188,26 @@ internal class IosAudioPlayer : AudioPlayer {
             val userInfo = notification?.userInfo ?: return@addObserverForName
             val typeValue = userInfo[AVAudioSessionInterruptionTypeKey].toULongOrNull()
                 ?: return@addObserverForName
+            val optionsValue = userInfo[AVAudioSessionInterruptionOptionKey].toULongOrNull() ?: 0uL
+            val currentPlayer = player ?: return@addObserverForName
+
             when (typeValue) {
                 AVAudioSessionInterruptionTypeBegan -> {
-                    val wasActive = desiredPlaying || _state.value.status == PlaybackStatus.Playing
-                    wasPlayingBeforeInterruption = wasActive
-                    playbackStartedGen = -1L
-                    if (wasActive) {
-                        desiredPlaying = false
-                        OfflineDownloadBridge.isMusicPlaying = false
-                        player?.pause()
-                        fadeJob?.cancel()
-                        fadeJob = null
-                        outgoingPlayer?.pause()
-                        lastIncomingRate = 1f
-                        lastOutgoingRate = 1f
-                        positionJob?.cancel()
-                        activeTapState?.isActive = false
-                        BassMeterBus.reset()
-                        _state.update { it.copy(status = PlaybackStatus.Paused) }
-                    }
+                    audioSessionActive = false
+                    audioSessionConfigured = false
+                    wasPlayingBeforeInterruption = currentPlayer.isPlayingOrLoading()
+                    currentPlayer.pauseForSystemEvent()
+                    OfflineDownloadBridge.isMusicPlaying = false
+                    BassMeterBus.reset()
                 }
                 AVAudioSessionInterruptionTypeEnded -> {
-                    val optionsValue = userInfo[AVAudioSessionInterruptionOptionKey].toULongOrNull()
-                        ?: 0uL
-                    val shouldResume = (optionsValue and AVAudioSessionInterruptionOptionShouldResume) != 0uL
+                    val shouldResume =
+                        (optionsValue and AVAudioSessionInterruptionOptionShouldResume) != 0uL
                     val resume = wasPlayingBeforeInterruption && shouldResume
                     wasPlayingBeforeInterruption = false
                     if (resume) {
-                        play()
+                        activateAudioSession(force = true)
+                        currentPlayer.resumeFromSystemEvent()
                     }
                 }
             }
@@ -1421,354 +218,27 @@ internal class IosAudioPlayer : AudioPlayer {
             `object` = session,
             queue = NSOperationQueue.mainQueue,
         ) { notification ->
-            val userInfo = notification?.userInfo ?: return@addObserverForName
-            val reason = userInfo[AVAudioSessionRouteChangeReasonKey].toULongOrNull()
-                ?: return@addObserverForName
+            val userInfo = notification?.userInfo
+            val reason = userInfo?.get(AVAudioSessionRouteChangeReasonKey).toULongOrNull()
             if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
                 wasPlayingBeforeInterruption = false
-                if (desiredPlaying || _state.value.status == PlaybackStatus.Playing) {
-                    pause()
-                }
+                player?.pauseForSystemEvent()
             }
+            handler?.handleRouteOrSampleRateChange()
         }
-    }
 
-    private fun reportError(message: String) {
-        finishCrossfade()
-        playbackStartedGen = -1L
-        desiredPlaying = false
-        wasPlayingBeforeInterruption = false
-        OfflineDownloadBridge.isMusicPlaying = false
-        positionJob?.cancel()
-        clearItemObservers()
-        player?.currentItem?.audioMix = null
-        player?.pause()
-        activeTapState?.isActive = false
-        _state.update {
-            it.copy(
-                status = PlaybackStatus.Error,
-                error = message,
-                buffering = false,
-                playbackInstanceId = loadGeneration,
-            )
-        }
-    }
-
-    private fun observePlayerItem(item: AVPlayerItem, gen: Long) {
-        endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
-            name = AVPlayerItemDidPlayToEndTimeNotification,
-            `object` = item,
+        mediaResetObserver = center.addObserverForName(
+            name = AVAudioSessionMediaServicesWereResetNotification,
+            `object` = session,
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
-            if (gen != loadGeneration) return@addObserverForName
-            finishCrossfade()
-            playbackStartedGen = -1L
-            desiredPlaying = false
-            OfflineDownloadBridge.isMusicPlaying = false
-            positionJob?.cancel()
-            activeTapState?.isActive = false
-            BassMeterBus.reset()
-            _state.update { cur ->
-                cur.copy(
-                    status = PlaybackStatus.Ended,
-                    buffering = false,
-                    positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
-                )
+            audioSessionActive = false
+            audioSessionConfigured = false
+            if (player?.isPlayingOrLoading() == true) {
+                activateAudioSession(force = true)
             }
+            handler?.rebuildAudioEngineAfterMediaServicesReset()
         }
-        failedObserver = NSNotificationCenter.defaultCenter.addObserverForName(
-            name = AVPlayerItemFailedToPlayToEndTimeNotification,
-            `object` = item,
-            queue = NSOperationQueue.mainQueue,
-        ) { notification ->
-            if (gen != loadGeneration) return@addObserverForName
-            val nsError = notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
-            logPlayerError("AVPlayerItem failed to play to end", nsError)
-            val errMsg = nsError?.localizedDescription ?: "Ошибка воспроизведения аудио"
-            if (tryRetryWithoutAudioTap(item, gen)) return@addObserverForName
-            maybeActivateDirectStreamOfflineBypass(gen, nsError)
-            if (!tryFallbackDownload(gen, errMsg)) {
-                reportError(errMsg)
-            }
-        }
-    }
-
-    private fun startPolling(gen: Long) {
-        positionJob?.cancel()
-        positionJob = scope.launch {
-            var stalledSinceMark: TimeMark? = null
-            while (isActive && gen == loadGeneration) {
-                delay(if (playbackStartedGen == gen) 250L else 50L)
-                if (gen != loadGeneration) break
-                val avPlayer = player ?: break
-                val item = avPlayer.currentItem ?: break
-
-                if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
-                    val nsError = item.error ?: avPlayer.error
-                    logPlayerError("AVPlayerItem failed (polling)", nsError)
-                    val errMsg = nsError?.localizedDescription ?: "Не удалось загрузить аудио"
-                    if (tryRetryWithoutAudioTap(item, gen)) break
-                    maybeActivateDirectStreamOfflineBypass(gen, nsError)
-                    if (!tryFallbackDownload(gen, errMsg)) {
-                        reportError(errMsg)
-                    }
-                    break
-                }
-
-                val pos = CMTimeGetSeconds(avPlayer.currentTime())
-                val dur = CMTimeGetSeconds(item.duration)
-                val safePos = if (pos.isFinite() && pos >= 0.0) pos.toFloat() else _state.value.positionSec
-                val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
-
-                if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    // Pulse settings can change while this item is already playing.
-                    tryAttachOptionalAudioTap(item, gen)
-                    activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
-                    if (desiredPlaying && playbackStartedGen != gen && pendingSeekGen != gen) {
-                        startReadyPlayer(avPlayer, item, gen)
-                    }
-                    val nextStatus = when {
-                        !desiredPlaying -> PlaybackStatus.Paused
-                        playbackStartedGen == gen -> PlaybackStatus.Playing
-                        else -> PlaybackStatus.Loading
-                    }
-                    _state.update {
-                        it.copy(
-                            status = nextStatus,
-                            positionSec = safePos,
-                            durationSec = safeDur,
-                            error = null,
-                            buffering = desiredPlaying && avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
-                            playbackInstanceId = gen,
-                            bufferedPositionSec = maxOf(it.bufferedPositionSec, safePos),
-                        )
-                    }
-                    if (!desiredPlaying) {
-                        break
-                    }
-                    if (playbackStartedGen == gen &&
-                        avPlayer.timeControlStatus == AVPlayerTimeControlStatusPaused &&
-                        avPlayer.rate == 0f
-                    ) {
-                        val mark = stalledSinceMark ?: TimeSource.Monotonic.markNow().also { stalledSinceMark = it }
-                        val stalledMs = mark.elapsedNow().inWholeMilliseconds
-                        if (stalledPlayRetryGen != gen) {
-                            if (stalledMs >= 1_000L) {
-                                stalledPlayRetryGen = gen
-                                stalledSinceMark = TimeSource.Monotonic.markNow()
-                                configureAudioSession()
-                                avPlayer.play()
-                            }
-                        } else if (stalledMs >= 1_500L && item.audioMix != null) {
-                            if (tryRetryWithoutAudioTap(item, gen)) break
-                        }
-                    } else {
-                        stalledSinceMark = null
-                    }
-                } else {
-                    stalledSinceMark = null
-                    _state.update {
-                        it.copy(positionSec = safePos, durationSec = safeDur, buffering = desiredPlaying, playbackInstanceId = gen)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun clearItemObservers() {
-        positionJob?.cancel()
-        positionJob = null
-        val center = NSNotificationCenter.defaultCenter
-        endObserver?.let { center.removeObserver(it) }
-        endObserver = null
-        failedObserver?.let { center.removeObserver(it) }
-        failedObserver = null
-        audioTapAttachedGen = -1L
-        audioTapAttemptedGen = -1L
-    }
-
-    private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
-        val assetTrack = item.asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
-        val itemTrack = if (assetTrack == null) {
-            item.tracks
-                .mapNotNull { (it as? AVPlayerItemTrack)?.assetTrack }
-                .firstOrNull { it.mediaType == AVMediaTypeAudio }
-        } else {
-            null
-        }
-        val audioTrack = assetTrack ?: itemTrack ?: return false
-        val tapState = IosBeatTapState().apply {
-            isActive = BassMeterBus.captureEnabled && desiredPlaying
-        }
-        val tapStateRef = StableRef.create(tapState)
-        var tapRef: MTAudioProcessingTapRef? = null
-        val created = memScoped {
-            val callbacks = alloc<MTAudioProcessingTapCallbacks>().apply {
-                version = kMTAudioProcessingTapCallbacksVersion_0
-                clientInfo = tapStateRef.asCPointer()
-                init = staticCFunction { _, clientInfo, tapStorageOut ->
-                    try {
-                        if (tapStorageOut != null) {
-                            tapStorageOut.pointed.value = clientInfo
-                        }
-                    } catch (_: Throwable) {
-                    }
-                }
-                finalize = staticCFunction { tap ->
-                    try {
-                        val storage = MTAudioProcessingTapGetStorage(tap)
-                        storage?.asStableRef<IosBeatTapState>()?.dispose()
-                    } catch (_: Throwable) {
-                    }
-                }
-                prepare = staticCFunction { tap, maxFrames, processingFormat ->
-                    try {
-                        val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
-                            ?: return@staticCFunction
-                        val desc = processingFormat?.pointed ?: return@staticCFunction
-                        state.onPrepare(
-                            sampleRate = desc.mSampleRate,
-                            channels = desc.mChannelsPerFrame.toInt(),
-                            formatFlags = desc.mFormatFlags,
-                            bitsPerChannel = desc.mBitsPerChannel.toInt(),
-                            maxFrames = maxFrames.toInt(),
-                        )
-                    } catch (_: Throwable) {
-                    }
-                }
-                unprepare = staticCFunction { tap ->
-                    try {
-                        val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
-                        state?.onUnprepare()
-                    } catch (_: Throwable) {
-                    }
-                }
-                process = staticCFunction { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut ->
-                    try {
-                        val status = MTAudioProcessingTapGetSourceAudio(
-                            tap,
-                            numberFrames,
-                            bufferListInOut,
-                            flagsOut,
-                            null,
-                            numberFramesOut,
-                        )
-                        if (status != 0) return@staticCFunction
-                        val frames = numberFramesOut?.pointed?.value?.toInt() ?: 0
-                        if (frames <= 0 || bufferListInOut == null) return@staticCFunction
-                        val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
-                            ?: return@staticCFunction
-                        state.processAudioBuffers(bufferListInOut, frames)
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-            val tapOut = alloc<MTAudioProcessingTapRefVar>()
-            val status = MTAudioProcessingTapCreate(
-                kCFAllocatorDefault,
-                callbacks.ptr,
-                kMTAudioProcessingTapCreationFlag_PostEffects,
-                tapOut.ptr,
-            )
-            if (status == 0 && tapOut.value != null) {
-                tapRef = tapOut.value
-                true
-            } else {
-                false
-            }
-        }
-        if (!created || tapRef == null) {
-            tapStateRef.dispose()
-            return false
-        }
-        val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
-        params.setAudioTapProcessor(tapRef)
-        CFRelease(tapRef)
-        val mix = AVMutableAudioMix.audioMix()
-        mix.setInputParameters(listOf(params))
-        item.audioMix = mix
-        val isOutgoingTap = sameObjC(item, outgoingPlayer?.currentItem)
-        val isIncomingTap = outgoingPlayer != null && sameObjC(item, player?.currentItem)
-        if (isOutgoingTap) {
-            outgoingTapState = tapState
-            tapState.isActive = false
-        } else {
-            activeTapState?.isActive = false
-            activeTapState = tapState
-            if (isIncomingTap) incomingTapState = tapState
-        }
-        if (isIncomingTap || isOutgoingTap) {
-            if (fadeDjMode) {
-                applyCrossfadeProgress(currentCrossfadeProgress())
-            } else {
-                tapState.clearDjFrame()
-            }
-        }
-        return true
-    }
-
-    private fun tryRetryWithoutAudioTap(item: AVPlayerItem, gen: Long): Boolean {
-        if (gen != loadGeneration) return false
-        if (item.audioMix == null) return false
-        if (tapFreeRetryAttemptedForGen == gen) return false
-
-        val localTemp = lastTempFilePath
-        val url = currentLoadUrl
-        val targetNsUrl: NSURL
-        val targetUa: String
-        val targetMime: String?
-        if (localTemp != null) {
-            targetNsUrl = NSURL.fileURLWithPath(localTemp)
-            targetUa = ""
-            targetMime = null
-        } else if (url != null) {
-            val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
-            targetNsUrl = if (url.startsWith("/")) {
-                NSURL.fileURLWithPath(url)
-            } else {
-                NSURL.URLWithString(url)
-            } ?: return false
-            val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
-            targetUa = if (isRemote) currentUserAgent else ""
-            targetMime = currentDetectedFormat?.mimeType
-        } else {
-            return false
-        }
-
-        tapFreeRetryAttemptedForGen = gen
-        tapDisabledForGen = gen
-        playbackStartedGen = -1L
-        pendingSeekGen = -1L
-        stalledPlayRetryGen = -1L
-        item.audioMix = null
-        activeTapState?.isActive = false
-        activeTapState = null
-        incomingTapState?.let {
-            it.clearDjFrame()
-            it.isActive = false
-        }
-        incomingTapState = null
-        BassMeterBus.reset()
-        clearItemObservers()
-        player?.pause()
-        _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = desiredPlaying) }
-
-        attachAndStartItem(
-            gen = gen,
-            nsUrl = targetNsUrl,
-            userAgent = targetUa,
-            overrideMimeType = targetMime,
-            autoPlay = desiredPlaying,
-        )
-        return true
-    }
-
-    private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {
-        if (tapDisabledForGen == gen) return
-        val needsTap = BassMeterBus.captureEnabled || djMixEnabled || (fadeDjMode && outgoingPlayer != null)
-        if (!needsTap || audioTapAttemptedGen == gen) return
-        audioTapAttemptedGen = gen
-        if (attachBeatAudioTap(item)) audioTapAttachedGen = gen
     }
 
     private fun clearSessionObservers() {
@@ -1777,6 +247,13 @@ internal class IosAudioPlayer : AudioPlayer {
         interruptionObserver = null
         routeChangeObserver?.let { center.removeObserver(it) }
         routeChangeObserver = null
+        mediaResetObserver?.let { center.removeObserver(it) }
+        mediaResetObserver = null
+    }
+
+    private fun logSessionError(context: String, error: NSError?) {
+        val detail = error?.localizedDescription ?: "unknown error"
+        NSLog("[IosAudioPlayer] AVAudioSession %@: %@", context, detail)
     }
 
     /**
@@ -1794,334 +271,74 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 }
 
-private class IosBeatTapState {
-    @kotlin.concurrent.Volatile
-    var isActive: Boolean = true
-    private var sampleRate: Double = 44_100.0
-    private var channels: Int = 2
-    private var isFloat: Boolean = true
-    private var isNonInterleaved: Boolean = true
-    private var isSignedInt16: Boolean = false
-    private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
-    @kotlin.concurrent.Volatile
-    private var currentFrame: DjDeckDspFrame? = null
-    @kotlin.concurrent.Volatile
-    private var pendingDspReset: Boolean = false
-    @kotlin.concurrent.Volatile
-    private var frameGen: Int = 0
-    @kotlin.concurrent.Volatile
-    private var rampOutForGen: Int = -1
-    private var lastObservedGen: Int = 0
-    private var bypassRampActive: Boolean = false
-    private var bypassRampDoneFrames: Int = 0
-    private var bypassRampTotalFrames: Int = 1
-    @kotlin.concurrent.Volatile
-    var canProcessDjBands: Boolean = false
-        private set
-    private val djDsp: DjDspProcessor = DjDspProcessor()
-    private val djPairScratch: FloatArray = FloatArray(2)
-    private var djLeftScratch: FloatArray = FloatArray(4096)
-    private var djRightScratch: FloatArray = FloatArray(4096)
-    private var djInterleavedScratch: FloatArray = FloatArray(8192)
-    private val nonInterleaved1Ch: Array<FloatArray> = arrayOf(djLeftScratch)
-    private val nonInterleaved2Ch: Array<FloatArray> = arrayOf(djLeftScratch, djRightScratch)
+/**
+ * Safe fallback backend when [IosNativeAudioBridge] has not been registered (e.g. isolated unit tests).
+ */
+private class UnavailableIosNativeAudioBackend : NativeAudioBackend {
+    @Volatile
+    private var snapshot = NativeEngineSnapshot()
 
-    fun onPrepare(
-        sampleRate: Double,
-        channels: Int,
-        formatFlags: UInt,
-        bitsPerChannel: Int,
-        maxFrames: Int,
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+        genId: Long,
+        retireFadeOutMs: Float,
     ) {
-        val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
-        val safeChannels = channels.coerceAtLeast(1)
-        val safeMaxFrames = maxOf(4096, maxFrames)
-        val neededInterleaved = maxOf(8192, safeMaxFrames * maxOf(2, safeChannels))
-        if (djLeftScratch.size < safeMaxFrames) {
-            djLeftScratch = FloatArray(safeMaxFrames)
-            nonInterleaved1Ch[0] = djLeftScratch
-            nonInterleaved2Ch[0] = djLeftScratch
-        }
-        if (djRightScratch.size < safeMaxFrames) {
-            djRightScratch = FloatArray(safeMaxFrames)
-            nonInterleaved2Ch[1] = djRightScratch
-        }
-        if (djInterleavedScratch.size < neededInterleaved) {
-            djInterleavedScratch = FloatArray(neededInterleaved)
-        }
-        this.sampleRate = sr
-        this.channels = safeChannels
-        this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u && bitsPerChannel == 32
-        this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
-        this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
-        this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = this.channels)
-        this.djDsp.prepare(sr, this.channels)
-        this.pendingDspReset = false
-        this.canProcessDjBands = this.isFloat || this.isSignedInt16
-    }
-
-    fun onUnprepare() {
-        if (isActive) BassMeterBus.reset()
-    }
-
-    fun setDjFrame(frame: DjDeckDspFrame?) {
-        currentFrame = frame
-        djDsp.setFrame(frame)
-        rampOutForGen = -1
-        frameGen = frameGen + 1
-    }
-
-    fun clearDjFrame(smooth: Boolean = false) {
-        val frame = currentFrame
-        if (!smooth || frame == null || !canProcessDjBands) {
-            currentFrame = null
-            djDsp.setFrame(null)
-            pendingDspReset = true
-            rampOutForGen = -1
-            frameGen = frameGen + 1
-            return
-        }
-        val unity = frame.copy(
-            volume = 1f,
-            lowGain = 1f,
-            midGain = 1f,
-            highGain = 1f,
-            filterMode = DjDeckFilterMode.Bypass,
-            echoWet = 0f,
-            echoFeedback = 0f,
-            limiterMode = DjLimiterMode.Off,
+        snapshot = NativeEngineSnapshot(
+            status = PlaybackStatus.Error,
+            activeGenId = genId,
+            errorMessage = "iOS native audio engine is not registered",
         )
-        currentFrame = unity
-        djDsp.setFrame(unity)
-        val nextGen = frameGen + 1
-        rampOutForGen = nextGen
-        frameGen = nextGen
     }
 
-    fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
-        val meterActive = isActive && BassMeterBus.captureEnabled
-        val gen = frameGen
-        if (gen != lastObservedGen) {
-            lastObservedGen = gen
-            bypassRampDoneFrames = 0
-            val wantRamp = (rampOutForGen == gen)
-            bypassRampActive = wantRamp
-            if (wantRamp) {
-                bypassRampTotalFrames = (sampleRate * 0.04).toInt().coerceAtLeast(1)
-            }
-        }
-        val processDj = currentFrame != null && canProcessDjBands
-        if (!meterActive && !processDj) return
-        if (processDj && pendingDspReset) {
-            pendingDspReset = false
-            djDsp.reset()
-        }
-        val list = bufferListPtr.pointed
-        val numBuffers = list.mNumberBuffers.toInt()
-        if (numBuffers <= 0 || frames <= 0) return
+    override fun preloadNext(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) = Unit
 
-        val rampingOut = processDj && bypassRampActive
-        val rampTotal = bypassRampTotalFrames.coerceAtLeast(1)
+    override fun clearPreload() = Unit
 
-        if (isFloat) {
-            if (isNonInterleaved) {
-                val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                val ptr1 = if (numBuffers >= 2 && channels >= 2) {
-                    list.mBuffers[1].mData?.reinterpret<FloatVar>()
-                } else {
-                    null
-                }
-                val maxChunk = minOf(djLeftScratch.size, djRightScratch.size)
-                var offset = 0
-                while (offset < frames) {
-                    val chunk = minOf(maxChunk, frames - offset)
-                    for (i in 0 until chunk) {
-                        djLeftScratch[i] = ptr0[offset + i]
-                    }
-                    if (ptr1 != null) {
-                        for (i in 0 until chunk) {
-                            djRightScratch[i] = ptr1[offset + i]
-                        }
-                    }
-                    // Meter dry incoming/active PCM before djDsp modifies buffers in-place
-                    if (meterActive) {
-                        bassMeter.processFloatBuffer(
-                            djLeftScratch,
-                            if (ptr1 != null) djRightScratch else null,
-                            chunk,
-                        )
-                    }
-                    if (processDj) {
-                        if (ptr1 != null) {
-                            djDsp.processNonInterleaved(nonInterleaved2Ch, chunk)
-                            if (rampingOut) {
-                                val baseFrame = bypassRampDoneFrames + offset
-                                for (i in 0 until chunk) {
-                                    val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
-                                    val wetMix = 1f - dryMix
-                                    val idx = offset + i
-                                    ptr0[idx] = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
-                                    ptr1[idx] = djRightScratch[i] * wetMix + ptr1[idx] * dryMix
-                                }
-                            } else {
-                                for (i in 0 until chunk) {
-                                    ptr0[offset + i] = djLeftScratch[i]
-                                    ptr1[offset + i] = djRightScratch[i]
-                                }
-                            }
-                        } else {
-                            djDsp.processNonInterleaved(nonInterleaved1Ch, chunk)
-                            if (rampingOut) {
-                                val baseFrame = bypassRampDoneFrames + offset
-                                for (i in 0 until chunk) {
-                                    val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
-                                    val wetMix = 1f - dryMix
-                                    val idx = offset + i
-                                    ptr0[idx] = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
-                                }
-                            } else {
-                                for (i in 0 until chunk) {
-                                    ptr0[offset + i] = djLeftScratch[i]
-                                }
-                            }
-                        }
-                    }
-                    offset += chunk
-                }
-            } else {
-                val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels).coerceAtLeast(1)
-                if (djInterleavedScratch.size < chCount) return
-                val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                val maxChunkFrames = djInterleavedScratch.size / chCount
-                var frameOffset = 0
-                while (frameOffset < frames) {
-                    val chunkFrames = minOf(maxChunkFrames, frames - frameOffset)
-                    val sampleOffset = frameOffset * chCount
-                    val chunkSamples = chunkFrames * chCount
-                    for (i in 0 until chunkSamples) {
-                        djInterleavedScratch[i] = ptr[sampleOffset + i]
-                    }
-                    // Meter dry incoming/active PCM before djDsp modifies buffers in-place
-                    if (meterActive) {
-                        bassMeter.processInterleavedFloat(djInterleavedScratch, chunkFrames, chCount)
-                    }
-                    if (processDj) {
-                        djDsp.processInterleaved(djInterleavedScratch, chunkFrames, chCount)
-                        if (rampingOut) {
-                            val baseFrame = bypassRampDoneFrames + frameOffset
-                            for (f in 0 until chunkFrames) {
-                                val dryMix = ((baseFrame + f).toFloat() / rampTotal).coerceIn(0f, 1f)
-                                val wetMix = 1f - dryMix
-                                val localBase = f * chCount
-                                val ptrBase = sampleOffset + localBase
-                                for (c in 0 until chCount) {
-                                    ptr[ptrBase + c] = djInterleavedScratch[localBase + c] * wetMix + ptr[ptrBase + c] * dryMix
-                                }
-                            }
-                        } else {
-                            for (i in 0 until chunkSamples) {
-                                ptr[sampleOffset + i] = djInterleavedScratch[i]
-                            }
-                        }
-                    }
-                    frameOffset += chunkFrames
-                }
-            }
-        } else if (isSignedInt16) {
-            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels).coerceAtLeast(1)
-            val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
-            val ptr1 = if (isNonInterleaved && numBuffers >= 2 && channels >= 2) {
-                list.mBuffers[1].mData?.reinterpret<ShortVar>()
-            } else {
-                null
-            }
-            val maxChunk = djLeftScratch.size
-            var frameOffset = 0
-            while (frameOffset < frames) {
-                val chunk = minOf(maxChunk, frames - frameOffset)
-                // Meter dry incoming/active PCM before djDsp modifies buffers in-place
-                if (meterActive) {
-                    if (isNonInterleaved) {
-                        for (i in 0 until chunk) {
-                            val pos = frameOffset + i
-                            val s0 = ptr0[pos] / 32768f
-                            djLeftScratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[pos] / 32768f) else s0
-                        }
-                    } else {
-                        var idx = frameOffset * chCount
-                        for (i in 0 until chunk) {
-                            val s0 = ptr0[idx] / 32768f
-                            djLeftScratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
-                            idx += chCount
-                        }
-                    }
-                    bassMeter.processFloatBuffer(djLeftScratch, null, chunk)
-                }
-                if (processDj) {
-                    val baseFrame = bypassRampDoneFrames + frameOffset
-                    if (isNonInterleaved) {
-                        for (i in 0 until chunk) {
-                            val pos = frameOffset + i
-                            val s0 = ptr0[pos] / 32768f
-                            val s1 = if (ptr1 != null) ptr1[pos] / 32768f else s0
-                            djDsp.processSamplePair(s0, s1, djPairScratch)
-                            if (rampingOut) {
-                                val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
-                                val wetMix = 1f - dryMix
-                                ptr0[pos] = floatToInt16(djPairScratch[0] * wetMix + s0 * dryMix)
-                                if (ptr1 != null) {
-                                    ptr1[pos] = floatToInt16(djPairScratch[1] * wetMix + s1 * dryMix)
-                                }
-                            } else {
-                                ptr0[pos] = floatToInt16(djPairScratch[0])
-                                if (ptr1 != null) {
-                                    ptr1[pos] = floatToInt16(djPairScratch[1])
-                                }
-                            }
-                        }
-                    } else {
-                        var idx = frameOffset * chCount
-                        for (i in 0 until chunk) {
-                            val s0 = ptr0[idx] / 32768f
-                            val s1 = if (chCount >= 2) ptr0[idx + 1] / 32768f else s0
-                            djDsp.processSamplePair(s0, s1, djPairScratch)
-                            if (rampingOut) {
-                                val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
-                                val wetMix = 1f - dryMix
-                                ptr0[idx] = floatToInt16(djPairScratch[0] * wetMix + s0 * dryMix)
-                                if (chCount >= 2) {
-                                    ptr0[idx + 1] = floatToInt16(djPairScratch[1] * wetMix + s1 * dryMix)
-                                }
-                            } else {
-                                ptr0[idx] = floatToInt16(djPairScratch[0])
-                                if (chCount >= 2) {
-                                    ptr0[idx + 1] = floatToInt16(djPairScratch[1])
-                                }
-                            }
-                            idx += chCount
-                        }
-                    }
-                }
-                frameOffset += chunk
-            }
-        }
-        if (rampingOut) {
-            bypassRampDoneFrames += frames
-            if (bypassRampDoneFrames >= rampTotal) {
-                bypassRampActive = false
-                bypassRampDoneFrames = 0
-                if (frameGen == gen) {
-                    currentFrame = null
-                    djDsp.setFrame(null)
-                    pendingDspReset = true
-                }
-            }
-        }
+    override fun prepareCrossfade(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) = Unit
+
+    override fun commitCrossfadeIfReady(newGenId: Long): Boolean = false
+    override fun finishCrossfade() = Unit
+    override fun play() = Unit
+    override fun pause() = Unit
+    override fun stop() {
+        snapshot = NativeEngineSnapshot()
     }
 
-    private fun floatToInt16(sample: Float): Short {
-        val safe = (if (sample.isFinite()) sample else 0f).coerceIn(-1f, 1f)
-        return (safe * 32768f).roundToInt()
-            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+    override fun seekTo(positionSec: Float) = Unit
+    override fun setVolume(volume: Float) = Unit
+    override fun setMuted(muted: Boolean) = Unit
+    override fun setDuckGain(duckGain: Float) = Unit
+    override fun setNormalizeVolume(enabled: Boolean) = Unit
+    override fun setTrackNormalizationGainDb(gainDb: Float) = Unit
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) = Unit
+    override fun setEqualizer(settings: AudioEqSettings) = Unit
+    override fun setDeckDspFrame(role: NativeDeckRole, frame: DjDeckDspFrame?) = Unit
+    override fun setPairHeadroom(headroomLinear: Float) = Unit
+    override fun setBassTapEnabled(enabled: Boolean) = Unit
+    override fun getSnapshot(): NativeEngineSnapshot = snapshot
+    override fun exactPositionMs(): Long = 0L
+    override fun drainBassSamples(maxCount: Int): List<NativeBassSample> = emptyList()
+    override fun estimatedOutputLatencyMs(): Long = 0L
+    override fun ensureOutputStarted() = Unit
+    override fun allowOutputIdleSleep() = Unit
+    override fun release() {
+        snapshot = NativeEngineSnapshot()
     }
 }

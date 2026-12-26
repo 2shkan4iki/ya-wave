@@ -12,10 +12,24 @@ internal const val MENU_IFACE = "com.canonical.dbusmenu"
 internal const val PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 /** StatusNotifierItem and its exported menu share the same unique bus connection. */
-internal class LinuxStatusNotifierItem(image: Image, private val activate: (TrayAction) -> Unit) {
-    private val pixmap = iconPixmap(image, ICON_SIZE)
+internal class LinuxStatusNotifierItem(
+    image: Image,
+    private val activate: (TrayAction) -> Unit,
+    private val onScroll: (Int, String) -> Unit = { _, _ -> },
+) {
+    @Volatile
+    private var pixmap = iconPixmap(image, ICON_SIZE)
 
-    fun handle(call: DbusMessage, state: DesktopTrayState, revision: Int): DbusReply? {
+    fun updateIcon(image: Image) {
+        pixmap = iconPixmap(image, ICON_SIZE)
+    }
+
+    fun handle(
+        call: DbusMessage,
+        state: DesktopTrayState,
+        revision: Int,
+        needUpdate: Boolean = false,
+    ): DbusReply? {
         val menu = when (call.path) {
             ITEM_PATH -> false
             MENU_PATH -> true
@@ -52,13 +66,21 @@ internal class LinuxStatusNotifierItem(image: Image, private val activate: (Tray
                     else -> null
                 }
             }
-            iface -> if (menu) LinuxTrayMenu.handle(call, state, revision, activate) else when (call.member) {
+            iface -> if (menu) LinuxTrayMenu.handle(call, state, revision, activate, needUpdate) else when (call.member) {
                 "Activate", "SecondaryActivate", "ContextMenu" -> {
                     require(call.signature == "ii" && call.body.size == 8)
                     activate(TrayAction.Show)
                     DbusReply()
                 }
-                "Scroll" -> DbusReply()
+                "Scroll" -> {
+                    require(call.signature == "is")
+                    val input = DbusReader(call.body, call.littleEndian)
+                    val delta = input.readUint32()
+                    val orientation = input.readString()
+                    require(input.pos == call.body.size)
+                    onScroll(delta, orientation)
+                    DbusReply()
+                }
                 else -> null
             }
             else -> null
@@ -129,8 +151,8 @@ internal class LinuxStatusNotifierItem(image: Image, private val activate: (Tray
             for (method in listOf("Activate", "SecondaryActivate", "ContextMenu")) {
                 append("""<method name="$method"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>""")
             }
-            append("""<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>""")
-            append("""<signal name="NewToolTip"/></interface>""")
+            append("""<method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>""")
+            append("""<signal name="NewToolTip"/><signal name="NewIcon"/></interface>""")
         }
 
         // D-Bus specifies network byte order ARGB, even on a little-endian session bus.

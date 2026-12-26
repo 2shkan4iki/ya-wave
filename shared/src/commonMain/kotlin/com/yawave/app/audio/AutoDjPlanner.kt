@@ -255,6 +255,88 @@ object AutoDjPlanner {
         )
     }
 
+    fun planManualSkip(
+        currentProfile: TrackAudioProfile,
+        nextProfile: TrackAudioProfile,
+        currentPosSec: Float,
+        settings: DjMixSettings,
+    ): AutoDjTransitionPlan {
+        val s = settings.sanitized()
+        val durA = currentProfile.durationSec.takeIf { it.isFinite() && it > 0f }?.coerceAtLeast(1f) ?: 180f
+        val durB = nextProfile.durationSec.takeIf { it.isFinite() && it > 0f }?.coerceAtLeast(1f) ?: 180f
+        val fadeSec = if (durB < 8f) {
+            min(s.manualSkipDurationSec, (durB * 0.85f).coerceAtLeast(1f))
+        } else {
+            s.manualSkipDurationSec
+        }
+        val mixOutSec = (if (currentPosSec.isFinite()) currentPosSec else 0f).coerceIn(0f, durA)
+        val mixInSec = 0f
+
+        val outBpm = currentProfile.bpm?.takeIf { it.isFinite() && it > 20f && currentProfile.bpmConfidence >= 0.25f }
+        val inBpm = nextProfile.bpm?.takeIf { it.isFinite() && it > 20f && nextProfile.bpmConfidence >= 0.25f }
+        val refBpm = outBpm ?: inBpm
+        val bpmDeltaPct = computeOctaveNormalizedDeltaPct(outBpm, inBpm)
+        val beatCount = if (refBpm != null) {
+            (fadeSec / (60f / refBpm)).roundToInt().coerceAtLeast(1)
+        } else {
+            8
+        }
+
+        val vocalClash = computeVocalClash(
+            currentProfile = currentProfile,
+            nextProfile = nextProfile,
+            mixOutSec = mixOutSec,
+            mixInSec = mixInSec,
+            durationSec = fadeSec,
+        )
+
+        val outRms = currentProfile.windowRms(mixOutSec, min(durA, mixOutSec + fadeSec))
+        val inRms = nextProfile.windowRms(0f, min(durB, fadeSec))
+        val incomingGainTrim = if (s.autoGainMatch && outRms > 1e-4f && inRms > 1e-4f) {
+            (outRms / inRms).coerceIn(0.5f, 2.0f)
+        } else {
+            1f
+        }
+
+        val resolvedSettings = if (s.v2Mode == DjV2Mode.Auto) {
+            synthesizeSettings(
+                base = s,
+                durationSec = fadeSec,
+                outKind = DjCuePointKind.CustomTime,
+                inKind = DjCuePointKind.Start,
+                vocalClash = vocalClash,
+                bpmDeltaPct = bpmDeltaPct,
+                hasBothBpms = outBpm != null && inBpm != null,
+            ).copy(durationSec = fadeSec)
+        } else {
+            s.copy(
+                engineVersion = DjEngineVersion.V2,
+                durationSec = fadeSec,
+            )
+        }
+
+        return AutoDjTransitionPlan(
+            currentTrackId = currentProfile.trackId,
+            nextTrackId = nextProfile.trackId,
+            currentProfile = currentProfile,
+            nextProfile = nextProfile,
+            mixOutSec = mixOutSec,
+            mixInSec = mixInSec,
+            durationSec = fadeSec,
+            resolvedSettings = resolvedSettings,
+            incomingGainTrim = incomingGainTrim,
+            outgoingBpm = outBpm,
+            incomingBpm = inBpm,
+            bpmDeltaPct = bpmDeltaPct,
+            beatCount = beatCount,
+            mixOutKind = DjCuePointKind.CustomTime,
+            mixInKind = DjCuePointKind.Start,
+            vocalClashScore = vocalClash.coerceIn(0f, 1f),
+            overallScore = 1f,
+            fullTrackAnalyzed = currentProfile.isFullAnalysis && nextProfile.isFullAnalysis,
+        )
+    }
+
     fun resolveManualCuePoints(
         currentDurSec: Float,
         nextDurSec: Float,

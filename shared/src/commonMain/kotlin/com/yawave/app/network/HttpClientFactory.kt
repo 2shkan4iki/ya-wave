@@ -3,6 +3,7 @@ package com.yawave.app.network
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.api.SendingRequest
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -35,6 +36,25 @@ object HttpClientFactory {
     }
 
     fun create(engine: io.ktor.client.engine.HttpClientEngine): HttpClient = HttpClient(engine) { configureBase() }
+
+    fun createWebSocketClient(pingIntervalMs: Long = 20_000L): HttpClient = HttpClient {
+        install(OfflineRequestGuard)
+        install(ContentNegotiation) {
+            json(json)
+        }
+        install(WebSockets) {
+            // Leave maxFrameSize at Ktor's default (Long.MAX_VALUE): OkHttp rejects custom maxFrameSize
+            // with "Max frame size switch is not supported in OkHttp engine."
+            if (pingIntervalMs > 0L) {
+                pingIntervalMillis = pingIntervalMs
+            }
+        }
+        install(HttpTimeout) {
+            connectTimeoutMillis = 10_000
+            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+        }
+    }
 
     private fun io.ktor.client.HttpClientConfig<*>.configureBase() {
         install(OfflineRequestGuard)

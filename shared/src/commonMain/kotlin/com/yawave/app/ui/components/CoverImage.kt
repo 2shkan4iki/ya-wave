@@ -1,11 +1,5 @@
 package com.yawave.app.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
@@ -43,11 +36,12 @@ import kotlin.math.roundToInt
 
 internal fun resolveEffectiveCoverPx(size: Dp?, density: Float, requestPx: Int): Int {
     val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
 
     val fromSize = if (size != null) {
-        (size.value * safeDensity * 1.5f).roundToInt()
+        (size.value * safeDensity * oversample).roundToInt()
     } else {
-        (requestPx * safeDensity * 1.5f).roundToInt()
+        (requestPx * safeDensity * oversample).roundToInt()
     }
 
     return maxOf(requestPx, fromSize, 200).coerceAtMost(1000)
@@ -74,6 +68,7 @@ fun CoverImage(
     requestPx: Int = 200,
     contentDescription: String? = null,
     transparentBackground: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     val colors = YaWaveTheme.colors
     val density = LocalDensity.current.density
@@ -117,6 +112,7 @@ fun CoverImage(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
                 filterQuality = FilterQuality.Medium,
+                colorFilter = colorFilter,
             )
         }
     }
@@ -226,27 +222,4 @@ fun PlaylistCollage(
             CoverImage(url = covers[3], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
         }
     }
-}
-
-@Composable
-fun ShimmerBox(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = YaWaveTheme.sizes.radiusSizeS,
-) {
-    val transition = rememberInfiniteTransition()
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(cornerRadius))
-            .alpha(alpha)
-            .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledShimmer),
-    )
 }

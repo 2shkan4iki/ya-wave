@@ -320,16 +320,58 @@ class OfflineMusicStoreMetadataTest {
             OfflineCollectionsStore.upsertPlaylist(OfflinePlaylistMeta(target, "Second playlist"), secondUid)
             OfflineCollectionsStore.upsertAlbum(OfflineAlbumMeta(albumId, "First album"), firstUid)
             OfflineCollectionsStore.upsertAlbum(OfflineAlbumMeta(albumId, "Second album"), secondUid)
+            OfflineCollectionsStore.upsertArtist(OfflineArtistMeta("art-$suffix", "First artist"), firstUid)
+            OfflineCollectionsStore.upsertArtist(OfflineArtistMeta("art-$suffix", "Second artist"), secondUid)
             assertEquals("First playlist", OfflineCollectionsStore.load(firstUid).playlists.single().title)
             assertEquals("Second album", OfflineCollectionsStore.load(secondUid).albums.single().title)
+            assertEquals("First artist", OfflineCollectionsStore.load(firstUid).artists.single().name)
+            assertEquals("Second artist", OfflineCollectionsStore.load(secondUid).artists.single().name)
             OfflineCollectionsStore.clear(firstUid)
             assertEquals(emptyList(), OfflineCollectionsStore.load(firstUid).playlists)
             assertEquals(emptyList(), OfflineCollectionsStore.load(firstUid).albums)
+            assertEquals(emptyList(), OfflineCollectionsStore.load(firstUid).artists)
             assertEquals("Second playlist", OfflineCollectionsStore.load(secondUid).playlists.single().title)
             assertEquals("Second album", OfflineCollectionsStore.load(secondUid).albums.single().title)
+            assertEquals("Second artist", OfflineCollectionsStore.load(secondUid).artists.single().name)
+            OfflineCollectionsStore.removeArtist("art-$suffix", secondUid)
+            assertEquals(emptyList(), OfflineCollectionsStore.load(secondUid).artists)
         } finally {
             OfflineCollectionsStore.clear(firstUid)
             OfflineCollectionsStore.clear(secondUid)
         }
+    }
+
+    @Test
+    fun buildDownloadedArtistsIncludesExplicitlySavedArtistsWithAlbumCountsWhileTracksPending() {
+        val savedArtist = OfflineArtistMeta(
+            id = "explicit-artist",
+            name = "Saved Artist",
+            cover = "https://example.test/artist.jpg",
+            trackIds = listOf("t1", "t2"),
+            studioAlbumIds = listOf("a1", "a2"),
+            compilationAlbumIds = listOf("c1"),
+            savedAtMs = 42L,
+        )
+        val pendingOnly = buildDownloadedArtists(
+            metas = emptyList(),
+            savedArtists = listOf(savedArtist),
+            downloadedAlbums = emptyList(),
+        ).single()
+        assertEquals("explicit-artist", pendingOnly.id)
+        assertEquals("Saved Artist", pendingOnly.name)
+        assertEquals("https://example.test/artist.jpg", pendingOnly.fallbackCover)
+        assertEquals(emptyList(), pendingOnly.trackIds)
+        assertEquals(0, pendingOnly.albumCount)
+        assertTrue(pendingOnly.isExplicitlySaved)
+
+        val partial = buildDownloadedArtists(
+            metas = listOf(OfflineTrackMeta(id = "t1", title = "Track 1", durationMs = 1500L)),
+            savedArtists = listOf(savedArtist),
+            downloadedAlbums = listOf(OfflineAlbumMeta(id = "a1", title = "Album 1", trackIds = listOf("t1"))),
+        ).single()
+        assertEquals(listOf("t1"), partial.trackIds)
+        assertEquals(1, partial.albumCount)
+        assertEquals(1500L, partial.totalDurationMs)
+        assertTrue(partial.isExplicitlySaved)
     }
 }

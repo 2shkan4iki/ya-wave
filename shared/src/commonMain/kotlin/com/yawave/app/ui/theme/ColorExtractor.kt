@@ -99,13 +99,6 @@ object ColorExtractor {
         )
     }
 
-    fun paletteFromColor(rgb: RgbColor): List<RgbColor> {
-        val c1 = liftAccent(rgb)
-        val c2 = liftAccent(tonalVariant(c1, +14f, 1.10f))
-        val c3 = liftAccent(tonalVariant(c1, -14f, 0.84f))
-        return listOf(c1, c2, c3)
-    }
-
     /**
      * Resolves `(customAccentEnabled, YaWaveAccent)` from user preferences and current track color.
      */
@@ -114,16 +107,13 @@ object ColorExtractor {
         accentColorHex: String,
         trackColor: RgbColor?,
     ): Pair<Boolean, YaWaveAccent> {
+        val hasExplicitCustomHex = accentColorHex.isNotBlank() &&
+            !accentColorHex.equals(DEFAULT_ACCENT_HEX, ignoreCase = true)
         if (trackColorAccent) {
-            val rgb = trackColor ?: parseHexRgb(accentColorHex)
-            if (rgb != null) {
-                return true to accentFromRgb(rgb)
-            }
-            return false to YaWaveAccent()
+            val rgb = trackColor ?: if (hasExplicitCustomHex) parseHexRgb(accentColorHex) else null
+            return if (rgb != null) true to accentFromRgb(rgb) else false to YaWaveAccent()
         }
-        if (accentColorHex.isBlank() || accentColorHex.equals(DEFAULT_ACCENT_HEX, ignoreCase = true)) {
-            return false to YaWaveAccent()
-        }
+        if (!hasExplicitCustomHex) return false to YaWaveAccent()
         val rgb = parseHexRgb(accentColorHex) ?: return false to YaWaveAccent()
         return true to accentFromRgb(rgb)
     }

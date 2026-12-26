@@ -1,7 +1,7 @@
 package com.yawave.app.offline.tinyml
 
-import com.yawave.app.auth.currentEpochSeconds
 import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.auth.currentEpochSeconds
 import kotlin.time.TimeSource
 
 data class TinyMlLog(val level: Int, val format: String, val arguments: List<Any> = emptyList())
@@ -31,6 +31,7 @@ class TinyMlVm(
         private set
     private var startedAt = 0L
     private var workUnits = 0L
+    private val operandBuffers = Array(8) { IntArray(it) }
 
     init {
         if (environment.maxSteps !in 1..0xffffff || environment.maxWorkUnits < 1) fault("Invalid TinyML execution budget")
@@ -57,9 +58,12 @@ class TinyMlVm(
         workUnits = 0
         startedAt = environment.nanoTime()
         while (true) {
-            environment.checkCancelled()
             val pc = memory.readRam(program.pcAddress)
-            if (pc == 0) return memory.readRam(program.globalReturnAddress)
+            if (pc == 0) {
+                environment.checkCancelled()
+                return memory.readRam(program.globalReturnAddress)
+            }
+            if ((steps and 1023L) == 0L) environment.checkCancelled()
             if (pc !in program.codeStart until program.codeFinish) fault("TinyML PC outside code: $pc")
             if (++steps > environment.maxSteps) fault("TinyML instruction budget exceeded")
             if (memory.readRam(program.stackPointerAddress) >= program.maxStackPointerAddress) fault("TinyML stack overflow")
@@ -67,12 +71,13 @@ class TinyMlVm(
             val word = memory.readRom(offset)
             val count = (word ushr 28) and 7
             if (offset.toLong() + count + 1 > program.romSize) fault("Truncated TinyML instruction")
-            val operands = IntArray(count) { index ->
-                decodeOperand((word ushr (7 + index * 3)) and 7, memory.readRom(offset + index + 1))
+            val operands = operandBuffers[count]
+            for (index in 0 until count) {
+                operands[index] = decodeOperand((word ushr (7 + index * 3)) and 7, memory.readRom(offset + index + 1))
             }
             memory.write(program.pcAddress, checkedAdd(pc, count + 1))
             val opcode = word and 0x7f
-            consumeWork(1)
+            consumeStepWork()
             if (!executeScalar(opcode, operands) && !executeVector(opcode, operands)) fault("Unsupported TinyML opcode $opcode")
         }
     }
@@ -88,6 +93,10 @@ class TinyMlVm(
     }
 
     internal fun elapsedMicros(): Long = (environment.nanoTime() - startedAt) / 1000
+    private fun consumeStepWork() {
+        if (workUnits >= environment.maxWorkUnits) fault("TinyML work budget exceeded")
+        workUnits++
+    }
     internal fun consumeWork(count: Long) {
         environment.checkCancelled()
         if (count < 0 || count > environment.maxWorkUnits - workUnits) fault("TinyML work budget exceeded")

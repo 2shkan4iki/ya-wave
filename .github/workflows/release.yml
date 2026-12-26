@@ -464,10 +464,11 @@ jobs:
           if-no-files-found: error
 
   build-ios:
-    name: Build iOS (Unsigned IPA)
+    name: Build iOS (Unsigned IPA, optional)
     needs: prepare
     runs-on: macos-latest
     timeout-minutes: 45
+    continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -545,7 +546,15 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [prepare, test-native-audio, build-windows, build-linux, build-android, build-ios]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.result == 'success' &&
+      needs.test-native-audio.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-android.result == 'success'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -563,6 +572,9 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
+          if ! compgen -G "release-assets/*.ipa" >/dev/null; then
+            echo "::warning::iOS IPA artifact was not produced; publishing release without IPA."
+          fi
           cd release-assets
           sha256sum * > checksums.txt
 

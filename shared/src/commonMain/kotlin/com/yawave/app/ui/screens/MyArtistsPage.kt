@@ -42,14 +42,22 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
+import com.yawave.app.ui.components.ObserveSloplessArtist
+import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
+import com.yawave.app.ui.components.rememberSloplessFilteredArtists
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.TopArtistCardTile
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyGridState
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -93,28 +101,40 @@ fun MyArtistsPage(
     val typo = YaWaveTheme.typography
     val page = state.myArtists
     val topArtists = state.collection.data?.topArtists.orEmpty()
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleTopArtists = remember(topArtists, hideSlopless, sloplessArtistIds) {
+        if (!hideSlopless || sloplessArtistIds.isEmpty()) {
+            topArtists
+        } else {
+            topArtists.filterNot { isArtistIdHiddenBySlopless(it.artist.id, hideSlopless, sloplessArtistIds) }
+        }
+    }
+    val visibleLikedArtists = rememberSloplessFilteredArtists(page.artists)
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     if (narrow) {
         when {
-            page.loading && topArtists.isEmpty() -> Box(
+            page.loading && visibleTopArtists.isEmpty() -> Box(
                 modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
                 contentAlignment = Alignment.Center,
             ) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
             }
-            page.artists.isEmpty() && topArtists.isEmpty() -> Box(
+            visibleLikedArtists.isEmpty() && visibleTopArtists.isEmpty() -> Box(
                 modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
             else -> {
-                val split = remember(topArtists, page.artists) {
-                    splitMobileMyArtists(topArtists = topArtists, likedArtists = page.artists)
+                val split = remember(visibleTopArtists, visibleLikedArtists) {
+                    splitMobileMyArtists(topArtists = visibleTopArtists, likedArtists = visibleLikedArtists)
                 }
+                val listState = rememberRestorableLazyListState("my_artists_mobile")
                 LazyColumn(
+                    state = listState,
                     modifier = modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = topOverlay + 12.dp,
@@ -142,6 +162,7 @@ fun MyArtistsPage(
                             ) {
                                 items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }) { idx ->
                                     val top = split.topFive[idx]
+                                    ObserveSloplessArtist(top.artist.id)
                                     val rank = if (top.position > 0) top.position else idx + 1
                                     val isTopOne = idx == 0 || rank == 1
                                     val badgeIcon = when {
@@ -232,6 +253,7 @@ fun MyArtistsPage(
                             Spacer(Modifier.height(10.dp))
                         }
                         items(split.remaining, key = { "mobile_liked_${it.id}" }) { artist ->
+                            ObserveSloplessArtist(artist.id)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -293,110 +315,45 @@ fun MyArtistsPage(
     ) {
         NavArrows(
             canBack = state.canBack,
-            canForward = state.canForward,
             onBack = store::back,
-            onForward = store::forward,
             title = strings.favoriteArtists,
             showBack = true,
         )
         Spacer(Modifier.height(20.dp))
         when {
-            page.loading && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            page.loading && visibleTopArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
             }
-            page.artists.isEmpty() && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            visibleLikedArtists.isEmpty() && visibleTopArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 190.dp),
+            else -> {
+                val gridState = rememberRestorableLazyGridState("my_artists_desktop")
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 190.dp),
                 contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
             ) {
-                if (topArtists.isNotEmpty()) {
-                    items(topArtists.size, key = { "top_${topArtists[it].artist.id}_$it" }) { idx ->
-                        val top = topArtists[idx]
+                if (visibleTopArtists.isNotEmpty()) {
+                    items(visibleTopArtists.size, key = { "top_${visibleTopArtists[it].artist.id}_$it" }) { idx ->
+                        val top = visibleTopArtists[idx]
                         val rank = if (top.position > 0) top.position else idx + 1
                         val isTopOne = idx == 0 || rank == 1
-
-                        val badgeIcon = when {
-                            isTopOne -> YaIconId.Crown
-                            top.progress == "up" -> YaIconId.ChartUp
-                            top.progress == "down" -> YaIconId.ChartDown
-                            top.progress == "new" -> YaIconId.ChartNew
-                            else -> YaIconId.ChartSame
-                        }
-                        val badgeTint = if (isTopOne) {
-                            colors.controlsColorPrimaryDefaultEnabled
-                        } else {
-                            colors.controlsColorPrimaryTextEnabled
-                        }
-                        val topInteraction = remember { MutableInteractionSource() }
-                        val topHovered by topInteraction.collectIsHoveredAsState()
-                        Column(
-                            modifier = Modifier
-                                .width(186.dp)
-                                .hoverable(topInteraction)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(interactionSource = topInteraction, indication = null) {
-                                    store.navigate(AppRoute.Artist(top.artist.id))
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(modifier = Modifier.size(186.dp), contentAlignment = Alignment.Center) {
-                                CoverImage(
-                                    url = top.artist.cover,
-                                    size = 186.dp,
-                                    round = true,
-                                    requestPx = 300,
-                                )
-                                if (topHovered) {
-                                    ArtistAvatarHoverOverlay(
-                                        size = 186.dp,
-                                        onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = rank.toString(),
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = typo.fontSizeLabelM,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                YaIcon(
-                                    icon = badgeIcon,
-                                    size = 20.dp,
-                                    tint = badgeTint,
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = top.artist.name,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeLabelS,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (top.seconds > 0) {
-                                Text(
-                                    text = Fmt.listenTime(top.seconds),
-                                    color = colors.controlsColorPrimaryTextEnabled,
-                                    fontSize = typo.fontSizeLabelS,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                        TopArtistCardTile(
+                            top = top,
+                            rank = rank,
+                            isTopOne = isTopOne,
+                            size = 186.dp,
+                            onClick = { store.navigate(AppRoute.Artist(top.artist.id)) },
+                            onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+                        )
                     }
                 }
-                val topIds = topArtists.mapTo(mutableSetOf()) { it.artist.id }
-                items(page.artists.filterNot { it.id in topIds }, key = { it.id }) { artist ->
+                val topIds = visibleTopArtists.mapTo(mutableSetOf()) { it.artist.id }
+                items(visibleLikedArtists.filterNot { it.id in topIds }, key = { it.id }) { artist ->
+                    ObserveSloplessArtist(artist.id)
                     CardTile(
                         title = artist.name,
                         covers = listOfNotNull(artist.cover),
@@ -406,6 +363,7 @@ fun MyArtistsPage(
                         onPlay = { store.playArtist(artist.id, artist.name) },
                     )
                 }
+            }
             }
         }
     }

@@ -30,6 +30,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -72,9 +76,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Album
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -89,12 +95,26 @@ private fun CardOverlayCircleButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        targetValue = if (hovered) Color.Black.copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.48f),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "cardOverlayBtnBg",
+    )
+    val btnScale by animateFloatAsState(
+        targetValue = if (hovered) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "cardOverlayBtnScale",
+    )
 
     Box(
         modifier = Modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = btnScale
+                scaleY = btnScale
+            }
             .clip(CircleShape)
-            .background(if (hovered) Color.Black.copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.48f))
+            .background(bg)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -132,6 +152,25 @@ internal fun isNonMusicAlbumCard(
         )
 
     return inNonMusicSkeleton || kind.lowercase() in NON_MUSIC_ALBUM_KINDS
+}
+
+internal fun albumFromTargetOrNull(
+    target: String,
+    title: String,
+    artists: String = "",
+    covers: List<String> = emptyList(),
+    explicit: Boolean = false,
+): Album? {
+    if (!target.startsWith("album:")) return null
+    val albumId = target.removePrefix("album:").trim()
+    if (albumId.isEmpty()) return null
+    return Album(
+        id = albumId,
+        title = title,
+        artists = artists,
+        cover = covers.firstOrNull { it.isNotBlank() },
+        explicit = explicit,
+    )
 }
 
 @Composable
@@ -387,145 +426,170 @@ fun CardTile(
                 )
             }
 
-            if (hovered && round && onPlay != null && onPin == null && onLike == null) {
+            val isArtistRoundOverlay = round && onPlay != null && onPin == null && onLike == null
+            if (isArtistRoundOverlay) {
                 ArtistAvatarHoverOverlay(
                     size = cardWidth,
                     onPlay = onPlay,
+                    visible = hovered,
                 )
-            } else if (hovered && (onPlay != null || onPin != null || onLike != null || hasCornerActions)) {
-                if (hasCornerActions && !round) {
-                    Box(
-                        modifier = Modifier
-                            .size(cardWidth)
-                            .clip(RoundedCornerShape(sizes.radiusSizeM))
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .padding(10.dp),
-                    ) {
-                        if (onPin != null) {
-                            Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                                CardOverlayCircleButton(
-                                    icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
-                                    onClick = onPin,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    contentDescription = if (isPinned) strings.unpin else strings.pin,
-                                )
-                            }
-                        }
+            } else if (onPlay != null || onPin != null || onLike != null || hasCornerActions) {
+                val overlayAlpha by animateFloatAsState(
+                    targetValue = if (hovered) 1f else 0f,
+                    animationSpec = tween(durationMillis = if (hovered) 160 else 120, easing = FastOutSlowInEasing),
+                    label = "cardOverlayAlpha",
+                )
+                val overlayScale by animateFloatAsState(
+                    targetValue = if (hovered) 1f else 0.94f,
+                    animationSpec = tween(durationMillis = if (hovered) 160 else 120, easing = FastOutSlowInEasing),
+                    label = "cardOverlayScale",
+                )
 
-                        Column(
-                            modifier = Modifier.align(Alignment.BottomStart),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.Start,
+                if (overlayAlpha > 0.01f) {
+                    if (hasCornerActions && !round) {
+                        Box(
+                            modifier = Modifier
+                                .size(cardWidth)
+                                .graphicsLayer {
+                                    alpha = overlayAlpha
+                                    scaleX = overlayScale
+                                    scaleY = overlayScale
+                                }
+                                .clip(RoundedCornerShape(sizes.radiusSizeM))
+                                .background(Color.Black.copy(alpha = 0.28f))
+                                .padding(10.dp),
                         ) {
-                            if (onWave != null) {
-                                CardOverlayCircleButton(
-                                    icon = YaIconId.Vibe,
-                                    onClick = onWave,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    contentDescription = strings.myWave,
-                                )
-                            }
-
-                            if (onPlay != null) {
-                                CardOverlayCircleButton(
-                                    icon = YaIconId.Play,
-                                    onClick = onPlay,
-                                    size = 48.dp,
-                                    iconSize = 22.dp,
-                                    contentDescription = strings.listen,
-                                )
-                            }
-                        }
-
-                        if (onLike != null || onMore != null || moreMenuContent != null) {
-                            Row(
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (onLike != null) {
+                            if (onPin != null) {
+                                Box(modifier = Modifier.align(Alignment.TopEnd)) {
                                     CardOverlayCircleButton(
-                                        icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
-                                        onClick = onLike,
+                                        icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                        onClick = onPin,
                                         size = 36.dp,
                                         iconSize = 18.dp,
-                                        tint = Color.White.copy(alpha = 0.72f),
-                                        contentDescription = if (isLiked) strings.removeFromCollection else strings.like,
+                                        contentDescription = if (isPinned) strings.unpin else strings.pin,
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.Start,
+                            ) {
+                                if (onWave != null) {
+                                    CardOverlayCircleButton(
+                                        icon = YaIconId.Vibe,
+                                        onClick = onWave,
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                        contentDescription = strings.myWave,
                                     )
                                 }
 
-                                if (onMore != null || moreMenuContent != null) {
-                                    Box {
+                                if (onPlay != null) {
+                                    CardOverlayCircleButton(
+                                        icon = YaIconId.Play,
+                                        onClick = onPlay,
+                                        size = 48.dp,
+                                        iconSize = 22.dp,
+                                        contentDescription = strings.listen,
+                                    )
+                                }
+                            }
+
+                            if (onLike != null || onMore != null || moreMenuContent != null) {
+                                Row(
+                                    modifier = Modifier.align(Alignment.BottomEnd),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (onLike != null) {
                                         CardOverlayCircleButton(
-                                            icon = YaIconId.MoreSmall,
-                                            onClick = {
-                                                if (moreMenuContent != null) {
-                                                    moreMenuOpen = !moreMenuOpen
-                                                } else {
-                                                    onMore?.invoke()
-                                                }
-                                            },
+                                            icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                                            onClick = onLike,
                                             size = 36.dp,
                                             iconSize = 18.dp,
-                                            contentDescription = strings.more,
+                                            tint = Color.White.copy(alpha = 0.72f),
+                                            contentDescription = if (isLiked) strings.removeFromCollection else strings.like,
                                         )
+                                    }
 
-                                        if (moreMenuContent != null) {
-                                            YaDropdownPopover(
-                                                expanded = moreMenuOpen,
-                                                onDismissRequest = { moreMenuOpen = false },
-                                                preferAbove = false,
-                                                horizontalAlignment = Alignment.End,
-                                                minWidth = 220.dp,
-                                            ) {
-                                                moreMenuContent { moreMenuOpen = false }
+                                    if (onMore != null || moreMenuContent != null) {
+                                        Box {
+                                            CardOverlayCircleButton(
+                                                icon = YaIconId.MoreSmall,
+                                                onClick = {
+                                                    if (moreMenuContent != null) {
+                                                        moreMenuOpen = !moreMenuOpen
+                                                    } else {
+                                                        onMore?.invoke()
+                                                    }
+                                                },
+                                                size = 36.dp,
+                                                iconSize = 18.dp,
+                                                contentDescription = strings.more,
+                                            )
+
+                                            if (moreMenuContent != null) {
+                                                YaDropdownPopover(
+                                                    expanded = moreMenuOpen,
+                                                    onDismissRequest = { moreMenuOpen = false },
+                                                    preferAbove = false,
+                                                    horizontalAlignment = Alignment.End,
+                                                    minWidth = 220.dp,
+                                                ) {
+                                                    moreMenuContent { moreMenuOpen = false }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(cardWidth)
-                            .clip(if (round) CircleShape else RoundedCornerShape(sizes.radiusSizeM))
-                            .background(colors.backgroundColorPrimaryEnabledOverlay),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(cardWidth)
+                                .graphicsLayer {
+                                    alpha = overlayAlpha
+                                    scaleX = overlayScale
+                                    scaleY = overlayScale
+                                }
+                                .clip(if (round) CircleShape else RoundedCornerShape(sizes.radiusSizeM))
+                                .background(colors.backgroundColorPrimaryEnabledOverlay),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            if (onPin != null) {
-                                YaCircleButton(
-                                    icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
-                                    onClick = onPin,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                )
-                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (onPin != null) {
+                                    YaCircleButton(
+                                        icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                        onClick = onPin,
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                    )
+                                }
 
-                            if (onPlay != null) {
-                                YaCircleButton(
-                                    icon = YaIconId.Play,
-                                    onClick = onPlay,
-                                    size = 48.dp,
-                                    iconSize = 22.dp,
-                                    primary = true,
-                                )
-                            }
+                                if (onPlay != null) {
+                                    YaCircleButton(
+                                        icon = YaIconId.Play,
+                                        onClick = onPlay,
+                                        size = 48.dp,
+                                        iconSize = 22.dp,
+                                        primary = true,
+                                    )
+                                }
 
-                            if (onLike != null) {
-                                YaCircleButton(
-                                    icon = YaIconId.LikeSmall,
-                                    onClick = onLike,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                )
+                                if (onLike != null) {
+                                    YaCircleButton(
+                                        icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                                        onClick = onLike,
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -607,16 +671,44 @@ fun ArtistAvatarHoverOverlay(
     size: Dp,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    visible: Boolean = true,
 ) {
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visible) 160 else 120, easing = FastOutSlowInEasing),
+        label = "artistOverlayAlpha",
+    )
+    val overlayScale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.94f,
+        animationSpec = tween(durationMillis = if (visible) 160 else 120, easing = FastOutSlowInEasing),
+        label = "artistOverlayScale",
+    )
+    if (overlayAlpha <= 0.01f) return
+
     val strings = LocalStrings.current
     val playBtnInteraction = remember { MutableInteractionSource() }
     val playBtnHovered by playBtnInteraction.collectIsHoveredAsState()
+    val playBtnTint by animateColorAsState(
+        targetValue = if (playBtnHovered) Color.White else Color.White.copy(alpha = 0.90f),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "artistPlayTint",
+    )
+    val playBtnScale by animateFloatAsState(
+        targetValue = if (playBtnHovered) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "artistPlayScale",
+    )
     val buttonSize = (size * 0.28f).coerceIn(40.dp, 54.dp)
     val bottomPad = (size * 0.13f).coerceIn(14.dp, 26.dp)
 
     Box(
         modifier = modifier
             .size(size)
+            .graphicsLayer {
+                alpha = overlayAlpha
+                scaleX = overlayScale
+                scaleY = overlayScale
+            }
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.18f)),
         contentAlignment = Alignment.BottomCenter,
@@ -625,6 +717,10 @@ fun ArtistAvatarHoverOverlay(
             modifier = Modifier
                 .padding(bottom = bottomPad)
                 .size(buttonSize)
+                .graphicsLayer {
+                    scaleX = playBtnScale
+                    scaleY = playBtnScale
+                }
                 .clip(CircleShape)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(
@@ -637,7 +733,7 @@ fun ArtistAvatarHoverOverlay(
             YaIcon(
                 icon = YaIconId.PlayFilled,
                 size = buttonSize,
-                tint = if (playBtnHovered) Color.White else Color.White.copy(alpha = 0.90f),
+                tint = playBtnTint,
                 contentDescription = strings.listen,
             )
         }
@@ -723,6 +819,8 @@ fun <T> Shelf(
     onMoreClick: (() -> Unit)? = null,
     itemSpacing: Dp = 16.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
+    key: ((Int, T) -> Any)? = null,
+    contentType: (Int, T) -> Any? = { _, _ -> "shelf_item" },
     headerContent: (@Composable () -> Unit)? = null,
     itemContent: @Composable (Int, T) -> Unit,
 ) {
@@ -784,7 +882,11 @@ fun <T> Shelf(
             contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(itemSpacing),
         ) {
-            itemsIndexed(items) { index, item ->
+            itemsIndexed(
+                items = items,
+                key = key,
+                contentType = contentType,
+            ) { index, item ->
                 itemContent(index, item)
             }
         }
@@ -879,6 +981,9 @@ fun YaTextField(
     height: Dp = 42.dp,
     searchGlow: Boolean = false,
     focusRequester: FocusRequester? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    onKeyboardAction: KeyboardActionHandler? = null,
+    inputTransformation: InputTransformation? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -896,10 +1001,14 @@ fun YaTextField(
         label = "searchGlowAlpha",
     )
 
-    val strokeColor = when {
-        focused || hovered -> colors.controlsColorSecondaryOutlineHoveredStroke
-        else -> colors.controlsColorSecondaryOutlineEnabledStroke
-    }
+    val strokeColor by animateColorAsState(
+        targetValue = when {
+            focused || hovered -> colors.controlsColorSecondaryOutlineHoveredStroke
+            else -> colors.controlsColorSecondaryOutlineEnabledStroke
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "yaTextFieldStroke",
+    )
 
     DisposableEffect(focusTracker, focusToken) {
         onDispose { focusTracker?.setFocused(focusToken, false) }
@@ -924,19 +1033,24 @@ fun YaTextField(
         }
     }
 
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val glowColors = if (isWinter) {
+        WinterPalette.SearchGlowColors
+    } else {
+        listOf(
+            Color(0xFF9100DF),
+            Color(0xFFDA95FF),
+            Color(0xFFB900B7),
+            Color(0xFFF44DBB),
+        )
+    }
+
     Row(
         modifier = modifier
             .height(height)
             .drawBehind {
                 if (glowAlpha > 0.01f) {
-                    val glowBrush = Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF9100DF),
-                            Color(0xFFDA95FF),
-                            Color(0xFFB900B7),
-                            Color(0xFFF44DBB),
-                        ),
-                    )
+                    val glowBrush = Brush.horizontalGradient(glowColors)
 
                     val radius = size.height / 2f
                     val layers = listOf(
@@ -967,10 +1081,10 @@ fun YaTextField(
                         width = 1.25.dp,
                         brush = Brush.horizontalGradient(
                             listOf(
-                                Color(0xFF9100DF).copy(alpha = 0.85f * glowAlpha),
-                                Color(0xFFDA95FF).copy(alpha = 0.70f * glowAlpha),
-                                Color(0xFFB900B7).copy(alpha = 0.85f * glowAlpha),
-                                Color(0xFFF44DBB).copy(alpha = 0.65f * glowAlpha),
+                                glowColors[0].copy(alpha = 0.85f * glowAlpha),
+                                glowColors[1].copy(alpha = 0.70f * glowAlpha),
+                                glowColors[2].copy(alpha = 0.85f * glowAlpha),
+                                glowColors[3].copy(alpha = 0.65f * glowAlpha),
                             ),
                         ),
                         shape = shape,
@@ -1006,6 +1120,9 @@ fun YaTextField(
             BasicTextField(
                 state = textFieldState,
                 lineLimits = TextFieldLineLimits.SingleLine,
+                inputTransformation = inputTransformation,
+                keyboardOptions = keyboardOptions,
+                onKeyboardAction = onKeyboardAction,
                 textStyle = TextStyle(
                     color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = typo.fontSizeLabelM,

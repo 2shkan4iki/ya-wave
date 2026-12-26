@@ -1,782 +1,268 @@
 package com.yawave.app.audio
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaPlayer
-import android.media.audiofx.Equalizer
-import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
-import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
-import kotlin.math.abs
-import kotlin.math.log10
-import kotlin.math.max
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.yawave.audio.nativeengine.NativeAudioJni
 
 actual fun createAudioPlayer(): AudioPlayer = AndroidAudioPlayer()
 
-internal class AndroidAudioPlayer(
-    private val mediaPlayerFactory: () -> MediaPlayer = ::MediaPlayer,
-) : AudioPlayer {
-    private val _state = MutableStateFlow(AudioPlaybackState())
-    override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+/**
+ * Android [NativeAudioBackend] implementation backed by `:native-audio` (`libyawave_audio.so`
+ * via Oboe + FFmpeg + OkHttp Range streaming).
+ */
+internal class AndroidNativeAudioBackend(
+    jni: NativeAudioJni = NativeAudioJni(),
+) : NativeAudioBackend by JniNativeAudioBackend(AndroidNativeAudioJniBridge(jni))
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var positionJob: Job? = null
-    private var mediaPlayer: MediaPlayer? = null
-    private var outgoingPlayer: MediaPlayer? = null
-    private var preloadedPlayer: MediaPlayer? = null
-    private var preloadedUrl: String? = null
-    private var preloadedPrepared: Boolean = false
-    private var fadeJob: Job? = null
-    private var fadeDurationMs = 0L
-    private var fadeElapsedMs = 0L
-    private var fadeDjMode = false
-    private var djMixEnabled = false
-    private var activeDjSettings: DjMixSettings = DjMixSettings()
-    private var fadeDjSettings: DjMixSettings = DjMixSettings()
-    private var fadeQuantizedSwapPoint: Float? = null
-    private var fadeOutgoingBpm: Float? = null
-    private var fadeIncomingBpm: Float? = null
-    private var fadeIncomingGainTrim: Float = 1f
-    private var incomingTrimLatched: Boolean = false
-    private var pendingCueInSec: Float = 0f
-    private var pendingCueSeekInstanceId: Long = -1L
-    private var lastIncomingRate: Float = 1f
-    private var lastIncomingPreservePitch: Boolean = true
-    private var lastIncomingPlaybackParamsMs: Long = 0L
-    private var lastOutgoingRate: Float = 1f
-    private var lastOutgoingPreservePitch: Boolean = true
-    private var lastOutgoingPlaybackParamsMs: Long = 0L
-    private var needsPlaybackParamsReset: Boolean = false
-    private var incomingGain = 1f
-    private var outgoingGain = 1f
-    private var activeEqualizer: CachedEqualizer? = null
-    private var incomingEqualizer: CachedEqualizer? = null
-    private var outgoingEqualizer: CachedEqualizer? = null
-    private var visualizer: Visualizer? = null
-    private var bassMeter: BassMeter? = null
-    private var bassMeterSampleRate: Float = 0f
-    private var lastWaveformNanos: Long = 0L
-    private var lastVisualizerRetryMs: Long = 0L
-    private var waveformScratch: FloatArray = FloatArray(1024)
-    private var prepared = false
-    private var desiredPlaying = false
-    private var playbackInstanceId = 0L
-    private var volume = 0.8f
-    private var loudness = AudioLoudness.Square
-    private var muted = false
-    private var duckGain = 1f
-    private var hasAudioFocus = false
-    private var resumeOnFocusGain = false
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var released = false
+private class AndroidNativeAudioJniBridge(
+    private val jni: NativeAudioJni,
+) : NativeAudioJniBridge {
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationDb: Float,
+        startPositionSec: Float,
+        genId: Long,
+        retireFadeOutMs: Float,
+    ) = jni.load(url, userAgent, autoPlay, expectFlac, normalizationDb, startPositionSec, genId, retireFadeOutMs)
+
+    override fun preloadNext(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        normalizationDb: Float,
+        startPositionSec: Float,
+    ) = jni.preloadNext(url, userAgent, expectFlac, normalizationDb, startPositionSec)
+
+    override fun clearPreload() = jni.clearPreload()
+
+    override fun prepareCrossfade(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        normalizationDb: Float,
+        startPositionSec: Float,
+    ) = jni.prepareCrossfade(url, userAgent, expectFlac, normalizationDb, startPositionSec)
+
+    override fun commitCrossfadeIfReady(newGenId: Long): Boolean = jni.commitCrossfadeIfReady(newGenId)
+    override fun finishCrossfade() = jni.finishCrossfade()
+    override fun play() = jni.play()
+    override fun pause() = jni.pause()
+    override fun stop() = jni.stop()
+    override fun seekTo(positionSec: Float) = jni.seekTo(positionSec)
+    override fun setVolume(volume: Float) = jni.setVolume(volume)
+    override fun setMuted(muted: Boolean) = jni.setMuted(muted)
+    override fun setDuckGain(duckGain: Float) = jni.setDuckGain(duckGain)
+    override fun setNormalizeEnabled(enabled: Boolean) = jni.setNormalizeEnabled(enabled)
+    override fun setTrackNormalizationDb(gainDb: Float) = jni.setTrackNormalizationDb(gainDb)
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) = jni.setPlaybackRate(rate, preservePitch)
+    override fun setEqualizer(enabled: Boolean, preamp: Float, gainsDb: FloatArray) = jni.setEqualizer(enabled, preamp, gainsDb)
+    override fun setDeckDspFrame(
+        role: Int,
+        enabled: Boolean,
+        volume: Float,
+        lowGain: Float,
+        midGain: Float,
+        highGain: Float,
+        lowCrossHz: Float,
+        highCrossHz: Float,
+        filterOrder24Db: Boolean,
+        filterMode: Int,
+        filterCutoffHz: Float,
+        filterQ: Float,
+        playbackRate: Float,
+        preservePitch: Boolean,
+        echoWet: Float,
+        echoFeedback: Float,
+        echoDelayMs: Float,
+        limiterMode: Int,
+        limiterCeilingLinear: Float,
+    ) = jni.setDeckDspFrame(
+        role = role,
+        enabled = enabled,
+        volume = volume,
+        lowGain = lowGain,
+        midGain = midGain,
+        highGain = highGain,
+        lowCrossHz = lowCrossHz,
+        highCrossHz = highCrossHz,
+        filterOrder24Db = filterOrder24Db,
+        filterMode = filterMode,
+        filterCutoffHz = filterCutoffHz,
+        filterQ = filterQ,
+        playbackRate = playbackRate,
+        preservePitch = preservePitch,
+        echoWet = echoWet,
+        echoFeedback = echoFeedback,
+        echoDelayMs = echoDelayMs,
+        limiterMode = limiterMode,
+        limiterCeilingLinear = limiterCeilingLinear,
+    )
+
+    override fun clearDeckDspFrame(role: Int) = jni.clearDeckDspFrame(role)
+    override fun setPairHeadroom(headroomLinear: Float) = jni.setPairHeadroom(headroomLinear)
+    override fun setBassTapEnabled(enabled: Boolean) = jni.setBassTapEnabled(enabled)
+
+    override fun getSnapshot(): JniSnapshotRaw {
+        val raw = jni.getSnapshot()
+        return JniSnapshotRaw(
+            statusCode = raw.statusCode,
+            buffering = raw.buffering,
+            hasAudibleOutput = raw.hasAudibleOutput,
+            outgoingActive = raw.outgoingActive,
+            preloadReady = raw.preloadReady,
+            preloadFailed = raw.preloadFailed,
+            activeGenId = raw.activeGenId,
+            positionMs = raw.positionMs,
+            durationMs = raw.durationMs,
+            bufferedMs = raw.bufferedMs,
+            playbackRate = raw.playbackRate,
+            audioCodec = raw.audioCodec,
+            errorMessage = raw.errorMessage,
+            preloadCodec = raw.preloadCodec,
+            preloadDurationMs = raw.preloadDurationMs,
+            preloadError = raw.preloadError,
+        )
+    }
+
+    override fun exactPositionMs(): Long = jni.exactPositionMs()
+    override fun drainBassSamples(outTriples: FloatArray, maxCount: Int): Int = jni.drainBassSamples(outTriples, maxCount)
+    override fun estimatedOutputLatencyMs(): Long = jni.estimatedOutputLatencyMs()
+    override fun ensureOutputStarted() = jni.ensureOutputStarted()
+    override fun allowOutputIdleSleep() = jni.allowOutputIdleSleep()
+    override fun release() = jni.release()
+}
+
+/**
+ * Thin Android [AudioPlayer] wrapper delegating playback orchestration to [NativeAudioPlayer]
+ * while managing Android [AudioManager] AudioFocus and `ACTION_AUDIO_BECOMING_NOISY`.
+ */
+internal class AndroidAudioPlayer private constructor(
+    private val lifecycle: AndroidAudioLifecycleController,
+    private val delegate: NativeAudioPlayer,
+) : AudioPlayer by delegate {
+
+    constructor(
+        contextProvider: () -> Context? = PlatformAssetStorage::contextOrNull,
+        backend: NativeAudioBackend = AndroidNativeAudioBackend(),
+    ) : this(
+        lifecycle = AndroidAudioLifecycleController(contextProvider),
+        backend = backend,
+    )
+
+    private constructor(
+        lifecycle: AndroidAudioLifecycleController,
+        backend: NativeAudioBackend,
+    ) : this(
+        lifecycle = lifecycle,
+        delegate = NativeAudioPlayer(backend = backend, lifecycleHook = lifecycle),
+    )
+
+    init {
+        lifecycle.attach(delegate)
+    }
+}
+
+private class AndroidAudioLifecycleController(
+    private val contextProvider: () -> Context?,
+) : NativeAudioLifecycleHook {
+
+    private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
 
+    @Volatile
+    private var player: NativeAudioPlayer? = null
+
+    @Volatile
+    private var released: Boolean = false
+
+    private var hasAudioFocus: Boolean = false
+    private var resumeOnFocusGain: Boolean = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (released) return
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                player?.pauseForSystemEvent()
+            }
+        }
+    }
+
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            handleAudioFocusChange(focusChange)
-        } else {
-            mainHandler.post { handleAudioFocusChange(focusChange) }
-        }
+        handleAudioFocusChange(focusChange)
     }
 
-    private class CachedEqualizer(val eq: Equalizer) {
-        val minMb: Int
-        val maxMb: Int
-        val bandCount: Int
-        val centerFreqsHz: FloatArray
-        private val lastBandLevels: ShortArray
-        private var lastUpdateMs: Long = 0L
-        var lastHeadroom: Float = 1f
-            private set
-
-        init {
-            val range = runCatching { eq.bandLevelRange }.getOrNull()
-            minMb = range?.getOrNull(0)?.toInt() ?: -1500
-            maxMb = range?.getOrNull(1)?.toInt() ?: 1500
-            bandCount = runCatching { eq.numberOfBands.toInt() }.getOrDefault(0).coerceAtLeast(0)
-            centerFreqsHz = FloatArray(bandCount) { idx ->
-                runCatching { eq.getCenterFreq(idx.toShort()) / 1000f }.getOrDefault(1000f)
-            }
-            lastBandLevels = ShortArray(bandCount)
-            resetFlat()
-        }
-
-        fun applyBands(targetMb: ShortArray, headroom: Float, force: Boolean = false): Float {
-            if (bandCount <= 0 || targetMb.size < bandCount) return 1f
-            val nowMs = SystemClock.elapsedRealtime()
-            if (!force && lastUpdateMs != 0L && nowMs - lastUpdateMs < 90L) {
-                return lastHeadroom
-            }
-            var anyChanged = false
-            for (i in 0 until bandCount) {
-                val changed = if (force) {
-                    targetMb[i] != lastBandLevels[i]
-                } else {
-                    abs(targetMb[i].toInt() - lastBandLevels[i].toInt()) >= 50
-                }
-                if (changed) {
-                    anyChanged = true
-                    break
-                }
-            }
-            if (!anyChanged) return lastHeadroom
-            lastUpdateMs = nowMs
-            lastHeadroom = headroom
-            runCatching {
-                for (i in 0 until bandCount) {
-                    val delta = abs(targetMb[i].toInt() - lastBandLevels[i].toInt())
-                    if (if (force) targetMb[i] != lastBandLevels[i] else delta >= 50) {
-                        eq.setBandLevel(i.toShort(), targetMb[i])
-                        lastBandLevels[i] = targetMb[i]
-                    }
-                }
-            }
-            return lastHeadroom
-        }
-
-        fun resetFlat() {
-            if (bandCount <= 0) return
-            lastHeadroom = 1f
-            lastUpdateMs = 0L
-            runCatching {
-                val flatMb = 0.coerceIn(minMb, maxMb).toShort()
-                for (i in 0 until bandCount) {
-                    eq.setBandLevel(i.toShort(), flatMb)
-                    lastBandLevels[i] = flatMb
-                }
-            }
-        }
-
-        fun release() {
-            runCatching { eq.release() }
-        }
+    fun attach(nativePlayer: NativeAudioPlayer) {
+        player = nativePlayer
     }
 
-    private companion object {
-        const val DUCK_GAIN = 0.2f
-    }
-
-    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
-        activeDjSettings = settings.sanitized()
-        djMixEnabled = enabled
-    }
-
-    override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        pendingCueInSec = 0f
-        restorePlaybackParams(mediaPlayer)
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
-        releasePlayerOnly()
-        preparePlayer(url, autoPlay)
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-    ) {
-        crossfadeTo(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            durationSec = durationSec,
-            djMode = djMode,
-            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
-            seekToSec = 0f,
-            outgoingBpm = null,
-        )
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-        djSettings: DjMixSettings,
-        seekToSec: Float,
-        outgoingBpm: Float?,
-    ) {
-        crossfadeTo(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            durationSec = durationSec,
-            djMode = djMode,
-            djSettings = djSettings,
-            seekToSec = seekToSec,
-            outgoingBpm = outgoingBpm,
-            incomingBpm = null,
-            incomingGainTrim = null,
-        )
-    }
-
-    override fun crossfadeTo(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        durationSec: Float,
-        djMode: Boolean,
-        djSettings: DjMixSettings,
-        seekToSec: Float,
-        outgoingBpm: Float?,
-        incomingBpm: Float?,
-        incomingGainTrim: Float?,
-    ) {
-        val current = mediaPlayer
-        if (!prepared || current == null || !runCatching { current.isPlaying }.getOrDefault(false) ||
-            !durationSec.isFinite() || durationSec <= 0f
-        ) {
-            load(url, userAgent, autoPlay = true, expectFlac = expectFlac)
-            return
-        }
-        finishCrossfade()
-        positionJob?.cancel()
-        positionJob = null
-        releaseVisualizer()
-        DjTelemetryBus.snapshotOutgoingTelemetry()
-        val cleanSettings = djSettings.sanitized()
-        fadeDjSettings = cleanSettings
-        fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
-        fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
-        fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
-            settings = cleanSettings,
-            beatPhase01 = DjTelemetryBus.beatPhase01,
-            beatConfidence = DjTelemetryBus.bpmConfidence,
-        )
-        if (incomingGainTrim != null && incomingGainTrim.isFinite()) {
-            fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
-            incomingTrimLatched = true
-        } else {
-            fadeIncomingGainTrim = 1f
-            incomingTrimLatched = false
-        }
-        pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
-        BassMeterBus.reset()
-        DjTelemetryBus.resetTrack()
-        outgoingPlayer = current
-        outgoingEqualizer = activeEqualizer
-        activeEqualizer = null
-        current.setOnCompletionListener { player ->
-            if (outgoingPlayer === player) finishCrossfade()
-        }
-        current.setOnErrorListener { player, _, _ ->
-            if (outgoingPlayer === player) finishCrossfade()
-            true
-        }
-        fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
-        fadeElapsedMs = 0L
-        fadeDjMode = djMode
-        incomingGain = 0f
-        outgoingGain = 1f
-        preparePlayer(url, autoPlay = true)
-    }
-
-    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
-        if (released || url.isBlank() || url == preloadedUrl) return
-        clearPreload()
-        val mp = mediaPlayerFactory()
-        preloadedPlayer = mp
-        preloadedUrl = url
-        preloadedPrepared = false
-        try {
-            mp.setAudioAttributes(audioAttributes)
-            mp.setDataSource(url)
-            mp.setVolume(0f, 0f)
-            mp.setOnPreparedListener { player ->
-                if (preloadedPlayer === player) {
-                    preloadedPrepared = true
-                }
-            }
-            mp.setOnErrorListener { player, _, _ ->
-                if (preloadedPlayer === player) {
-                    clearPreload()
-                }
-                true
-            }
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            if (preloadedPlayer === mp) {
-                clearPreload()
-            } else {
-                releaseMediaPlayer(mp)
-            }
-        }
-    }
-
-    override fun clearPreload() {
-        val old = preloadedPlayer
-        preloadedPlayer = null
-        preloadedUrl = null
-        preloadedPrepared = false
-        old?.let(::releaseMediaPlayer)
-    }
-
-    private fun preparePlayer(url: String, autoPlay: Boolean) {
-        val instanceId = ++playbackInstanceId
-        prepared = false
-        pendingCueSeekInstanceId = -1L
-        desiredPlaying = autoPlay
-        resumeOnFocusGain = false
-        _state.value = AudioPlaybackState(
-            status = PlaybackStatus.Loading,
-            buffering = autoPlay,
-            playbackInstanceId = instanceId,
-        )
-
-        val preloaded = preloadedPlayer
-        if (preloadedUrl == url && preloaded != null) {
-            val alreadyPrepared = preloadedPrepared
-            preloadedPlayer = null
-            preloadedUrl = null
-            preloadedPrepared = false
-            mediaPlayer = preloaded
-            try {
-                PlatformAssetStorage.contextOrNull()?.let { ctx ->
-                    runCatching { preloaded.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
-                }
-                applyVolume(preloaded)
-                installPlayerListeners(preloaded)
-                if (alreadyPrepared) {
-                    preloaded.setOnPreparedListener(null)
-                    onPlayerPrepared(preloaded, instanceId)
-                } else {
-                    preloaded.setOnPreparedListener { player ->
-                        onPlayerPrepared(player, instanceId)
-                    }
-                }
-            } catch (e: Exception) {
-                handleCurrentPlayerFailure(preloaded, e.message ?: "Не удалось загрузить аудио")
-            }
-            return
-        }
-
-        clearPreload()
-        val mp = mediaPlayerFactory()
-        mediaPlayer = mp
-        try {
-            PlatformAssetStorage.contextOrNull()?.let { ctx ->
-                runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
-            }
-            mp.setAudioAttributes(audioAttributes)
-            mp.setDataSource(url)
-            applyVolume(mp)
-            mp.setOnPreparedListener { player ->
-                onPlayerPrepared(player, instanceId)
-            }
-            installPlayerListeners(mp)
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            handleCurrentPlayerFailure(mp, e.message ?: "Не удалось загрузить аудио")
-        }
-    }
-
-    private fun onPlayerPrepared(player: MediaPlayer, instanceId: Long) {
-        if (mediaPlayer !== player || playbackInstanceId != instanceId) return
-        val dur = (player.duration.coerceAtLeast(0)) / 1000f
-        var initialPosSec = 0f
-        val cueIn = pendingCueInSec
-        pendingCueInSec = 0f
-        val clampedCue = if (cueIn > 0.05f) {
-            if (dur > 0f) {
-                val fadeDurSec = fadeDurationMs / 1000f
-                val maxCue = (dur - fadeDurSec - 2f).coerceAtLeast(0f)
-                cueIn.coerceIn(0f, maxCue)
-            } else {
-                cueIn.coerceIn(0f, 360f)
-            }
-        } else {
-            0f
-        }
-        if (outgoingPlayer != null && fadeDjMode) {
-            incomingEqualizer = createTransitionEqualizer(player)
-            if (outgoingEqualizer == null) {
-                outgoingEqualizer = outgoingPlayer?.let(::createTransitionEqualizer)
-            }
-        } else if (djMixEnabled) {
-            activeEqualizer = createTransitionEqualizer(player)
-        }
-        applyCrossfadeProgress(0f)
-
-        if (clampedCue > 0.05f) {
-            initialPosSec = clampedCue
-            pendingCueSeekInstanceId = instanceId
-            var seekHandled = false
-            fun completeSeekStart() {
-                if (seekHandled || released || mediaPlayer !== player ||
-                    playbackInstanceId != instanceId || pendingCueSeekInstanceId != instanceId
-                ) return
-                seekHandled = true
-                pendingCueSeekInstanceId = -1L
-                runCatching { player.setOnSeekCompleteListener(null) }
-                completePlayerPreparedStart(player, instanceId, dur, initialPosSec)
-            }
-            player.setOnSeekCompleteListener {
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    completeSeekStart()
-                } else {
-                    mainHandler.post { completeSeekStart() }
-                }
-            }
-            scope.launch {
-                delay(1_500L)
-                completeSeekStart()
-            }
-            val seekStarted = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    player.seekTo((clampedCue * 1000f).toLong(), MediaPlayer.SEEK_CLOSEST)
-                } else {
-                    player.seekTo((clampedCue * 1000f).toInt())
-                }
-                true
-            }.getOrDefault(false)
-            if (!seekStarted) {
-                completeSeekStart()
-            }
-            return
-        }
-
-        pendingCueSeekInstanceId = -1L
-        completePlayerPreparedStart(player, instanceId, dur, initialPosSec)
-    }
-
-    private fun completePlayerPreparedStart(
-        player: MediaPlayer,
-        instanceId: Long,
-        dur: Float,
-        initialPosSec: Float,
-    ) {
-        if (released || mediaPlayer !== player || playbackInstanceId != instanceId) return
-        prepared = true
-        if (desiredPlaying) {
-            when (requestAudioFocus()) {
-                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
-                    applyVolume(player)
-                    outgoingPlayer?.let(::applyVolume)
-                    if (outgoingPlayer != null && fadeDjMode && fadeDjSettings.engineVersion == DjEngineVersion.V2) {
-                        val initPair = DjMixEvaluator.evaluate(
-                            settings = fadeDjSettings,
-                            progress = 0f,
-                            outgoingBpm = fadeOutgoingBpm,
-                            incomingBpm = fadeIncomingBpm,
-                            quantizedSwapPoint = fadeQuantizedSwapPoint,
-                            incomingGainTrim = fadeIncomingGainTrim,
-                        )
-                        applyPlaybackParams(
-                            mp = player,
-                            rate = initPair.incoming.playbackRate,
-                            preservePitch = initPair.incoming.preservePitch,
-                            isIncoming = true,
-                            beforeStart = true,
-                        )
-                    }
-                    player.start()
-                    startCrossfade()
-                    if (BassMeterBus.captureEnabled) {
-                        attachVisualizer(player, enabled = true)
-                    }
-                    _state.value = AudioPlaybackState(
-                        status = PlaybackStatus.Playing,
-                        positionSec = initialPosSec,
-                        durationSec = dur,
-                        playbackInstanceId = instanceId,
-                    )
-                    startPositionPolling()
-                }
-                AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                    resumeOnFocusGain = true
-                    desiredPlaying = false
-                    outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                    if (BassMeterBus.captureEnabled) {
-                        attachVisualizer(player, enabled = false)
-                    }
-                    _state.value = AudioPlaybackState(
-                        status = PlaybackStatus.Paused,
-                        positionSec = initialPosSec,
-                        durationSec = dur,
-                        playbackInstanceId = instanceId,
-                    )
-                }
-                else -> {
-                    desiredPlaying = false
-                    outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                    if (BassMeterBus.captureEnabled) {
-                        attachVisualizer(player, enabled = false)
-                    }
-                    _state.value = AudioPlaybackState(
-                        status = PlaybackStatus.Paused,
-                        positionSec = initialPosSec,
-                        durationSec = dur,
-                        playbackInstanceId = instanceId,
-                    )
-                }
-            }
-        } else {
-            if (BassMeterBus.captureEnabled) {
-                attachVisualizer(player, enabled = false)
-            }
-            _state.value = AudioPlaybackState(
-                status = PlaybackStatus.Paused,
-                positionSec = initialPosSec,
-                durationSec = dur,
-                playbackInstanceId = instanceId,
-            )
-        }
-    }
-
-    private fun installPlayerListeners(mp: MediaPlayer) {
-        mp.setOnInfoListener { player, what, _ ->
-            if (mediaPlayer !== player) return@setOnInfoListener false
-            when (what) {
-                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                    _state.update { it.copy(buffering = desiredPlaying) }
-                    true
-                }
-                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                    _state.update {
-                        it.copy(
-                            buffering = false,
-                            status = if (prepared && desiredPlaying) PlaybackStatus.Playing else it.status,
-                        )
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-        mp.setOnBufferingUpdateListener { player, percent ->
-            if (mediaPlayer !== player) return@setOnBufferingUpdateListener
-            _state.update { it.copy(bufferedPositionSec = it.durationSec * percent.coerceIn(0, 100) / 100f) }
-        }
-        mp.setOnCompletionListener { player ->
-            if (mediaPlayer !== player) return@setOnCompletionListener
-            desiredPlaying = false
-            positionJob?.cancel()
-            finishCrossfade()
-            setVisualizerEnabled(false)
-            BassMeterBus.reset()
-            val dur = (player.duration.coerceAtLeast(0)) / 1000f
-            _state.update {
-                it.copy(
-                    status = PlaybackStatus.Ended,
-                    positionSec = if (dur > 0f) dur else it.positionSec,
-                    durationSec = if (dur > 0f) dur else it.durationSec,
-                    buffering = false,
-                )
-            }
-        }
-        mp.setOnErrorListener { player, what, extra ->
-            if (mediaPlayer !== player) return@setOnErrorListener true
-            handleCurrentPlayerFailure(player, "Ошибка MediaPlayer: $what/$extra")
-            true
-        }
-    }
-
-    private fun handleCurrentPlayerFailure(failed: MediaPlayer, message: String) {
-        if (mediaPlayer !== failed) return
-        desiredPlaying = false
-        resumeOnFocusGain = false
-        releasePlayerOnly()
-        abandonAudioFocus()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = message, playbackInstanceId = playbackInstanceId)
-    }
-
-    override fun play() {
-        resumeOnFocusGain = false
-        val mp = mediaPlayer ?: run {
-            desiredPlaying = true
-            return
-        }
-        if (!prepared) {
-            desiredPlaying = true
-            _state.update { it.copy(status = PlaybackStatus.Loading, buffering = true) }
-            return
-        }
-        when (requestAudioFocus()) {
+    override fun onWillStartPlayback(): Boolean {
+        if (released) return false
+        return when (requestAudioFocus()) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
-                desiredPlaying = true
-                outgoingPlayer?.let { runCatching { it.start() } }
-                runCatching {
-                    if (_state.value.status == PlaybackStatus.Ended) {
-                        mp.seekTo(0)
-                    }
-                    mp.start()
-                    if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        runCatching {
-                            mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
-                        }
-                        needsPlaybackParamsReset = false
-                        lastIncomingRate = 1f
-                        lastIncomingPreservePitch = true
-                    }
-                    applyVolume(mp)
-                    outgoingPlayer?.let(::applyVolume)
-                    startCrossfade()
-                    if (BassMeterBus.captureEnabled) {
-                        if (visualizer == null) {
-                            attachVisualizer(mp, enabled = true)
-                        } else {
-                            setVisualizerEnabled(true)
-                        }
-                    } else if (visualizer != null) {
-                        releaseVisualizer()
-                    }
-                    _state.update { it.copy(status = PlaybackStatus.Playing) }
-                    startPositionPolling()
-                }
+                synchronized(lock) { resumeOnFocusGain = false }
+                true
             }
+
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                resumeOnFocusGain = true
-                desiredPlaying = false
-                _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
+                synchronized(lock) { resumeOnFocusGain = true }
+                false
             }
-            else -> {
-                desiredPlaying = false
-                _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
+
+            else -> false
+        }
+    }
+
+    override fun onPlaybackStateChanged(
+        isPlaying: Boolean,
+        isAudible: Boolean,
+        status: PlaybackStatus,
+    ) {
+        if (released) return
+        if (isPlaying || isAudible) {
+            registerBecomingNoisyReceiver()
+        } else {
+            unregisterBecomingNoisyReceiver()
+        }
+        if (status == PlaybackStatus.Idle ||
+            status == PlaybackStatus.Ended ||
+            status == PlaybackStatus.Error
+        ) {
+            val shouldAbandon = synchronized(lock) { !resumeOnFocusGain }
+            if (shouldAbandon) {
+                abandonAudioFocus()
             }
         }
     }
 
-    override fun pause() {
-        resumeOnFocusGain = false
-        pauseInternal()
-        abandonAudioFocus()
-    }
-
-    private fun pauseInternal() {
-        desiredPlaying = false
-        fadeJob?.cancel()
-        fadeJob = null
-        outgoingPlayer?.let { player -> runCatching { if (player.isPlaying) player.pause() } }
-        val mp = mediaPlayer ?: return
-        if (!prepared) {
-            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
-            return
-        }
-        runCatching {
-            if (mp.isPlaying) {
-                mp.pause()
-            }
-            positionJob?.cancel()
-            setVisualizerEnabled(false)
-            BassMeterBus.reset()
-            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
-        }
-    }
-
-    override fun stop() {
-        desiredPlaying = false
-        resumeOnFocusGain = false
-        pendingCueInSec = 0f
-        clearPreload()
-        releasePlayerOnly()
-        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        abandonAudioFocus()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
-    }
-
-    override fun seekTo(positionSec: Float) {
-        finishCrossfade()
-        val clamped = positionSec.coerceAtLeast(0f)
-        _state.update { it.copy(positionSec = clamped) }
-        val mp = mediaPlayer ?: return
-        val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
-        if (cancellingCueSeek) {
-            pendingCueSeekInstanceId = -1L
-            runCatching { mp.setOnSeekCompleteListener(null) }
-        }
-        if (!prepared) {
-            if (cancellingCueSeek) {
-                val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
-                runCatching { mp.seekTo((clamped * 1000f).toInt()) }
-                completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
-            }
-            return
-        }
-        runCatching {
-            mp.seekTo((clamped * 1000f).toInt())
-        }
-    }
-
-    override fun setVolume(volume: Float) {
-        this.volume = volume.coerceIn(0f, 1f)
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
-    }
-
-    override fun setLoudness(loudness: AudioLoudness) {
-        this.loudness = loudness
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
-    }
-
-    override fun setMuted(muted: Boolean) {
-        this.muted = muted
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
-    }
-
-    override fun release() {
+    override fun onReleased() {
         released = true
-        desiredPlaying = false
-        resumeOnFocusGain = false
-        clearPreload()
-        releasePlayerOnly()
+        unregisterBecomingNoisyReceiver()
         abandonAudioFocus()
-        mainHandler.removeCallbacksAndMessages(null)
-        scope.cancel()
-    }
-
-    private fun applyVolumeToPlayers() {
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
-    }
-
-    private fun applyVolume(mp: MediaPlayer) {
-        val factor = if (mp === outgoingPlayer) outgoingGain else incomingGain
-        val v = if (muted) 0f else (loudness.gainFor(volume) * factor * duckGain).coerceIn(0f, 1f)
-        runCatching { mp.setVolume(v, v) }
+        player = null
     }
 
     private fun audioManager(): AudioManager? =
-        PlatformAssetStorage.contextOrNull()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        contextProvider()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    private fun requestAudioFocus(): Int {
+    private fun requestAudioFocus(): Int = synchronized(lock) {
         if (hasAudioFocus) {
             return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
@@ -799,21 +285,21 @@ internal class AndroidAudioPlayer(
             )
         }
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        return result
+        result
     }
 
     private fun abandonAudioFocus() {
-        hasAudioFocus = false
-        if (duckGain != 1f) {
-            duckGain = 1f
-            applyVolumeToPlayers()
+        val requestToAbandon: AudioFocusRequest?
+        synchronized(lock) {
+            hasAudioFocus = false
+            resumeOnFocusGain = false
+            requestToAbandon = audioFocusRequest
+            audioFocusRequest = null
         }
+        player?.setDuckGain(1f)
         val manager = audioManager() ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { request ->
-                manager.abandonAudioFocusRequest(request)
-                audioFocusRequest = null
-            }
+            requestToAbandon?.let { manager.abandonAudioFocusRequest(it) }
         } else {
             @Suppress("DEPRECATION")
             manager.abandonAudioFocus(audioFocusChangeListener)
@@ -822,470 +308,79 @@ internal class AndroidAudioPlayer(
 
     private fun handleAudioFocusChange(focusChange: Int) {
         if (released) return
+        val activePlayer = player ?: return
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                duckGain = DUCK_GAIN
-                applyVolumeToPlayers()
+                activePlayer.setDuckGain(DUCK_GAIN)
             }
+
             AudioManager.AUDIOFOCUS_GAIN -> {
-                hasAudioFocus = true
-                duckGain = 1f
-                applyVolumeToPlayers()
-                if (resumeOnFocusGain) {
+                val shouldResume = synchronized(lock) {
+                    hasAudioFocus = true
+                    val r = resumeOnFocusGain
                     resumeOnFocusGain = false
-                    play()
+                    r
+                }
+                activePlayer.setDuckGain(1f)
+                if (shouldResume) {
+                    activePlayer.resumeFromSystemEvent()
                 }
             }
+
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasAudioFocus = false
-                if (_state.value.status != PlaybackStatus.Ended &&
-                    (desiredPlaying || _state.value.status == PlaybackStatus.Playing)
-                ) {
-                    resumeOnFocusGain = true
-                    pauseInternal()
+                val wasActive = activePlayer.isPlayingOrLoading()
+                synchronized(lock) {
+                    hasAudioFocus = false
+                    if (wasActive) {
+                        resumeOnFocusGain = true
+                    }
+                }
+                if (wasActive) {
+                    activePlayer.pauseForSystemEvent()
                 }
             }
+
             AudioManager.AUDIOFOCUS_LOSS -> {
-                resumeOnFocusGain = false
-                duckGain = 1f
-                hasAudioFocus = false
-                if (_state.value.status != PlaybackStatus.Ended) {
-                    pauseInternal()
+                synchronized(lock) {
+                    hasAudioFocus = false
+                    resumeOnFocusGain = false
+                }
+                activePlayer.setDuckGain(1f)
+                if (activePlayer.state.value.status != PlaybackStatus.Ended) {
+                    activePlayer.pauseForSystemEvent()
                 }
                 abandonAudioFocus()
             }
         }
     }
 
-    private fun startCrossfade() {
-        val incoming = mediaPlayer ?: return
-        val outgoing = outgoingPlayer ?: return
-        fadeJob?.cancel()
-        val elapsedBeforeStart = fadeElapsedMs
-        val startedAtMs = SystemClock.elapsedRealtime()
-        fadeJob = scope.launch {
-            while (isActive && mediaPlayer === incoming && outgoingPlayer === outgoing) {
-                fadeElapsedMs = elapsedBeforeStart + SystemClock.elapsedRealtime() - startedAtMs
-                val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
-                applyCrossfadeProgress(progress)
-                if (progress >= 1f) {
-                    finishCrossfade()
-                    return@launch
-                }
-                delay(25L)
-            }
-        }
-    }
-
-    private fun applyCrossfadeProgress(progress: Float) {
-        val outgoing = outgoingPlayer ?: return
-        val incoming = mediaPlayer ?: return
-        if (!fadeDjMode) {
-            incomingGain = progress
-            outgoingGain = 1f - progress
-            val pairHeadroom = crossfadePairHeadroom(outgoingGain, incomingGain)
-            incomingGain *= pairHeadroom
-            outgoingGain *= pairHeadroom
-            applyVolume(incoming)
-            applyVolume(outgoing)
-            return
-        }
-        if (fadeDjSettings.engineVersion == DjEngineVersion.V1) {
-            incomingGain = transitionGainV1(incomingEqualizer, progress, incoming = true)
-            outgoingGain = transitionGainV1(outgoingEqualizer, progress, incoming = false)
-            val pairHeadroom = crossfadePairHeadroom(outgoingGain, incomingGain)
-            incomingGain *= pairHeadroom
-            outgoingGain *= pairHeadroom
-            applyVolume(incoming)
-            applyVolume(outgoing)
-            return
-        }
-
-        val liveIncomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
-        val resolvedIncomingBpm = fadeIncomingBpm ?: liveIncomingBpm
-        var pair = DjMixEvaluator.evaluate(
-            settings = fadeDjSettings,
-            progress = progress,
-            outgoingBpm = fadeOutgoingBpm,
-            incomingBpm = resolvedIncomingBpm,
-            quantizedSwapPoint = fadeQuantizedSwapPoint,
-            incomingGainTrim = fadeIncomingGainTrim,
-        )
-        if (!incomingTrimLatched && fadeDjSettings.autoGainMatch &&
-            progress >= 0.35f && pair.incoming.volume >= 0.65f && DjTelemetryBus.recentRms > 0.005f
-        ) {
-            val outRms = DjTelemetryBus.lastOutgoingRms
-            val inRms = DjTelemetryBus.recentRms
-            if (outRms != null && outRms > 1e-4f) {
-                fadeIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outRms, inRms)
-                incomingTrimLatched = true
-                pair = DjMixEvaluator.evaluate(
-                    settings = fadeDjSettings,
-                    progress = progress,
-                    outgoingBpm = fadeOutgoingBpm,
-                    incomingBpm = resolvedIncomingBpm,
-                    quantizedSwapPoint = fadeQuantizedSwapPoint,
-                    incomingGainTrim = fadeIncomingGainTrim,
-                )
-            }
-        }
-        DjTelemetryBus.onTransitionState(
-            active = true,
-            progress = progress,
-            style = fadeDjSettings.transitionStyle,
-        )
-
-        incomingGain = if (incomingEqualizer != null) {
-            val headroom = applyDjBandsToEqualizer(incomingEqualizer!!, pair.incoming)
-            pair.incoming.volume * headroom
-        } else {
-            pair.incoming.weightedScalarGain()
-        }
-        outgoingGain = if (outgoingEqualizer != null) {
-            val headroom = applyDjBandsToEqualizer(outgoingEqualizer!!, pair.outgoing)
-            pair.outgoing.volume * headroom
-        } else {
-            pair.outgoing.weightedScalarGain()
-        }
-        val pairHeadroom = crossfadePairHeadroom(outgoingGain, incomingGain)
-        incomingGain *= pairHeadroom
-        outgoingGain *= pairHeadroom
-        applyVolume(incoming)
-        applyVolume(outgoing)
-        applyPlaybackParams(incoming, pair.incoming.playbackRate, pair.incoming.preservePitch, isIncoming = true)
-        applyPlaybackParams(outgoing, pair.outgoing.playbackRate, pair.outgoing.preservePitch, isIncoming = false)
-    }
-
-    private fun transitionGainV1(equalizer: CachedEqualizer?, progress: Float, incoming: Boolean): Float {
-        val (low, mid, high) = if (incoming) {
-            DjCrossover.incomingGains(progress)
-        } else {
-            DjCrossover.outgoingGains(progress)
-        }
-        val gain = max(low, max(mid, high))
-        if (equalizer == null || equalizer.bandCount <= 0) {
-            return if (incoming) {
-                DjCrossover.incomingWeightedGain(progress)
-            } else {
-                DjCrossover.outgoingWeightedGain(progress)
-            }
-        }
-        val targetMb = ShortArray(equalizer.bandCount)
-        for (band in 0 until equalizer.bandCount) {
-            val frequencyHz = equalizer.centerFreqsHz[band]
-            val bandGain = when {
-                frequencyHz < DjCrossover.LOW_SPLIT_HZ -> low
-                frequencyHz < DjCrossover.HIGH_SPLIT_HZ -> mid
-                else -> high
-            }
-            val relativeGain = if (gain > 0f) bandGain / gain else 0f
-            val level = if (relativeGain > 0f) (2_000f * log10(relativeGain)).toInt() else equalizer.minMb
-            targetMb[band] = level.coerceIn(equalizer.minMb, equalizer.maxMb).toShort()
-        }
-        equalizer.applyBands(targetMb, headroom = 1f)
-        return gain
-    }
-
-    private fun applyDjBandsToEqualizer(eq: CachedEqualizer, frame: DjDeckDspFrame): Float {
-        val bandCount = eq.bandCount
-        if (bandCount <= 0) return 1f
-        val bandGains = FloatArray(bandCount)
-        var maxBandGain = 1f
-        for (i in 0 until bandCount) {
-            val centerHz = eq.centerFreqsHz[i]
-            val baseGain = when {
-                centerHz < frame.lowCrossHz -> frame.lowGain
-                centerHz < frame.highCrossHz -> frame.midGain
-                else -> frame.highGain
-            }
-            val combined = baseGain * computeColorFilterGain(centerHz, frame)
-            bandGains[i] = combined
-            if (combined > maxBandGain) maxBandGain = combined
-        }
-        val headroom = if (maxBandGain > 1.0f) 1f / maxBandGain else 1f
-        val targetMb = ShortArray(bandCount)
-        for (i in 0 until bandCount) {
-            val combined = bandGains[i]
-            val mb = if (combined > 1e-4f) {
-                (2_000f * log10(combined)).toInt()
-            } else {
-                eq.minMb
-            }
-            targetMb[i] = mb.coerceIn(eq.minMb, eq.maxMb).toShort()
-        }
-        return eq.applyBands(targetMb, headroom = headroom)
-    }
-
-    private fun computeColorFilterGain(centerHz: Float, frame: DjDeckDspFrame): Float {
-        if (frame.filterMode == DjDeckFilterMode.Bypass) return 1f
-        val cutoff = frame.filterCutoffHz.coerceAtLeast(20f)
-        val q = frame.filterQ.coerceIn(0.5f, 3.0f)
-        val r = (centerHz / cutoff).coerceAtLeast(1e-3f)
-        val r2 = r * r
-        val oneMinusR2 = 1f - r2
-        val rOverQ = r / q
-        val denom = sqrt(oneMinusR2 * oneMinusR2 + rOverQ * rOverQ).coerceAtLeast(1e-4f)
-        return when (frame.filterMode) {
-            DjDeckFilterMode.Bypass -> 1f
-            DjDeckFilterMode.HighPass -> {
-                var mag = r2 / denom
-                if (frame.filterOrder24Db && r < 1f) {
-                    val bwDenom = sqrt(oneMinusR2 * oneMinusR2 + 2f * r2).coerceAtLeast(1e-4f)
-                    mag *= (r2 / bwDenom)
-                }
-                mag.coerceIn(0f, 1.4f)
-            }
-            DjDeckFilterMode.LowPass -> {
-                var mag = 1f / denom
-                if (frame.filterOrder24Db && r > 1f) {
-                    val bwDenom = sqrt(oneMinusR2 * oneMinusR2 + 2f * r2).coerceAtLeast(1e-4f)
-                    mag *= (1f / bwDenom)
-                }
-                mag.coerceIn(0f, 1.4f)
-            }
-            DjDeckFilterMode.BandPass -> {
-                val mag = rOverQ / denom
-                val shaped = if (frame.filterOrder24Db) mag * mag else mag
-                shaped.coerceIn(0f, 1.4f)
-            }
-        }
-    }
-
-    private fun applyPlaybackParams(
-        mp: MediaPlayer,
-        rate: Float,
-        preservePitch: Boolean,
-        isIncoming: Boolean,
-        beforeStart: Boolean = false,
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val speed = rate.coerceIn(0.25f, 1.5f)
-        val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
-        val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
-        if (abs(speed - prevRate) < 0.015f && preservePitch == prevPreserve) return
-        val nowMs = SystemClock.elapsedRealtime()
-        val prevMs = if (isIncoming) lastIncomingPlaybackParamsMs else lastOutgoingPlaybackParamsMs
-        if (!beforeStart && prevMs != 0L && nowMs - prevMs < 100L) return
-        runCatching {
-            if (!beforeStart && !mp.isPlaying) return
-            val pitch = if (preservePitch) 1f else speed
-            mp.playbackParams = mp.playbackParams.setSpeed(speed).setPitch(pitch)
-            if (isIncoming) {
-                lastIncomingRate = speed
-                lastIncomingPreservePitch = preservePitch
-                lastIncomingPlaybackParamsMs = nowMs
-                needsPlaybackParamsReset = abs(speed - 1f) >= 0.015f || abs(pitch - 1f) >= 0.015f
-            } else {
-                lastOutgoingRate = speed
-                lastOutgoingPreservePitch = preservePitch
-                lastOutgoingPlaybackParamsMs = nowMs
-            }
-        }
-    }
-
-    private fun restorePlaybackParams(mp: MediaPlayer?) {
-        if (mp == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        if (!needsPlaybackParamsReset) return
-        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
-        if (isPlaying) {
+    private fun registerBecomingNoisyReceiver() {
+        val ctx = contextProvider()?.applicationContext ?: return
+        synchronized(lock) {
+            if (noisyReceiverRegistered || released) return
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             runCatching {
-                mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
-                needsPlaybackParamsReset = false
-            }
-        } else {
-            needsPlaybackParamsReset = true
-        }
-    }
-
-    private fun createTransitionEqualizer(player: MediaPlayer): CachedEqualizer? {
-        val equalizer = runCatching { Equalizer(0, player.audioSessionId) }.getOrNull() ?: return null
-        return try {
-            equalizer.enabled = true
-            CachedEqualizer(equalizer)
-        } catch (_: Exception) {
-            runCatching { equalizer.release() }
-            null
-        }
-    }
-
-    private fun finishCrossfade() {
-        fadeJob?.cancel()
-        fadeJob = null
-        val outgoing = outgoingPlayer
-        outgoingPlayer = null
-        outgoingEqualizer?.release()
-        outgoingEqualizer = null
-        val keptIncoming = incomingEqualizer
-        incomingEqualizer = null
-        if (djMixEnabled && keptIncoming != null && mediaPlayer != null) {
-            keptIncoming.resetFlat()
-            activeEqualizer?.release()
-            activeEqualizer = keptIncoming
-        } else {
-            keptIncoming?.release()
-        }
-        outgoing?.let(::releaseMediaPlayer)
-        restorePlaybackParams(mediaPlayer)
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
-        fadeIncomingBpm = null
-        incomingGain = 1f
-        outgoingGain = 1f
-        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        if (visualizer == null && waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
-        mediaPlayer?.let(::applyVolume)
-    }
-
-    private fun startPositionPolling() {
-        positionJob?.cancel()
-        positionJob = scope.launch {
-            while (isActive) {
-                delay(250L)
-                val mp = mediaPlayer ?: break
-                if (!prepared) continue
-                val playing = runCatching { mp.isPlaying }.getOrDefault(false)
-                if (!playing) continue
-                if (!BassMeterBus.captureEnabled) {
-                    if (visualizer != null) {
-                        releaseVisualizer()
-                        BassMeterBus.reset()
-                    }
-                } else if (visualizer == null) {
-                    val nowMs = System.currentTimeMillis()
-                    if (nowMs - lastVisualizerRetryMs >= 2_000L) {
-                        lastVisualizerRetryMs = nowMs
-                        attachVisualizer(mp, enabled = true)
-                    }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ctx.registerReceiver(becomingNoisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    ctx.registerReceiver(becomingNoisyReceiver, filter)
                 }
-                val pos = runCatching { mp.currentPosition / 1000f }.getOrDefault(0f)
-                val dur = runCatching { mp.duration / 1000f }.getOrDefault(0f)
-                _state.update { cur ->
-                    cur.copy(
-                        positionSec = pos,
-                        durationSec = if (dur > 0f) dur else cur.durationSec,
-                    )
-                }
+                noisyReceiverRegistered = true
             }
         }
     }
 
-    private fun attachVisualizer(mp: MediaPlayer, enabled: Boolean) {
-        releaseVisualizer()
-        runCatching {
-            val sessionId = mp.audioSessionId
-            if (sessionId == 0) return
-            val vis = Visualizer(sessionId)
-            val range = Visualizer.getCaptureSizeRange()
-            val maxSize = range.getOrElse(1) { 1024 }
-            val minSize = range.getOrElse(0) { 128 }
-            val captureSize = 1024.coerceIn(minSize, maxSize)
-            vis.captureSize = captureSize
-            runCatching { vis.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
-            val captureRate = Visualizer.getMaxCaptureRate().coerceAtLeast(1000)
-            vis.setDataCaptureListener(
-                object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(
-                        visualizer: Visualizer?,
-                        waveform: ByteArray?,
-                        samplingRate: Int,
-                    ) {
-                        if (waveform == null || waveform.isEmpty() || !desiredPlaying) return
-                        val nowNanos = System.nanoTime()
-                        val elapsedSec = if (lastWaveformNanos > 0L) {
-                            ((nowNanos - lastWaveformNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.5f)
-                        } else {
-                            null
-                        }
-                        lastWaveformNanos = nowNanos
-                        val sr = (samplingRate / 1000f).let { if (it < 8_000f) 44_100f else it }
-                        var meter = bassMeter
-                        if (meter == null || kotlin.math.abs(bassMeterSampleRate - sr) > 1f) {
-                            meter = BassMeter(sampleRate = sr, channels = 1, blockSize = waveform.size)
-                            bassMeter = meter
-                            bassMeterSampleRate = sr
-                        }
-                        if (waveformScratch.size < waveform.size) {
-                            waveformScratch = FloatArray(waveform.size)
-                        }
-                        val dst = waveformScratch
-                        for (i in waveform.indices) {
-                            dst[i] = ((waveform[i].toInt() and 0xFF) - 128) / 128f
-                        }
-                        meter.processFloatBuffer(dst, frames = waveform.size, dtSecOverride = elapsedSec)
-                    }
-
-                    override fun onFftDataCapture(
-                        visualizer: Visualizer?,
-                        fft: ByteArray?,
-                        samplingRate: Int,
-                    ) = Unit
-                },
-                captureRate,
-                true,
-                false,
-            )
-            vis.enabled = enabled
-            visualizer = vis
+    private fun unregisterBecomingNoisyReceiver() {
+        val ctx = contextProvider()?.applicationContext ?: return
+        synchronized(lock) {
+            if (!noisyReceiverRegistered) return
+            noisyReceiverRegistered = false
+            runCatching { ctx.unregisterReceiver(becomingNoisyReceiver) }
         }
     }
 
-    private fun setVisualizerEnabled(enabled: Boolean) {
-        visualizer?.let { vis ->
-            runCatching { vis.enabled = enabled }
-        }
-    }
-
-    private fun releaseVisualizer() {
-        visualizer?.let { vis ->
-            runCatching { vis.enabled = false }
-            runCatching { vis.setDataCaptureListener(null, 0, false, false) }
-            runCatching { vis.release() }
-        }
-        visualizer = null
-        bassMeter = null
-        bassMeterSampleRate = 0f
-        lastWaveformNanos = 0L
-        if (waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
-    }
-
-    private fun releasePlayerOnly() {
-        positionJob?.cancel()
-        positionJob = null
-        finishCrossfade()
-        activeEqualizer?.release()
-        activeEqualizer = null
-        prepared = false
-        pendingCueSeekInstanceId = -1L
-        releaseVisualizer()
-        BassMeterBus.reset()
-        if (waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
-        val current = mediaPlayer
-        mediaPlayer = null
-        needsPlaybackParamsReset = false
-        current?.let { player ->
-            runCatching { player.setOnSeekCompleteListener(null) }
-            releaseMediaPlayer(player)
-        }
-    }
-
-    private fun releaseMediaPlayer(player: MediaPlayer) {
-        runCatching { player.setOnPreparedListener(null) }
-        runCatching { player.setOnSeekCompleteListener(null) }
-        runCatching { player.setOnCompletionListener(null) }
-        runCatching { player.setOnErrorListener(null) }
-        runCatching { player.setOnInfoListener(null) }
-        runCatching { player.setOnBufferingUpdateListener(null) }
-        runCatching { player.reset() }
-        runCatching { player.release() }
+    private companion object {
+        const val DUCK_GAIN = 0.25f
     }
 }

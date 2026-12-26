@@ -139,6 +139,8 @@ fun DesktopNavbar(
     onOpenSettings: () -> Unit,
     onOpenShortcuts: () -> Unit,
     onLogout: () -> Unit,
+    onOpenAvatar: (() -> Unit)? = null,
+    subtleOnWave: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -150,12 +152,18 @@ fun DesktopNavbar(
         animationSpec = tween(durationMillis = 150),
     )
     var sidebarHovered by remember { mutableStateOf(false) }
+    var accountMenuOpen by remember { mutableStateOf(false) }
     val collapseInteraction = remember { MutableInteractionSource() }
     val collapseHovered by collapseInteraction.collectIsHoveredAsState()
 
+    val isSidebarEngaged = sidebarHovered || collapseHovered || accountMenuOpen
     val collapseAlpha by animateFloatAsState(
         targetValue = if (sidebarHovered || collapseHovered) 1f else 0f,
         animationSpec = tween(durationMillis = 150),
+    )
+    val sidebarContentAlpha by animateFloatAsState(
+        targetValue = if (subtleOnWave && !isSidebarEngaged) 0.55f else 1f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
     )
 
     Column(
@@ -170,6 +178,7 @@ fun DesktopNavbar(
                     }
                 }
             }
+            .alpha(sidebarContentAlpha)
             .padding(top = 8.dp, bottom = 12.dp),
     ) {
         // YaWave brand header (horizontal lockup when expanded; centered mark when collapsed) + hover-revealed collapse button
@@ -332,7 +341,11 @@ fun DesktopNavbar(
         if (pins.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             YaDivider(
-                color = colors.outlineColorPrimaryDisabled,
+                color = if (subtleOnWave && !isSidebarEngaged) {
+                    colors.outlineColorPrimaryDisabled.copy(alpha = colors.outlineColorPrimaryDisabled.alpha * 0.55f)
+                } else {
+                    colors.outlineColorPrimaryDisabled
+                },
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
             Spacer(Modifier.height(8.dp))
@@ -461,7 +474,6 @@ fun DesktopNavbar(
         // Bottom profile block (80dp height aligned with DesktopPlayerBar; 34dp avatar inside 42dp Plus ring on x=36dp axis; centered username)
         val profileInteraction = remember { MutableInteractionSource() }
         val profileHovered by profileInteraction.collectIsHoveredAsState()
-        var accountMenuOpen by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -552,6 +564,7 @@ fun DesktopNavbar(
                 onOpenSettings = onOpenSettings,
                 onOpenShortcuts = onOpenShortcuts,
                 onLogout = onLogout,
+                onOpenAvatar = onOpenAvatar,
                 preferAbove = true,
                 horizontalAlignment = Alignment.Start,
             )

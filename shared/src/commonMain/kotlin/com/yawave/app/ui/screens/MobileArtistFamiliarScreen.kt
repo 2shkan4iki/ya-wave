@@ -46,11 +46,13 @@ import com.yawave.app.network.model.Album
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -67,12 +69,18 @@ fun MobileArtistFamiliarScreen(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val fam = state.artistFamiliar
+    val visibleCollectionTracks = rememberSloplessFilteredTracks(fam.collectionTracks)
+    val visibleWaveTracks = rememberSloplessFilteredTracks(fam.waveTracks)
     val routeArtistName = (state.route as? AppRoute.ArtistFamiliar)?.artistName.orEmpty()
     val resolvedArtistName = fam.artistName.ifBlank { routeArtistName }
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
 
     var selectedTab by rememberSaveable(fam.artistId) { mutableStateOf(0) }
+    val artistId = (state.route as? AppRoute.ArtistFamiliar)?.artistId ?: fam.artistId
+    val listState = rememberRestorableLazyListState(
+        if (selectedTab == 0) "artist_familiar:$artistId" else "artist_familiar:$artistId:wave",
+    )
 
     RegisterMobileTopBar(
         enabled = true,
@@ -115,9 +123,9 @@ fun MobileArtistFamiliarScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        val hasAnyContent = fam.collectionTracks.isNotEmpty() ||
+        val hasAnyContent = visibleCollectionTracks.isNotEmpty() ||
             fam.collectionAlbums.isNotEmpty() ||
-            fam.waveTracks.isNotEmpty()
+            visibleWaveTracks.isNotEmpty()
 
         when {
             fam.loading && !hasAnyContent -> {
@@ -149,7 +157,7 @@ fun MobileArtistFamiliarScreen(
             }
 
             selectedTab == 0 -> {
-                if (fam.collectionTracks.isEmpty() && fam.collectionAlbums.isEmpty()) {
+                if (visibleCollectionTracks.isEmpty() && fam.collectionAlbums.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -166,6 +174,7 @@ fun MobileArtistFamiliarScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = 4.dp,
@@ -173,7 +182,7 @@ fun MobileArtistFamiliarScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (fam.collectionTracks.isNotEmpty()) {
+                        if (visibleCollectionTracks.isNotEmpty()) {
                             item(key = "header_collection_tracks") {
                                 Text(
                                     text = strings.tracksTitle,
@@ -187,7 +196,7 @@ fun MobileArtistFamiliarScreen(
                                 )
                             }
                             itemsIndexed(
-                                items = fam.collectionTracks,
+                                items = visibleCollectionTracks,
                                 key = { idx, t -> "col_track_${t.id}_$idx" },
                             ) { idx, track ->
                                 TrackRow(
@@ -200,7 +209,7 @@ fun MobileArtistFamiliarScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp),
                                     onPlay = {
                                         store.playOrToggleQueueTrack(
-                                            tracks = fam.collectionTracks,
+                                            tracks = visibleCollectionTracks,
                                             startIndex = idx,
                                             sourceTitle = resolvedArtistName.ifBlank { strings.familiarToYou },
                                             sourceHeader = strings.familiarToYou,
@@ -216,7 +225,7 @@ fun MobileArtistFamiliarScreen(
                         }
 
                         if (fam.collectionAlbums.isNotEmpty()) {
-                            if (fam.collectionTracks.isNotEmpty()) {
+                            if (visibleCollectionTracks.isNotEmpty()) {
                                 item(key = "spacer_collection_albums") {
                                     Spacer(Modifier.height(16.dp))
                                 }
@@ -248,7 +257,7 @@ fun MobileArtistFamiliarScreen(
             }
 
             else -> {
-                if (fam.waveTracks.isEmpty()) {
+                if (visibleWaveTracks.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -265,6 +274,7 @@ fun MobileArtistFamiliarScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = 4.dp,
@@ -273,7 +283,7 @@ fun MobileArtistFamiliarScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         itemsIndexed(
-                            items = fam.waveTracks,
+                            items = visibleWaveTracks,
                             key = { idx, t -> "wave_track_${t.id}_$idx" },
                         ) { idx, track ->
                             TrackRow(
@@ -286,7 +296,7 @@ fun MobileArtistFamiliarScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                                 onPlay = {
                                     store.playOrToggleQueueTrack(
-                                        tracks = fam.waveTracks,
+                                        tracks = visibleWaveTracks,
                                         startIndex = idx,
                                         sourceTitle = resolvedArtistName.ifBlank { strings.familiarToYou },
                                         sourceHeader = strings.familiarInMyWave,

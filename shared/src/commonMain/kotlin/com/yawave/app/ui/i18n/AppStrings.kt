@@ -14,6 +14,7 @@ import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjVolumeCurve
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -181,6 +182,7 @@ interface AppStrings {
     val authButton: String
     fun authEnterCodeAt(url: String): String
     fun authOpenUrl(url: String): String
+    val authScanQrHint: String
     val authWaitingBrowser: String
     val authClickToCopy: String
     val authCodeCopied: String
@@ -257,8 +259,7 @@ interface AppStrings {
     val settingsAppearance: String
     val settingsSlopless: String
     val settingsCensorship: String
-    val settingsDisableAds: String
-    val settingsDisableAdsDesc: String
+    val settingsSystem: String
     val settingsDjMix: String
     val settingsDjMixDesc: String
     val settingsDjStatusOff: String
@@ -445,9 +446,14 @@ interface AppStrings {
     val settingsUnitMs: String
     val settingsUnitDb: String
     val settingsColorsGroup: String
+    val settingsNewYearTheme: String
+    val settingsNewYearThemeDesc: String
     val settingsTrackColor: String
     val settingsTrackColorDesc: String
     val settingsAccentColor: String
+    val settingsAppIcon: String
+    val settingsAppIconDesc: String
+    fun appIconName(variant: AppIconVariant): String
     val settingsApply: String
     val settingsFullscreenPlayerGroup: String
     val settingsPlayerBlurredBg: String
@@ -468,10 +474,15 @@ interface AppStrings {
     val settingsWaveVideoClipsDesc: String
     val settingsWaveTrackCover: String
     val settingsWaveTrackCoverDesc: String
+    val settingsWaveFps: String
+    val settingsWaveFpsDesc: String
+    val settingsWaveFpsVsync: String
     val settingsSloplessDetectAi: String
     val settingsSloplessDetectAiDesc: String
     val settingsSloplessBlockAi: String
     val settingsSloplessBlockAiDesc: String
+    val settingsSloplessHideFromLists: String
+    val settingsSloplessHideFromListsDesc: String
     val settingsSloplessMode: String
     val settingsSloplessModeBalanced: String
     val settingsSloplessModeBalancedDesc: String
@@ -492,6 +503,8 @@ interface AppStrings {
     val settingsExportLocalReplacementsDesc: String
     val settingsImportLocalReplacements: String
     val settingsImportLocalReplacementsDesc: String
+    val settingsCensorshipAddTrackToDb: String
+    val settingsCensorshipAddTrackToDbDesc: String
     val exportLocalNone: String
     fun exportLocalSuccess(count: Int): String
     fun importLocalSuccess(count: Int, hasMetadata: Boolean): String
@@ -506,6 +519,11 @@ interface AppStrings {
     val settingsNetworkProxyPlaceholder: String
     val settingsNetworkProxySaved: String
     val settingsNetworkProxyInvalid: String
+    val bypass451PromptTitle: String
+    val bypass451PromptDescription: String
+    val bypass451PromptEnable: String
+    val bypass451PromptSkip: String
+    val bypass451PromptUseCustom: String
     val settingsNetworkErrorLogs: String
     val settingsNetworkErrorLogsDesc: String
     val errorLogEmpty: String
@@ -518,8 +536,6 @@ interface AppStrings {
     val settingsCrossfade: String
     val settingsCrossfadeDesc: String
     fun secondsShort(seconds: Int): String
-    val settingsLogVolume: String
-    val settingsLogVolumeDesc: String
     val settingsAddToEnd: String
     val settingsAllowExplicit: String
     val settingsAllowExplicitDesc: String
@@ -529,9 +545,32 @@ interface AppStrings {
     val settingsAutostartDesc: String
     val settingsRunInBackground: String
     val settingsRunInBackgroundDesc: String
+    val settingsLightMode: String
+    val settingsLightModeDesc: String
+    val settingsLightModeActiveByGameMode: String
+    val settingsAutoLightModeGameMode: String
+    val settingsAutoLightModeGameModeDesc: String
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val settingsStorage: String
+    val storageTotalUsed: String
+    val storageEmpty: String
+    val storageScanning: String
+    val storageRefresh: String
+    val storageCategoryAudio: String
+    val storageCategoryAudioDesc: String
+    val storageCategoryPhotos: String
+    val storageCategoryPhotosDesc: String
+    val storageCategoryText: String
+    val storageCategoryTextDesc: String
+    val storageCategoryOther: String
+    val storageCategoryOtherDesc: String
+    val storageClearCategory: String
+    val storageClearCache: String
+    val storageClearCacheDesc: String
+    val storageQuotaUsage: String
+    val storageDownloadsSection: String
+    val storageCategoryCleared: String
     val settingsOfflineMode: String
     val settingsOfflineModeDesc: String
     val cacheCleared: String
@@ -541,6 +580,9 @@ interface AppStrings {
     val settingsDownloadSpeedLimitDesc: String
     val settingsDownloadSpeedUnlimited: String
     fun formatDownloadSpeedLimit(kbps: Int): String
+    val settingsParallelDownloads: String
+    val settingsParallelDownloadsDesc: String
+    fun formatParallelDownloads(limit: Int): String
     val settingsAutoWaveDownloads: String
     val settingsAutoLikedDownloads: String
     val settingsOfflineReserveDesc: String
@@ -661,6 +703,9 @@ interface AppStrings {
     val offlineDownloading: String
     val offlineRemoveTrack: String
     val offlineDownloadAll: String
+    val downloadArtist: String
+    val removeArtistFromDownloads: String
+    val artistDownloadStarted: String
     val offlineStopDownload: String
     val offlineDownloadStoppedToast: String
     val offlineDownloaded: String
@@ -692,6 +737,7 @@ interface AppStrings {
     val offlinePromptSubtitle: String
     val offlinePromptEnable: String
     fun tracksCountFormatted(count: Int): String
+    fun albumsCountFormatted(count: Int): String
     fun offlineDurationFormatted(totalMs: Long): String
     val wavePreviewLabel: String
 
@@ -705,6 +751,139 @@ interface AppStrings {
     val onboardingTheme: String
     val onboardingQuality: String
     val onboardingExtras: String
+
+    // Offline room settings, share sheet & guest permissions
+    val settingsOfflineRoom: String
+    val settingsOfflineRoomSummaryEnabled: String
+    val settingsOfflineRoomSummaryDisabled: String
+    val settingsOfflineRoomDesc: String
+    val offlineRoomEnableTitle: String
+    val offlineRoomEnableDesc: String
+    val offlineRoomTransportTitle: String
+    val offlineRoomTransportDesc: String
+    val offlineRoomTransportWifi: String
+    val offlineRoomTransportBle: String
+    val offlineRoomTransportDesktopNote: String
+    val offlineRoomPermissionsSectionTitle: String
+    val offlineRoomPermissionsSectionDesc: String
+    val offlineRoomPermPausePlay: String
+    val offlineRoomPermSeek: String
+    val offlineRoomPermSkip: String
+    val offlineRoomPermQueue: String
+    val offlineRoomPermModeAsk: String
+    val offlineRoomPermModeAllow: String
+    val offlineRoomPermModeDeny: String
+    val offlineRoomBluetoothOffsetTitle: String
+    val offlineRoomBluetoothOffsetDesc: String
+    val offlineRoomOpenRoomTitle: String
+    val offlineRoomOpenRoomDesc: String
+    val offlineRoomCreateButton: String
+    val offlineRoomJoinButton: String
+    val offlineRoomJoinOverlayTitle: String
+    val offlineRoomDisabledHint: String
+    val offlineRoomOpenSettingsButton: String
+    val offlineRoomOpenAppSettingsButton: String
+    val offlineRoomProximityHostHint: String
+    val shareOfflineRoomTitle: String
+    val shareOfflineRoomSubtitleWifi: String
+    val shareOfflineRoomSubtitleBle: String
+    val shareLinkOptionTitle: String
+    val shareLinkOptionSubtitle: String
+    val offlineRoomTrackNotDownloadedToast: String
+    val guestActionRequestSent: String
+    val guestActionDeniedByHost: String
+    val guestActionDeniedByPolicy: String
+    val guestActionExpired: String
+    val guestActionFailed: String
+    val guestActionApproved: String
+    val guestActionSingleTrackOnly: String
+    val guestPlaybackControlledByHost: String
+    val hostApprovalTitle: String
+    val hostApprovalQueueCounter: String
+    val hostApprovalYes: String
+    val hostApprovalNo: String
+    val guestActionLabelPlay: String
+    val guestActionLabelPause: String
+    val guestActionLabelSeek: String
+    val guestActionLabelSkipNext: String
+    val guestActionLabelSkipPrev: String
+    val guestActionLabelPlayTrack: String
+    val guestActionLabelPlayNext: String
+    val guestActionLabelAppendQueue: String
+    val guestActionLabelSelectQueue: String
+    val offlineRoomCompatibilityLimitedMode: String
+    val offlineRoomCompatibilityIncompatible: String
+    val offlineRoomRestrictedFeaturesLabel: String
+    val offlineRoomFeatureOnlineSync: String
+    val offlineRoomFeatureDjSync: String
+    val offlineRoomFeatureQueueSync: String
+    val offlineRoomFeatureTransitions: String
+    val offlineRoomFeatureGuestActions: String
+    val offlineRoomFeatureCorePlayback: String
+    val offlineRoomIncompatibleLocalTooOld: String
+    val offlineRoomIncompatibleRemoteTooOld: String
+    val offlineRoomIncompatibleMissingCore: String
+    val offlineRoomGuestActionsUnsupportedToast: String
+
+    // Account protection & non-Plus safe mode
+    val protectionRateLimitTitle: String
+    fun protectionRateLimitSubtitle(seconds: Long): String
+    val protectionCaptchaTitle: String
+    val protectionCaptchaSubtitle: String
+    val protectionRestrictedTitle: String
+    val protectionRestrictedSubtitle: String
+    val protectionWaveShadowbanTitle: String
+    val protectionWaveShadowbanSubtitle: String
+    val protectionOpenYandex: String
+    val protectionRetry: String
+    val protectionSwitchOfflineMode: String
+    val protectionSwitchOfflineWave: String
+    val adSubstitutedError: String
+    val settingsFreeAccountSafeModeTitle: String
+    val settingsFreeAccountSafeModeDesc: String
+    val settingsNetworkProxySharedIpWarning: String
+    val qualityLosslessRequiresPlus: String
+    val qualityLosslessRequiresPlusHint: String
+    val autoDownloadsFreeAccountWarning: String
+
+    // Cloud Sync (Ynison v2)
+    val ynisonDevicesTitle: String
+    val ynisonDevicesButtonDesc: String
+    fun ynisonPlayingOnDevice(name: String): String
+    val ynisonThisDevice: String
+    val ynisonSwitchHere: String
+    val ynisonTransferPlaybackHere: String
+    val ynisonOtherDevices: String
+    val ynisonNoOtherDevices: String
+    val ynisonPrivateGroupHint: String
+    val ynisonStatusConnected: String
+    val ynisonStatusConnecting: String
+    val ynisonStatusReconnecting: String
+    val ynisonStatusDisconnected: String
+    val ynisonStatusDisplaced: String
+    val ynisonStatusV1Incompatible: String
+    val ynisonStatusPausedByProtection: String
+    val ynisonStatusUnauthorized: String
+    val ynisonV1IncompatibleNotice: String
+    val ynisonDisplacedNotice: String
+    val ynisonPausedByProtectionNotice: String
+    val ynisonUnauthorizedNotice: String
+    val ynisonDisabledNotice: String
+    val ynisonReconnect: String
+    val ynisonRemoteVolume: String
+    val cloudSyncSectionTitle: String
+    val cloudSyncEnabledTitle: String
+    val cloudSyncEnabledSubtitle: String
+    val cloudSyncPrivateGroupTitle: String
+    val cloudSyncPrivateGroupSubtitle: String
+    val cloudSyncDeviceNameTitle: String
+    val cloudSyncDeviceNamePlaceholder: String
+    val cloudSyncReportPlaysTitle: String
+    val cloudSyncReportPlaysSubtitle: String
+    val cloudSyncStatusLabel: String
+    val cloudSyncActiveDeviceLabel: String
+    val cloudSyncDeviceIdLabel: String
+    val cloudSyncOpenSettings: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

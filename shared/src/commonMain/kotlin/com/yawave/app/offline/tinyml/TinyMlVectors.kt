@@ -1,8 +1,8 @@
 package com.yawave.app.offline.tinyml
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlin.math.abs
 import kotlin.math.pow
 
 /** The vector ISA recovered from the pinned Maple 8.24 interpreter. */

@@ -1,13 +1,18 @@
 package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.yawave.app.getPlatform
+import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.ArtistFull
@@ -27,6 +32,9 @@ import com.yawave.app.network.model.TrackInfo
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.network.model.WheelItem
+import com.yawave.app.network.ynison.YnisonDeviceType
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.theme.ColorExtractor
 
@@ -42,6 +50,65 @@ enum class ThemeMode { System, Light, Dark }
 enum class SloplessMode { Balanced, Paranoid, TrackOnly }
 
 enum class Bypass451Mode { BuiltIn, Custom }
+
+@Immutable
+data class AccountProtectionBannerState(
+    val kind: ProtectionEventKind,
+    val blockedUntilEpochMs: Long,
+    val captchaUrl: String? = null,
+    val detailMessage: String? = null,
+)
+
+enum class CloudSyncConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Displaced,
+    ProtocolV1Incompatible,
+    PausedByProtection,
+    Unauthorized,
+}
+
+enum class CloudSyncMode {
+    Standard,
+    PrivateGroup,
+}
+
+@Immutable
+data class CloudSyncDeviceUi(
+    val id: String,
+    val title: String,
+    val type: YnisonDeviceType,
+    val appName: String,
+    val isActive: Boolean,
+    val isSelf: Boolean,
+    val isOffline: Boolean,
+    val volume: Float,
+    val canBePlayer: Boolean,
+    val canBeVolumeControlled: Boolean,
+)
+
+@Immutable
+data class CloudSyncUiState(
+    val enabled: Boolean = true,
+    val connectionState: CloudSyncConnectionState = CloudSyncConnectionState.Disconnected,
+    val mode: CloudSyncMode = CloudSyncMode.Standard,
+    val myDeviceId: String = "",
+    val myDeviceTitle: String = "",
+    val activeDevice: CloudSyncDeviceUi? = null,
+    val devices: List<CloudSyncDeviceUi> = emptyList(),
+    val v1IncompatibleActiveDevice: Boolean = false,
+    val lastErrorMessage: String? = null,
+    val protectionRetryAtMs: Long? = null,
+) {
+    val isRemoteControlling: Boolean
+        get() = enabled &&
+            connectionState == CloudSyncConnectionState.Connected &&
+            mode == CloudSyncMode.Standard &&
+            activeDevice != null &&
+            !activeDevice.isSelf
+}
 
 @Immutable
 data class PlayerUiState(
@@ -64,6 +131,7 @@ data class PlayerUiState(
     val sourceTarget: String = "",
     val isWaveQueue: Boolean = false,
     val trailerMode: Boolean = false,
+    val playbackSpeed: Float = 1f,
     val sleepTimerEndOfTrack: Boolean = false,
     val sleepTimerRemainingSec: Int? = null,
 ) {
@@ -234,6 +302,17 @@ sealed interface ActiveModal {
     data object CreatePlaylist : ActiveModal
     data class EditPlaylist(val playlist: Playlist) : ActiveModal
     data class ConfirmLanguageChange(val targetLang: String) : ActiveModal
+    data class TrackShareMenu(val track: Track) : ActiveModal
+    data object OfflineRoomJoin : ActiveModal
+    data class ImageViewer(
+        val urls: List<String>,
+        val initialIndex: Int = 0,
+        val title: String? = null,
+        val round: Boolean = false,
+    ) : ActiveModal {
+        val url: String
+            get() = urls.getOrElse(initialIndex) { urls.firstOrNull().orEmpty() }
+    }
 }
 
 enum class NavDirection {
@@ -253,13 +332,23 @@ data class ActiveMixVisual(
     val outgoingTrackId: String = "",
     val incomingTrackId: String = "",
     val isLeadIn: Boolean = false,
+    val djStyle: com.yawave.app.audio.DjTransitionStyle? = null,
 )
+
+internal fun resolveEffectiveLightMode(
+    lightMode: Boolean,
+    autoLightModeInGameMode: Boolean,
+    gameModeActive: Boolean,
+    isDesktop: Boolean = getPlatform().isDesktop,
+): Boolean = lightMode || (isDesktop && autoLightModeInGameMode && gameModeActive)
 
 @Immutable
 data class AppUiState(
     val offlineWaveSettings: com.yawave.app.offline.OfflineWaveSettings = com.yawave.app.offline.OfflineWaveSettings(),
     val route: AppRoute = AppRoute.Wave,
+    val routeEntryId: Long = 1L,
     val previousRoute: AppRoute? = null,
+    val previousRouteEntryId: Long? = null,
     val navDirection: NavDirection = NavDirection.Tab,
     val skipNextRouteAnimation: Boolean = false,
     val canBack: Boolean = false,
@@ -281,13 +370,19 @@ data class AppUiState(
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
     val runInBackground: Boolean = true,
-    val disableAds: Boolean = false,
+    val lightMode: Boolean = false,
+    val autoLightModeInGameMode: Boolean = true,
+    val gameModeActive: Boolean = false,
     val djMix: Boolean = false,
     val djSettings: DjMixSettings = DjMixSettings(),
     val activeDjPlan: AutoDjTransitionPlan? = null,
     val djAnalysisInProgress: Boolean = false,
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val appIcon: AppIconVariant = AppIconVariant.Default,
+    val appIconUserSelected: Boolean = false,
+    val newYearThemeEnabled: Boolean = true,
+    val isNewYearSeason: Boolean = false,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -298,18 +393,21 @@ data class AppUiState(
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
     val waveTrackCover: Boolean = false,
+    val waveFps: Int = DEFAULT_WAVE_FPS,
     val sloplessEnabled: Boolean = false,
     val sloplessBlockEnabled: Boolean = false,
+    val sloplessHideFromLists: Boolean = false,
     val sloplessMode: SloplessMode = SloplessMode.Balanced,
     val sloplessArtistThreshold: Int = 10,
     val sloplessAiTrackIds: Set<String> = emptySet(),
+    val sloplessAiArtistIds: Set<String> = emptySet(),
     val uncensoredTracks: Boolean = true,
     val bypass451: Boolean = false,
     val bypass451Mode: Bypass451Mode = Bypass451Mode.BuiltIn,
     val bypass451CustomUrl: String = "",
+    val bypass451PromptShown: Boolean = false,
     val lang: String = "ru",
-    val audioQuality: Int = 0,
-    val logVolume: Boolean = false,
+    val audioQuality: Int = 1,
     val eq: AudioEqSettings = AudioEqSettings(),
     val sidebarCollapsed: Boolean = false,
     val showOnboarding: Boolean = false,
@@ -319,6 +417,8 @@ data class AppUiState(
     val avatarUrl: String? = null,
     val likesCover: String? = null,
     val hasPlus: Boolean = false,
+    val subscriptionTier: SubscriptionTier = SubscriptionTier.Unknown,
+    val protectionBanner: AccountProtectionBannerState? = null,
     val pins: List<Pin> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val dislikedTrackIds: Set<String> = emptySet(),
@@ -333,10 +433,13 @@ data class AppUiState(
     val downloadedPlaylists: List<OfflinePlaylistMeta> = emptyList(),
     val downloadedAlbums: List<OfflineAlbumMeta> = emptyList(),
     val downloadedArtists: List<OfflineArtistSummary> = emptyList(),
+    val downloadedArtistMetas: List<OfflineArtistMeta> = emptyList(),
+    val downloadingArtistIds: Set<String> = emptySet(),
     val downloadingTrackIds: Set<String> = emptySet(),
     val queuedDownloadTrackIds: Set<String> = emptySet(),
     val downloadProgressByTrackId: Map<String, Float> = emptyMap(),
     val downloadSpeedLimitKbps: Int = 0,
+    val maxParallelDownloads: Int = 2,
     val autoDownloadListened: Boolean = false,
     val offlineMode: Boolean = false,
     val manualOfflineMode: Boolean = false,
@@ -344,6 +447,7 @@ data class AppUiState(
     val offlinePromptDismissed: Boolean = false,
     val networkAvailable: Boolean = true,
     val offlineSizeBytes: Long = 0L,
+    val storageBreakdown: AppStorageBreakdown = AppStorageBreakdown(),
     val player: PlayerUiState = PlayerUiState(),
     val wave: WaveUiState = WaveUiState(),
     val collection: CollectionUiState = CollectionUiState(),
@@ -366,9 +470,38 @@ data class AppUiState(
     val hotkeys: Map<HotkeyAction, List<String?>> = defaultHotkeyBindings(),
     val capturingHotkey: Pair<HotkeyAction, Int>? = null,
     val toast: String? = null,
+    val offlineRoomEnabled: Boolean = false,
+    val offlineRoomTransportMode: OfflineRoomTransportMode = OfflineRoomTransportMode.WIFI,
+    val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
+    val offlineRoomBluetoothOffsetMs: Long = 0L,
+    val isSyncRoomGuest: Boolean = false,
+    val syncRoomTransitionStartSec: Float? = null,
+    val syncRoomTransitionStartAuthoritative: Boolean = false,
+    val cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    val cloudSyncEnabled: Boolean = true,
+    val cloudSyncPrivateGroup: Boolean = false,
+    val cloudSyncDeviceName: String = "",
+    val cloudSyncReportPlays: Boolean = true,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
+
+    val isNewYearThemeActive: Boolean
+        get() = isNewYearSeason && newYearThemeEnabled
+
+    val effectiveLightMode: Boolean
+        get() = resolveEffectiveLightMode(
+            lightMode = lightMode,
+            autoLightModeInGameMode = autoLightModeInGameMode,
+            gameModeActive = gameModeActive,
+        )
+
+    val effectiveAppIcon: AppIconVariant
+        get() = resolveEffectiveAppIcon(
+            appIcon = appIcon,
+            appIconUserSelected = appIconUserSelected,
+            isNewYearThemeActive = isNewYearThemeActive,
+        )
 
     val activeWaveColor: RgbColor?
         get() = player.currentTrack?.color ?: wave.selectedItem?.color

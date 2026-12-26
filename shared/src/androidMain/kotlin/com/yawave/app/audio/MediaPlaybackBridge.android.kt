@@ -15,12 +15,19 @@ actual object MediaPlaybackBridge {
     @Volatile
     private var serviceStopListener: (() -> Unit)? = null
 
+    @Volatile
+    private var widgetUpdateListener: ((MediaPlaybackSnapshot?) -> Unit)? = null
+
     fun registerServiceHooks(
         onUpdate: (MediaPlaybackSnapshot?) -> Unit,
         onStop: () -> Unit,
     ) {
         serviceUpdateListener = onUpdate
         serviceStopListener = onStop
+    }
+
+    fun registerWidgetListener(onUpdate: ((MediaPlaybackSnapshot?) -> Unit)?) {
+        widgetUpdateListener = onUpdate
     }
 
     actual fun bindControls(handler: MediaPlaybackControlHandler?) {
@@ -30,10 +37,12 @@ actual object MediaPlaybackBridge {
     actual fun updatePlayback(snapshot: MediaPlaybackSnapshot?) {
         latestSnapshot = snapshot
         serviceUpdateListener?.invoke(snapshot)
+        widgetUpdateListener?.invoke(snapshot)
     }
 
     actual fun stopService() {
         latestSnapshot = null
         serviceStopListener?.invoke()
+        widgetUpdateListener?.invoke(null)
     }
 }

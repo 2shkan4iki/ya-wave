@@ -2,15 +2,20 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
-import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjV2Mode
+import com.yawave.app.getPlatform
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
 import com.yawave.app.network.search
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +26,7 @@ internal class SettingsController(
     private val store: AppStore,
 ) {
     private var toastJob: Job? = null
+    private var storageScanJob: Job? = null
 
     private companion object {
         val HEX_COLOR_REGEX = Regex("^#[0-9A-F]{6}$")
@@ -33,14 +39,23 @@ internal class SettingsController(
     fun setAutoDownloadListened(enabled: Boolean) {
         store._state.update { it.copy(autoDownloadListened = enabled) }
         store.persistSettingsNow()
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setAutoWaveDownloads(enabled: Boolean) {
         store.offlineReserve?.updateSettings { it.copy(autoWaveEnabled = enabled) }
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setAutoLikedDownloads(enabled: Boolean) {
         store.offlineReserve?.updateSettings { it.copy(autoLikesEnabled = enabled) }
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setOfflineReserveQuota(bytes: Long) {
@@ -131,28 +146,66 @@ internal class SettingsController(
 
     internal fun syncBeatCaptureEnabled(state: AppUiState = store._state.value) {
         com.yawave.app.audio.BassMeterBus.captureEnabled =
-            state.playerBeatPulse ||
-            state.waveAuraPulse ||
+            (!state.effectiveLightMode && (state.playerBeatPulse || state.waveAuraPulse)) ||
             (state.djMix && state.djSettings.requiresAudioAnalysis())
     }
 
-    fun setCrossfade(enabled: Boolean) {
-        store._state.update {
-            it.copy(
-                crossfade = enabled,
-                djMix = if (enabled) false else it.djMix,
+    private fun updateDjOrCrossfadeSettings(
+        debounced: Boolean = false,
+        applyToAudioAndDjEngine: Boolean = true,
+        transform: (SyncRoomDjSettings) -> SyncRoomDjSettings,
+    ) {
+        if (store.updateGuestLocalDjSettingsIfOverridden(transform)) {
+            if (debounced) {
+                store.persistSettingsDebounced()
+            } else {
+                store.persistSettingsNow()
+            }
+            return
+        }
+        store._state.update { st ->
+            val next = transform(
+                SyncRoomDjSettings(
+                    djMix = st.djMix,
+                    djSettings = st.djSettings,
+                    crossfade = st.crossfade,
+                    crossfadeSecs = st.crossfadeSecs,
+                ),
+            )
+            st.copy(
+                djMix = next.djMix,
+                djSettings = next.djSettings.sanitized(),
+                crossfade = next.crossfade,
+                crossfadeSecs = next.crossfadeSecs.coerceIn(1, 10),
             )
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        if (applyToAudioAndDjEngine) {
+            val next = store._state.value
+            store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+            syncBeatCaptureEnabled(next)
+            store.onDjSettingsChanged()
+        } else {
+            store.syncHostDjSettingsToRoom()
+            store.syncHostQueueToRoom()
+        }
+        if (debounced) {
+            store.persistSettingsDebounced()
+        } else {
+            store.persistSettingsNow()
+        }
     }
 
-    fun setCrossfadeSecs(secs: Int) {
-        store._state.update { it.copy(crossfadeSecs = secs.coerceIn(1, 10)) }
-        store.persistSettingsNow()
+    fun setCrossfade(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(
+            crossfade = enabled,
+            djMix = if (enabled) false else cur.djMix,
+        )
+    }
+
+    fun setCrossfadeSecs(secs: Int) = updateDjOrCrossfadeSettings(
+        applyToAudioAndDjEngine = false,
+    ) { cur ->
+        cur.copy(crossfadeSecs = secs.coerceIn(1, 10))
     }
 
     fun setAddToEnd(enabled: Boolean) {
@@ -183,85 +236,77 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
-    fun setDisableAds(enabled: Boolean) {
-        store._state.update { it.copy(disableAds = enabled) }
+    fun setLightMode(enabled: Boolean) {
+        store._state.update { it.copy(lightMode = enabled) }
+        syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
 
-    fun setDjMix(enabled: Boolean) {
+    fun setAutoLightModeInGameMode(enabled: Boolean) {
+        val effectiveEnabled = if (getPlatform().isDesktop) enabled else false
         store._state.update {
             it.copy(
-                djMix = enabled,
-                crossfade = if (enabled) false else it.crossfade,
+                autoLightModeInGameMode = effectiveEnabled,
+                gameModeActive = if (effectiveEnabled) it.gameModeActive else false,
             )
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
+        syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
 
-    fun setDjEngineVersion(version: DjEngineVersion) {
-        store._state.update {
-            it.copy(djSettings = it.djSettings.copy(engineVersion = version).sanitized())
+    fun setGameModeActive(active: Boolean) {
+        if (!getPlatform().isDesktop) return
+        if (store._state.value.gameModeActive == active) return
+        store._state.update { it.copy(gameModeActive = active) }
+        syncBeatCaptureEnabled()
+    }
+
+    fun setDjMix(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(
+            djMix = enabled,
+            crossfade = if (enabled) false else cur.crossfade,
+        )
+    }
+
+    fun setDjEngineVersion(version: DjEngineVersion) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(djSettings = cur.djSettings.copy(engineVersion = version).sanitized())
+    }
+
+    fun setDjV2Mode(mode: DjV2Mode) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(djSettings = cur.djSettings.copy(v2Mode = mode).sanitized())
+    }
+
+    fun applyDjPreset(preset: DjPreset) = updateDjOrCrossfadeSettings { cur ->
+        val dj = cur.djSettings
+        val nextDj = if (preset == DjPreset.Custom) {
+            dj.copy(preset = DjPreset.Custom, v2Mode = DjV2Mode.Manual).sanitized()
+        } else {
+            DjMixSettings.forPreset(
+                preset,
+                version = dj.engineVersion,
+                v2Mode = DjV2Mode.Manual,
+            ).copy(
+                autoScope = dj.autoScope,
+                autoIntensity = dj.autoIntensity,
+                autoAllowMidTrackOut = dj.autoAllowMidTrackOut,
+                autoAllowMidTrackIn = dj.autoAllowMidTrackIn,
+                autoMixOutMinPct = dj.autoMixOutMinPct,
+                autoMixOutMaxPct = dj.autoMixOutMaxPct,
+                autoMixInMinPct = dj.autoMixInMinPct,
+                autoMixInMaxPct = dj.autoMixInMaxPct,
+                autoAllowTempoSync = dj.autoAllowTempoSync,
+                autoAllowColorFx = dj.autoAllowColorFx,
+                autoAllowVinylBrake = dj.autoAllowVinylBrake,
+                mixOnManualSkip = dj.mixOnManualSkip,
+                manualSkipDurationSec = dj.manualSkipDurationSec,
+            ).sanitized()
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        cur.copy(djSettings = nextDj)
     }
 
-    fun setDjV2Mode(mode: DjV2Mode) {
-        store._state.update {
-            it.copy(djSettings = it.djSettings.copy(v2Mode = mode).sanitized())
-        }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
-    }
-
-    fun applyDjPreset(preset: DjPreset) {
-        store._state.update {
-            val cur = it.djSettings
-            val nextDj = if (preset == DjPreset.Custom) {
-                cur.copy(preset = DjPreset.Custom, v2Mode = DjV2Mode.Manual).sanitized()
-            } else {
-                DjMixSettings.forPreset(
-                    preset,
-                    version = cur.engineVersion,
-                    v2Mode = DjV2Mode.Manual,
-                ).copy(
-                    autoScope = cur.autoScope,
-                    autoIntensity = cur.autoIntensity,
-                    autoAllowMidTrackOut = cur.autoAllowMidTrackOut,
-                    autoAllowMidTrackIn = cur.autoAllowMidTrackIn,
-                    autoMixOutMinPct = cur.autoMixOutMinPct,
-                    autoMixOutMaxPct = cur.autoMixOutMaxPct,
-                    autoMixInMinPct = cur.autoMixInMinPct,
-                    autoMixInMaxPct = cur.autoMixInMaxPct,
-                    autoAllowTempoSync = cur.autoAllowTempoSync,
-                    autoAllowColorFx = cur.autoAllowColorFx,
-                    autoAllowVinylBrake = cur.autoAllowVinylBrake,
-                    mixOnManualSkip = cur.mixOnManualSkip,
-                    manualSkipDurationSec = cur.manualSkipDurationSec,
-                ).sanitized()
-            }
-            it.copy(djSettings = nextDj)
-        }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
-    }
-
-    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) {
-        store._state.update {
-            val cur = it.djSettings.sanitized()
+    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) =
+        updateDjOrCrossfadeSettings(debounced = debounced) { state ->
+            val cur = state.djSettings.sanitized()
             val transformed = transform(cur).sanitized()
             val manualFieldsChanged =
                 transformed.copy(
@@ -289,41 +334,24 @@ internal class SettingsController(
             } else {
                 transformed
             }
-            it.copy(djSettings = finalDj)
+            state.copy(djSettings = finalDj)
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        if (debounced) {
-            store.persistSettingsDebounced()
-        } else {
-            store.persistSettingsNow()
-        }
-    }
 
-    fun resetDjSettings() {
-        store._state.update {
-            val cur = it.djSettings
-            val nextDj = if (cur.v2Mode == DjV2Mode.Auto) {
-                DjMixSettings(
-                    engineVersion = cur.engineVersion,
-                    v2Mode = DjV2Mode.Auto,
-                ).sanitized()
-            } else {
-                DjMixSettings.forPreset(
-                    DjPreset.Club,
-                    version = cur.engineVersion,
-                    v2Mode = DjV2Mode.Manual,
-                ).sanitized()
-            }
-            it.copy(djSettings = nextDj)
+    fun resetDjSettings() = updateDjOrCrossfadeSettings { state ->
+        val cur = state.djSettings
+        val nextDj = if (cur.v2Mode == DjV2Mode.Auto) {
+            DjMixSettings(
+                engineVersion = cur.engineVersion,
+                v2Mode = DjV2Mode.Auto,
+            ).sanitized()
+        } else {
+            DjMixSettings.forPreset(
+                DjPreset.Club,
+                version = cur.engineVersion,
+                v2Mode = DjV2Mode.Manual,
+            ).sanitized()
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        state.copy(djSettings = nextDj)
     }
 
     fun setTrackColorAccent(enabled: Boolean) {
@@ -351,19 +379,40 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setAppIcon(variant: AppIconVariant) {
+        store._state.update {
+            it.copy(
+                appIcon = variant,
+                appIconUserSelected = true,
+            )
+        }
+        store.persistSettingsNow()
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
+    }
+
+    fun setNewYearThemeEnabled(enabled: Boolean) {
+        store._state.update { it.copy(newYearThemeEnabled = enabled) }
+        store.persistSettingsNow()
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
+    }
+
+    fun refreshSeasonalTheme(isNewYearSeason: Boolean = com.yawave.app.ui.theme.isNewYearSeasonNow()) {
+        if (store._state.value.isNewYearSeason == isNewYearSeason) return
+        store._state.update { it.copy(isNewYearSeason = isNewYearSeason) }
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
+    }
+
     fun setPlayerBlurredBg(enabled: Boolean) {
-        store._state.update { it.copy(playerBlurredBg = enabled) }
+        val effectiveEnabled = if (getPlatform().isMobile) true else enabled
+        store._state.update { it.copy(playerBlurredBg = effectiveEnabled) }
         store.persistSettingsNow()
     }
 
     fun setPlayerBeatPulse(enabled: Boolean) {
-        if (enabled) {
-            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
-        }
         store._state.update {
             it.copy(
                 playerBeatPulse = enabled,
-                playerCoverShake = if (!enabled) false else it.playerCoverShake,
+                playerCoverShake = if (getPlatform().isMobile || !enabled) false else it.playerCoverShake,
             )
         }
         syncBeatCaptureEnabled()
@@ -371,8 +420,9 @@ internal class SettingsController(
     }
 
     fun setPlayerCoverShake(enabled: Boolean) {
+        val effectiveEnabled = if (getPlatform().isMobile) false else enabled
         store._state.update {
-            if (!it.playerBeatPulse && enabled) it else it.copy(playerCoverShake = enabled)
+            if (!it.playerBeatPulse && effectiveEnabled) it else it.copy(playerCoverShake = effectiveEnabled)
         }
         store.persistSettingsNow()
     }
@@ -405,9 +455,6 @@ internal class SettingsController(
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
-        if (enabled) {
-            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
-        }
         store._state.update {
             if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
                 it
@@ -441,15 +488,25 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setWaveFps(fps: Int) {
+        val normalized = normalizeWaveFps(fps)
+        if (store._state.value.waveFps == normalized) return
+        store._state.update { it.copy(waveFps = normalized) }
+        store.persistSettingsNow()
+    }
+
     fun setSloplessEnabled(enabled: Boolean) {
         store._state.update {
             it.copy(
                 sloplessEnabled = enabled,
                 sloplessBlockEnabled = if (!enabled) false else it.sloplessBlockEnabled,
+                sloplessHideFromLists = if (!enabled) false else it.sloplessHideFromLists,
                 sloplessAiTrackIds = if (enabled) it.sloplessAiTrackIds else emptySet(),
+                sloplessAiArtistIds = if (enabled) it.sloplessAiArtistIds else emptySet(),
             )
         }
         store.persistSettingsNow()
+        store.refreshSloplessForSettingsChange()
         if (enabled) {
             store.checkCurrentTrackSlopless()
         }
@@ -465,10 +522,21 @@ internal class SettingsController(
         }
     }
 
+    fun setSloplessHideFromLists(enabled: Boolean) {
+        store._state.update {
+            if (!it.sloplessEnabled && enabled) it else it.copy(sloplessHideFromLists = enabled)
+        }
+        store.persistSettingsNow()
+        if (enabled && store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
+        }
+    }
+
     fun setSloplessMode(mode: SloplessMode) {
         store._state.update { it.copy(sloplessMode = mode) }
         store.persistSettingsNow()
         if (store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
             store.checkCurrentTrackSlopless()
         }
     }
@@ -478,6 +546,7 @@ internal class SettingsController(
         store._state.update { it.copy(sloplessArtistThreshold = valid) }
         store.persistSettingsNow()
         if (store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
             store.checkCurrentTrackSlopless()
         }
     }
@@ -511,7 +580,60 @@ internal class SettingsController(
     }
 
     fun setBypass451(enabled: Boolean) {
-        store._state.update { it.copy(bypass451 = enabled) }
+        store._state.update {
+            it.copy(
+                bypass451 = enabled,
+                bypass451PromptShown = if (enabled) true else it.bypass451PromptShown,
+            )
+        }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun markBypass451PromptShown() {
+        if (store._state.value.bypass451PromptShown) return
+        store._state.update { it.copy(bypass451PromptShown = true) }
+        store.persistSettingsNow()
+    }
+
+    fun applyStartupBypass451(enabled: Boolean, mode: Bypass451Mode, customUrl: String) {
+        if (!enabled) {
+            store._state.update {
+                it.copy(
+                    bypass451 = false,
+                    bypass451PromptShown = true,
+                )
+            }
+            applyBypass451ToApi()
+            store.persistSettingsNow()
+            return
+        }
+        when (mode) {
+            Bypass451Mode.BuiltIn -> {
+                store._state.update {
+                    it.copy(
+                        bypass451 = true,
+                        bypass451Mode = Bypass451Mode.BuiltIn,
+                        bypass451PromptShown = true,
+                    )
+                }
+            }
+            Bypass451Mode.Custom -> {
+                val normalized = YaMusicApi.normalizeApiProxy(customUrl.trim())
+                if (normalized == null || !normalized.startsWith("https://", ignoreCase = true)) {
+                    showToast(store.strings.settingsNetworkProxyInvalid)
+                    return
+                }
+                store._state.update {
+                    it.copy(
+                        bypass451 = true,
+                        bypass451Mode = Bypass451Mode.Custom,
+                        bypass451CustomUrl = normalized,
+                        bypass451PromptShown = true,
+                    )
+                }
+            }
+        }
         applyBypass451ToApi()
         store.persistSettingsNow()
     }
@@ -551,7 +673,81 @@ internal class SettingsController(
             }
     }
 
+    fun refreshStorageBreakdown() {
+        storageScanJob?.cancel()
+        store._state.update { it.copy(storageBreakdown = it.storageBreakdown.copy(loading = true)) }
+        val uid = store._state.value.uid
+        storageScanJob = store.scope.launch {
+            val scanned = runCatching { scanAppStorageBreakdown(uid) }
+                .getOrElse { store._state.value.storageBreakdown.copy(loading = false) }
+            val current = store._state.value
+            val normalized = scanned.copy(
+                audioBytes = maxOf(scanned.audioBytes, current.offlineSizeBytes),
+                audioFileCount = maxOf(scanned.audioFileCount, current.downloadedTracks.size),
+                scanned = true,
+                loading = false,
+            )
+            store._state.update { it.copy(storageBreakdown = normalized) }
+        }
+    }
+
+    fun clearStorageCategory(category: AppStorageCategory) {
+        when (category) {
+            AppStorageCategory.Audio -> {
+                val hadDownloads = store._state.value.downloadedTracks.isNotEmpty() ||
+                    store._state.value.offlineSizeBytes > 0L
+                if (hadDownloads) {
+                    store.clearOfflineDownloads()
+                }
+                store.scope.launch {
+                    runCatching { clearPlatformAudioTempCaches() }
+                    refreshStorageBreakdown()
+                }
+                if (!hadDownloads) {
+                    showToast(store.strings.storageCategoryCleared)
+                }
+            }
+            AppStorageCategory.Photos -> {
+                store.scope.launch {
+                    runCatching { clearPlatformPhotoCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+            AppStorageCategory.Text -> {
+                runCatching { com.yawave.app.network.SloplessService.clearCache() }
+                store._state.update {
+                    it.copy(
+                        landings = emptyMap(),
+                        search = SearchUiState(),
+                        artistPage = ArtistPageUiState(),
+                        myArtists = MyArtistsUiState(),
+                        history = HistoryUiState(),
+                        chart = ChartUiState(),
+                        cachedListPages = emptyMap(),
+                        cachedArtistPages = emptyMap(),
+                        cachedCollectionSections = emptyMap(),
+                        cachedArtistFamiliar = emptyMap(),
+                    )
+                }
+                store.scope.launch {
+                    runCatching { clearPlatformTextAndLogCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+            AppStorageCategory.Other -> {
+                store.scope.launch {
+                    runCatching { clearPlatformOtherCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+        }
+    }
+
     fun clearCache() {
+        runCatching { com.yawave.app.network.SloplessService.clearCache() }
         store._state.update {
             it.copy(
                 landings = emptyMap(),
@@ -560,9 +756,22 @@ internal class SettingsController(
                 myArtists = MyArtistsUiState(),
                 history = HistoryUiState(),
                 chart = ChartUiState(),
+                cachedListPages = emptyMap(),
+                cachedArtistPages = emptyMap(),
+                cachedCollectionSections = emptyMap(),
+                cachedArtistFamiliar = emptyMap(),
             )
         }
         showToast(store.strings.cacheCleared)
+        store.scope.launch {
+            runCatching { clearPlatformPhotoCaches() }
+            runCatching { clearPlatformAudioTempCaches() }
+            runCatching { clearPlatformTextAndLogCaches() }
+            runCatching { clearPlatformOtherCaches() }
+            if (store._state.value.storageBreakdown.scanned) {
+                refreshStorageBreakdown()
+            }
+        }
     }
 
     fun setLang(lang: String) {
@@ -596,12 +805,6 @@ internal class SettingsController(
         }
         store.persistSettingsNow()
         store.onReloadApp()
-    }
-
-    fun setLogVolume(enabled: Boolean) {
-        store._state.update { it.copy(logVolume = enabled) }
-        store.audioPlayer?.setLoudness(if (enabled) AudioLoudness.Decibels else AudioLoudness.Square)
-        store.persistSettingsNow()
     }
 
     fun setEqEnabled(enabled: Boolean) {
@@ -657,12 +860,14 @@ internal class SettingsController(
     }
 
     fun setQuality(quality: Int) {
-        val q = quality.coerceIn(0, 2)
+        val requested = quality.coerceIn(0, 2)
+        val blockedLossless = requested == 0 && !store._state.value.hasPlus
+        val q = if (blockedLossless) 1 else requested
         val changed = store.api.quality != q
         store.api.quality = q
         store._state.update { it.copy(audioQuality = q) }
         store.persistSettingsNow()
-        showToast(store.strings.qualityToast(q))
+        showToast(if (blockedLossless) store.strings.qualityLosslessRequiresPlus else store.strings.qualityToast(q))
         if (changed) {
             store.clearPreloadedNext()
             store.onAudioQualityChangedForDownloads()
@@ -671,13 +876,14 @@ internal class SettingsController(
             val p = store._state.value.player
             val current = p.currentTrack
             if (current != null) {
-                store.startTrackPlayback(current, startPositionSec = p.positionSec)
+                store.startTrackPlayback(current, startPositionSec = store.playbackPositionSec.value)
             }
         }
     }
 
     fun openModal(modal: ActiveModal) {
         if (modal is ActiveModal.EditPlaylist && modal.playlist.kind == "3") return
+        if (modal is ActiveModal.WaveTune && store.guardGuestPlaybackControl()) return
         store._state.update { it.copy(activeModal = modal, capturingHotkey = null) }
         if (modal is ActiveModal.TrackAbout) {
             store.loadTrackAbout(modal.track)
@@ -731,4 +937,99 @@ internal class SettingsController(
         }
     }
 
+    fun setOfflineRoomEnabled(enabled: Boolean) {
+        store._state.update { it.copy(offlineRoomEnabled = enabled) }
+        store.syncRoomController.setFeatureEnabled(enabled)
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomTransportMode(mode: OfflineRoomTransportMode) {
+        val effective = effectiveOfflineRoomTransport(mode, getPlatform().isMobile)
+        store._state.update { it.copy(offlineRoomTransportMode = effective) }
+        store.syncRoomController.clearError()
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomGuestPermissions(permissions: GuestPlaybackPermissions) {
+        store._state.update { it.copy(offlineRoomGuestPermissions = permissions) }
+        store.syncRoomController.setHostGuestPermissions(permissions)
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomPausePlayPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(pausePlay = mode),
+        )
+    }
+
+    fun setOfflineRoomSeekPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(seek = mode),
+        )
+    }
+
+    fun setOfflineRoomSkipPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(skip = mode),
+        )
+    }
+
+    fun setOfflineRoomQueuePermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(queue = mode),
+        )
+    }
+
+    fun setOfflineRoomBluetoothOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-300L, 300L)
+        store._state.update { it.copy(offlineRoomBluetoothOffsetMs = clamped) }
+        store.syncRoomController.setBluetoothLatencyOffsetMs(clamped)
+        store.persistSettingsDebounced()
+    }
+
+    fun setCloudSyncEnabled(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncEnabled = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncPrivateGroup(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncPrivateGroup = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncDeviceName(name: String) {
+        val sanitized = name.trim().take(64)
+        store._state.update { it.copy(cloudSyncDeviceName = sanitized) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncReportPlays(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncReportPlays = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+}
+
+internal fun formatStorageSizeBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    if (safe == 0L) return "0 B"
+    if (safe < 1024L) return "$safe B"
+    val kb = 1024L
+    val mb = kb * 1024L
+    val gb = mb * 1024L
+    return when {
+        safe < mb -> "${(safe + kb / 2L) / kb} KB"
+        safe < gb -> {
+            val tenths = ((safe * 10L) / mb).coerceAtLeast(1L)
+            "${tenths / 10}.${tenths % 10} MB"
+        }
+        else -> {
+            val tenths = ((safe * 10L) / gb).coerceAtLeast(1L)
+            "${tenths / 10}.${tenths % 10} GB"
+        }
+    }
 }

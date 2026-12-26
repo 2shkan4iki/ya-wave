@@ -1,6 +1,9 @@
 package com.yawave.app.update
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -29,7 +32,9 @@ actual object PlatformUpdateInstaller {
     ): UpdateInstallResult = withContext(Dispatchers.IO) {
         val ctx = PlatformAssetStorage.contextOrNull()
             ?: return@withContext UpdateInstallResult.Failed("Android context unavailable")
-        val asset = info.asset ?: run {
+        val asset = info.asset
+        val safeName = asset?.let { sanitizeUpdateAssetName(it.name) }
+        if (asset == null || safeName == null || !isValidSha256Hex(asset.sha256) || !isTrustedUpdateAssetUrl(asset.url)) {
             openBrowserUrl(info.releaseUrl)
             return@withContext UpdateInstallResult.OpenedReleasePage
         }
@@ -46,8 +51,14 @@ actual object PlatformUpdateInstaller {
         }
 
         val updatesDir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val tempFile = File(updatesDir, "${asset.name}.part")
-        val apkFile = File(updatesDir, asset.name)
+        val normalizedDir = updatesDir.toPath().toAbsolutePath().normalize()
+        val tempFile = File(updatesDir, "$safeName.part")
+        val apkFile = File(updatesDir, safeName)
+        val normalizedTemp = tempFile.toPath().toAbsolutePath().normalize()
+        val normalizedApk = apkFile.toPath().toAbsolutePath().normalize()
+        if (!normalizedTemp.startsWith(normalizedDir) || !normalizedApk.startsWith(normalizedDir)) {
+            return@withContext UpdateInstallResult.Failed("Invalid update asset path")
+        }
 
         try {
             FileOutputStream(tempFile).use { out ->
@@ -59,12 +70,10 @@ actual object PlatformUpdateInstaller {
                 )
             }
 
-            if (asset.sha256.isNotBlank()) {
-                val actualHash = sha256Hex(tempFile)
-                if (!actualHash.equals(asset.sha256, ignoreCase = true)) {
-                    tempFile.delete()
-                    return@withContext UpdateInstallResult.Failed("SHA-256 mismatch")
-                }
+            val actualHash = sha256Hex(tempFile)
+            if (!actualHash.equals(asset.sha256, ignoreCase = true)) {
+                tempFile.delete()
+                return@withContext UpdateInstallResult.Failed("SHA-256 mismatch")
             }
             if (apkFile.exists()) apkFile.delete()
             if (!tempFile.renameTo(apkFile)) {
@@ -77,6 +86,11 @@ actual object PlatformUpdateInstaller {
         } catch (e: Throwable) {
             tempFile.delete()
             return@withContext UpdateInstallResult.Failed(e.message ?: "Download failed")
+        }
+
+        if (!hasMatchingSigningCertificates(ctx, apkFile)) {
+            apkFile.delete()
+            return@withContext UpdateInstallResult.Failed("APK signature mismatch")
         }
 
         val apkUri = FileProvider.getUriForFile(
@@ -97,6 +111,61 @@ actual object PlatformUpdateInstaller {
         }
     }
 
+    private fun hasMatchingSigningCertificates(ctx: Context, apkFile: File): Boolean = runCatching {
+        val pm = ctx.packageManager
+        val installedDigests = installedSigningDigests(pm, ctx.packageName)
+        val apkDigests = archiveSigningDigests(pm, apkFile.absolutePath)
+        installedDigests.isNotEmpty() && apkDigests.isNotEmpty() && installedDigests == apkDigests
+    }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    private fun installedSigningDigests(pm: PackageManager, packageName: String): Set<String> {
+        val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                )
+            } else {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            pkgInfo.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }
+        } else {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
+        }
+        return signatureDigests(signatures)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun archiveSigningDigests(pm: PackageManager, archivePath: String): Set<String> {
+        val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    archivePath,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                )
+            } else {
+                pm.getPackageArchiveInfo(archivePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            pkgInfo?.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }
+        } else {
+            pm.getPackageArchiveInfo(archivePath, PackageManager.GET_SIGNATURES)?.signatures
+        }
+        return signatureDigests(signatures)
+    }
+
+    private fun signatureDigests(signatures: Array<Signature>?): Set<String> {
+        if (signatures.isNullOrEmpty()) return emptySet()
+        val digest = MessageDigest.getInstance("SHA-256")
+        return signatures.mapTo(HashSet(signatures.size)) { sig ->
+            bytesToHex(digest.digest(sig.toByteArray()))
+        }
+    }
+
     private fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -107,7 +176,10 @@ actual object PlatformUpdateInstaller {
                 if (n > 0) digest.update(buf, 0, n)
             }
         }
-        val bytes = digest.digest()
+        return bytesToHex(digest.digest())
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String {
         val hex = CharArray(bytes.size * 2)
         for (i in bytes.indices) {
             val v = bytes[i].toInt() and 0xFF

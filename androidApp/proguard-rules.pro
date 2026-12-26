@@ -19,3 +19,21 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Ktor's IntellijIdeaDebugDetector references java.lang.management APIs that do not
+# exist on Android, guarded by a catch (Throwable) returning false.
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean
+
+# Keep home screen widget providers and action receiver instantiated by Android framework
+-keep class com.yawave.app.widget.YaWaveWidgetLargeProvider { *; }
+-keep class com.yawave.app.widget.YaWaveWidgetMediumProvider { *; }
+-keep class com.yawave.app.widget.YaWaveWidgetSmallProvider { *; }
+-keep class com.yawave.app.widget.WidgetActionReceiver { *; }
+
+# Strip verbose, debug, and info logging from release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

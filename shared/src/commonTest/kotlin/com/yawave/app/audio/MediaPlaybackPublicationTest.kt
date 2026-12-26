@@ -1,5 +1,7 @@
 package com.yawave.app.audio
 
+import com.yawave.app.ui.shell.NowPlayingSyncTracker
+import com.yawave.app.ui.shell.PlatformMediaMetadata
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -79,5 +81,54 @@ class MediaPlaybackPublicationTest {
         assertTrue(playing.needsMediaNotificationUpdate(playing, artworkChanged = true))
         assertFalse(playing.needsMediaMetadataUpdate(playing, artworkChanged = false))
         assertFalse(playing.needsMediaNotificationUpdate(playing, artworkChanged = false))
+    }
+
+    @Test
+    fun nowPlayingSyncTrackerRespectsPlaybackRateBufferingAndSyncEpoch() {
+        var nowMs = 1_000L
+        val tracker = NowPlayingSyncTracker(driftThresholdMs = 900L, clockMs = { nowMs })
+        val base = PlatformMediaMetadata(
+            trackId = "dj-1",
+            title = "Incoming",
+            artists = listOf("DJ"),
+            album = "Mix",
+            coverUrl = null,
+            durationMs = 200_000L,
+            positionMs = 18_000L,
+            isPlaying = true,
+            canGoNext = true,
+            canGoPrevious = true,
+            playbackRate = 1.10f,
+            isBuffering = true,
+            syncEpoch = 1L,
+        )
+
+        // Initial publish during DJ cue-in buffering
+        assertTrue(tracker.shouldPublish(base))
+
+        // While buffering, effective rate is 0 -> expected position stays paused at 18_000ms without false drift
+        nowMs += 5_000L
+        assertFalse(tracker.shouldPublish(base.copy(positionMs = 18_000L)))
+
+        // Buffering clears -> immediate publish to start OS clock at tempo-matched rate (1.10x)
+        val live = base.copy(isBuffering = false, syncEpoch = 2L)
+        assertTrue(tracker.shouldPublish(live))
+
+        // 1000ms elapsed at 1.10x -> expected position = 19_100ms (within threshold -> suppressed)
+        nowMs += 1_000L
+        assertFalse(tracker.shouldPublish(live.copy(positionMs = 19_100L)))
+
+        // Drift > 900ms relative to 1.10x expected clock -> triggers sync
+        nowMs += 1_000L
+        assertTrue(tracker.shouldPublish(live.copy(positionMs = 22_000L)))
+
+        // Tempo ramp settles back to 1.0x -> rate change triggers immediate publish
+        nowMs += 200L
+        val settled = live.copy(positionMs = 22_200L, playbackRate = 1.0f, syncEpoch = 3L)
+        assertTrue(tracker.shouldPublish(settled))
+
+        // Explicit syncEpoch bump forces publish even with zero position drift
+        nowMs += 100L
+        assertTrue(tracker.shouldPublish(settled.copy(positionMs = 22_300L, syncEpoch = 4L)))
     }
 }

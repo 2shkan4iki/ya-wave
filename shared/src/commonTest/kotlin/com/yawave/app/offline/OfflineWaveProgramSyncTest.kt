@@ -1,5 +1,6 @@
 package com.yawave.app.offline
 
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.model.Batch
@@ -14,8 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 
 class OfflineWaveProgramSyncTest {
     @Test
@@ -215,6 +216,64 @@ class OfflineWaveProgramSyncTest {
             throw CancellationException("cancelled")
         }, downloads = { emptyList() }, nowMs = { 86_400_000L })
         assertFailsWith<CancellationException> { cancelled.acceptBatch(batch(null)) }
+    }
+
+    @Test
+    fun apiProtectionExceptionHonorsLongerRetryAtCooldown() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        var now = 10_000L
+        var calls = 0
+        val sync = OfflineWaveProgramSync(
+            store,
+            "42",
+            executionDispatcher = StandardTestDispatcher(testScheduler),
+            fetchProgram = { _, _, _ ->
+                calls++
+                Result.failure(
+                    ApiProtectionException.RateLimited(
+                        message = "429",
+                        retryAfterMs = 900_000L,
+                        retryAtEpochMs = now + 900_000L,
+                    ),
+                )
+            },
+            downloads = { emptyList() },
+            nowMs = { now },
+        )
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls)
+        now += 300_000L
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls, "Must honor retryAtEpochMs beyond default 5-minute cooldown")
+        now += 600_000L
+        sync.acceptBatch(batch(null))
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun subscriptionRequiredBacksOffForTwentyFourHours() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        var now = 10_000L
+        var calls = 0
+        val sync = OfflineWaveProgramSync(
+            store,
+            "42",
+            executionDispatcher = StandardTestDispatcher(testScheduler),
+            fetchProgram = { _, _, _ ->
+                calls++
+                Result.failure(ApiProtectionException.SubscriptionRequired("no-plus"))
+            },
+            downloads = { emptyList() },
+            nowMs = { now },
+        )
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls)
+        now += 86_400_000L - 1L
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls, "Must back off for 24h on SubscriptionRequired")
+        now++
+        sync.acceptBatch(batch(null))
+        assertEquals(2, calls)
     }
 
     private fun batch(data: List<Int>?) = Batch(

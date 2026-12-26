@@ -29,6 +29,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -81,7 +82,23 @@ object WaveHelpers {
 
 private suspend fun YaMusicApi.sessionReq(path: String, body: JsonElement): JsonElement {
     val headers = if (lessAi) listOf("X-Yandex-Music-AI-Content-Rate" to "reduced") else emptyList()
-    return sendRaw(HttpMethod.Post, path, desktop = true, jsonBody = body, extraHeaders = headers)
+    return sendRaw(
+        HttpMethod.Post,
+        path,
+        desktop = true,
+        jsonBody = body,
+        extraHeaders = headers,
+        requestClass = RequestClass.Wave,
+    )
+}
+
+private fun YaMusicApi.parseBatchChecked(v: JsonElement, session: String): Batch = try {
+    parseBatch(v, session)
+} catch (err: Throwable) {
+    if (err.message == WAVE_SHADOWBAN_ERR) {
+        throw protectionGuard.recordWaveShadowban(WAVE_SHADOWBAN_ERR)
+    }
+    throw err
 }
 
 /** Fetch wave tracks via a rotor session. */
@@ -97,9 +114,12 @@ suspend fun YaMusicApi.waveSession(
                 put("queue", JsonArray(queue.map(::JsonPrimitive)))
                 if (feedbacks.isNotEmpty()) put("feedbacks", JsonArray(feedbacks))
             }
-            val res = runCatching { parseBatch(sessionReq("/rotor/session/${session.id}/tracks", body), session.id) }
+            val res = runCatching {
+                parseBatchChecked(sessionReq("/rotor/session/${session.id}/tracks", body), session.id)
+            }
             if (res.isSuccess) return@runCatching res.getOrThrow()
-            if (res.exceptionOrNull()?.message == WAVE_SHADOWBAN_ERR) throw res.exceptionOrNull()!!
+            val err = res.exceptionOrNull()
+            if (err is CancellationException || err is ApiProtectionException) throw err
         }
         is WaveSession.Clone -> {
             val body = buildJsonObject {
@@ -111,10 +131,11 @@ suspend fun YaMusicApi.waveSession(
             }
             val res = runCatching {
                 val v = sessionReq("/rotor/session/${session.id}/clone", body)
-                parseBatch(v, strOf(v, "radioSessionId"))
+                parseBatchChecked(v, strOf(v, "radioSessionId"))
             }
             if (res.isSuccess) return@runCatching res.getOrThrow()
-            if (res.exceptionOrNull()?.message == WAVE_SHADOWBAN_ERR) throw res.exceptionOrNull()!!
+            val err = res.exceptionOrNull()
+            if (err is CancellationException || err is ApiProtectionException) throw err
         }
         WaveSession.New, is WaveSession.Tuned -> Unit
     }
@@ -134,7 +155,7 @@ suspend fun YaMusicApi.waveSession(
         if (!allowExplicit) put("allowExplicit", false)
     }
     val v = sessionReq("/rotor/session/new", body)
-    parseBatch(v, strOf(v, "radioSessionId"))
+    parseBatchChecked(v, strOf(v, "radioSessionId"))
 }
 
 /** Fetch the server program used to rank cached tracks for offline My Vibe. */
@@ -148,7 +169,13 @@ suspend fun YaMusicApi.offlineRecommenderSource(
         put("autoCachedRecommenderTracks", JsonArray(autoCachedRecommenderTracks.map(::JsonPrimitive)))
         put("userCachedTracks", JsonArray(userCachedTracks.map(::JsonPrimitive)))
     }
-    val result = sendRaw(HttpMethod.Post, "/rotor/get-offline-recommender", desktop = true, jsonBody = body)
+    val result = sendRaw(
+        HttpMethod.Post,
+        "/rotor/get-offline-recommender",
+        desktop = true,
+        jsonBody = body,
+        requestClass = RequestClass.BackgroundAuto,
+    )
     JsonParsers.parseOfflineRecommenderWords(result.asObj()?.get("offlineRecommenderSource"))
         ?.takeIf { it.isNotEmpty() }
         ?: error("offlineRecommenderSource должен содержать непустой массив Int32 размером не более 1048576 слов")
@@ -156,9 +183,10 @@ suspend fun YaMusicApi.offlineRecommenderSource(
 
 /** Report track play event to `/plays`. */
 suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = runCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
     val now = ApiCrypto.isoNow()
     val payload = buildJsonObject { put("plays", buildJsonArray { add(play) }) }
-    val (status, text) = executeText(HttpMethod.Post, "/plays", desktop = true) {
+    val (status, text) = executeText(HttpMethod.Post, "/plays", desktop = true, requestClass = RequestClass.Wave) {
         header("X-Yandex-Music-Multi-Auth-User-Id", uid)
         parameter("clientNow", now)
         contentType(ContentType.Application.Json)
@@ -169,6 +197,7 @@ suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = run
 
 /** Sync playback progress for a podcast episode or audiobook. */
 suspend fun YaMusicApi.progressSync(trackId: String, positionSec: Long, lengthSec: Long): Result<Unit> = runCatching {
+    if (protectionGuard.isBlocked(RequestClass.Catalog)) return@runCatching
     val now = ApiCrypto.isoNow()
     val payload = buildJsonObject {
         put("lastSyncTimestamp", now)
@@ -187,7 +216,12 @@ suspend fun YaMusicApi.progressSync(trackId: String, positionSec: Long, lengthSe
             },
         )
     }
-    val (status, text) = executeText(HttpMethod.Post, "/streams/progress/sync", desktop = true) {
+    val (status, text) = executeText(
+        HttpMethod.Post,
+        "/streams/progress/sync",
+        desktop = true,
+        requestClass = RequestClass.Catalog,
+    ) {
         contentType(ContentType.Application.Json)
         setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), payload))
     }
@@ -263,6 +297,7 @@ suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = run
 
 /** Send rotor session feedback. */
 suspend fun YaMusicApi.sessionFeedback(session: String, body: JsonElement): Result<Unit> = runCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
     sessionReq("/rotor/session/$session/feedback/", body).let {}
 }
 
@@ -275,6 +310,7 @@ suspend fun YaMusicApi.feedback(
     batchId: String = "",
     from: String = "",
 ): Result<Unit> = runCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
     val body = buildJsonObject {
         put("type", kind)
         put("timestamp", currentEpochMillis().toDouble() / 1_000.0)
@@ -283,7 +319,13 @@ suspend fun YaMusicApi.feedback(
         if (played != null) put("totalPlayedSeconds", played)
     }
     val query = if (batchId.isNotEmpty()) listOf("batch-id" to batchId) else emptyList()
-    send(HttpMethod.Post, "/rotor/station/$station/feedback", query = query, jsonBody = body).let {}
+    send(
+        HttpMethod.Post,
+        "/rotor/station/$station/feedback",
+        query = query,
+        jsonBody = body,
+        requestClass = RequestClass.Wave,
+    ).let {}
 }
 
 /** Fetch the vibe wheel for the active wave. */
@@ -305,12 +347,14 @@ suspend fun YaMusicApi.wheel(seeds: List<String> = emptyList()): Result<List<Whe
     v.asObj()?.get("items").asArr().orEmpty().mapNotNull { it ->
         val d = it.asObj()?.get("data") ?: return@mapNotNull null
         val name = d.pointer("/wave/name").asStr() ?: return@mapNotNull null
+        val entityType = d.pointer("/agent/entity/type").asStr()
         WheelItem(
             name = name,
             description = strOf(it, "description"),
             cover = d.pointer("/agent/cover/uri").asStr(),
-            round = d.pointer("/agent/entity/type").asStr() == "artist",
+            round = entityType == "artist",
             controlAccent = it.asObj()?.get("style").asStr() == "CONTROL_ACCENT",
+            entityType = entityType,
             color = hexColor(d.pointer("/agent/cover/color")),
             seeds = d.pointer("/wave/seeds").asArr().orEmpty().mapNotNull { x -> x.asStr() },
         )

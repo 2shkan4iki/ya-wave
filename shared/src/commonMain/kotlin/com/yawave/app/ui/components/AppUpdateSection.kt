@@ -39,9 +39,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.yawave.app.AppBuildInfo
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.update.AppUpdateManager
@@ -51,20 +49,6 @@ import com.yawave.app.update.progressPercent
 import com.yawave.app.update.shouldShowUpdateBanner
 import com.yawave.app.update.updateInfoOrNull
 import io.ktor.client.HttpClient
-
-/**
- * Formats a concise single-line summary of the current [UpdateUiState] for settings rows.
- */
-fun UpdateUiState.summaryText(strings: AppStrings): String = when (this) {
-    UpdateUiState.Idle -> "v${AppBuildInfo.VERSION_NAME}"
-    UpdateUiState.Checking -> strings.updateChecking
-    UpdateUiState.UpToDate -> "${strings.updateUpToDate} · v${AppBuildInfo.VERSION_NAME}"
-    is UpdateUiState.Available -> strings.updateAvailable(info.version)
-    is UpdateUiState.Downloading -> strings.updateDownloading(progressPercent())
-    is UpdateUiState.Downloaded -> strings.updateDownloadedTo(path)
-    is UpdateUiState.PermissionRequired -> strings.updatePermissionRequired
-    is UpdateUiState.Error -> strings.updateError(message)
-}
 
 /**
  * Self-contained update status and action controls block rendered inside the About modal.

@@ -7,6 +7,9 @@ import com.yawave.app.network.model.Track
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,10 +18,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineReserveRuntimeTest {
@@ -210,6 +213,39 @@ class OfflineReserveRuntimeTest {
         assertFalse(store.load("42").settings.autoWaveEnabled)
         assertTrue(store.load("42").downloadJobs.isEmpty())
         assertTrue(catalog.tracks.isEmpty())
+        runtime.close()
+        api.client.close()
+    }
+
+    @Test
+    fun fetchPendingLikesStopsChunkLoopImmediatelyOnApiProtectionFailure() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        store.update("42") { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
+        var trackRequests = 0
+        val api = YaMusicApi(
+            client = HttpClient(
+                MockEngine.create {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler {
+                        trackRequests++
+                        respond(
+                            """{"error":{"name":"too-many-requests"}}""",
+                            status = HttpStatusCode.TooManyRequests,
+                            headers = headersOf(
+                                HttpHeaders.ContentType to listOf("application/json"),
+                                HttpHeaders.RetryAfter to listOf("120"),
+                            ),
+                        )
+                    }
+                },
+            ),
+        ).apply { offlineMode = false }
+        val runtime = OfflineReserveRuntime(
+            "42", api, backgroundScope, store, canRun = { true }, isAccountActive = { true }, catalog = Catalog(),
+        )
+        runtime.offerLikes((1..250).map { "t-$it" })
+        runCurrent()
+        assertEquals(1, trackRequests, "Must stop chunk loop immediately after HTTP 429")
         runtime.close()
         api.client.close()
     }

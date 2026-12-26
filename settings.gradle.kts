@@ -33,4 +33,5 @@ plugins {
 
 include(":androidApp")
 include(":desktopApp")
+include(":native-audio")
 include(":shared")

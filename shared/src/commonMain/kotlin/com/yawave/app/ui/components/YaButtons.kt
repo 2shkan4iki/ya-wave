@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -282,6 +283,7 @@ fun YaPillButton(
                 indication = null,
                 onClick = onClick,
             ),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
@@ -300,6 +302,7 @@ fun YaPillButton(
                 color = fg,
                 fontSize = typo.fontSizeLabelM,
                 fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -308,28 +311,9 @@ fun YaPillButton(
 }
 
 @Composable
-fun YaHeaderButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: YaIconId? = null,
-) {
-    YaPillButton(
-        text = text,
-        onClick = onClick,
-        modifier = modifier,
-        icon = icon,
-        primary = false,
-        height = 36.dp,
-    )
-}
-
-@Composable
 fun NavArrows(
     canBack: Boolean,
-    @Suppress("UNUSED_PARAMETER") canForward: Boolean,
     onBack: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onForward: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "",
     showBack: Boolean = true,
@@ -439,7 +423,11 @@ fun ExplicitMark(
     val colors = YaWaveTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val iconTint = if (hovered) colors.controlsColorPrimaryTextEnabledVariant else tint
+    val iconTint by animateColorAsState(
+        targetValue = if (hovered) colors.controlsColorPrimaryTextEnabledVariant else tint,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "explicitMarkTint",
+    )
 
     Box(
         modifier = modifier.hoverable(interaction),
@@ -475,6 +463,7 @@ fun BestMark(
 }
 
 val LocalSloplessAiTrackIds = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+val LocalSloplessTrackObserver = androidx.compose.runtime.compositionLocalOf<((com.yawave.app.network.model.Track) -> Unit)?> { null }
 
 /**
  * Red rounded "AI" pill badge matching FckYMusic / Slopless styling (`#FF3B30`, bold white "AI").

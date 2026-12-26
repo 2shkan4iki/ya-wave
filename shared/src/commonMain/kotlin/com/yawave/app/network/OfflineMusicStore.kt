@@ -4,8 +4,8 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -39,6 +39,8 @@ data class OfflineTrackMeta(
     ),
     val accountUid: String = "",
     val kind: String = "",
+    val r128I: Float? = null,
+    val r128Tp: Float? = null,
 ) {
     val hasManualOwnership: Boolean get() = OfflineTrackOwner.Manual in owners
     val hasAutomaticOwnership: Boolean get() = owners.any { it != OfflineTrackOwner.Manual }
@@ -78,6 +80,8 @@ data class OfflineTrackMeta(
         explicit = explicit,
         year = year,
         kind = kind,
+        r128I = r128I,
+        r128Tp = r128Tp,
     )
 
     companion object {
@@ -109,6 +113,8 @@ data class OfflineTrackMeta(
             isAutoDownloaded = isAutoDownloaded,
             lyrics = lyrics?.let(OfflineLyricsData::fromLyrics),
             kind = track.kind,
+            r128I = track.r128I,
+            r128Tp = track.r128Tp,
         )
     }
 }
@@ -147,6 +153,7 @@ data class OfflineSyncedLine(
 object OfflineArtwork {
     fun trackKey(trackId: String): String = "track-cover-${OfflineIndexCodec.sanitizeTrackId(trackId)}"
     fun artistKey(artistId: String): String = "artist-avatar-${OfflineIndexCodec.sanitizeTrackId(artistId)}"
+    fun albumKey(albumId: String): String = "album-cover-${OfflineIndexCodec.sanitizeTrackId(albumId)}"
 }
 
 @Serializable
@@ -189,6 +196,8 @@ data class OfflinePendingTrack(
     val durationMs: Long = 0L,
     val explicit: Boolean = false,
     val automatic: Boolean = false,
+    val r128I: Float? = null,
+    val r128Tp: Float? = null,
 ) {
     fun toTrack(): Track {
         val list = if (artistNames.isNotEmpty()) {
@@ -210,6 +219,8 @@ data class OfflinePendingTrack(
             cover = cover,
             durationMs = durationMs,
             explicit = explicit,
+            r128I = r128I,
+            r128Tp = r128Tp,
         )
     }
 
@@ -226,14 +237,33 @@ data class OfflinePendingTrack(
             durationMs = track.durationMs,
             explicit = track.explicit,
             automatic = automatic,
+            r128I = track.r128I,
+            r128Tp = track.r128Tp,
         )
     }
 }
 
 @Serializable
+data class OfflineArtistMeta(
+    val id: String,
+    val name: String,
+    val cover: String? = null,
+    val listeners: String = "",
+    val description: String = "",
+    val popularTrackIds: List<String> = emptyList(),
+    val trackIds: List<String> = emptyList(),
+    val studioAlbumIds: List<String> = emptyList(),
+    val albumIds: List<String> = emptyList(),
+    val compilationAlbumIds: List<String> = emptyList(),
+    val savedAtMs: Long = 0L,
+    val accountUid: String = "",
+)
+
+@Serializable
 data class OfflineCollectionsIndex(
     val playlists: List<OfflinePlaylistMeta> = emptyList(),
     val albums: List<OfflineAlbumMeta> = emptyList(),
+    val artists: List<OfflineArtistMeta> = emptyList(),
     val pendingTracks: List<OfflinePendingTrack> = emptyList(),
 )
 
@@ -245,40 +275,43 @@ data class OfflineArtistSummary(
     val trackIds: List<String>,
     val totalDurationMs: Long,
     val latestSavedAtMs: Long,
+    val albumCount: Int = 0,
+    val isExplicitlySaved: Boolean = false,
 )
 
-@OptIn(ExperimentalAtomicApi::class)
 object OfflineCollectionsStore {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
-    private val lock = AtomicBoolean(false)
+    private val lock = SyncReLock()
+    private var cachedIndex: OfflineCollectionsIndex? = null
 
-    private inline fun <T> withLock(block: () -> T): T {
-        while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
-            // Brief spin to serialize small JSON index read-modify-write operations across threads.
-        }
-        return try {
-            block()
-        } finally {
-            lock.store(false)
-        }
-    }
+    private inline fun <T> withLock(block: () -> T): T = lock.withLock(block)
 
     private fun loadUnlocked(): OfflineCollectionsIndex {
+        cachedIndex?.let { return it }
         val raw = runCatching { OfflineMusicStore.readCollectionsJson() }.getOrNull()
-            ?: return OfflineCollectionsIndex()
-        if (raw.isBlank()) return OfflineCollectionsIndex()
-        return runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
-            .getOrDefault(OfflineCollectionsIndex())
+        val loaded = if (raw.isNullOrBlank()) {
+            OfflineCollectionsIndex()
+        } else {
+            runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
+                .getOrDefault(OfflineCollectionsIndex())
+        }
+        cachedIndex = loaded
+        return loaded
     }
 
     private fun saveUnlocked(index: OfflineCollectionsIndex) {
+        cachedIndex = index
         runCatching {
             val encoded = json.encodeToString(index)
             OfflineMusicStore.writeCollectionsJson(encoded)
         }
+    }
+
+    internal fun invalidateCache() = withLock {
+        cachedIndex = null
     }
 
     fun load(): OfflineCollectionsIndex = withLock { loadUnlocked() }
@@ -288,6 +321,7 @@ object OfflineCollectionsStore {
         current.copy(
             playlists = current.playlists.filter { it.accountUid == accountUid },
             albums = current.albums.filter { it.accountUid == accountUid },
+            artists = current.artists.filter { it.accountUid == accountUid },
         )
     }
 
@@ -309,6 +343,59 @@ object OfflineCollectionsStore {
         val updated = current.albums.filterNot { it.id == meta.id && it.accountUid == accountUid } +
             meta.copy(accountUid = accountUid)
         saveUnlocked(current.copy(albums = updated))
+    }
+
+    fun upsertArtist(meta: OfflineArtistMeta, accountUid: String = meta.accountUid) = withLock {
+        if (meta.id.isBlank()) return@withLock
+        val current = loadUnlocked()
+        val updated = current.artists.filterNot { it.id == meta.id && it.accountUid == accountUid } +
+            meta.copy(accountUid = accountUid)
+        saveUnlocked(current.copy(artists = updated))
+    }
+
+    fun upsertArtistWithAlbumsAndPendingTracks(
+        artistMeta: OfflineArtistMeta,
+        albumMetas: List<OfflineAlbumMeta> = emptyList(),
+        accountUid: String,
+        tracks: List<Track>,
+        automaticTrackIds: Set<String> = emptySet(),
+    ) = withLock {
+        val current = loadUnlocked()
+        var updated = current
+        if (artistMeta.id.isNotBlank()) {
+            updated = updated.copy(
+                artists = updated.artists.filterNot { it.id == artistMeta.id && it.accountUid == accountUid } +
+                    artistMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (albumMetas.isNotEmpty()) {
+            val validAlbums = albumMetas.filter { it.id.isNotBlank() }
+            if (validAlbums.isNotEmpty()) {
+                val newAlbumIds = validAlbums.mapTo(HashSet()) { it.id }
+                updated = updated.copy(
+                    albums = updated.albums.filterNot { it.id in newAlbumIds && it.accountUid == accountUid } +
+                        validAlbums.map { it.copy(accountUid = accountUid) },
+                )
+            }
+        }
+        val pending = tracks.filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
+        if (updated.pendingTracks != pending) {
+            updated = updated.copy(pendingTracks = pending)
+        }
+        if (updated != current) {
+            saveUnlocked(updated)
+        }
+    }
+
+    fun removeArtist(artistId: String, accountUid: String) = withLock {
+        if (artistId.isBlank()) return@withLock
+        val current = loadUnlocked()
+        val updated = current.artists.filterNot { it.id == artistId && it.accountUid == accountUid }
+        if (updated.size != current.artists.size) {
+            saveUnlocked(current.copy(artists = updated))
+        }
     }
 
     fun loadPendingTracks(): List<Track> =
@@ -360,13 +447,17 @@ object OfflineCollectionsStore {
         val current = loadUnlocked()
         val scopedPlaylists = current.playlists.filter { it.accountUid.isNotBlank() }
         val scopedAlbums = current.albums.filter { it.accountUid.isNotBlank() }
+        val scopedArtists = current.artists.filter { it.accountUid.isNotBlank() }
         val legacyPlaylists = current.playlists.filter { it.accountUid.isBlank() }
         val legacyAlbums = current.albums.filter { it.accountUid.isBlank() }
-        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty()) return@withLock
+        val legacyArtists = current.artists.filter { it.accountUid.isBlank() }
+        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty() && legacyArtists.isEmpty()) return@withLock
         saveUnlocked(current.copy(
             playlists = (scopedPlaylists + legacyPlaylists.map { it.copy(accountUid = accountUid) })
                 .distinctBy { OfflineIndexCodec.storageKey(it.target, it.accountUid) },
             albums = (scopedAlbums + legacyAlbums.map { it.copy(accountUid = accountUid) })
+                .distinctBy { OfflineIndexCodec.storageKey(it.id, it.accountUid) },
+            artists = (scopedArtists + legacyArtists.map { it.copy(accountUid = accountUid) })
                 .distinctBy { OfflineIndexCodec.storageKey(it.id, it.accountUid) },
         ))
     }
@@ -376,10 +467,12 @@ object OfflineCollectionsStore {
         saveUnlocked(current.copy(
             playlists = current.playlists.filterNot { it.accountUid == accountUid },
             albums = current.albums.filterNot { it.accountUid == accountUid },
+            artists = current.artists.filterNot { it.accountUid == accountUid },
         ))
     }
 
     fun clear() = withLock {
+        cachedIndex = null
         runCatching { OfflineMusicStore.clearCollectionsJson() }
     }
 }
@@ -400,11 +493,12 @@ fun buildDownloadedAlbums(
         coveredTrackIds.addAll(activeIds)
         val latestMs = activeIds.maxOf { metaById.getValue(it).savedAtMs }
         val firstMeta = metaById.getValue(activeIds.first())
+        val localCover = OfflineMusicStore.localAlbumCoverUri(saved.id)
         resultById[saved.id] = saved.copy(
             title = saved.title.ifBlank { firstMeta.albumTitle.ifBlank { firstMeta.title } },
             artists = saved.artists.ifBlank { firstMeta.artists },
             year = saved.year ?: firstMeta.year,
-            cover = saved.cover.ifBlank { firstMeta.cover.orEmpty() },
+            cover = localCover ?: saved.cover.ifBlank { firstMeta.cover.orEmpty() },
             trackIds = activeIds,
             savedAtMs = latestMs,
         )
@@ -424,12 +518,13 @@ fun buildDownloadedAlbums(
             val sorted = group.sortedByDescending { it.savedAtMs }
             val primary = sorted.firstOrNull { it.albumTitle.isNotBlank() } ?: sorted.first()
             val coverMeta = sorted.firstOrNull { !it.cover.isNullOrBlank() } ?: primary
+            val localCover = OfflineMusicStore.localAlbumCoverUri(albumId)
             resultById[albumId] = OfflineAlbumMeta(
                 id = albumId,
                 title = primary.albumTitle.ifBlank { primary.title },
                 artists = primary.artists,
                 year = sorted.firstNotNullOfOrNull { it.year },
-                cover = coverMeta.cover.orEmpty(),
+                cover = localCover ?: coverMeta.cover.orEmpty(),
                 trackIds = group.map { it.id },
                 savedAtMs = sorted.maxOf { it.savedAtMs },
             )
@@ -493,11 +588,65 @@ fun buildDownloadedPlaylists(
 fun OfflineMusicStore.localTrackCoverUri(trackId: String): String? =
     trackId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.trackKey(it)) }
 
+fun OfflineMusicStore.localTrackCoverPath(trackId: String): String? =
+    localTrackCoverUri(trackId)?.let(::fileUriToLocalPath)
+
+internal fun fileUriToLocalPath(uri: String): String? {
+    val trimmed = uri.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        return null
+    }
+    val rawPath = when {
+        trimmed.startsWith("file://localhost/", ignoreCase = true) -> trimmed.substring("file://localhost".length)
+        trimmed.startsWith("file://", ignoreCase = true) -> trimmed.substring("file://".length)
+        trimmed.startsWith("file:/", ignoreCase = true) -> "/" + trimmed.substring("file:/".length).trimStart('/')
+        else -> trimmed
+    }
+    val decoded = decodePercentEncodedUtf8(rawPath)
+    val normalized = if (decoded.length >= 3 && decoded[0] == '/' && decoded[1].isLetter() && decoded[2] == ':') {
+        decoded.substring(1)
+    } else {
+        decoded
+    }
+    return normalized.takeIf { it.isNotBlank() }
+}
+
+private fun decodePercentEncodedUtf8(input: String): String {
+    if ('%' !in input) return input
+    val bytes = ArrayList<Byte>(input.length)
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        if (ch == '%' && i + 2 < input.length) {
+            val hi = input[i + 1].digitToIntOrNull(16)
+            val lo = input[i + 2].digitToIntOrNull(16)
+            if (hi != null && lo != null) {
+                bytes.add(((hi shl 4) or lo).toByte())
+                i += 3
+                continue
+            }
+        }
+        for (b in ch.toString().encodeToByteArray()) {
+            bytes.add(b)
+        }
+        i++
+    }
+    return bytes.toByteArray().decodeToString()
+}
+
 fun OfflineMusicStore.localArtistCoverUri(artistId: String): String? =
     artistId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.artistKey(it)) }
 
-fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSummary> {
-    if (metas.isEmpty()) return emptyList()
+fun OfflineMusicStore.localAlbumCoverUri(albumId: String): String? =
+    albumId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.albumKey(it)) }
+
+fun buildDownloadedArtists(
+    metas: List<OfflineTrackMeta>,
+    savedArtists: List<OfflineArtistMeta> = emptyList(),
+    downloadedAlbums: List<OfflineAlbumMeta> = emptyList(),
+): List<OfflineArtistSummary> {
+    if (metas.isEmpty() && savedArtists.isEmpty()) return emptyList()
     class ArtistAcc(
         val id: String,
         var name: String,
@@ -551,18 +700,88 @@ fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSum
             }
         }
     }
-    return byKey.values
-        .map { acc ->
-            OfflineArtistSummary(
+
+    val metaById = metas.associateBy { it.id }
+    val downloadedAlbumIds = downloadedAlbums.mapTo(HashSet()) { it.id }
+    val savedById = LinkedHashMap<String, OfflineArtistMeta>()
+    for (saved in savedArtists) {
+        if (saved.id.isNotBlank()) {
+            savedById[saved.id] = saved
+        }
+    }
+
+    val result = mutableListOf<OfflineArtistSummary>()
+    val emittedSavedIds = HashSet<String>()
+
+    for (acc in byKey.values) {
+        val saved = acc.id.takeIf { it.isNotBlank() }?.let(savedById::get)
+        if (saved != null) {
+            emittedSavedIds.add(saved.id)
+            val localArtistCover = OfflineMusicStore.localArtistCoverUri(saved.id)
+            val resolvedCover = localArtistCover
+                ?: saved.cover?.takeIf { it.isNotBlank() }
+                ?: acc.fallbackCover
+            val savedDownloadedTrackIds = saved.trackIds.filter { it.isNotBlank() && it in metaById.keys }
+            val mergedTrackIds = (savedDownloadedTrackIds + acc.trackIds).filter { it.isNotBlank() }.distinct()
+            val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
+                .filter { it.isNotBlank() && it in downloadedAlbumIds }
+                .distinct()
+            val matchingDownloadedAlbums = downloadedAlbums
+                .filter { alb -> alb.trackIds.any { it in acc.seenTrackIds } }
+                .map { it.id }
+            val latest = maxOf(acc.latestSavedAtMs, saved.savedAtMs)
+            result += OfflineArtistSummary(
+                id = saved.id,
+                name = saved.name.ifBlank { acc.name }.ifBlank { saved.id },
+                fallbackCover = resolvedCover,
+                trackIds = mergedTrackIds,
+                totalDurationMs = acc.totalDurationMs,
+                latestSavedAtMs = if (latest == Long.MIN_VALUE) 0L else latest,
+                albumCount = (explicitAlbumIds + matchingDownloadedAlbums).distinct().size,
+                isExplicitlySaved = true,
+            )
+        } else {
+            val matchingDownloadedAlbumsCount = downloadedAlbums.count { alb ->
+                alb.trackIds.any { it in acc.seenTrackIds }
+            }
+            result += OfflineArtistSummary(
                 id = acc.id,
                 name = acc.name,
                 fallbackCover = acc.fallbackCover,
                 trackIds = acc.trackIds.toList(),
                 totalDurationMs = acc.totalDurationMs,
                 latestSavedAtMs = if (acc.latestSavedAtMs == Long.MIN_VALUE) 0L else acc.latestSavedAtMs,
+                albumCount = matchingDownloadedAlbumsCount,
+                isExplicitlySaved = false,
             )
         }
-        .sortedByDescending { it.latestSavedAtMs }
+    }
+
+    for ((artistId, saved) in savedById) {
+        if (artistId in emittedSavedIds) continue
+        val localArtistCover = OfflineMusicStore.localArtistCoverUri(artistId)
+        val resolvedCover = localArtistCover ?: saved.cover?.takeIf { it.isNotBlank() }.orEmpty()
+        val downloadedTrackIds = saved.trackIds.filter { it.isNotBlank() && it in metaById.keys }.distinct()
+        val downloadedTrackSet = downloadedTrackIds.toHashSet()
+        val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
+            .filter { it.isNotBlank() && it in downloadedAlbumIds }
+            .distinct()
+        val extraDownloadedAlbums = downloadedAlbums
+            .filter { it.id !in explicitAlbumIds && it.trackIds.any { tId -> tId in downloadedTrackSet } }
+            .map { it.id }
+        result += OfflineArtistSummary(
+            id = artistId,
+            name = saved.name.ifBlank { artistId },
+            fallbackCover = resolvedCover,
+            trackIds = downloadedTrackIds,
+            totalDurationMs = downloadedTrackIds.sumOf { metaById.getValue(it).durationMs.coerceAtLeast(0L) },
+            latestSavedAtMs = saved.savedAtMs,
+            albumCount = (explicitAlbumIds + extraDownloadedAlbums).distinct().size,
+            isExplicitlySaved = true,
+        )
+    }
+
+    return result.sortedByDescending { it.latestSavedAtMs }
 }
 
 internal object OfflineIndexCodec {
@@ -613,43 +832,395 @@ internal object OfflineIndexCodec {
 
 internal expect val offlineIoDispatcher: CoroutineDispatcher
 
+internal expect object OfflineMusicStorePlatform {
+    fun baseDirPath(): String?
+    fun ensureDirectory(path: String): Boolean
+    fun resolvePath(dir: String, name: String): String
+    fun fileExists(path: String): Boolean
+    fun isRegularFile(path: String): Boolean
+    fun directoryExists(path: String): Boolean
+    fun deleteFile(path: String): Boolean
+    fun deleteDirRecursively(path: String): Boolean
+    fun readIndexText(baseDir: String): String?
+    fun writeIndexTextAtomic(baseDir: String, content: String): Boolean
+    fun readTextFile(path: String): String?
+    fun writeTextFileAtomic(path: String, content: String): Boolean
+    fun writeBytesAtomic(path: String, bytes: ByteArray): Boolean
+    fun writeTempBytes(path: String, bytes: ByteArray): Long
+    fun copyTempFile(sourcePath: String, destPath: String): Long
+    fun moveAtomic(sourcePath: String, targetPath: String): Boolean
+    fun uniqueStagingName(meta: OfflineTrackMeta): String
+    fun readableFileUri(path: String): String?
+}
+
 /**
  * Cross-platform local storage for tracks downloaded for offline listening.
  */
-expect object OfflineMusicStore {
-    fun loadIndex(): List<OfflineTrackMeta>
-    fun loadIndex(accountUid: String): List<OfflineTrackMeta>
+object OfflineMusicStore {
+    private const val TRACKS_DIR = "tracks"
+    private const val ARTWORK_DIR = "artwork"
+    internal const val INDEX_FILE = "index.json"
+    internal const val COLLECTIONS_FILE = "offline_collections.json"
+
+    private val lock = SyncReLock()
+    private val metaById = LinkedHashMap<String, OfflineTrackMeta>()
+    private val leases = mutableMapOf<String, Int>()
+    private val pendingDeletion = mutableSetOf<String>()
+    private var loaded = false
+    private var loadedBaseDir: String? = null
+    private var cachedIndex: List<OfflineTrackMeta>? = null
+
+    private fun ensureLoadedLocked() {
+        val base = OfflineMusicStorePlatform.baseDirPath()
+        if (loaded && loadedBaseDir == base) return
+        loaded = true
+        loadedBaseDir = base
+        metaById.clear()
+        cachedIndex = null
+        if (base == null) return
+        val raw = OfflineMusicStorePlatform.readIndexText(base) ?: return
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        for (entry in OfflineIndexCodec.decode(raw)) {
+            if (entry.id.isBlank() || entry.fileName.isBlank()) continue
+            val trackPath = OfflineMusicStorePlatform.resolvePath(tDir, entry.fileName)
+            if (OfflineMusicStorePlatform.isRegularFile(trackPath)) {
+                metaById[OfflineIndexCodec.storageKey(entry.id, entry.accountUid)] = entry
+            }
+        }
+    }
+
+    private fun persistIndexLocked(baseDir: String): Boolean {
+        val sorted = metaById.values.sortedByDescending { it.savedAtMs }
+        val ok = OfflineMusicStorePlatform.writeIndexTextAtomic(baseDir, OfflineIndexCodec.encode(sorted))
+        cachedIndex = if (ok) sorted else null
+        return ok
+    }
+
+    private fun findUnscopedLocked(trackId: String): OfflineTrackMeta? {
+        ensureLoadedLocked()
+        return metaById[OfflineIndexCodec.storageKey(trackId, "")]
+            ?: metaById.values.singleOrNull { it.id == trackId }
+    }
+
+    private fun deleteWhenUnusedLocked(path: String) {
+        if ((leases[path] ?: 0) > 0) pendingDeletion += path
+        else OfflineMusicStorePlatform.deleteFile(path)
+    }
+
+    fun loadIndex(): List<OfflineTrackMeta> = lock.withLock {
+        ensureLoadedLocked()
+        cachedIndex ?: metaById.values.sortedByDescending { it.savedAtMs }.also { cachedIndex = it }
+    }
+
+    fun loadIndex(accountUid: String): List<OfflineTrackMeta> = loadIndex().filter {
+        it.accountUid == accountUid && (accountUid.isNotBlank() || it.hasManualOwnership)
+    }
+
     /** Claims legacy manual files once, after the authenticated UID becomes known; blank UIDs are ignored. */
-    fun bindLegacy(accountUid: String): Boolean
-    fun localFilePath(trackId: String): String?
-    fun localFilePath(trackId: String, accountUid: String): String?
-    fun trackMeta(trackId: String, accountUid: String = ""): OfflineTrackMeta?
+    fun bindLegacy(accountUid: String): Boolean = lock.withLock {
+        if (accountUid.isBlank()) return@withLock false
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock false
+        val previous = metaById.toMap()
+        val migrated = OfflineIndexCodec.bindLegacy(previous.values.toList(), accountUid)
+        metaById.clear()
+        migrated.forEach { metaById[OfflineIndexCodec.storageKey(it.id, it.accountUid)] = it }
+        if (!persistIndexLocked(base)) {
+            metaById.clear()
+            metaById.putAll(previous)
+            return@withLock false
+        }
+        val retainedFiles = migrated.mapTo(mutableSetOf()) { it.fileName }
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        previous.values.map { it.fileName }.distinct().filterNot { it in retainedFiles }
+            .forEach { deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, it)) }
+        true
+    }
+
+    fun localFilePath(trackId: String): String? = lock.withLock {
+        val entry = findUnscopedLocked(trackId) ?: return@withLock null
+        localFilePath(trackId, entry.accountUid)
+    }
+
+    fun localFilePath(trackId: String, accountUid: String): String? = lock.withLock {
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock null
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val entry = metaById[key] ?: return@withLock null
+        if (accountUid.isBlank() && !entry.hasManualOwnership) return@withLock null
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        OfflineMusicStorePlatform.resolvePath(tDir, entry.fileName)
+    }
+
+    fun trackMeta(trackId: String, accountUid: String = ""): OfflineTrackMeta? = lock.withLock {
+        ensureLoadedLocked()
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val entry = metaById[key] ?: return@withLock null
+        if (accountUid.isBlank() && !entry.hasManualOwnership) return@withLock null
+        entry
+    }
+
     /** Retains the audio file until releaseTrack is called, including during cache eviction. */
-    fun acquireTrack(trackId: String): String?
-    fun acquireTrack(trackId: String, accountUid: String): String?
-    fun releaseTrack(path: String)
-    fun isDownloaded(trackId: String): Boolean
-    fun isDownloaded(trackId: String, accountUid: String): Boolean
-    fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String>
+    fun acquireTrack(trackId: String): String? = lock.withLock {
+        val path = localFilePath(trackId) ?: return@withLock null
+        leases[path] = (leases[path] ?: 0) + 1
+        path
+    }
+
+    fun acquireTrack(trackId: String, accountUid: String): String? = lock.withLock {
+        val path = localFilePath(trackId, accountUid) ?: return@withLock null
+        leases[path] = (leases[path] ?: 0) + 1
+        path
+    }
+
+    fun releaseTrack(path: String): Unit = lock.withLock {
+        val remaining = (leases[path] ?: return@withLock) - 1
+        if (remaining > 0) leases[path] = remaining else {
+            leases.remove(path)
+            if (pendingDeletion.remove(path)) OfflineMusicStorePlatform.deleteFile(path)
+        }
+    }
+
+    fun isDownloaded(trackId: String): Boolean = lock.withLock {
+        val entry = findUnscopedLocked(trackId) ?: return@withLock false
+        entry.accountUid.isNotBlank() || entry.hasManualOwnership
+    }
+
+    fun isDownloaded(trackId: String, accountUid: String): Boolean = trackMeta(trackId, accountUid) != null
+
+    fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String> =
+        storeTrack(meta) { temporary -> OfflineMusicStorePlatform.writeTempBytes(temporary, bytes) }
+
     /** Copies a completed staging file without loading the complete audio into memory. */
-    fun importTrack(meta: OfflineTrackMeta, stagedFilePath: String): Result<String>
+    fun importTrack(meta: OfflineTrackMeta, stagedFilePath: String): Result<String> =
+        storeTrack(meta) { temporary -> OfflineMusicStorePlatform.copyTempFile(stagedFilePath, temporary) }
+
+    private fun storeTrack(meta: OfflineTrackMeta, stage: (String) -> Long): Result<String> = runCatching {
+        val base = OfflineMusicStorePlatform.baseDirPath()
+            ?: error("Не удалось открыть директорию офлайн-хранилища")
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        check(OfflineMusicStorePlatform.ensureDirectory(tDir)) {
+            "Не удалось создать директорию офлайн-хранилища"
+        }
+        val requestedName = OfflineIndexCodec.fileName(meta)
+        val temporary = OfflineMusicStorePlatform.resolvePath(
+            tDir,
+            OfflineMusicStorePlatform.uniqueStagingName(meta),
+        )
+        try {
+            OfflineMusicStorePlatform.deleteFile(temporary)
+            val sizeBytes = stage(temporary)
+            lock.withLock {
+                ensureLoadedLocked()
+                check(loadedBaseDir == base) { "Offline storage directory changed during write" }
+                val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
+                val previous = metaById[key]
+                var storedName = requestedName
+                var version = 1
+                while (OfflineMusicStorePlatform.fileExists(OfflineMusicStorePlatform.resolvePath(tDir, storedName))) {
+                    storedName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
+                }
+                val target = OfflineMusicStorePlatform.resolvePath(tDir, storedName)
+                check(OfflineMusicStorePlatform.moveAtomic(temporary, target)) {
+                    "Unable to publish offline audio"
+                }
+                metaById[key] = meta.preservingOwners(previous).copy(fileName = storedName, sizeBytes = sizeBytes)
+                if (!persistIndexLocked(base)) {
+                    if (previous == null) metaById.remove(key) else metaById[key] = previous
+                    cachedIndex = null
+                    OfflineMusicStorePlatform.deleteFile(target)
+                    error("Не удалось сохранить индекс офлайн-хранилища")
+                }
+                if (previous != null && previous.fileName != storedName) {
+                    deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, previous.fileName))
+                }
+                target
+            }
+        } finally {
+            OfflineMusicStorePlatform.deleteFile(temporary)
+        }
+    }
+
     /** Updates track details while preserving the current ownership set and published audio file. */
-    fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean
-    fun addOwner(trackId: String, owner: OfflineTrackOwner): Boolean
-    fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
-    fun addOwnerBatch(trackIds: Set<String>, owner: OfflineTrackOwner, accountUid: String): Boolean
-    fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean
-    fun removeOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
-    fun removeAutomaticOwners(trackId: String, accountUid: String): Boolean
-    fun saveArtwork(key: String, bytes: ByteArray): Boolean
-    fun artworkUri(key: String): String?
-    fun removeTrack(trackId: String): Boolean
-    fun removeTrack(trackId: String, accountUid: String): Boolean
-    fun clearAll(): Boolean
-    fun clearAccount(accountUid: String): Boolean
-    fun totalSizeBytes(): Long
-    fun totalSizeBytes(accountUid: String): Long
-    fun readCollectionsJson(): String?
-    fun writeCollectionsJson(raw: String): Boolean
-    fun clearCollectionsJson(): Boolean
+    fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean = lock.withLock {
+        updateTrackMetadataLocked(meta)
+    }
+
+    private fun updateTrackMetadataLocked(
+        meta: OfflineTrackMeta,
+        owners: Set<OfflineTrackOwner>? = null,
+    ): Boolean {
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return false
+        val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
+        val existing = metaById[key] ?: return false
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        if (!OfflineMusicStorePlatform.isRegularFile(OfflineMusicStorePlatform.resolvePath(tDir, existing.fileName))) {
+            return false
+        }
+        metaById[key] = meta.withOwners(owners ?: existing.owners)
+            .copy(fileName = existing.fileName, sizeBytes = existing.sizeBytes)
+        if (persistIndexLocked(base)) return true
+        metaById[key] = existing
+        return false
+    }
+
+    fun addOwner(trackId: String, owner: OfflineTrackOwner): Boolean = lock.withLock {
+        val existing = findUnscopedLocked(trackId) ?: return@withLock false
+        addOwner(trackId, owner, existing.accountUid)
+    }
+
+    fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        val existing = metaById[OfflineIndexCodec.storageKey(trackId, accountUid)] ?: return@withLock false
+        if (owner in existing.owners) return@withLock true
+        updateTrackMetadataLocked(existing, existing.owners + owner)
+    }
+
+    fun addOwnerBatch(trackIds: Set<String>, owner: OfflineTrackOwner, accountUid: String): Boolean {
+        if (trackIds.isEmpty()) return true
+        return lock.withLock {
+            ensureLoadedLocked()
+            val base = loadedBaseDir ?: return@withLock false
+            var changed = false
+            val previousEntries = LinkedHashMap<String, OfflineTrackMeta>()
+            for (trackId in trackIds) {
+                if (trackId.isBlank()) continue
+                val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+                val existing = metaById[key] ?: continue
+                if (owner in existing.owners) continue
+                previousEntries[key] = existing
+                metaById[key] = existing.withOwners(existing.owners + owner)
+                changed = true
+            }
+            if (!changed) return@withLock true
+            if (!persistIndexLocked(base)) {
+                previousEntries.forEach { (key, previous) -> metaById[key] = previous }
+                return@withLock false
+            }
+            true
+        }
+    }
+
+    fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean = lock.withLock {
+        val existing = findUnscopedLocked(trackId) ?: return@withLock false
+        removeOwner(trackId, owner, existing.accountUid)
+    }
+
+    fun removeOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        val existing = metaById[OfflineIndexCodec.storageKey(trackId, accountUid)] ?: return@withLock false
+        val owners = existing.owners - owner
+        if (owners.isEmpty()) removeTrack(trackId, accountUid) else updateTrackMetadataLocked(existing, owners)
+    }
+
+    fun removeAutomaticOwners(trackId: String, accountUid: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        val existing = metaById[OfflineIndexCodec.storageKey(trackId, accountUid)] ?: return@withLock false
+        val owners = existing.owners.filterTo(mutableSetOf()) { it == OfflineTrackOwner.Manual }
+        if (owners.isEmpty()) removeTrack(trackId, accountUid) else updateTrackMetadataLocked(existing, owners)
+    }
+
+    fun saveArtwork(key: String, bytes: ByteArray): Boolean {
+        if (key.isBlank() || bytes.isEmpty()) return false
+        val base = OfflineMusicStorePlatform.baseDirPath() ?: return false
+        val dir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
+        if (!OfflineMusicStorePlatform.ensureDirectory(dir)) return false
+        val target = OfflineMusicStorePlatform.resolvePath(dir, "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
+        return OfflineMusicStorePlatform.writeBytesAtomic(target, bytes)
+    }
+
+    fun artworkUri(key: String): String? {
+        if (key.isBlank()) return null
+        val base = OfflineMusicStorePlatform.baseDirPath() ?: return null
+        val dir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
+        val path = OfflineMusicStorePlatform.resolvePath(dir, "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
+        return OfflineMusicStorePlatform.readableFileUri(path)
+    }
+
+    fun removeTrack(trackId: String): Boolean = lock.withLock {
+        val existing = findUnscopedLocked(trackId) ?: return@withLock false
+        removeTrack(trackId, existing.accountUid)
+    }
+
+    fun removeTrack(trackId: String, accountUid: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock false
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val removed = metaById.remove(key) ?: return@withLock false
+        if (!persistIndexLocked(base)) {
+            metaById[key] = removed
+            return@withLock false
+        }
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, removed.fileName))
+        true
+    }
+
+    fun clearAll(): Boolean {
+        val hadAny = lock.withLock {
+            ensureLoadedLocked()
+            val base = loadedBaseDir ?: return@withLock null
+            val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+            val colFile = OfflineMusicStorePlatform.resolvePath(base, COLLECTIONS_FILE)
+            val artDir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
+            val hadAny = metaById.isNotEmpty() ||
+                OfflineMusicStorePlatform.isRegularFile(colFile) ||
+                OfflineMusicStorePlatform.directoryExists(artDir)
+            val previousEntries = metaById.values.toList()
+            metaById.clear()
+            if (!persistIndexLocked(base)) {
+                previousEntries.forEach { metaById[OfflineIndexCodec.storageKey(it.id, it.accountUid)] = it }
+                return@withLock null
+            }
+            previousEntries.forEach { entry ->
+                deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, entry.fileName))
+            }
+            OfflineMusicStorePlatform.deleteFile("$colFile.tmp")
+            OfflineMusicStorePlatform.deleteFile(colFile)
+            OfflineMusicStorePlatform.deleteDirRecursively(artDir)
+            hadAny
+        } ?: return false
+        OfflineCollectionsStore.invalidateCache()
+        return hadAny
+    }
+
+    fun clearAccount(accountUid: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock false
+        val entries = metaById.values.filter { it.accountUid == accountUid }
+        if (entries.isEmpty()) return@withLock false
+        entries.forEach { metaById.remove(OfflineIndexCodec.storageKey(it.id, accountUid)) }
+        if (!persistIndexLocked(base)) {
+            entries.forEach { metaById[OfflineIndexCodec.storageKey(it.id, accountUid)] = it }
+            return@withLock false
+        }
+        val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
+        entries.forEach { deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, it.fileName)) }
+        true
+    }
+
+    fun totalSizeBytes(): Long = loadIndex().sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    fun totalSizeBytes(accountUid: String): Long = loadIndex(accountUid).sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    fun readCollectionsJson(): String? = lock.withLock {
+        val base = OfflineMusicStorePlatform.baseDirPath() ?: return@withLock null
+        val file = OfflineMusicStorePlatform.resolvePath(base, COLLECTIONS_FILE)
+        OfflineMusicStorePlatform.readTextFile(file)
+    }
+
+    fun writeCollectionsJson(raw: String): Boolean = lock.withLock {
+        val base = OfflineMusicStorePlatform.baseDirPath() ?: return@withLock false
+        if (!OfflineMusicStorePlatform.ensureDirectory(base)) return@withLock false
+        val file = OfflineMusicStorePlatform.resolvePath(base, COLLECTIONS_FILE)
+        OfflineMusicStorePlatform.writeTextFileAtomic(file, raw)
+    }
+
+    fun clearCollectionsJson(): Boolean = lock.withLock {
+        val base = OfflineMusicStorePlatform.baseDirPath() ?: return@withLock false
+        val file = OfflineMusicStorePlatform.resolvePath(base, COLLECTIONS_FILE)
+        OfflineMusicStorePlatform.deleteFile("$file.tmp")
+        OfflineMusicStorePlatform.deleteFile(file)
+    }
 }

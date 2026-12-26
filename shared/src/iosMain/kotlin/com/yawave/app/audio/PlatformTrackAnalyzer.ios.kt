@@ -2,7 +2,8 @@
 
 package com.yawave.app.audio
 
-import io.ktor.client.HttpClient
+import com.yawave.app.network.HttpClientFactory
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -17,6 +18,7 @@ import kotlinx.cinterop.refTo
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,7 +60,15 @@ actual object PlatformTrackAnalyzer {
     private const val MIN_DECODED_DURATION_SEC = 3f
     private const val BUFFER_CHUNK_SIZE = 16_384
 
-    private val httpClient by lazy { HttpClient() }
+    private val httpClient by lazy {
+        HttpClientFactory.create {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000
+                socketTimeoutMillis = 15_000
+                requestTimeoutMillis = ANALYSIS_TIMEOUT_MS
+            }
+        }
+    }
 
     private val analyzeCacheDir: String? by lazy {
         val caches = NSSearchPathForDirectoriesInDomains(
@@ -84,7 +94,7 @@ actual object PlatformTrackAnalyzer {
     ): TrackAudioProfile? {
         if (urlOrPath.isBlank()) return null
 
-        return withContext(Dispatchers.Default) {
+        return withContext(Dispatchers.IO) {
             withTimeoutOrNull(ANALYSIS_TIMEOUT_MS) {
                 var tempDownloadPath: String? = null
                 var reader: AVAssetReader? = null

@@ -39,6 +39,7 @@ import com.yawave.app.ui.shell.formatSleepTimerDialText
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
 import com.yawave.app.ui.shell.formatSpacedNumber
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
+import com.yawave.app.ui.shell.isMobileSwipeBackEnabled
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
 import com.yawave.app.ui.shell.miniPlayerTintColor
@@ -283,6 +284,35 @@ class MobileLayoutLogicTest {
         assertFalse(isMobileTopLevelRoute(AppRoute.Settings))
         assertFalse(isMobileTopLevelRoute(AppRoute.History))
         assertFalse(isMobileTopLevelRoute(AppRoute.Chart))
+    }
+
+    @Test
+    fun mobileSwipeBackDisabledOnTopLevelSectionsAndEnabledOnSubRoutes() {
+        val topLevelRoutes = listOf(
+            AppRoute.Wave,
+            AppRoute.Trends,
+            AppRoute.Concerts,
+            AppRoute.NonMusic,
+            AppRoute.Collection,
+        )
+        for (route in topLevelRoutes) {
+            assertFalse(isMobileSwipeBackEnabled(route, noOverlayOpen = true), "Top-level route $route must not swipe back")
+            assertFalse(isMobileSwipeBackEnabled(route, noOverlayOpen = false))
+        }
+
+        val subRoutes = listOf(
+            AppRoute.Search,
+            AppRoute.ListPage("likes", "Likes"),
+            AppRoute.Artist("42"),
+            AppRoute.Settings,
+            AppRoute.CollectionSection("playlists", "Playlists"),
+            AppRoute.History,
+            AppRoute.Chart,
+        )
+        for (route in subRoutes) {
+            assertTrue(isMobileSwipeBackEnabled(route, noOverlayOpen = true), "Sub-route $route should allow swipe back")
+            assertFalse(isMobileSwipeBackEnabled(route, noOverlayOpen = false), "Overlay open should disable swipe back on $route")
+        }
     }
 
     @Test

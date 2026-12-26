@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Offline Room connects directly to peer devices on arbitrary LAN / hotspot IPs
+        (192.168.x.x, 10.x.x.x, 172.16-31.x.x, link-local, .local) over ws:// and http://.
+        Android's <domain> element does not support IP ranges or CIDR notation, so base-config
+        must permit cleartext traffic for peer-to-peer sync connections.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">yandex.net</domain>
+        <domain includeSubdomains="true">yandex.ru</domain>
+        <domain includeSubdomains="true">yandex.com</domain>
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">censor.kajitsy.xyz</domain>
+    </domain-config>
+</network-security-config>

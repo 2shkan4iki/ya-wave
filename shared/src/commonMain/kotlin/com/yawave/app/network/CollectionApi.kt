@@ -39,6 +39,12 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -110,11 +116,38 @@ private suspend fun YaMusicApi.enrichPlaylistOwners(
         .toList()
     if (missingIds.isEmpty()) return tabList
 
+    val chunks = missingIds.chunked(50)
+    val chunkResponses = if (chunks.size == 1) {
+        listOf(
+            try {
+                if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                else getRaw("/playlists?resumeStream=false&playlistIds=${chunks[0].joinToString(",")}")
+            } catch (err: Throwable) {
+                if (err is CancellationException || err is ApiProtectionException) throw err
+                null
+            },
+        )
+    } else {
+        coroutineScope {
+            val sem = Semaphore(requestConcurrencyLimit())
+            chunks.map { chunk ->
+                async {
+                    sem.withPermit {
+                        try {
+                            if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                            else getRaw("/playlists?resumeStream=false&playlistIds=${chunk.joinToString(",")}")
+                        } catch (err: Throwable) {
+                            if (err is CancellationException || err is ApiProtectionException) throw err
+                            null
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
     val ownersByKey = mutableMapOf<String, Pair<String, String>>()
-    for (chunk in missingIds.chunked(50)) {
-        val resp = runCatching {
-            getRaw("/playlists?resumeStream=false&playlistIds=${chunk.joinToString(",")}")
-        }.getOrNull() ?: continue
+    for (resp in chunkResponses) {
+        if (resp == null) continue
         val list = resp.asObj()?.get("playlists").asArr()
             ?: resp.asArr()
             ?: emptyList()
@@ -338,10 +371,37 @@ suspend fun YaMusicApi.likedClips(uid: String): Result<List<Card>> = runCatching
     }
 
     if (missingIds.isNotEmpty()) {
-        for (chunk in missingIds.distinct().chunked(50)) {
-            val resolved = runCatching {
-                get("/clips", listOf("clip-ids" to chunk.joinToString(",")))
-            }.getOrNull() ?: continue
+        val chunks = missingIds.distinct().chunked(50)
+        val chunkResponses = if (chunks.size == 1) {
+            listOf(
+                try {
+                    if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                    else get("/clips", listOf("clip-ids" to chunks[0].joinToString(",")))
+                } catch (err: Throwable) {
+                    if (err is CancellationException || err is ApiProtectionException) throw err
+                    null
+                },
+            )
+        } else {
+            coroutineScope {
+                val sem = Semaphore(requestConcurrencyLimit())
+                chunks.map { chunk ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                                else get("/clips", listOf("clip-ids" to chunk.joinToString(",")))
+                            } catch (err: Throwable) {
+                                if (err is CancellationException || err is ApiProtectionException) throw err
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        for (resolved in chunkResponses) {
+            if (resolved == null) continue
             val list = (resolved.asArr() ?: resolved.asObj()?.get("clips").asArr()).orEmpty()
             for (el in list) {
                 val cid = clipIdOf(el)?.takeIf { it.isNotBlank() } ?: continue
@@ -377,7 +437,7 @@ suspend fun YaMusicApi.likedIds(uid: String): Result<List<String>> = runCatching
 
 suspend fun YaMusicApi.likedTracks(uid: String): Result<List<Track>> = runCatching {
     if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded() }
+        runCatching { FckCensorService.ensureLoaded(client) }
     }
     val ids = likedIds(uid).getOrThrow()
     val list = tracks(ids, includeUnavailable = true).getOrThrow()
@@ -428,7 +488,7 @@ suspend fun YaMusicApi.dislikedIds(uid: String): Result<List<String>> = runCatch
 
 private suspend fun YaMusicApi.parsePlaylistWithTracks(v: JsonElement): Pair<Playlist, List<Track>> {
     if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded() }
+        runCatching { FckCensorService.ensureLoaded(client) }
     }
     val pl = parsePlaylist(v) ?: error("нет данных о плейлисте")
     val items = v.asObj()?.get("tracks").asArr().orEmpty()

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +68,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.TRAILER_PREVIEW_LIMIT_MS
 import com.yawave.app.ui.state.TrailerSheetUiState
+import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -86,10 +88,12 @@ fun MobileTrailerSheet(
     onToggleLike: (Track) -> Unit,
     onMore: (Track) -> Unit,
     onListenFull: () -> Unit,
+    positionSecFlow: kotlinx.coroutines.flow.StateFlow<Float>? = null,
     modifier: Modifier = Modifier,
     sheetModifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    val sheetBg = if (YaWaveTheme.isNewYearTheme) Color(0xFF0C1B2D) else TrailerSheetBg
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismissOffsetY = remember { Animatable(0f) }
@@ -186,7 +190,7 @@ fun MobileTrailerSheet(
                 .heightIn(max = maxSheetHeight)
                 .offset { IntOffset(0, dismissOffsetY.value.roundToInt()) }
                 .clip(sheetShape)
-                .background(TrailerSheetBg)
+                .background(sheetBg)
                 .nestedScroll(sheetNestedScroll)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -268,7 +272,7 @@ fun MobileTrailerSheet(
                             .size(26.dp)
                             .clip(CircleShape)
                             .background(TrailerBadgeCrimson)
-                            .border(2.dp, TrailerSheetBg, CircleShape),
+                            .border(2.dp, sheetBg, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         YaIcon(
@@ -357,8 +361,13 @@ fun MobileTrailerSheet(
                     ) { index, track ->
                         val isActive = player.trailerMode && player.currentTrack?.id == track.id
                         val isLiked = track.id in likedTrackIds
+                        val activePositionSec = if (isActive) {
+                            positionSecFlow?.collectAsState()?.value ?: player.positionSec
+                        } else {
+                            0f
+                        }
                         val progressFraction = if (isActive) {
-                            ((player.positionSec * 1000f).coerceIn(0f, TRAILER_PREVIEW_LIMIT_MS.toFloat()) /
+                            ((activePositionSec * 1000f).coerceIn(0f, TRAILER_PREVIEW_LIMIT_MS.toFloat()) /
                                 TRAILER_PREVIEW_LIMIT_MS.toFloat())
                         } else {
                             0f
@@ -429,6 +438,11 @@ private fun TrailerTrackRow(
     onMore: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    val activeDotColor = if (YaWaveTheme.isNewYearTheme) {
+        YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
+    } else {
+        TrailerActiveDotPurple
+    }
     val rowShape = RoundedCornerShape(10.dp)
 
     Box(
@@ -474,7 +488,7 @@ private fun TrailerTrackRow(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(TrailerActiveDotPurple),
+                            .background(activeDotColor),
                     )
                 } else {
                     Text(

@@ -12,6 +12,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjPlanner
@@ -33,6 +36,7 @@ import com.yawave.app.ui.assets.SpriteSheet
 import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStorageBreakdown
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
@@ -262,8 +266,6 @@ class SettingsPageRenderTest {
 
         store.setAutostart(true)
         assertTrue(store.state.value.autostart)
-        store.setLogVolume(true)
-        assertTrue(store.state.value.logVolume)
         store.setNormalizeVolume(true)
         assertTrue(store.state.value.normalizeVolume)
 
@@ -542,7 +544,6 @@ class SettingsPageRenderTest {
             darkTheme = true,
             crossfade = true,
             crossfadeSecs = 5,
-            disableAds = true,
             djMix = true,
             trackColorAccent = true,
             accentColorHex = "#8B62F7",
@@ -586,6 +587,14 @@ class SettingsPageRenderTest {
                         val img = scene.render()
                         assertEquals(1024, img.width)
                         assertEquals(800, img.height)
+                        if (section == SettingsSection.Slopless) {
+                            val expectedStrings = com.yawave.app.ui.i18n.stringsForLang(lang)
+                            val texts = collectSemanticsTexts(scene)
+                            assertTrue(
+                                expectedStrings.settingsSloplessHideFromLists in texts,
+                                "Slopless section should render hide-from-lists toggle ($lang)",
+                            )
+                        }
                     } finally {
                         scene.close()
                     }
@@ -602,8 +611,15 @@ class SettingsPageRenderTest {
         assertEquals(AppRoute.Settings, store.state.value.route)
 
         // Verify UI state setters & mutual exclusions
-        store.setDisableAds(true)
-        assertTrue(store.state.value.disableAds)
+        store.setMaxParallelDownloads(4)
+        assertEquals(4, store.state.value.maxParallelDownloads)
+        store.setMaxParallelDownloads(99)
+        assertEquals(4, store.state.value.maxParallelDownloads)
+        store.setMaxParallelDownloads(-3)
+        assertEquals(2, store.state.value.maxParallelDownloads)
+        assertEquals(0, resolveParallelDownloadsIndex(1))
+        assertEquals(1, resolveParallelDownloadsIndex(0))
+        assertEquals(3, resolveParallelDownloadsIndex(99))
 
         store.setCrossfade(true)
         assertTrue(store.state.value.crossfade)
@@ -626,9 +642,17 @@ class SettingsPageRenderTest {
 
         store.setSloplessEnabled(true)
         store.setSloplessBlockEnabled(true)
+        store.setSloplessHideFromLists(true)
         assertTrue(store.state.value.sloplessBlockEnabled)
+        assertTrue(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(false)
+        assertFalse(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(true)
         store.setSloplessEnabled(false)
         assertFalse(store.state.value.sloplessBlockEnabled)
+        assertFalse(store.state.value.sloplessHideFromLists)
+        store.setSloplessHideFromLists(true)
+        assertFalse(store.state.value.sloplessHideFromLists)
 
         store.setWaveLiveAura(true)
         assertFalse(store.state.value.waveLiveAura, "Wave aura has been removed from the Wave screen")
@@ -649,6 +673,22 @@ class SettingsPageRenderTest {
         assertTrue(store.state.value.playerCoverShake)
         store.setPlayerBeatPulse(false)
         assertFalse(store.state.value.playerCoverShake)
+
+        assertEquals(com.yawave.app.ui.state.DEFAULT_WAVE_FPS, store.state.value.waveFps)
+        for (fps in com.yawave.app.ui.state.WAVE_FPS_OPTIONS) {
+            store.setWaveFps(fps)
+            assertEquals(fps, store.state.value.waveFps)
+        }
+        store.setWaveFps(77)
+        assertEquals(com.yawave.app.ui.state.DEFAULT_WAVE_FPS, store.state.value.waveFps)
+        assertEquals(
+            com.yawave.app.ui.state.DEFAULT_WAVE_FPS,
+            com.yawave.app.ui.state.PersistedSettings(waveFps = -5).normalized().waveFps,
+        )
+        assertEquals(
+            com.yawave.app.ui.state.WAVE_FPS_VSYNC,
+            com.yawave.app.ui.state.PersistedSettings(waveFps = 0).normalized().waveFps,
+        )
 
         store.setSloplessMode(SloplessMode.Paranoid)
         assertEquals(SloplessMode.Paranoid, store.state.value.sloplessMode)
@@ -1044,6 +1084,726 @@ class SettingsPageRenderTest {
 
         scope.cancel()
         api.close()
+    }
+
+    @Test
+    fun offlineRoomSettingsDetailAndSyncRoomScreenRenderInEnabledAndDisabledStates() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val states = listOf(
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = true,
+                offlineRoomEnabled = false,
+            ) to (1024 to 768),
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = false,
+                offlineRoomEnabled = true,
+                offlineRoomTransportMode = com.yawave.app.sync.protocol.OfflineRoomTransportMode.WIFI,
+                offlineRoomGuestPermissions = com.yawave.app.sync.protocol.GuestPlaybackPermissions(
+                    pausePlay = com.yawave.app.sync.protocol.GuestPermissionMode.ALLOW,
+                    seek = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                    skip = com.yawave.app.sync.protocol.GuestPermissionMode.DENY,
+                    queue = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                ),
+                offlineRoomBluetoothOffsetMs = 40L,
+            ) to (390 to 844),
+        )
+
+        // Verify SettingsPage renders Offline Room row without throwing
+        run {
+            val scene = ImageComposeScene(width = 1024, height = 768, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsPage(
+                            state = AppUiState(route = AppRoute.Settings, canBack = true, darkTheme = true),
+                            store = store,
+                            narrow = false,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(texts.contains("Офлайн-комната"), "Expected Offline Room row in SettingsPage")
+            } finally {
+                scene.close()
+            }
+        }
+
+        for ((uiState, dims) in states) {
+            val narrow = dims.first < 600
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = uiState.darkTheme) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsDetailPage(
+                            section = SettingsSection.OfflineRoom,
+                            state = uiState,
+                            store = store,
+                            narrow = narrow,
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(dims.first, img.width)
+                assertEquals(dims.second, img.height)
+                if (uiState.offlineRoomEnabled) {
+                    val texts = collectSemanticsTexts(scene)
+                    assertTrue(
+                        texts.contains("Создать комнату"),
+                        "Expected inline 'Создать комнату' button inside Offline Room settings",
+                    )
+                    assertTrue(
+                        texts.contains("Подключиться"),
+                        "Expected inline 'Подключиться' button inside Offline Room settings",
+                    )
+                    assertFalse(
+                        texts.contains("Создать комнату (Хост)"),
+                        "Old 'Создать комнату (Хост)' card must be replaced with a simple button",
+                    )
+                    assertFalse(
+                        texts.contains("Подключиться (Гость)"),
+                        "Old 'Подключиться (Гость)' card must be replaced with a join overlay button",
+                    )
+                    assertFalse(
+                        texts.contains("Открыть офлайн-комнату"),
+                        "Nested 'Открыть офлайн-комнату' entry must be removed from Offline Room settings",
+                    )
+                    assertFalse(
+                        texts.contains("Открыть настройки"),
+                        "Redundant 'Открыть настройки' button must not appear inside Offline Room settings",
+                    )
+                }
+            } finally {
+                scene.close()
+            }
+        }
+
+        // Render OfflineRoomJoin modal overlay on both desktop and mobile
+        for ((dims, mobile) in listOf((1024 to 768) to false, (390 to 844) to true)) {
+            store.setOfflineRoomEnabled(true)
+            store.openModal(com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin)
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides mobile,
+                    ) {
+                        ModalOverlay(
+                            modal = com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin,
+                            state = store.state.value,
+                            store = store,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(
+                    texts.contains("Подключиться к комнате"),
+                    "Expected join overlay title (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Доступные комнаты в сети"),
+                    "Expected nearby rooms section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("По ссылке-приглашению"),
+                    "Expected invite link section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Или вручную (IP:порт и токен)"),
+                    "Expected manual IP:port/token section in join overlay (mobile=$mobile)",
+                )
+            } finally {
+                scene.close()
+                store.closeModal()
+            }
+        }
+
+        // Render HostQrInviteCard with 6-digit PIN on desktop and mobile
+        for ((dims, mobile) in listOf((1024 to 768) to false, (390 to 844) to true)) {
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides mobile,
+                    ) {
+                        com.yawave.app.sync.ui.HostQrInviteCard(
+                            inviteUri = "yawave-sync://v1?room=test&ip=192.168.1.10&port=41731&token=abc",
+                            wifiQrPayload = null,
+                            roomPin = "007419",
+                            onCopyPin = {},
+                            onCopyLink = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(
+                    texts.contains("Пин-код для входа"),
+                    "Expected PIN label in HostQrInviteCard (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("007 419"),
+                    "Expected formatted PIN in HostQrInviteCard (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Копировать"),
+                    "Expected copy PIN button in HostQrInviteCard (mobile=$mobile)",
+                )
+            } finally {
+                scene.close()
+            }
+        }
+
+        // Render SyncRoomScreen in disabled guard and enabled idle states
+        for (enabled in listOf(false, true)) {
+            store.setOfflineRoomEnabled(enabled)
+            val scene = ImageComposeScene(width = 1024, height = 768, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        com.yawave.app.sync.ui.SyncRoomScreen(
+                            store = store,
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(1024, img.width)
+                assertEquals(768, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun settingsHierarchyMovesPlaybackAndSystemItemsOutOfRoot() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        // 1. Root SettingsPage contains System and does not duplicate moved items
+        val rootScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsPage(
+                        state = AppUiState(route = AppRoute.Settings, lang = "ru"),
+                        store = store,
+                        narrow = false,
+                        onLogout = {},
+                    )
+                }
+            }
+        }
+        try {
+            rootScene.render()
+            val rootTexts = collectSemanticsTexts(rootScene)
+            assertTrue(ruStrings.settingsGeneralPlayback in rootTexts)
+            assertTrue(ruStrings.settingsAppearance in rootTexts)
+            assertTrue(ruStrings.settingsSidebarSections in rootTexts)
+            assertTrue(ruStrings.settingsSystem in rootTexts)
+            assertTrue(ruStrings.settingsAddToEnd in rootTexts)
+            assertTrue(ruStrings.settingsOfflineRoom in rootTexts)
+            assertFalse(ruStrings.settingsDjMix in rootTexts, "DJ Mix should live inside General & playback")
+            assertFalse(ruStrings.settingsSlopless in rootTexts, "Slopless should live inside General & playback")
+            assertFalse(ruStrings.settingsCensorship in rootTexts, "Censorship should live inside General & playback")
+            assertFalse(ruStrings.settingsInterfaceLanguage in rootTexts, "Language should live inside System")
+            assertFalse(ruStrings.settingsNetwork in rootTexts, "Network should live inside System")
+            assertFalse(ruStrings.settingsAutostart in rootTexts, "Autostart should live inside System")
+            assertFalse(ruStrings.settingsRunInBackground in rootTexts, "Run in background should live inside System")
+        } finally {
+            rootScene.close()
+        }
+
+        // 2. GeneralPlayback contains DJ Mix, Pro DJ Studio, Slopless, and Censorship
+        val generalScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.GeneralPlayback,
+                        state = AppUiState(route = AppRoute.SettingsDetail(SettingsSection.GeneralPlayback), lang = "ru"),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            generalScene.render()
+            val generalTexts = collectSemanticsTexts(generalScene)
+            assertTrue(ruStrings.settingsDjMix in generalTexts)
+            assertTrue(ruStrings.settingsDjOpenStudio in generalTexts)
+            assertTrue(ruStrings.settingsSlopless in generalTexts)
+            assertTrue(ruStrings.settingsCensorship in generalTexts)
+        } finally {
+            generalScene.close()
+        }
+
+        // 3. System contains Autostart, Run in background, Network, expandable Storage, Error logs, and expandable Language list
+        val systemScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
+            val uiState by store.state.collectAsState()
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.System,
+                        state = uiState.copy(route = AppRoute.SettingsDetail(SettingsSection.System)),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            systemScene.render()
+            val initialTexts = collectSemanticsTexts(systemScene)
+            assertTrue(ruStrings.settingsLightMode in initialTexts)
+            assertTrue(ruStrings.settingsAutoLightModeGameMode in initialTexts)
+            assertTrue(ruStrings.settingsAutostart in initialTexts)
+            assertTrue(ruStrings.settingsRunInBackground in initialTexts)
+            assertTrue(ruStrings.settingsNetwork in initialTexts)
+            assertTrue(ruStrings.settingsStorage in initialTexts)
+            assertTrue(ruStrings.settingsNetworkErrorLogs in initialTexts)
+            assertTrue(ruStrings.settingsInterfaceLanguage in initialTexts)
+            assertTrue("Русский" in initialTexts)
+            assertFalse("English" in initialTexts, "Language list should start collapsed")
+            assertFalse(ruStrings.settingsAutoDownloadListened in initialTexts, "Storage section should start collapsed")
+
+            // Toggle Light mode and Auto-enable in Game Mode rows
+            assertFalse(store.state.value.lightMode)
+            val lightModeNode = findSemanticsNodeByText(systemScene, ruStrings.settingsLightMode)
+            assertTrue(lightModeNode != null, "Expected light mode row semantics node")
+            val lightModeCenter = lightModeNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, lightModeCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, lightModeCenter)
+            systemScene.render(nanoTime = 100_000_000L)
+            assertTrue(store.state.value.lightMode, "Light mode should toggle on")
+
+            assertTrue(store.state.value.autoLightModeInGameMode)
+            val autoGameModeNode = findSemanticsNodeByText(systemScene, ruStrings.settingsAutoLightModeGameMode)
+            assertTrue(autoGameModeNode != null, "Expected auto game mode row semantics node")
+            val autoGameModeCenter = autoGameModeNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, autoGameModeCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, autoGameModeCenter)
+            systemScene.render(nanoTime = 200_000_000L)
+            assertFalse(store.state.value.autoLightModeInGameMode, "Auto-enable in Game Mode should toggle off")
+
+            // Click storage row to navigate to dedicated Storage settings screen
+            val storageNode = findSemanticsNodeByText(systemScene, ruStrings.settingsStorage)
+            assertTrue(storageNode != null, "Expected storage row semantics node")
+            val storageCenter = storageNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, storageCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
+            systemScene.render(nanoTime = 300_000_000L)
+
+            assertEquals(
+                AppRoute.SettingsDetail(SettingsSection.Storage),
+                store.state.value.route,
+                "Clicking Storage row should navigate to SettingsSection.Storage",
+            )
+
+            // Click language row to expand vertical language list
+            val langNode = findSemanticsNodeByText(systemScene, ruStrings.settingsInterfaceLanguage)
+            assertTrue(langNode != null, "Expected language row semantics node")
+            val langCenter = langNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, langCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, langCenter)
+            systemScene.render(nanoTime = 900_000_000L)
+
+            val expandedTexts = collectSemanticsTexts(systemScene)
+            assertTrue("Русский" in expandedTexts)
+            assertTrue("English" in expandedTexts, "Language list should show English after expanding")
+        } finally {
+            systemScene.close()
+        }
+
+        // 3b. Dedicated Storage settings screen renders segmented breakdown, cache/offline actions, and download settings
+        val storageScene = ImageComposeScene(width = 1024, height = 1600, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Storage,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Storage),
+                            lang = "ru",
+                            offlineSizeBytes = 120L * 1024L * 1024L,
+                            storageBreakdown = AppStorageBreakdown(
+                                audioBytes = 120L * 1024L * 1024L,
+                                audioFileCount = 15,
+                                photoBytes = 32L * 1024L * 1024L,
+                                photoFileCount = 80,
+                                textBytes = 4L * 1024L * 1024L,
+                                textFileCount = 24,
+                                otherBytes = 2L * 1024L * 1024L,
+                                otherFileCount = 3,
+                                scanned = true,
+                                loading = false,
+                            ),
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            storageScene.render()
+            val storageTexts = collectSemanticsTexts(storageScene)
+            assertTrue(ruStrings.settingsStorage in storageTexts)
+            assertTrue(ruStrings.storageCategoryAudio in storageTexts)
+            assertTrue(ruStrings.storageCategoryPhotos in storageTexts)
+            assertTrue(ruStrings.storageCategoryText in storageTexts)
+            assertTrue(ruStrings.storageCategoryOther in storageTexts)
+            assertTrue(ruStrings.storageClearCache in storageTexts)
+            assertTrue(ruStrings.settingsAutoDownloadListened in storageTexts)
+            assertTrue(ruStrings.offlineClearAll in storageTexts)
+        } finally {
+            storageScene.close()
+        }
+
+        // 4. Network contains offline/bypass451 settings and does NOT contain Storage or Error logs
+        val networkScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Network,
+                        state = AppUiState(route = AppRoute.SettingsDetail(SettingsSection.Network), lang = "ru"),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            networkScene.render()
+            val networkTexts = collectSemanticsTexts(networkScene)
+            assertTrue(ruStrings.settingsOfflineMode in networkTexts)
+            assertTrue(ruStrings.settingsNetworkBypass451 in networkTexts)
+            assertFalse(ruStrings.settingsStorage in networkTexts, "Storage should live inside System")
+            assertFalse(ruStrings.settingsNetworkErrorLogs in networkTexts, "Error logs should live inside System")
+        } finally {
+            networkScene.close()
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun onboardingOverlayOpensNestedSettingsInsideOverlayAndRendersWavePreview() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        // Verify LocalInsideOnboarding keeps WaveAppearancePreview active even when showOnboarding is true
+        assertFalse(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = false,
+                showOnboarding = true,
+                insideOnboarding = false,
+                splashVisible = false,
+            ),
+        )
+        assertTrue(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = false,
+                showOnboarding = true,
+                insideOnboarding = true,
+                splashVisible = false,
+            ),
+        )
+        assertFalse(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = true,
+                showOnboarding = true,
+                insideOnboarding = true,
+                splashVisible = false,
+            ),
+        )
+
+        assertEquals(AppRoute.Wave, store.state.value.route)
+
+        val scene = ImageComposeScene(width = 1024, height = 820, density = Density(1f)) {
+            val liveState by store.state.collectAsState()
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    OnboardingOverlay(
+                        state = liveState.copy(
+                            showOnboarding = true,
+                            lang = "ru",
+                        ),
+                        store = store,
+                    )
+                }
+            }
+        }
+        try {
+            scene.render(nanoTime = 100_000_000L)
+            val initialTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsDjOpenStudio in initialTexts, "Expected DJ studio row on GeneralPlayback step")
+
+            // Click "Настроить DJ-студию" inside OnboardingOverlay
+            val djRow = findSemanticsNodeByText(scene, ruStrings.settingsDjOpenStudio)
+            assertTrue(djRow != null, "Expected settingsDjOpenStudio semantics node")
+            val djCenter = djRow.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, djCenter)
+            scene.sendPointerEvent(PointerEventType.Release, djCenter)
+            scene.render(nanoTime = 400_000_000L)
+            scene.render(nanoTime = 900_000_000L)
+            scene.render(nanoTime = 1_100_000_000L)
+
+            // Main app route behind onboarding must NOT have navigated away
+            assertEquals(AppRoute.Wave, store.state.value.route)
+
+            // DJ settings content should render inside OnboardingOverlay
+            val djTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsMixTransitionAnimation in djTexts, "Expected DJ settings content inside onboarding")
+            assertFalse(ruStrings.settingsDjOpenStudio in djTexts, "Expected GeneralPlayback content to be replaced by DjMix")
+
+            // Click Back in footer to return to GeneralPlayback
+            val backButton = findSemanticsNodeByText(scene, ruStrings.back)
+            assertTrue(backButton != null, "Expected Back button while inside nested settings sub-screen")
+            val backCenter = backButton.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, backCenter)
+            scene.sendPointerEvent(PointerEventType.Release, backCenter)
+            scene.render(nanoTime = 1_400_000_000L)
+            scene.render(nanoTime = 1_900_000_000L)
+            scene.render(nanoTime = 2_100_000_000L)
+
+            val returnedTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsDjOpenStudio in returnedTexts, "Expected Back to return to GeneralPlayback")
+            assertEquals(AppRoute.Wave, store.state.value.route)
+
+            // Switch to Appearance step with showOnboarding = true and verify WaveAppearancePreview renders cleanly
+            val appearancePill = findSemanticsNodeByText(scene, ruStrings.settingsAppearance)
+            assertTrue(appearancePill != null, "Expected Appearance step pill")
+            val appearanceCenter = appearancePill.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, appearanceCenter)
+            scene.sendPointerEvent(PointerEventType.Release, appearanceCenter)
+            scene.render(nanoTime = 2_200_000_000L)
+            val appearanceImage = scene.render(nanoTime = 2_700_000_000L)
+            assertEquals(1024, appearanceImage.width)
+            assertEquals(820, appearanceImage.height)
+            val appearanceTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsColorsGroup in appearanceTexts, "Expected Appearance settings content to render")
+        } finally {
+            scene.close()
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun appearanceSettingsHidesDesktopPlayerTogglesOnMobileAndShowsWaveFps() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        fun renderAppearanceTexts(isMobile: Boolean): List<String> {
+            val scene = ImageComposeScene(width = if (isMobile) 420 else 1024, height = 2400, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides isMobile,
+                    ) {
+                        androidx.compose.foundation.layout.Column {
+                            AppearanceSettingsContent(
+                                state = AppUiState(
+                                    route = AppRoute.SettingsDetail(SettingsSection.Appearance),
+                                    playerBeatPulse = true,
+                                    waveFps = 60,
+                                ),
+                                store = store,
+                            )
+                        }
+                    }
+                }
+            }
+            return try {
+                scene.render(nanoTime = 0L).close()
+                collectSemanticsTexts(scene)
+            } finally {
+                scene.close()
+            }
+        }
+
+        val mobileTexts = renderAppearanceTexts(isMobile = true)
+        assertFalse(ruStrings.settingsPlayerBlurredBg in mobileTexts, "Mobile appearance must hide blurred player background toggle")
+        assertFalse(ruStrings.settingsPlayerCoverShake in mobileTexts, "Mobile appearance must hide cover shake toggle")
+        assertTrue(ruStrings.settingsPlayerBeatPulse in mobileTexts, "Mobile appearance must keep beat pulse toggle")
+        assertTrue(ruStrings.settingsWaveFps in mobileTexts, "Mobile appearance must show wave FPS selector")
+        assertTrue(ruStrings.settingsWaveFpsVsync in mobileTexts, "Mobile appearance must show V-Sync option")
+
+        val desktopTexts = renderAppearanceTexts(isMobile = false)
+        assertTrue(ruStrings.settingsPlayerBlurredBg in desktopTexts, "Desktop appearance must show blurred player background toggle")
+        assertTrue(ruStrings.settingsPlayerCoverShake in desktopTexts, "Desktop appearance must show cover shake toggle")
+        assertTrue(ruStrings.settingsWaveFps in desktopTexts, "Desktop appearance must show wave FPS selector")
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun storageSafeModeCardOptInAutoDownloadsAndNetworkSharedIpWarningRender() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        val storageScene = ImageComposeScene(width = 1024, height = 1800, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Storage,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Storage),
+                            lang = "ru",
+                            uid = "42",
+                            hasPlus = false,
+                            autoDownloadListened = store.state.value.autoDownloadListened,
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            storageScene.render()
+            val storageTexts = collectSemanticsTexts(storageScene)
+            assertTrue(ruStrings.settingsFreeAccountSafeModeTitle in storageTexts)
+            assertTrue(ruStrings.settingsFreeAccountSafeModeDesc in storageTexts)
+            assertTrue(ruStrings.autoDownloadsFreeAccountWarning in storageTexts)
+
+            val listenedNode = findSemanticsNodeByText(storageScene, ruStrings.settingsAutoDownloadListened)
+            assertTrue(listenedNode != null, "Expected autoDownloadListened toggle node")
+            assertFalse(store.state.value.autoDownloadListened)
+            storageScene.sendPointerEvent(PointerEventType.Press, listenedNode.boundsInRoot.center)
+            storageScene.sendPointerEvent(PointerEventType.Release, listenedNode.boundsInRoot.center)
+            storageScene.render()
+            assertTrue(store.state.value.autoDownloadListened, "Free account must be able to opt into autoDownloadListened")
+
+            val likesNode = findSemanticsNodeByText(storageScene, ruStrings.settingsAutoLikedDownloads)
+            assertTrue(likesNode != null, "Expected autoLikesEnabled toggle node")
+            storageScene.sendPointerEvent(PointerEventType.Press, likesNode.boundsInRoot.center)
+            storageScene.sendPointerEvent(PointerEventType.Release, likesNode.boundsInRoot.center)
+            storageScene.render()
+        } finally {
+            storageScene.close()
+        }
+
+        val networkScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Network,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Network),
+                            lang = "ru",
+                            bypass451 = true,
+                            bypass451Mode = com.yawave.app.ui.state.Bypass451Mode.BuiltIn,
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            networkScene.render()
+            val networkTexts = collectSemanticsTexts(networkScene)
+            assertTrue(ruStrings.settingsNetworkProxySharedIpWarning in networkTexts)
+        } finally {
+            networkScene.close()
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    private fun findSemanticsNodeByText(scene: ImageComposeScene, target: String): SemanticsNode? {
+        fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
+            yield(node)
+            node.children.forEach { yieldAll(descendants(it)) }
+        }
+        return scene.semanticsOwners
+            .asSequence()
+            .flatMap { descendants(it.unmergedRootSemanticsNode) }
+            .firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } == target
+            }
+    }
+
+    private fun collectSemanticsTexts(scene: ImageComposeScene): List<String> {
+        fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
+            yield(node)
+            node.children.forEach { yieldAll(descendants(it)) }
+        }
+        return scene.semanticsOwners
+            .asSequence()
+            .flatMap { descendants(it.unmergedRootSemanticsNode) }
+            .mapNotNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+            }
+            .toList()
     }
 
     private fun org.jetbrains.skia.Image.toBitmap(): org.jetbrains.skia.Bitmap {

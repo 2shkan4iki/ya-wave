@@ -95,4 +95,54 @@ class AppRouterTest {
         }
         assertEquals(AppRouter.MAX_HISTORY - 1, backSteps)
     }
+
+    @Test
+    fun entryIdsPreserveBackRestoreAndAssignNewIdOnFreshReopen() {
+        val router = AppRouter(AppRoute.Wave)
+        val rootId = router.currentEntryId
+        assertEquals(1L, rootId)
+        assertNull(router.previousEntryId)
+
+        val listA = AppRoute.ListPage("likes", "Likes")
+        val artistB = AppRoute.Artist("42")
+
+        router.navigate(listA)
+        val firstListAId = router.currentEntryId
+        assertEquals(rootId, router.previousEntryId)
+        assertTrue(firstListAId > rootId)
+
+        router.navigate(artistB)
+        val artistBId = router.currentEntryId
+        assertEquals(firstListAId, router.previousEntryId)
+        assertTrue(artistBId > firstListAId)
+
+        // Back to A keeps the exact same entry ID
+        assertEquals(listA, router.back())
+        assertEquals(firstListAId, router.currentEntryId)
+        assertEquals(rootId, router.previousEntryId)
+
+        // Back to root, then reopen A fresh -> must get a brand-new entry ID and evict old forward entries
+        assertEquals(AppRoute.Wave, router.back())
+        assertEquals(rootId, router.currentEntryId)
+        assertNull(router.previousEntryId)
+
+        router.navigate(listA)
+        val reopenedListAId = router.currentEntryId
+        assertTrue(reopenedListAId > artistBId)
+        assertEquals(rootId, router.previousEntryId)
+
+        val dropped = router.drainDroppedEntryIds()
+        assertTrue(firstListAId in dropped)
+        assertTrue(artistBId in dropped)
+        assertTrue(router.drainDroppedEntryIds().isEmpty())
+
+        // Reset evicts all prior entries and assigns a fresh monotonic ID
+        router.reset(AppRoute.Collection)
+        val resetId = router.currentEntryId
+        assertTrue(resetId > reopenedListAId)
+        assertNull(router.previousEntryId)
+        val resetDropped = router.drainDroppedEntryIds()
+        assertTrue(rootId in resetDropped)
+        assertTrue(reopenedListAId in resetDropped)
+    }
 }

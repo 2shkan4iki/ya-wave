@@ -122,7 +122,7 @@ object FckCensorService {
             val fetched = fetchFirstAvailable(client, listOf(KAJITSY_URL, GITHUB_URL, JSDELIVR_URL))
             if (fetched != null) {
                 val (loadedUrl, body) = fetched
-                val parsed = runCatching { parseListV2(body) }.getOrNull()
+                val parsed = runCatching { onParseDispatcher { parseListV2(body) } }.getOrNull()
                 if (parsed != null) {
                     catalog = parsed
                     mirrorAvailable = loadedUrl == KAJITSY_URL

@@ -21,7 +21,6 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 internal const val WINDOWS_APP_USER_MODEL_ID = "YaWave.Desktop"
 internal const val WINDOWS_SINGLE_INSTANCE_PROP = "YaWave.SingleInstance.Window"
@@ -201,6 +200,7 @@ internal fun isDeepLinkArg(arg: String): Boolean {
     return trimmed.startsWith("https://", ignoreCase = true) ||
         trimmed.startsWith("http://", ignoreCase = true) ||
         trimmed.startsWith("yandexmusic://", ignoreCase = true) ||
+        trimmed.startsWith("yawave-sync://", ignoreCase = true) ||
         trimmed.startsWith("music.yandex.", ignoreCase = true) ||
         trimmed.startsWith("www.music.yandex.", ignoreCase = true) ||
         trimmed.startsWith("m.music.yandex.", ignoreCase = true)
@@ -262,12 +262,15 @@ internal fun formatTaskbarTooltip(metadata: PlatformMediaMetadata?): String {
     return if (trackPart.isBlank()) "YaWave" else "YaWave — $trackPart"
 }
 
-internal fun computeTaskbarDownloadProgress(state: AppUiState): TaskbarDownloadProgress? {
+internal fun computeTaskbarDownloadProgress(
+    state: AppUiState,
+    progressByTrackId: Map<String, Float> = state.downloadProgressByTrackId,
+): TaskbarDownloadProgress? {
     val activeAndQueued = state.downloadingTrackIds + state.queuedDownloadTrackIds
     if (activeAndQueued.isEmpty()) return null
     val total = activeAndQueued.size.toLong() * 1000L
     val completed = activeAndQueued.sumOf { id ->
-        val p = (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+        val p = (progressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
         (p * 1000f).toLong()
     }.coerceIn(0L, total)
     return TaskbarDownloadProgress(

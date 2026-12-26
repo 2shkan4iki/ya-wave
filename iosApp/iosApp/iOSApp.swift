@@ -39,6 +39,10 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
     func clearState() {
         manager.clearActiveState()
     }
+
+    func clearCache() -> Int32 {
+        Int32(clamping: manager.clearCache())
+    }
 }
 
 private final class OfflineReserveBackgroundRun: NSObject, IosOfflineReserveCompletionHandler {
@@ -159,7 +163,6 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         OfflineReserveBackgroundManager.shared.register()
-        DownloadLiveActivityManager.shared.cleanupOrphanedActivitiesOnLaunch()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -180,9 +183,11 @@ struct iOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
+    private let nativeAudioAdapter = IosNativeAudioBridgeAdapter()
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
+        IosNativeAudioBridge.shared.register(handler: nativeAudioAdapter)
         DownloadLiveActivityManager.shared.registerBackgroundTasks()
         IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }
@@ -195,6 +200,7 @@ struct iOSApp: App {
                 }
         }
         .onChange(of: scenePhase) { phase in
+            BassMeterBus.shared.uiVisible = (phase == .active)
             if phase == .background {
                 IosOfflineReserveBackgroundBridge.shared.refresh()
             }

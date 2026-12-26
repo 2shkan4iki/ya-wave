@@ -5,6 +5,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
@@ -40,22 +41,68 @@ dependencies {
     implementation(libs.compose.uiToolingPreview)
 }
 
-val prepareWindowsFfmpeg = tasks.register<Sync>("prepareWindowsFfmpeg") {
-    into(layout.buildDirectory.dir("generated/windowsAppResources"))
-    from(zipTree(windowsFfmpeg.elements.map { it.single().asFile })) {
-        include("ws/schild/jave/nativebin/ffmpeg-amd64.exe")
-        includeEmptyDirs = false
-        eachFile { path = "windows/ffmpeg/ffmpeg.exe" }
+val hostOsName: String = System.getProperty("os.name").orEmpty()
+val hostOsArch: String = System.getProperty("os.arch").orEmpty().lowercase()
+val isWindowsHost: Boolean = hostOsName.startsWith("Windows", ignoreCase = true)
+val isLinuxHost: Boolean = hostOsName.startsWith("Linux", ignoreCase = true)
+val isMacOsHost: Boolean = hostOsName.startsWith("Mac", ignoreCase = true) ||
+    hostOsName.startsWith("Darwin", ignoreCase = true)
+
+val hostOsSubdir: String = when {
+    isWindowsHost -> "windows"
+    isLinuxHost -> "linux"
+    isMacOsHost -> "macos"
+    else -> error("Unsupported desktop host OS: $hostOsName")
+}
+
+val hostNativeAudioTarget: String = when {
+    isWindowsHost -> "windows-x86_64"
+    isLinuxHost -> if (hostOsArch == "aarch64" || hostOsArch == "arm64") "linux-arm64" else "linux-x86_64"
+    isMacOsHost -> if (hostOsArch == "aarch64" || hostOsArch == "arm64") "macos-arm64" else "macos-x86_64"
+    else -> error("Unsupported desktop host OS: $hostOsName")
+}
+
+val hostNativeAudioLibName: String = when {
+    isWindowsHost -> "yawave_audio.dll"
+    isLinuxHost -> "libyawave_audio.so"
+    isMacOsHost -> "libyawave_audio.dylib"
+    else -> error("Unsupported desktop host OS: $hostOsName")
+}
+
+val nativeAudioSourceDir = rootProject.layout.projectDirectory.dir("third_party/native-audio-desktop/$hostNativeAudioTarget")
+
+val requireNativeDesktopAudio: Boolean =
+    System.getenv("CI").equals("true", ignoreCase = true) ||
+        providers.gradleProperty("yawave.requireNativeDesktopAudio").orNull.equals("true", ignoreCase = true)
+
+val prepareDesktopAppResources = tasks.register<Sync>("prepareDesktopAppResources") {
+    val osSubdir = hostOsSubdir
+    val verifyWindowsFfmpeg = isWindowsHost
+    into(layout.buildDirectory.dir("generated/desktopAppResources"))
+    from(nativeAudioSourceDir) {
+        include(hostNativeAudioLibName, "COPYING.LGPLv2.1", "NOTICE.txt")
+        into("$osSubdir/audio")
     }
-    from(rootProject.layout.projectDirectory.dir("packaging/windows/ffmpeg")) {
-        into("windows/ffmpeg")
+    if (verifyWindowsFfmpeg) {
+        from(zipTree(windowsFfmpeg.elements.map { it.single().asFile })) {
+            include("ws/schild/jave/nativebin/ffmpeg-amd64.exe")
+            includeEmptyDirs = false
+            eachFile { path = "windows/ffmpeg/ffmpeg.exe" }
+        }
+        from(rootProject.layout.projectDirectory.dir("packaging/windows/ffmpeg")) {
+            into("windows/ffmpeg")
+        }
     }
     doLast {
-        val executable = (this as Sync).destinationDir.resolve("windows/ffmpeg/ffmpeg.exe")
-        val digest = MessageDigest.getInstance("SHA-256")
-        executable.forEachBlock { bytes, size -> digest.update(bytes, 0, size) }
-        check(HexFormat.of().formatHex(digest.digest()) == "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3") {
-            "Unexpected SHA-256 for the Windows FFmpeg executable"
+        val outDir = (this as Sync).destinationDir
+        outDir.resolve("$osSubdir/audio").mkdirs()
+        if (verifyWindowsFfmpeg) {
+            val executable = outDir.resolve("windows/ffmpeg/ffmpeg.exe")
+            val digest = MessageDigest.getInstance("SHA-256")
+            executable.forEachBlock { bytes, size -> digest.update(bytes, 0, size) }
+            check(HexFormat.of().formatHex(digest.digest()) == "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3") {
+                "Unexpected SHA-256 for the Windows FFmpeg executable"
+            }
         }
     }
 }
@@ -96,9 +143,7 @@ compose.desktop {
         }
 
         nativeDistributions {
-            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
-                appResourcesRootDir.set(layout.dir(prepareWindowsFfmpeg.map { it.destinationDir }))
-            }
+            appResourcesRootDir.set(layout.dir(prepareDesktopAppResources.map { it.destinationDir }))
             targetFormats(
                 TargetFormat.Deb,
                 TargetFormat.Rpm,
@@ -127,21 +172,44 @@ compose.desktop {
                 shortcut = true
                 menu = true
             }
+            macOS {
+                iconFile.set(project.file("src/main/resources/yawave.icns"))
+            }
         }
     }
 }
 
-tasks.withType<AbstractJPackageTask>().configureEach {
-    // Compose marks appResourcesDir as internal. Refresh the image when the decoder or notices change.
-    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
-        targetFormat == TargetFormat.AppImage
-    ) {
-        inputs.dir(appResourcesDir).withPropertyName("windowsAppResources").withPathSensitivity(PathSensitivity.RELATIVE)
+tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+    val nativeAudioLib = nativeAudioSourceDir.file(hostNativeAudioLibName).asFile
+    if (nativeAudioLib.isFile) {
+        jvmArgs("-Dyawave.nativeAudioLibPath=${nativeAudioLib.absolutePath}")
     }
+}
+
+val stagedNativeAudioLib = layout.buildDirectory.file("generated/desktopAppResources/$hostOsSubdir/audio/$hostNativeAudioLibName")
+
+tasks.withType<AbstractJPackageTask>().configureEach {
+    // Compose marks appResourcesDir as internal. Refresh the image/package when native audio or FFmpeg resources change.
+    inputs.dir(appResourcesDir)
+        .withPropertyName("desktopAppResources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .optional()
+
+    if (requireNativeDesktopAudio && (name == "createReleaseDistributable" || name.startsWith("packageRelease"))) {
+        val expectedLib = stagedNativeAudioLib
+        val target = hostNativeAudioTarget
+        dependsOn(prepareDesktopAppResources)
+        doFirst {
+            val nativeLibFile = expectedLib.get().asFile
+            check(nativeLibFile.isFile && nativeLibFile.length() > 0L) {
+                "Missing native desktop audio library at ${nativeLibFile.absolutePath}. " +
+                    "Run scripts/audio/build-desktop-native.sh --target $target before packaging."
+            }
+        }
+    }
+
     // Installers consume this app image, so remove unused ELF symbols once before packaging.
-    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-        targetFormat == TargetFormat.AppImage
-    ) {
+    if (isLinuxHost && targetFormat == TargetFormat.AppImage) {
         doLast {
             val strip = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
                 .map { File(it, "strip") }

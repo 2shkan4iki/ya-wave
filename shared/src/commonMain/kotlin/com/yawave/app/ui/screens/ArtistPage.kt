@@ -1,7 +1,13 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.PointerIcon
+import com.yawave.app.ui.components.DesktopDownloadActionButton
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -43,10 +50,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Card
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.CardTile
@@ -60,7 +71,11 @@ import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.extractSloplessArtistId
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
@@ -68,11 +83,13 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -91,7 +108,58 @@ fun ArtistPage(
     val typo = YaWaveTheme.typography
     val page = state.artistPage
     val artist = page.data
-    val listState = rememberLazyListState()
+    val visiblePopular = rememberSloplessFilteredTracks(artist?.popular.orEmpty())
+    val visibleSimilar = rememberSloplessFilteredCards(artist?.similar.orEmpty())
+    val savedArtistMeta = remember(artist?.id, state.downloadedArtistMetas) {
+        artist?.id?.let { id -> state.downloadedArtistMetas.firstOrNull { it.id == id } }
+    }
+    val isArtistPreparing = artist != null && artist.id in state.downloadingArtistIds
+    val artistTrackIds = remember(artist?.id, artist?.popular, savedArtistMeta) {
+        val savedIds = savedArtistMeta?.trackIds.orEmpty().filter { it.isNotBlank() }
+        if (savedIds.isNotEmpty()) savedIds else artist?.popular.orEmpty().mapNotNull { it.id.takeIf(String::isNotBlank) }
+    }
+    val artistTrackIdSet = remember(artistTrackIds) { artistTrackIds.toHashSet() }
+    val isArtistDownloading = isArtistPreparing || remember(
+        artistTrackIdSet,
+        state.downloadingTrackIds,
+        state.queuedDownloadTrackIds,
+    ) {
+        artistTrackIdSet.any { it in state.downloadingTrackIds || it in state.queuedDownloadTrackIds }
+    }
+    val isArtistDownloaded = savedArtistMeta != null &&
+        artistTrackIdSet.isNotEmpty() &&
+        !isArtistDownloading &&
+        remember(artistTrackIdSet, state.downloadedTrackIds) {
+            artistTrackIdSet.all { it in state.downloadedTrackIds }
+        }
+    val downloadProgressMap = if (isArtistDownloading && !isArtistPreparing) {
+        store.downloadProgress.collectAsState().value
+    } else {
+        emptyMap()
+    }
+    val artistDownloadProgress = remember(
+        isArtistPreparing,
+        artistTrackIdSet,
+        state.downloadedTrackIds,
+        downloadProgressMap,
+    ) {
+        if (isArtistPreparing || artistTrackIdSet.isEmpty()) {
+            0f
+        } else {
+            var doneCount = 0
+            var inFlightSum = 0f
+            for (id in artistTrackIdSet) {
+                if (id in state.downloadedTrackIds) {
+                    doneCount++
+                } else {
+                    inFlightSum += (downloadProgressMap[id] ?: 0f).coerceIn(0f, 1f)
+                }
+            }
+            ((doneCount + inFlightSum) / artistTrackIdSet.size.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val artistId = (state.route as? AppRoute.Artist)?.id ?: page.id.ifBlank { artist?.id.orEmpty() }
+    val listState = rememberRestorableLazyListState("artist:$artistId")
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
@@ -100,8 +168,8 @@ fun ArtistPage(
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
-    val scrollThresholdPx = with(density) { 260.dp.roundToPx() }
-    val scrolledPastHeader by remember(scrollThresholdPx) {
+    val scrollThresholdPx = with(density) { (if (narrow) 260.dp else 180.dp).roundToPx() }
+    val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 
@@ -122,6 +190,11 @@ fun ArtistPage(
                     MobileArtistMenuSheetContent(
                         artist = artist,
                         isDisliked = isArtistDisliked,
+                        isDownloaded = isArtistDownloaded || savedArtistMeta != null,
+                        isDownloading = isArtistDownloading,
+                        onDownload = { store.downloadArtist(artist) },
+                        onCancelDownload = { store.cancelArtistDownload(artist.id) },
+                        onRemoveDownload = { store.removeDownloadedArtist(artist.id) },
                         onDismiss = onDismiss,
                         onStartWave = {
                             store.playWave(
@@ -169,29 +242,51 @@ fun ArtistPage(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = if (narrow) 0.dp else 24.dp,
-            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         if (!narrow) {
-            item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 NavArrows(
                     canBack = state.canBack,
-                    canForward = state.canForward,
                     onBack = store::back,
-                    onForward = store::forward,
-                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
+                AnimatedVisibility(
+                    visible = scrolledPastHeader && artist != null,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = artist?.name.orEmpty(),
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeHeadlineM,
+                        lineHeight = typo.fontLineHeightHeadlineM,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) 0.dp else 4.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
+        ) {
+
         if (page.loading && artist == null) {
-            item {
+            item(key = "artist_loading", contentType = "loading") {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -206,7 +301,7 @@ fun ArtistPage(
         }
 
         if (artist == null) {
-            item {
+            item(key = "artist_error", contentType = "error") {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -220,15 +315,19 @@ fun ArtistPage(
         }
 
         // Artist header
-        item {
+        item(key = "artist_header_${artist.id}", contentType = "header") {
             val artistTarget = ApiTarget.artist(artist.id)
             val isArtistLiked = artist.id in state.likedArtistIds
             val isArtistDisliked = artist.id in state.dislikedArtistIds
             val isArtistPinned = state.isTargetPinned(artistTarget)
             var artistMenuOpen by remember(artist.id) { mutableStateOf(false) }
+            val artistPhotos = remember(artist.cover, artist.bannerCovers) {
+                (listOfNotNull(artist.cover) + artist.bannerCovers).filter { it.isNotBlank() }.distinct()
+            }
 
             if (narrow) {
-                val heroTint = remember(artist.color) {
+                val isWinter = YaWaveTheme.isNewYearTheme
+                val heroTint = remember(artist.color, isWinter) {
                     val rgb = artist.color
                     if (rgb != null) {
                         Color(
@@ -236,6 +335,8 @@ fun ArtistPage(
                             green = (rgb.g * 0.45f).toInt().coerceIn(18, 120),
                             blue = (rgb.b * 0.45f).toInt().coerceIn(18, 120),
                         )
+                    } else if (isWinter) {
+                        Color(0xFF12263D)
                     } else {
                         Color(0xFF282630)
                     }
@@ -249,12 +350,29 @@ fun ArtistPage(
                         .background(heroTint),
                 ) {
                     if (!heroCoverUrl.isNullOrBlank()) {
+                        val platformContext = LocalPlatformContext.current
+                        val heroDecodePx = with(density) { (390.dp + topOverlay).roundToPx() }.coerceIn(200, 1080)
+                        val heroRequest = remember(platformContext, heroCoverUrl, heroDecodePx) {
+                            ImageRequest.Builder(platformContext)
+                                .data(heroCoverUrl)
+                                .size(heroDecodePx, heroDecodePx)
+                                .precision(Precision.INEXACT)
+                                .build()
+                        }
                         AsyncImage(
-                            model = heroCoverUrl,
+                            model = heroRequest,
                             contentDescription = artist.name,
                             contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.Medium,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    store.openImageViewer(artistPhotos, initialIndex = 0, title = artist.name, round = true)
+                                },
                         )
                     }
                     // Subtle top scrim so transparent MobileTopBar icons stay legible over bright photos
@@ -329,6 +447,34 @@ fun ArtistPage(
                             }
                         }
                         Spacer(Modifier.height(20.dp))
+                        val mobileDownloadAction = when {
+                            isArtistPreparing -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.offlineDownloading,
+                                progress = 0f,
+                                isStopAction = true,
+                                onClick = { store.cancelArtistDownload(artist.id) },
+                            )
+                            isArtistDownloading -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = "${(artistDownloadProgress * 100).toInt()}%",
+                                progress = artistDownloadProgress,
+                                isStopAction = true,
+                                onClick = { store.cancelArtistDownload(artist.id) },
+                            )
+                            isArtistDownloaded -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.offlineDownloaded,
+                                active = true,
+                                activeTint = colors.messageColorSuccessfulTextEnabled,
+                                onClick = { store.downloadArtist(artist) },
+                            )
+                            else -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.download,
+                                onClick = { store.downloadArtist(artist) },
+                            )
+                        }
                         MobileHeroActionBar(
                             onDarkHero = true,
                             actions = listOf(
@@ -339,6 +485,7 @@ fun ArtistPage(
                                     activeTint = Color(0xFFFF3B30),
                                     onClick = { store.toggleLikeArtist(artist.id, artist.name) },
                                 ),
+                                mobileDownloadAction,
                                 MobileHeroAction(
                                     icon = YaIconId.Vibe,
                                     label = strings.navWaveShort,
@@ -360,7 +507,7 @@ fun ArtistPage(
                                             headerTitle = strings.trailerArtist,
                                             entityTitle = artist.name,
                                             coverUrl = artist.cover,
-                                            fullTracks = artist.popular,
+                                            fullTracks = visiblePopular,
                                             fullSourceTitle = artist.name,
                                             fullSourceHeader = strings.artist,
                                         )
@@ -370,8 +517,8 @@ fun ArtistPage(
                                     icon = YaIconId.Play,
                                     label = strings.listen,
                                     primary = true,
-                                    enabled = artist.popular.isNotEmpty(),
-                                    onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                                    enabled = visiblePopular.isNotEmpty(),
+                                    onClick = { store.playArtist(artist.id, artist.name) },
                                 ),
                             ),
                         )
@@ -387,6 +534,16 @@ fun ArtistPage(
                     size = 204.dp,
                     round = true,
                     requestPx = 400,
+                    modifier = if (!artist.cover.isNullOrBlank()) {
+                        Modifier
+                            .clip(CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                store.openImageViewer(artistPhotos, initialIndex = 0, title = artist.name, round = true)
+                            }
+                    } else {
+                        Modifier
+                    },
                 )
                 Spacer(Modifier.width(24.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -436,8 +593,8 @@ fun ArtistPage(
                             text = strings.listen,
                             icon = YaIconId.PlaySmall,
                             primary = true,
-                            enabled = artist.popular.isNotEmpty(),
-                            onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                            enabled = visiblePopular.isNotEmpty(),
+                            onClick = { store.playArtist(artist.id, artist.name) },
                         )
                         YaPillButton(
                             text = strings.trailer,
@@ -504,8 +661,46 @@ fun ArtistPage(
                                         )
                                     },
                                 )
+                                if (isArtistDownloading) {
+                                    YaDropdownMenuItem(
+                                        text = strings.offlineStopDownload,
+                                        icon = YaIconId.CloseSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.cancelArtistDownload(artist.id)
+                                        },
+                                    )
+                                } else if (isArtistDownloaded || savedArtistMeta != null) {
+                                    YaDropdownMenuItem(
+                                        text = strings.removeArtistFromDownloads,
+                                        icon = YaIconId.BucketSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.removeDownloadedArtist(artist.id)
+                                        },
+                                    )
+                                } else {
+                                    YaDropdownMenuItem(
+                                        text = strings.downloadArtist,
+                                        icon = YaIconId.DownloadSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.downloadArtist(artist)
+                                        },
+                                    )
+                                }
                             }
                         }
+                        DesktopDownloadActionButton(
+                            isPreparing = isArtistPreparing,
+                            isDownloading = isArtistDownloading,
+                            isDownloaded = isArtistDownloaded,
+                            progress = artistDownloadProgress,
+                            downloadContentDescription = strings.downloadArtist,
+                            onDownload = { store.downloadArtist(artist) },
+                            onCancel = { store.cancelArtistDownload(artist.id) },
+                            progressAnimationLabel = "desktopArtistDownloadProgress",
+                        )
                     }
                 }
             }
@@ -513,8 +708,8 @@ fun ArtistPage(
         }
 
         // 60% / 40% split: Popular tracks + New release
-        if (artist.popular.isNotEmpty() || artist.release != null) {
-            item {
+        if (visiblePopular.isNotEmpty() || artist.release != null) {
+            item(key = "artist_popular_${artist.id}", contentType = "popular_tracks") {
                 if (narrow) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (artist.release != null) {
@@ -580,7 +775,7 @@ fun ArtistPage(
                             }
                             Spacer(Modifier.height(24.dp))
                         }
-                        if (artist.popular.isNotEmpty()) {
+                        if (visiblePopular.isNotEmpty()) {
                             BlockHeader(
                                 title = strings.popularTracks,
                                 onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
@@ -588,7 +783,7 @@ fun ArtistPage(
                             )
                             Spacer(Modifier.height(10.dp))
                             MobileTrackColumnsGrid(
-                                tracks = artist.popular,
+                                tracks = visiblePopular,
                                 rowsPerColumn = 3,
                                 maxColumns = 4,
                             ) { idx, track ->
@@ -599,7 +794,15 @@ fun ArtistPage(
                                     isLiked = track.id in state.likedTrackIds,
                                     compact = true,
                                     showBestMark = true,
-                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                    onPlay = {
+                                        store.playOrTogglePreviewQueueTrack(
+                                            previewTracks = visiblePopular,
+                                            startIndex = idx,
+                                            sourceTitle = artist.name,
+                                            sourceHeader = strings.artist,
+                                            sourceTarget = "artist-tracks:${artist.id}",
+                                        )
+                                    },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -658,7 +861,7 @@ fun ArtistPage(
                             onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                         )
                         Spacer(Modifier.height(10.dp))
-                        artist.popular.take(5).forEachIndexed { idx, track ->
+                        visiblePopular.take(5).forEachIndexed { idx, track ->
                             TrackRow(
                                 track = track,
                                 isCurrent = state.player.currentTrack?.id == track.id,
@@ -666,7 +869,15 @@ fun ArtistPage(
                                 isLiked = track.id in state.likedTrackIds,
                                 compact = false,
                                 showBestMark = true,
-                                onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                onPlay = {
+                                    store.playOrTogglePreviewQueueTrack(
+                                        previewTracks = visiblePopular,
+                                        startIndex = idx,
+                                        sourceTitle = artist.name,
+                                        sourceHeader = strings.artist,
+                                        sourceTarget = "artist-tracks:${artist.id}",
+                                    )
+                                },
                                 onLike = { store.toggleLike(track) },
                                 onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                 onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -680,37 +891,59 @@ fun ArtistPage(
                         verticalAlignment = Alignment.Top,
                     ) {
                         Column(modifier = Modifier.weight(0.6f)) {
-                            BlockHeader(
-                                title = strings.popularTracks,
-                                onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            artist.popular.take(5).forEachIndexed { idx, track ->
-                                TrackRow(
-                                    track = track,
-                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                    isPlaying = state.player.isPlaying,
-                                    isLiked = track.id in state.likedTrackIds,
-                                    showBestMark = true,
-                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
-                                    onLike = { store.toggleLike(track) },
-                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                            if (visiblePopular.isNotEmpty()) {
+                                BlockHeader(
+                                    title = strings.popularTracks,
+                                    onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                                 )
+                                Spacer(Modifier.height(10.dp))
+                                visiblePopular.take(5).forEachIndexed { idx, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                        isPlaying = state.player.isPlaying,
+                                        isLiked = track.id in state.likedTrackIds,
+                                        showBestMark = true,
+                                        onPlay = {
+                                            store.playOrTogglePreviewQueueTrack(
+                                                previewTracks = visiblePopular,
+                                                startIndex = idx,
+                                                sourceTitle = artist.name,
+                                                sourceHeader = strings.artist,
+                                                sourceTarget = "artist-tracks:${artist.id}",
+                                            )
+                                        },
+                                        onLike = { store.toggleLike(track) },
+                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                    )
+                                }
                             }
                         }
                         Column(modifier = Modifier.weight(0.4f)) {
                             BlockHeader(title = strings.newRelease)
                             Spacer(Modifier.height(10.dp))
                             val rel = artist.release
+                            val relAlbum = albumFromTargetOrNull(
+                                target = rel.target,
+                                title = rel.title,
+                                artists = rel.subtitle.ifEmpty { artist.name },
+                                covers = rel.covers,
+                                explicit = rel.explicit,
+                            )
                             CardTile(
                                 title = rel.title,
                                 subtitle = rel.subtitle,
                                 sub2 = rel.year,
                                 covers = rel.covers,
                                 explicit = rel.explicit,
+                                isPinned = relAlbum != null && state.isTargetPinned(rel.target),
+                                isLiked = relAlbum != null && relAlbum.id in state.likedAlbumIds,
                                 cardWidth = 220.dp,
                                 onClick = { store.openTarget(rel.target, rel.title) },
+                                onPlay = relAlbum?.let { { store.playTarget(rel.target, rel.title) } },
+                                onPin = relAlbum?.let { { store.togglePin(rel.target) } },
+                                onLike = relAlbum?.let { { store.toggleLikeAlbum(it) } },
                             )
                         }
                     }
@@ -719,56 +952,55 @@ fun ArtistPage(
         }
 
         if (artist.studio.isNotEmpty()) {
-            item {
+            item(key = "artist_studio_${artist.id}", contentType = "shelf") {
                 Shelf(
                     title = strings.albums,
                     items = artist.studio,
                     onMoreClick = { store.openGrid(strings.artistAlbumsTitle(artist.name), artist.studio) },
                 ) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        explicit = card.explicit,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
                     )
                 }
             }
         }
 
         if (artist.albums.isNotEmpty()) {
-            item {
+            item(key = "artist_albums_${artist.id}", contentType = "shelf") {
                 Shelf(
                     title = strings.popularReleases,
                     items = artist.albums,
                     onMoreClick = { store.openGrid(strings.artistReleasesTitle(artist.name), artist.albums) },
                 ) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        explicit = card.explicit,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
                     )
                 }
             }
         }
 
         if (artist.compilations.isNotEmpty()) {
-            item {
+            item(key = "artist_compilations_${artist.id}", contentType = "shelf") {
                 Shelf(title = strings.compilations, items = artist.compilations) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
+                        showExplicit = false,
                     )
                 }
             }
         }
 
         if (artist.playlists.isNotEmpty()) {
-            item {
+            item(key = "artist_playlists_${artist.id}", contentType = "shelf") {
                 Shelf(title = strings.playlists, items = artist.playlists) { _, card ->
                     val isPinned = state.isTargetPinned(card.target)
                     CardTile(
@@ -796,9 +1028,10 @@ fun ArtistPage(
             }
         }
 
-        if (artist.similar.isNotEmpty()) {
-            item {
-                Shelf(title = strings.similarArtists, items = artist.similar) { _, card ->
+        if (visibleSimilar.isNotEmpty()) {
+            item(key = "artist_similar_${artist.id}", contentType = "shelf") {
+                Shelf(title = strings.similarArtists, items = visibleSimilar) { _, card ->
+                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                     CardTile(
                         title = card.title,
                         covers = card.covers,
@@ -813,5 +1046,35 @@ fun ArtistPage(
                 }
             }
         }
+        }
     }
+}
+
+@Composable
+private fun ArtistAlbumCardTile(
+    card: Card,
+    artistName: String,
+    state: AppUiState,
+    store: AppStore,
+    showExplicit: Boolean = true,
+) {
+    val album = albumFromTargetOrNull(
+        target = card.target,
+        title = card.title,
+        artists = card.subtitle.ifEmpty { artistName },
+        covers = card.covers,
+        explicit = card.explicit,
+    )
+    CardTile(
+        title = card.title,
+        subtitle = card.year.ifEmpty { card.subtitle },
+        covers = card.covers,
+        explicit = showExplicit && card.explicit,
+        isPinned = album != null && state.isTargetPinned(card.target),
+        isLiked = album != null && album.id in state.likedAlbumIds,
+        onClick = { store.openTarget(card.target, card.title) },
+        onPlay = album?.let { { store.playTarget(card.target, card.title) } },
+        onPin = album?.let { { store.togglePin(card.target) } },
+        onLike = album?.let { { store.toggleLikeAlbum(it) } },
+    )
 }

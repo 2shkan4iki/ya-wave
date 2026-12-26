@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -83,10 +84,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -95,7 +98,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -114,6 +119,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BeatEnvelopeSmoother
 import com.yawave.app.audio.easeBeat
@@ -124,10 +132,12 @@ import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.MobileWaveBlobImage
 import com.yawave.app.ui.components.WaveTuneDropdown
@@ -141,23 +151,33 @@ import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.shell.MobileTopBarWaveContextPill
 import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
+import com.yawave.app.ui.shell.rememberPlaybackPositionProvider
+import com.yawave.app.ui.shell.rememberSmoothPlaybackProgressState
 import com.yawave.app.ui.shell.rememberTrackSwipeController
+import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.DEFAULT_WAVE_FPS
+import com.yawave.app.ui.state.WAVE_FPS_VSYNC
 import com.yawave.app.ui.state.WavePlaybackMode
+import com.yawave.app.ui.state.normalizeWaveFps
+import com.yawave.app.ui.theme.LocalLightMode
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.OriginalVibeRenderer
+import com.yawave.app.ui.wave.StaticWaveBitmapCache
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.wave.VibeUniforms
 import com.yawave.app.ui.wave.VibeWorkerState
@@ -165,6 +185,7 @@ import com.yawave.app.ui.wave.WaveClipVideoSurface
 import com.yawave.app.ui.wave.createOriginalVibeGpuShader
 import com.yawave.app.ui.wave.createPremulRgbaBitmap
 import com.yawave.app.ui.wave.rememberWaveClipFrame
+import com.yawave.app.ui.wave.renderStaticWaveBitmap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -175,6 +196,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -220,11 +242,17 @@ internal data class WaveSurfacePalette(
 internal fun resolveWaveSurfacePalette(
     isDark: Boolean,
     hasMediaBackdrop: Boolean,
+    isWinter: Boolean = false,
 ): WaveSurfacePalette {
     val lightInk = !isDark && !hasMediaBackdrop
-    val baseBg = if (isDark) Color.Black else Color(0xFFF5F5F5)
+    val baseBg = when {
+        isWinter && isDark -> WinterPalette.DarkBaseBg
+        isWinter -> WinterPalette.LightBaseBg
+        isDark -> Color.Black
+        else -> Color(0xFFF5F5F5)
+    }
     return if (lightInk) {
-        val ink = Color(0xFF141414)
+        val ink = if (isWinter) Color(0xFF0D2238) else Color(0xFF141414)
         WaveSurfacePalette(
             baseBg = baseBg,
             useDarkContent = true,
@@ -277,7 +305,7 @@ internal fun resolveWaveSurfacePalette(
             pillFill = Color.White.copy(alpha = 0.10f),
             pillSeekFill = Color.White.copy(alpha = 0.16f),
             pillText = Color.White.copy(alpha = 0.92f),
-            mobilePillBg = Color(0xB8141414),
+            mobilePillBg = if (isWinter) Color(0xC20B1B2E) else Color(0xB8141414),
             mobilePillBorder = Color.White.copy(alpha = 0.10f),
             mobilePillPlayBg = Color.White.copy(alpha = 0.14f),
             mobilePillText = Color.White,
@@ -310,6 +338,7 @@ internal fun shouldShowWaveStageCover(
 
 internal data class WaveMobileStageMetrics(
     val compactTitle: Boolean,
+    val titleAreaHeight: Dp = 112.dp,
     val titleToPlayGap: Dp,
     val playButtonSize: Dp,
     val playIconSize: Dp,
@@ -325,6 +354,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
     return when {
         veryTight -> WaveMobileStageMetrics(
             compactTitle = true,
+            titleAreaHeight = 76.dp,
             titleToPlayGap = 10.dp,
             playButtonSize = 64.dp,
             playIconSize = 26.dp,
@@ -335,6 +365,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
         )
         tight -> WaveMobileStageMetrics(
             compactTitle = true,
+            titleAreaHeight = 92.dp,
             titleToPlayGap = 14.dp,
             playButtonSize = 72.dp,
             playIconSize = 30.dp,
@@ -345,6 +376,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
         )
         else -> WaveMobileStageMetrics(
             compactTitle = false,
+            titleAreaHeight = 112.dp,
             titleToPlayGap = 22.dp,
             playButtonSize = 82.dp,
             playIconSize = 34.dp,
@@ -495,6 +527,8 @@ fun WavePage(
     val typo = YaWaveTheme.typography
     val wave = state.wave
     val offlineWave = state.offlineMode || wave.playbackMode == WavePlaybackMode.Offline
+    val isGuestInRoom = state.isSyncRoomGuest
+    val waveCustomizeBlocked = offlineWave || isGuestInRoom
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
@@ -505,7 +539,7 @@ fun WavePage(
     val hasNonWaveSource = !state.player.isWaveQueue &&
         currentTrack != null &&
         state.player.sourceTitle.isNotBlank()
-    val showContextPill = canPinWave || hasNonWaveSource
+    val showContextPill = (canPinWave || hasNonWaveSource) && !isGuestInRoom
     val isWavePinned = canPinWave && state.isTargetPinned("station:$activeStation")
     val sourceLabel = resolveWaveSourceLabel(
         canPinWave = canPinWave,
@@ -536,8 +570,8 @@ fun WavePage(
         topHeaderLabel = topHeaderLabel,
     )
     var tuneOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(offlineWave) {
-        if (offlineWave) tuneOpen = false
+    LaunchedEffect(waveCustomizeBlocked) {
+        if (waveCustomizeBlocked) tuneOpen = false
     }
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -590,16 +624,26 @@ fun WavePage(
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
-    val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
-    val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
-    val onResetWaveContext = remember(store, strings.myWave) {
+    val stagePalette = resolveWaveSurfacePalette(
+        isDark = isDark,
+        hasMediaBackdrop = hasMediaBackdrop,
+        isWinter = state.isNewYearThemeActive,
+    )
+    val wheelPalette = resolveWaveSurfacePalette(
+        isDark = isDark,
+        hasMediaBackdrop = false,
+        isWinter = state.isNewYearThemeActive,
+    )
+    val onResetWaveContext = remember(store, strings.myWave, isGuestInRoom) {
         {
-            store.playWave(
-                seedOverride = listOf(com.yawave.app.network.model.WAVE),
-                titleOverride = strings.myWave,
-                headerOverride = strings.myWave,
-                resetSettings = true,
-            )
+            if (!isGuestInRoom) {
+                store.playWave(
+                    seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                    titleOverride = strings.myWave,
+                    headerOverride = strings.myWave,
+                    resetSettings = true,
+                )
+            }
         }
     }
 
@@ -689,6 +733,7 @@ fun WavePage(
                     centerYFraction = 0.36f,
                     baseBg = stagePalette.baseBg,
                     auraAlpha = stagePalette.auraAlpha,
+                    useDarkSnowBackdrop = !stagePalette.useDarkContent,
                     mobileTopFadeHeight = topOverlayPadding + 44.dp,
                     mobileBottomFadeHeight = stageMetrics.wheelHeight + bottomOverlayPadding + 52.dp,
                     modifier = Modifier.fillMaxSize(),
@@ -699,54 +744,68 @@ fun WavePage(
                     val bottomOverlayPx = with(density) { bottomOverlayPadding.toPx() }
                     val wheelHeightPx = with(density) { stageMetrics.wheelHeight.toPx() }
                     val startRadiusPx = with(density) { 42.dp.toPx() }
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val originX = (size.width * currentBurst.originXFraction).coerceIn(0f, size.width)
-                        val originY = (size.height - bottomOverlayPx - wheelHeightPx + currentBurst.originYInWheelPx)
-                            .coerceIn(0f, size.height)
-                        val maxDx = maxOf(originX, size.width - originX)
-                        val maxDy = maxOf(originY, size.height - originY)
-                        val maxRadius = hypot(maxDx, maxDy) * 1.12f
-                        val metrics = computeWaveApplyBurstMetrics(
-                            progress = activeBurstProgress,
-                            startRadiusPx = startRadiusPx,
-                            maxRadiusPx = maxRadius,
-                        )
-                        val radius = metrics.radiusPx.coerceAtLeast(1f)
-                        val center = Offset(originX, originY)
-                        if (metrics.fillAlpha > 0.005f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val originX = (size.width * currentBurst.originXFraction).coerceIn(0f, size.width)
+                                val originY = (size.height - bottomOverlayPx - wheelHeightPx + currentBurst.originYInWheelPx)
+                                    .coerceIn(0f, size.height)
+                                val maxDx = maxOf(originX, size.width - originX)
+                                val maxDy = maxOf(originY, size.height - originY)
+                                val maxRadius = hypot(maxDx, maxDy) * 1.12f
+                                val fillBrush = Brush.radialGradient(
                                     colorStops = arrayOf(
-                                        0.0f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.72f),
-                                        0.62f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.42f),
-                                        0.92f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.16f),
+                                        0.0f to currentBurst.color.copy(alpha = 0.72f),
+                                        0.62f to currentBurst.color.copy(alpha = 0.42f),
+                                        0.92f to currentBurst.color.copy(alpha = 0.16f),
                                         1.0f to Color.Transparent,
                                     ),
-                                    center = center,
-                                    radius = radius,
-                                ),
-                                radius = radius,
-                                center = center,
-                            )
-                        }
-                        if (metrics.ringAlpha > 0.005f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
+                                    center = Offset.Zero,
+                                    radius = 1f,
+                                )
+                                val ringBrush = Brush.radialGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
                                         0.76f to Color.Transparent,
-                                        0.90f to currentBurst.color.copy(alpha = metrics.ringAlpha * 0.85f),
-                                        0.96f to Color.White.copy(alpha = metrics.ringAlpha * 0.55f),
+                                        0.90f to currentBurst.color.copy(alpha = 0.85f),
+                                        0.96f to Color.White.copy(alpha = 0.55f),
                                         1.0f to Color.Transparent,
                                     ),
-                                    center = center,
-                                    radius = radius,
-                                ),
-                                radius = radius,
-                                center = center,
-                            )
-                        }
-                    }
+                                    center = Offset.Zero,
+                                    radius = 1f,
+                                )
+                                onDrawBehind {
+                                    val metrics = computeWaveApplyBurstMetrics(
+                                        progress = activeBurstProgress,
+                                        startRadiusPx = startRadiusPx,
+                                        maxRadiusPx = maxRadius,
+                                    )
+                                    val radius = metrics.radiusPx.coerceAtLeast(1f)
+                                    withTransform({
+                                        translate(left = originX, top = originY)
+                                        scale(scaleX = radius, scaleY = radius, pivot = Offset.Zero)
+                                    }) {
+                                        if (metrics.fillAlpha > 0.005f) {
+                                            drawCircle(
+                                                brush = fillBrush,
+                                                radius = 1f,
+                                                center = Offset.Zero,
+                                                alpha = metrics.fillAlpha.coerceIn(0f, 1f),
+                                            )
+                                        }
+                                        if (metrics.ringAlpha > 0.005f) {
+                                            drawCircle(
+                                                brush = ringBrush,
+                                                radius = 1f,
+                                                center = Offset.Zero,
+                                                alpha = metrics.ringAlpha.coerceIn(0f, 1f),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                    )
                 }
                 Column(
                     modifier = Modifier
@@ -771,6 +830,7 @@ fun WavePage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(stageMetrics.titleAreaHeight)
                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -887,14 +947,19 @@ fun WavePage(
                                 label = "mobileWavePlayToPillGap",
                             )
                             Spacer(Modifier.height(playToPillGap))
-                            val progress = state.player.progress.coerceIn(0f, 1f)
                             var scrubProgress by remember(currentTrack.id) { mutableStateOf<Float?>(null) }
-                            val animatedProgress by animateFloatAsState(
-                                targetValue = progress,
-                                animationSpec = tween(durationMillis = 220, easing = LinearEasing),
-                                label = "mobileWavePillProgress",
+                            val isScrubbing = scrubProgress != null
+                            val positionSecProvider = rememberPlaybackPositionProvider(
+                                fallbackPositionSec = state.player.positionSec,
+                                positionSecFlow = store.playbackPositionSec,
                             )
-                            val shownProgress = scrubProgress ?: animatedProgress
+                            val smoothProgressState = rememberSmoothPlaybackProgressState(
+                                trackId = currentTrack.id,
+                                positionSecProvider = positionSecProvider,
+                                durationSec = state.player.durationSec,
+                                isPlaying = isPlayingWave,
+                                isDragging = isScrubbing,
+                            )
                             val bubbleBg = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillBg
                             } else {
@@ -924,26 +989,32 @@ fun WavePage(
                                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                                 label = "mobileWaveLikeScale",
                             )
+                            val showSideCircles = isPlayingWave && !isScrubbing
+                            val showInternalLike = !isPlayingWave && !isScrubbing
                             val pillTextEndPadding by animateDpAsState(
-                                targetValue = if (isPlayingWave) 16.dp else 4.dp,
+                                targetValue = if (showInternalLike) 4.dp else 16.dp,
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextEndPadding",
                             )
                             val pillTextStartPadding by animateDpAsState(
-                                targetValue = if (isPlayingWave) 16.dp else 56.dp,
+                                targetValue = if (showInternalLike) 56.dp else 16.dp,
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextStartPadding",
                             )
+                            var fullRowWidthPx by remember { mutableIntStateOf(0) }
+                            var capsuleOffsetXInRow by remember { mutableFloatStateOf(0f) }
 
                             Row(
                                 modifier = Modifier
                                     .widthIn(max = 380.dp)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
+                                    .height(56.dp)
+                                    .padding(horizontal = 4.dp)
+                                    .onSizeChanged { fullRowWidthPx = it.width },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 AnimatedVisibility(
-                                    visible = isPlayingWave,
+                                    visible = showSideCircles,
                                     enter = expandHorizontally(
                                         expandFrom = Alignment.Start,
                                         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -996,6 +1067,7 @@ fun WavePage(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(56.dp)
+                                        .onGloballyPositioned { capsuleOffsetXInRow = it.positionInParent().x }
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(bubbleBg, RoundedCornerShape(28.dp))
                                         .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
@@ -1004,21 +1076,22 @@ fun WavePage(
                                             enabled = state.player.durationSec > 0f,
                                             onPreview = { scrubProgress = it },
                                             onSeek = store::seekTo,
+                                            rowWidthPxProvider = { fullRowWidthPx },
+                                            offsetInRowPxProvider = { capsuleOffsetXInRow },
                                         )
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.setFullscreen(true) },
                                 ) {
-                                    if (shownProgress > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(shownProgress)
-                                                .background(bubbleFill),
-                                        )
-                                    }
-                                    if (transitionStartFraction != null) {
-                                        val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val fillProgress = (scrubProgress ?: smoothProgressState.value).coerceIn(0f, 1f)
+                                        if (fillProgress > 0f) {
+                                            drawRect(
+                                                color = bubbleFill,
+                                                size = Size(size.width * fillProgress, size.height),
+                                            )
+                                        }
+                                        if (transitionStartFraction != null) {
+                                            val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
                                             val markerX = (size.width * clampedMarker)
                                                 .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
                                             drawRect(
@@ -1040,7 +1113,7 @@ fun WavePage(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         AnimatedContent(
-                                            targetState = isPlayingWave to (scrubProgress != null),
+                                            targetState = isPlayingWave to isScrubbing,
                                             transitionSpec = {
                                                 fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                                             },
@@ -1052,7 +1125,8 @@ fun WavePage(
                                             label = "mobileWavePillTextMorph",
                                         ) { (playing, scrubbing) ->
                                             val pillDisplayTitle = if (scrubbing) {
-                                                "${Fmt.mmss(shownProgress * state.player.durationSec)} / ${Fmt.mmss(state.player.durationSec)}"
+                                                val scrubFraction = (scrubProgress ?: smoothProgressState.value).coerceIn(0f, 1f)
+                                                "${Fmt.mmss(scrubFraction * state.player.durationSec)} / ${Fmt.mmss(state.player.durationSec)}"
                                             } else if (!playing && currentTrack.artists.isNotBlank()) {
                                                 "${currentTrack.artists} — ${currentTrack.title}"
                                             } else {
@@ -1064,6 +1138,7 @@ fun WavePage(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                                             ) {
                                                 key(currentTrack.id, pillDisplayTitle) {
+                                                    val lightMode = LocalLightMode.current
                                                     Text(
                                                         text = pillDisplayTitle,
                                                         fontFamily = typo.headlineFontFamily,
@@ -1072,25 +1147,35 @@ fun WavePage(
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         softWrap = false,
+                                                        overflow = if (lightMode) TextOverflow.Ellipsis else TextOverflow.Clip,
                                                         modifier = Modifier
                                                             .weight(1f, fill = false)
-                                                            .basicMarquee(
-                                                                iterations = Int.MAX_VALUE,
-                                                                animationMode = MarqueeAnimationMode.Immediately,
-                                                                repeatDelayMillis = 1200,
-                                                                initialDelayMillis = 1200,
-                                                                spacing = MarqueeSpacing(40.dp),
-                                                                velocity = 36.dp,
+                                                            .then(
+                                                                if (lightMode) {
+                                                                    Modifier
+                                                                } else {
+                                                                    Modifier.basicMarquee(
+                                                                        iterations = Int.MAX_VALUE,
+                                                                        animationMode = MarqueeAnimationMode.Immediately,
+                                                                        repeatDelayMillis = 1200,
+                                                                        initialDelayMillis = 1200,
+                                                                        spacing = MarqueeSpacing(40.dp),
+                                                                        velocity = 36.dp,
+                                                                    )
+                                                                },
                                                             ),
                                                     )
                                                 }
                                                 if (playing && !scrubbing && currentTrack.explicit) {
                                                     ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
                                                 }
+                                                if (playing && !scrubbing && currentTrack.id in LocalSloplessAiTrackIds.current) {
+                                                    AiBadge()
+                                                }
                                             }
                                         }
                                         AnimatedVisibility(
-                                            visible = !isPlayingWave,
+                                            visible = showInternalLike,
                                             enter = fadeIn(tween(200)) + expandHorizontally(),
                                             exit = fadeOut(tween(140)) + shrinkHorizontally(),
                                         ) {
@@ -1118,7 +1203,7 @@ fun WavePage(
                                 }
 
                                 AnimatedVisibility(
-                                    visible = isPlayingWave,
+                                    visible = showSideCircles,
                                     enter = expandHorizontally(
                                         expandFrom = Alignment.End,
                                         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -1165,17 +1250,24 @@ fun WavePage(
                         Box {
                             WaveTunePill(
                                 badgeCount = wave.selectedSettings.size,
-                                enabled = !offlineWave,
+                                enabled = !waveCustomizeBlocked,
+                                disabledDescription = if (offlineWave) {
+                                    strings.offlineWaveTuningUnavailable
+                                } else {
+                                    strings.guestPlaybackControlledByHost
+                                },
                                 palette = stagePalette,
                                 onClick = {
-                                    tuneOpen = !tuneOpen
-                                    if (tuneOpen && wave.settingGroups.isEmpty()) {
-                                        store.loadWaveSettings()
+                                    if (!waveCustomizeBlocked) {
+                                        tuneOpen = !tuneOpen
+                                        if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                            store.loadWaveSettings()
+                                        }
                                     }
                                 },
                             )
                             WaveTuneDropdown(
-                                expanded = tuneOpen && !offlineWave,
+                                expanded = tuneOpen && !waveCustomizeBlocked,
                                 onDismiss = { tuneOpen = false },
                                 settingGroups = wave.settingGroups,
                                 selectedSettings = wave.selectedSettings,
@@ -1214,25 +1306,30 @@ fun WavePage(
                             selectedIndex = wave.selectedWheelIndex,
                             activeBurstIndex = activeBurst?.itemIndex,
                             burstProgress = activeBurstProgress,
+                            enabled = !isGuestInRoom,
                             palette = stagePalette,
                             onSelect = { idx, item, originXFraction, originYInWheelPx ->
-                                val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
-                                    ?: colors.controlsColorPrimaryDefaultEnabled
-                                nextBurstId += 1
-                                activeBurst = MobileWaveApplyBurst(
-                                    id = nextBurstId,
-                                    itemIndex = idx,
-                                    color = burstColor,
-                                    originXFraction = originXFraction,
-                                    originYInWheelPx = originYInWheelPx,
-                                )
-                                val isDefaultWave = item.isDefaultWave()
-                                store.selectWheelItem(idx)
-                                store.playWave(
-                                    seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
-                                    titleOverride = item.name,
-                                    resetSettings = isDefaultWave,
-                                )
+                                if (isGuestInRoom) {
+                                    store.selectWheelItem(idx)
+                                } else {
+                                    val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
+                                        ?: colors.controlsColorPrimaryDefaultEnabled
+                                    nextBurstId += 1
+                                    activeBurst = MobileWaveApplyBurst(
+                                        id = nextBurstId,
+                                        itemIndex = idx,
+                                        color = burstColor,
+                                        originXFraction = originXFraction,
+                                        originYInWheelPx = originYInWheelPx,
+                                    )
+                                    val isDefaultWave = item.isDefaultWave()
+                                    store.selectWheelItem(idx)
+                                    store.playWave(
+                                        seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                        titleOverride = item.name,
+                                        resetSettings = isDefaultWave,
+                                    )
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1282,6 +1379,7 @@ fun WavePage(
                 centerYFraction = layout.auraCenterY,
                 baseBg = stagePalette.baseBg,
                 auraAlpha = stagePalette.auraAlpha,
+                useDarkSnowBackdrop = !stagePalette.useDarkContent,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -1300,15 +1398,20 @@ fun WavePage(
                     WaveArcWheel(
                         items = wave.wheel,
                         selectedIndex = wave.selectedWheelIndex,
+                        enabled = !isGuestInRoom,
                         palette = wheelPalette,
                         onSelect = { idx, item ->
-                            val isDefaultWave = item.isDefaultWave()
-                            store.selectWheelItem(idx)
-                            store.playWave(
-                                seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
-                                titleOverride = item.name,
-                                resetSettings = isDefaultWave,
-                            )
+                            if (isGuestInRoom) {
+                                store.selectWheelItem(idx)
+                            } else {
+                                val isDefaultWave = item.isDefaultWave()
+                                store.selectWheelItem(idx)
+                                store.playWave(
+                                    seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                    titleOverride = item.name,
+                                    resetSettings = isDefaultWave,
+                                )
+                            }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1350,7 +1453,7 @@ fun WavePage(
                     )
                 } else {
                     Text(
-                        text = strings.myWave,
+                        text = if (canPinWave || hasNonWaveSource) topHeaderLabel else strings.myWave,
                         fontFamily = typo.headlineFontFamily,
                         color = stagePalette.titleColor.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
@@ -1584,6 +1687,8 @@ fun WavePage(
                                 onSeek = store::seekTo,
                                 onClick = { store.setFullscreen(true) },
                                 transitionStartFraction = transitionStartFraction,
+                                positionSec = state.player.positionSec,
+                                positionSecFlow = store.playbackPositionSec,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .widthIn(min = if (stageUltraTight) 64.dp else 120.dp, max = 346.dp),
@@ -1671,17 +1776,24 @@ fun WavePage(
                 ) {
                     WaveTunePill(
                         badgeCount = wave.selectedSettings.size,
-                        enabled = !offlineWave,
+                        enabled = !waveCustomizeBlocked,
+                        disabledDescription = if (offlineWave) {
+                            strings.offlineWaveTuningUnavailable
+                        } else {
+                            strings.guestPlaybackControlledByHost
+                        },
                         palette = stagePalette,
                         onClick = {
-                            tuneOpen = !tuneOpen
-                            if (tuneOpen && wave.settingGroups.isEmpty()) {
-                                store.loadWaveSettings()
+                            if (!waveCustomizeBlocked) {
+                                tuneOpen = !tuneOpen
+                                if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                    store.loadWaveSettings()
+                                }
                             }
                         },
                     )
                     WaveTuneDropdown(
-                        expanded = tuneOpen && !offlineWave,
+                        expanded = tuneOpen && !waveCustomizeBlocked,
                         onDismiss = { tuneOpen = false },
                         settingGroups = wave.settingGroups,
                         selectedSettings = wave.selectedSettings,
@@ -1788,9 +1900,14 @@ private fun WaveArcWheel(
     selectedIndex: Int,
     onSelect: (Int, WheelItem) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
+    val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
+        ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
+    }
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val scrollAnim = remember { Animatable(selectedIndex.toFloat()) }
@@ -1820,56 +1937,63 @@ private fun WaveArcWheel(
 
     BoxWithConstraints(
         modifier = modifier
-            .pointerInput(items.size) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Scroll) {
-                            val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                            if (dy != 0f) {
-                                event.changes.forEach { it.consume() }
-                                val step = dy * 0.45f
-                                val currentVal = scrollAnim.value
-                                val currentVel = scrollAnim.velocity
-                                // If previous animation finished or was idle, start from current settled position
-                                if (scrollAnimJob?.isActive != true) {
-                                    targetOffset = currentVal
-                                }
-                                targetOffset += step
-                                val dest = targetOffset
-                                val spec = wheelRetargetSpec(
-                                    remainingDeltaSlides = dest - currentVal,
-                                    currentVelocitySlidesPerSec = currentVel,
-                                    slideHeightPx = currentSlideHPx,
-                                )
-                                scrollAnimJob?.cancel()
-                                scrollAnimJob = coroutineScope.launch {
-                                    scrollAnim.animateTo(
-                                        targetValue = dest,
-                                        animationSpec = tween(durationMillis = spec.durationMs, easing = spec.easing),
-                                    )
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pointerInput(items.size) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                        if (dy != 0f) {
+                                            event.changes.forEach { it.consume() }
+                                            val step = dy * 0.45f
+                                            val currentVal = scrollAnim.value
+                                            val currentVel = scrollAnim.velocity
+                                            // If previous animation finished or was idle, start from current settled position
+                                            if (scrollAnimJob?.isActive != true) {
+                                                targetOffset = currentVal
+                                            }
+                                            targetOffset += step
+                                            val dest = targetOffset
+                                            val spec = wheelRetargetSpec(
+                                                remainingDeltaSlides = dest - currentVal,
+                                                currentVelocitySlidesPerSec = currentVel,
+                                                slideHeightPx = currentSlideHPx,
+                                            )
+                                            scrollAnimJob?.cancel()
+                                            scrollAnimJob = coroutineScope.launch {
+                                                scrollAnim.animateTo(
+                                                    targetValue = dest,
+                                                    animationSpec = tween(durationMillis = spec.durationMs, easing = spec.easing),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-            }
-            .pointerInput(items.size) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        scrollAnimJob?.cancel()
-                        targetOffset = scrollAnim.value
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    scrollAnimJob?.cancel()
-                    val next = targetOffset - dragAmount / currentSlideHPx.coerceAtLeast(48f)
-                    targetOffset = next
-                    coroutineScope.launch {
-                        scrollAnim.snapTo(next)
-                    }
-                }
-            },
+                        .pointerInput(items.size) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    scrollAnimJob?.cancel()
+                                    targetOffset = scrollAnim.value
+                                },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                scrollAnimJob?.cancel()
+                                val next = targetOffset - dragAmount / currentSlideHPx.coerceAtLeast(48f)
+                                targetOffset = next
+                                coroutineScope.launch {
+                                    scrollAnim.snapTo(next)
+                                }
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val n = items.size
         if (n == 0) return@BoxWithConstraints
@@ -1918,7 +2042,7 @@ private fun WaveArcWheel(
                 val hovered by rowInteraction.collectIsHoveredAsState()
                 val iconInteraction = remember { MutableInteractionSource() }
                 val iconHovered by iconInteraction.collectIsHoveredAsState()
-                val showPlay = !item.controlAccent && (hovered || iconHovered) && abs(p) < 2.5f
+                val showPlay = enabled && !item.controlAccent && (hovered || iconHovered) && abs(p) < 2.5f
 
                 val playAlpha by animateFloatAsState(
                     targetValue = if (showPlay) 1f else 0f,
@@ -1940,7 +2064,9 @@ private fun WaveArcWheel(
                         .alpha(itemAlpha)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(interactionSource = rowInteraction, indication = null) {
-                            if (abs(p) >= 2.2f) {
+                            if (!enabled) {
+                                onSelect(idx, item)
+                            } else if (abs(p) >= 2.2f) {
                                 val dest = ordinal.toFloat()
                                 targetOffset = dest
                                 scrollAnimJob?.cancel()
@@ -1964,11 +2090,21 @@ private fun WaveArcWheel(
                     ) {
                         val resolvedCover = resolveCoverUrl(item.cover, requestPx = 240)
                         if (resolvedCover != null) {
+                            val platformContext = LocalPlatformContext.current
+                            val decodePx = with(density) { 80.dp.roundToPx() }.coerceIn(48, 800)
+                            val iconRequest = remember(platformContext, resolvedCover, decodePx) {
+                                ImageRequest.Builder(platformContext)
+                                    .data(resolvedCover)
+                                    .size(decodePx, decodePx)
+                                    .precision(Precision.INEXACT)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = resolvedCover,
+                                model = iconRequest,
                                 contentDescription = item.name,
                                 contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                 filterQuality = FilterQuality.Medium,
+                                colorFilter = if (item.isPresetIcon()) presetIconTint else null,
                                 modifier = Modifier
                                     .size(80.dp)
                                     .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
@@ -2028,6 +2164,8 @@ private fun WaveArcWheel(
     }
 }
 
+private val WAVE_WHITESPACE_REGEX = Regex("\\s+")
+
 /**
  * Adaptive wave title that picks the largest font size without mid-word breaks within the max line count.
  */
@@ -2038,13 +2176,14 @@ internal fun measureFitWaveFontSize(
     availWidthPx: Int,
     fontFamily: FontFamily?,
     textMeasurer: TextMeasurer,
+    availHeightPx: Int = Int.MAX_VALUE,
 ): Int {
     val candidates = if (compact) {
         listOf(56, 48, 42, 36, 32, 28, 24)
     } else {
         listOf(96, 88, 80, 72, 64, 56, 48, 40, 34, 28)
     }
-    val longestWord = text.trim().split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
+    val longestWord = text.trim().split(WAVE_WHITESPACE_REGEX).maxByOrNull { it.length }.orEmpty()
     val widthPx = availWidthPx.coerceAtLeast(1)
     return candidates.firstOrNull { sp ->
         val style = TextStyle(
@@ -2072,7 +2211,7 @@ internal fun measureFitWaveFontSize(
                 style = style,
                 constraints = Constraints(maxWidth = widthPx),
             )
-            layout.lineCount <= maxLines && !layout.hasVisualOverflow
+            layout.lineCount <= maxLines && !layout.hasVisualOverflow && layout.size.height <= availHeightPx
         }
     } ?: candidates.last()
 }
@@ -2093,7 +2232,8 @@ internal fun FitWaveTitle(
         contentAlignment = Alignment.Center,
     ) {
         val availWidthPx = constraints.maxWidth.coerceAtLeast(1)
-        val chosenSize = remember(text, availWidthPx, compact, typo.headlineFontFamily, maxLines) {
+        val availHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.coerceAtLeast(1) else Int.MAX_VALUE
+        val chosenSize = remember(text, availWidthPx, availHeightPx, compact, typo.headlineFontFamily, maxLines) {
             measureFitWaveFontSize(
                 text = text,
                 maxLines = maxLines,
@@ -2101,6 +2241,7 @@ internal fun FitWaveTitle(
                 availWidthPx = availWidthPx,
                 fontFamily = typo.headlineFontFamily,
                 textMeasurer = textMeasurer,
+                availHeightPx = availHeightPx,
             )
         }
 
@@ -2241,6 +2382,7 @@ private fun WaveBackgroundLayers(
     centerYFraction: Float,
     baseBg: Color = Color.Black,
     auraAlpha: Float = 1f,
+    useDarkSnowBackdrop: Boolean = true,
     mobileTopFadeHeight: Dp = 0.dp,
     mobileBottomFadeHeight: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -2254,37 +2396,67 @@ private fun WaveBackgroundLayers(
         val bottomFadeFraction = (mobileBottomFadeHeight / totalHeightDp).coerceIn(0f, 0.55f)
         val hasMobileEdgeBlur = topFadeFraction > 0f || bottomFadeFraction > 0f
 
-        val hasClipBackdrop = state.waveVideoClips && (clipFrame != null || nativeClipReady)
+        val lightMode = state.effectiveLightMode || LocalLightMode.current
+        val waveBackdropActive = !state.player.fullscreenOpen &&
+            !state.showOnboarding &&
+            state.activeModal == null &&
+            !state.trailerSheet.open &&
+            !LocalSplashVisible.current
+        val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
         val showCover = !hasClipBackdrop && state.waveTrackCover && coverUrl != null
 
+        val topScrimBrush = remember {
+            Brush.verticalGradient(
+                0.00f to Color.Black.copy(alpha = 0.74f),
+                0.52f to Color.Black.copy(alpha = 0.34f),
+                1.00f to Color.Transparent,
+            )
+        }
+        val bottomScrimBrush = remember {
+            Brush.verticalGradient(
+                0.00f to Color.Transparent,
+                0.42f to Color.Black.copy(alpha = 0.34f),
+                0.78f to Color.Black.copy(alpha = 0.62f),
+                1.00f to Color.Black.copy(alpha = 0.76f),
+            )
+        }
+
         @Composable
-        fun MobileMediaEdgeBlurAndScrim(mediaLayer: @Composable (Modifier) -> Unit) {
+        fun MobileMediaEdgeBlurAndScrim(
+            blurMedia: Boolean = true,
+            mediaLayer: @Composable (Modifier) -> Unit,
+        ) {
             if (!hasMobileEdgeBlur) return
-            val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
-                val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
-                val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
-                arrayOf(
-                    0.0f to Color.White,
-                    (topEnd * 0.45f) to Color.White.copy(alpha = 0.78f),
-                    topEnd to Color.Transparent,
-                    bottomStart to Color.Transparent,
-                    (bottomStart + (1f - bottomStart) * 0.38f) to Color.White.copy(alpha = 0.82f),
-                    1.0f to Color.White,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(colorStops = blurMaskStops),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+            if (blurMedia && !lightMode) {
+                val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
+                    val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
+                    val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
+                    arrayOf(
+                        0.0f to Color.White,
+                        (topEnd * 0.45f) to Color.White.copy(alpha = 0.78f),
+                        topEnd to Color.Transparent,
+                        bottomStart to Color.Transparent,
+                        (bottomStart + (1f - bottomStart) * 0.38f) to Color.White.copy(alpha = 0.82f),
+                        1.0f to Color.White,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithCache {
+                            val maskBrush = Brush.verticalGradient(colorStops = blurMaskStops)
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = maskBrush,
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                        },
+                ) {
+                    mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+                }
             }
             if (mobileTopFadeHeight > 0.dp) {
                 Box(
@@ -2292,13 +2464,7 @@ private fun WaveBackgroundLayers(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(mobileTopFadeHeight)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.74f),
-                                0.52f to Color.Black.copy(alpha = 0.34f),
-                                1.00f to Color.Transparent,
-                            ),
-                        ),
+                        .background(topScrimBrush),
                 )
             }
             if (mobileBottomFadeHeight > 0.dp) {
@@ -2307,20 +2473,13 @@ private fun WaveBackgroundLayers(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(mobileBottomFadeHeight)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Transparent,
-                                0.42f to Color.Black.copy(alpha = 0.34f),
-                                0.78f to Color.Black.copy(alpha = 0.62f),
-                                1.00f to Color.Black.copy(alpha = 0.76f),
-                            ),
-                        ),
+                        .background(bottomScrimBrush),
                 )
             }
         }
 
         when {
-            state.waveVideoClips && clipFrame != null -> {
+            !lightMode && state.waveVideoClips && clipFrame != null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2332,14 +2491,7 @@ private fun WaveBackgroundLayers(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    MobileMediaEdgeBlurAndScrim { m ->
-                        Image(
-                            bitmap = clipFrame,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = m,
-                        )
-                    }
+                    MobileMediaEdgeBlurAndScrim(blurMedia = false) { }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2365,20 +2517,31 @@ private fun WaveBackgroundLayers(
             }
 
             showCover -> {
+                val platformContext = LocalPlatformContext.current
+                val density = LocalDensity.current
+                val decodeW = with(density) { stageWidthDp.roundToPx() }.coerceIn(200, 1200)
+                val decodeH = with(density) { totalHeightDp.roundToPx() }.coerceIn(200, 1200)
+                val coverRequest = remember(platformContext, coverUrl, decodeW, decodeH) {
+                    ImageRequest.Builder(platformContext)
+                        .data(coverUrl)
+                        .size(decodeW, decodeH)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(start = stageStartDp),
                 ) {
                     AsyncImage(
-                        model = coverUrl,
+                        model = coverRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                     MobileMediaEdgeBlurAndScrim { m ->
                         AsyncImage(
-                            model = coverUrl,
+                            model = coverRequest,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = m,
@@ -2408,22 +2571,25 @@ private fun WaveBackgroundLayers(
                 }
             }
 
-            !nativeClipReady -> {
+            !nativeClipReady || lightMode -> {
                 OriginalWaveVibeCanvas(
                     accentRgb = accentRgb,
                     isPlaying = isPlaying,
                     likePulseCount = likePulseCount,
                     beatSharpnessPercent = beatSharpnessPercent,
-                    beatReactive = state.waveAuraPulse,
+                    beatReactive = state.waveAuraPulse && !lightMode,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
-                    active = !state.player.fullscreenOpen,
+                    active = waveBackdropActive,
+                    paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
+                    lightMode = lightMode,
+                    targetFps = state.waveFps,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
         }
 
-        if (state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
+        if (!lightMode && state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2431,7 +2597,7 @@ private fun WaveBackgroundLayers(
             ) {
                 val renderedNatively = WaveClipVideoSurface(
                     videoUrl = clipVideoUrl,
-                    playing = state.player.isPlaying && !state.player.fullscreenOpen,
+                    playing = state.player.isPlaying && waveBackdropActive,
                     modifier = Modifier.fillMaxSize(),
                     onReadyChanged = onNativeClipReadyChanged,
                 )
@@ -2442,13 +2608,7 @@ private fun WaveBackgroundLayers(
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .height(mobileTopFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.74f),
-                                        0.52f to Color.Black.copy(alpha = 0.34f),
-                                        1.00f to Color.Transparent,
-                                    ),
-                                ),
+                                .background(topScrimBrush),
                         )
                     }
                     if (mobileBottomFadeHeight > 0.dp) {
@@ -2457,14 +2617,7 @@ private fun WaveBackgroundLayers(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(mobileBottomFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Transparent,
-                                        0.42f to Color.Black.copy(alpha = 0.34f),
-                                        0.78f to Color.Black.copy(alpha = 0.62f),
-                                        1.00f to Color.Black.copy(alpha = 0.76f),
-                                    ),
-                                ),
+                                .background(bottomScrimBrush),
                         )
                     }
                     Box(
@@ -2475,12 +2628,72 @@ private fun WaveBackgroundLayers(
                 }
             }
         }
+
+        if (state.isNewYearThemeActive && !lightMode) {
+            WinterSnowOverlay(
+                animate = state.waveMotion,
+                smoothMotion = state.smoothMotion,
+                active = waveBackdropActive,
+                darkTheme = useDarkSnowBackdrop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun StaticAdaptiveWaveBackdrop(
+    palette: VibePalette,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val cached = StaticWaveBitmapCache.get(palette)
+    var renderedBitmap by remember { mutableStateOf(cached) }
+    val activeBitmap = cached ?: renderedBitmap
+
+    LaunchedEffect(palette) {
+        val hit = StaticWaveBitmapCache.get(palette)
+        if (hit != null) {
+            if (renderedBitmap !== hit) renderedBitmap = hit
+            return@LaunchedEffect
+        }
+        val rendered = withContext(Dispatchers.Default) {
+            renderStaticWaveBitmap(palette)
+        }
+        StaticWaveBitmapCache.put(palette, rendered)
+        renderedBitmap = rendered
+    }
+
+    Canvas(modifier = modifier) {
+        val bmp = activeBitmap ?: return@Canvas
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val cx = size.width * centerXFraction
+        val cy = size.height * centerYFraction
+        val side = maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f).roundToInt().coerceAtLeast(1)
+        val dstLeft = (cx - side / 2f).roundToInt()
+        val dstTop = (cy - side / 2f).roundToInt()
+        drawImage(
+            image = bmp,
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(side, side),
+            filterQuality = FilterQuality.High,
+        )
     }
 }
 
 /**
  * My Vibe animation powered by the procedural vibe renderer.
  */
+internal fun waveFrameIntervalMs(targetFps: Int, isPlayingOrPulse: Boolean): Double {
+    val fps = normalizeWaveFps(targetFps)
+    if (fps == WAVE_FPS_VSYNC) {
+        return if (isPlayingOrPulse) 0.0 else 66.7
+    }
+    val activeMs = 1000.0 / fps.toDouble()
+    return if (isPlayingOrPulse) activeMs else maxOf(activeMs, 66.7)
+}
+
 @Composable
 internal fun OriginalWaveVibeCanvas(
     accentRgb: ApiRgbColor?,
@@ -2491,15 +2704,28 @@ internal fun OriginalWaveVibeCanvas(
     centerXFraction: Float,
     centerYFraction: Float,
     active: Boolean = true,
+    paletteOverride: VibePalette? = null,
+    lightMode: Boolean = LocalLightMode.current,
+    targetFps: Int = DEFAULT_WAVE_FPS,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(accentRgb) {
-        if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
+    val palette = remember(accentRgb, paletteOverride) {
+        paletteOverride ?: if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
+    }
+    if (lightMode) {
+        StaticAdaptiveWaveBackdrop(
+            palette = palette,
+            centerXFraction = centerXFraction,
+            centerYFraction = centerYFraction,
+            modifier = modifier,
+        )
+        return
     }
     val currentPalette by rememberUpdatedState(palette)
     val currentPlaying by rememberUpdatedState(isPlaying)
     val currentLikePulse by rememberUpdatedState(likePulseCount)
     val currentBeatReactive by rememberUpdatedState(beatReactive)
+    val currentTargetFps by rememberUpdatedState(targetFps)
 
     LaunchedEffect(beatSharpnessPercent) {
         BassMeterBus.setSharpnessPercent(beatSharpnessPercent)
@@ -2519,18 +2745,19 @@ internal fun OriginalWaveVibeCanvas(
             var handledLikePulse = currentLikePulse
             var lastNanos = 0L
             while (isActive) {
-                withFrameNanos { frameNanos ->
+                val waitMs = withFrameNanos { frameNanos ->
                     val rawDtMs = if (lastNanos == 0L) {
                         16.6667
                     } else {
                         (frameNanos - lastNanos) / 1_000_000.0
                     }
-                    // When paused with no pending like pulse, cap idle breathing at ~24 FPS to save GPU/battery.
                     val hasLike = currentLikePulse != handledLikePulse
-                    if (!currentPlaying && !hasLike && lastNanos != 0L && rawDtMs < 40.0) {
-                        return@withFrameNanos
+                    val minFrameMs = waveFrameIntervalMs(currentTargetFps, currentPlaying || hasLike)
+                    if (minFrameMs > 0.0 && lastNanos != 0L && rawDtMs < minFrameMs) {
+                        val remainingMs = minFrameMs - rawDtMs
+                        return@withFrameNanos if (remainingMs >= 4.0) remainingMs.toLong() else 0L
                     }
-                    val dtMs = rawDtMs.coerceIn(4.0, 60.0)
+                    val dtMs = rawDtMs.coerceIn(2.0, 100.0)
                     lastNanos = frameNanos
                     val beatNow = if (currentBeatReactive && currentPlaying) {
                         beatSmoother.step(
@@ -2556,6 +2783,10 @@ internal fun OriginalWaveVibeCanvas(
                         beatReactive = currentBeatReactive,
                     )
                     gpuFrameTick++
+                    0L
+                }
+                if (waitMs > 0L) {
+                    delay(waitMs)
                 }
             }
         }
@@ -2590,12 +2821,11 @@ internal fun OriginalWaveVibeCanvas(
                 }
                 val playingNow = currentPlaying
                 val hasLike = currentLikePulse != handledLikePulse
-                // Cap CPU fallback to ~30 FPS while playing and ~12 FPS when paused to prevent jank & GC churn.
-                val minFrameIntervalMs = if (playingNow || hasLike) 32.0 else 80.0
-                if (lastFrameAtNanos != 0L && rawDtMs < minFrameIntervalMs) {
+                val minFrameIntervalMs = waveFrameIntervalMs(currentTargetFps, playingNow || hasLike)
+                if (minFrameIntervalMs > 0.0 && lastFrameAtNanos != 0L && rawDtMs < minFrameIntervalMs) {
                     continue
                 }
-                val dtMs = rawDtMs.coerceIn(8.0, 100.0)
+                val dtMs = rawDtMs.coerceIn(4.0, 120.0)
                 lastFrameAtNanos = nowNanos
                 val beatActive = currentBeatReactive
                 val beatNow = if (beatActive && playingNow) {
@@ -2665,9 +2895,13 @@ internal fun Modifier.mobileWaveTitleScrub(
     enabled: Boolean,
     onPreview: (Float?) -> Unit,
     onSeek: (Float) -> Unit,
+    rowWidthPxProvider: (() -> Int)? = null,
+    offsetInRowPxProvider: (() -> Float)? = null,
 ): Modifier {
     val currentOnPreview by rememberUpdatedState(onPreview)
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentRowWidthProvider by rememberUpdatedState(rowWidthPxProvider)
+    val currentOffsetInRowProvider by rememberUpdatedState(offsetInRowPxProvider)
     return pointerInput(trackId, enabled) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
@@ -2678,7 +2912,13 @@ internal fun Modifier.mobileWaveTitleScrub(
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed) break
-                    val progress = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val rowWidth = currentRowWidthProvider?.invoke() ?: 0
+                    val progress = if (rowWidth > 0) {
+                        val offsetX = currentOffsetInRowProvider?.invoke() ?: 0f
+                        ((offsetX + change.position.x) / rowWidth.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    }
                     if (!change.pressed) {
                         if (scrubbing) {
                             change.consume()
@@ -2720,6 +2960,8 @@ internal fun WaveTrackTitlePill(
     isPlaying: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     transitionStartFraction: Float? = null,
+    positionSec: Float = progress * durationSec,
+    positionSecFlow: StateFlow<Float>? = null,
 ) {
     val typo = YaWaveTheme.typography
     val density = LocalDensity.current
@@ -2733,50 +2975,17 @@ internal fun WaveTrackTitlePill(
     val currentOnClick by rememberUpdatedState(onClick)
     val pillHeight = if (stageUltraTight) 54.dp else 64.dp
     val pillRadius = pillHeight / 2
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val smoothProgress = remember(trackId) { Animatable(clampedProgress) }
-
-    LaunchedEffect(trackId, clampedProgress, isPlaying, seekActive, dragProgress, durationSec) {
-        if (seekActive && dragProgress != null) {
-            smoothProgress.snapTo(dragProgress!!.coerceIn(0f, 1f))
-            return@LaunchedEffect
-        }
-
-        if (!isPlaying || durationSec <= 0f) {
-            if (abs(smoothProgress.value - clampedProgress) > 0.001f) {
-                smoothProgress.animateTo(
-                    targetValue = clampedProgress,
-                    animationSpec = tween(durationMillis = 120, easing = LinearEasing),
-                )
-            }
-            return@LaunchedEffect
-        }
-
-        val drift = abs(smoothProgress.value - clampedProgress)
-        if (drift > 0.03f) {
-            smoothProgress.snapTo(clampedProgress)
-        } else if (drift > 0.002f) {
-            smoothProgress.animateTo(
-                targetValue = clampedProgress,
-                animationSpec = tween(durationMillis = 140, easing = LinearEasing),
-            )
-        }
-
-        val remainingFraction = (1f - smoothProgress.value).coerceIn(0f, 1f)
-        val remainingMs = (remainingFraction * durationSec * 1000f).roundToInt()
-        if (remainingMs > 0) {
-            smoothProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing),
-            )
-        }
-    }
-
-    val shownProgress = if (seekActive && dragProgress != null) {
-        dragProgress!!.coerceIn(0f, 1f)
-    } else {
-        smoothProgress.value.coerceIn(0f, 1f)
-    }
+    val positionSecProvider = rememberPlaybackPositionProvider(
+        fallbackPositionSec = positionSec,
+        positionSecFlow = positionSecFlow,
+    )
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
+        trackId = trackId,
+        positionSecProvider = positionSecProvider,
+        durationSec = durationSec,
+        isPlaying = isPlaying,
+        isDragging = seekActive && dragProgress != null,
+    )
     val displayTitle = if (!isPlaying && artists.isNotBlank()) {
         "$artists - $title"
     } else {
@@ -2862,6 +3071,11 @@ internal fun WaveTrackTitlePill(
         ) {
             val fillColor = if (seekActive) palette.pillSeekFill else palette.pillFill
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val shownProgress = if (seekActive && dragProgress != null) {
+                    dragProgress!!.coerceIn(0f, 1f)
+                } else {
+                    smoothProgressState.value.coerceIn(0f, 1f)
+                }
                 val fillW = (size.width * shownProgress).coerceIn(0f, size.width)
                 if (fillW > 0f) {
                     drawRect(
@@ -2928,6 +3142,11 @@ internal fun WaveTrackTitlePill(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
+                            val shownProgress = if (seekActive && dragProgress != null) {
+                                dragProgress!!.coerceIn(0f, 1f)
+                            } else {
+                                smoothProgressState.value.coerceIn(0f, 1f)
+                            }
                             Text(
                                 text = "${Fmt.mmss(shownProgress * durationSec)} / ${Fmt.mmss(durationSec)}",
                                 fontFamily = typo.headlineFontFamily,
@@ -2970,6 +3189,7 @@ internal fun WaveTrackTitlePill(
                             contentAlignment = Alignment.Center,
                         ) {
                             key(trackId, targetTitle) {
+                                val lightMode = LocalLightMode.current
                                 Text(
                                     text = targetTitle,
                                     fontFamily = typo.headlineFontFamily,
@@ -2978,7 +3198,8 @@ internal fun WaveTrackTitlePill(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = if (overflows) {
+                                    overflow = if (lightMode) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                    modifier = if (overflows && !lightMode) {
                                         Modifier.basicMarquee(
                                             iterations = Int.MAX_VALUE,
                                             animationMode = MarqueeAnimationMode.Immediately,
@@ -3121,6 +3342,7 @@ private fun WaveTunePill(
     onClick: () -> Unit,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     enabled: Boolean = true,
+    disabledDescription: String? = null,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -3139,7 +3361,11 @@ private fun WaveTunePill(
             .clip(RoundedCornerShape(19.dp))
             .background(bg)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .semantics { if (!enabled) stateDescription = strings.offlineWaveTuningUnavailable }
+            .semantics {
+                if (!enabled && !disabledDescription.isNullOrBlank()) {
+                    stateDescription = disabledDescription
+                }
+            }
             .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3249,9 +3475,14 @@ private fun MobileHorizontalWaveArcWheel(
     burstProgress: Float = 0f,
     onSelect: (Int, WheelItem, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
+    val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
+        ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
+    }
     val strings = LocalStrings.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
@@ -3282,52 +3513,58 @@ private fun MobileHorizontalWaveArcWheel(
 
     BoxWithConstraints(
         modifier = modifier
-            .pointerInput(items.size) {
-                val velocityTracker = VelocityTracker()
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        velocityTracker.resetTracking()
-                        scrollAnimJob?.cancel()
-                        targetOffset = scrollAnim.value
-                    },
-                    onDragEnd = {
-                        val velocityX = velocityTracker.calculateVelocity().x
-                        val snapped = mobileWaveSnapTarget(
-                            currentOffset = targetOffset,
-                            velocityXPxPerSec = velocityX,
-                            slideWPx = currentSlideWPx,
-                        )
-                        targetOffset = snapped
-                        scrollAnimJob?.cancel()
-                        scrollAnimJob = coroutineScope.launch {
-                            scrollAnim.animateTo(
-                                targetValue = snapped,
-                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            )
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(items.size) {
+                        val velocityTracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                scrollAnimJob?.cancel()
+                                targetOffset = scrollAnim.value
+                            },
+                            onDragEnd = {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val snapped = mobileWaveSnapTarget(
+                                    currentOffset = targetOffset,
+                                    velocityXPxPerSec = velocityX,
+                                    slideWPx = currentSlideWPx,
+                                )
+                                targetOffset = snapped
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                val snapped = round(targetOffset)
+                                targetOffset = snapped
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            scrollAnimJob?.cancel()
+                            val next = targetOffset - dragAmount / currentSlideWPx.coerceAtLeast(48f)
+                            targetOffset = next
+                            coroutineScope.launch {
+                                scrollAnim.snapTo(next)
+                            }
                         }
-                    },
-                    onDragCancel = {
-                        val snapped = round(targetOffset)
-                        targetOffset = snapped
-                        scrollAnimJob?.cancel()
-                        scrollAnimJob = coroutineScope.launch {
-                            scrollAnim.animateTo(
-                                targetValue = snapped,
-                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            )
-                        }
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    scrollAnimJob?.cancel()
-                    val next = targetOffset - dragAmount / currentSlideWPx.coerceAtLeast(48f)
-                    targetOffset = next
-                    coroutineScope.launch {
-                        scrollAnim.snapTo(next)
                     }
-                }
-            },
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val n = items.size
         if (n == 0) return@BoxWithConstraints
@@ -3386,14 +3623,16 @@ private fun MobileHorizontalWaveArcWheel(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            val dest = ordinal.toFloat()
-                            targetOffset = dest
-                            scrollAnimJob?.cancel()
-                            scrollAnimJob = coroutineScope.launch {
-                                scrollAnim.animateTo(
-                                    targetValue = dest,
-                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                )
+                            if (enabled) {
+                                val dest = ordinal.toFloat()
+                                targetOffset = dest
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = dest,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
                             }
                             val originXFraction = (xcPx / areaWPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                             onSelect(idx, item, originXFraction, orbCenterYInWheelPx)
@@ -3418,11 +3657,21 @@ private fun MobileHorizontalWaveArcWheel(
                         ) {
                             val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
                             if (resolvedCover != null) {
+                                val platformContext = LocalPlatformContext.current
+                                val decodePx = with(density) { 64.dp.roundToPx() }.coerceIn(48, 800)
+                                val iconRequest = remember(platformContext, resolvedCover, decodePx) {
+                                    ImageRequest.Builder(platformContext)
+                                        .data(resolvedCover)
+                                        .size(decodePx, decodePx)
+                                        .precision(Precision.INEXACT)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = resolvedCover,
+                                    model = iconRequest,
                                     contentDescription = item.name,
                                     contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                     filterQuality = FilterQuality.Medium,
+                                    colorFilter = if (item.isPresetIcon()) presetIconTint else null,
                                     modifier = Modifier
                                         .size(64.dp)
                                         .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
@@ -3454,52 +3703,5 @@ private fun MobileHorizontalWaveArcWheel(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun WheelCard(
-    item: WheelItem,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-    Column(
-        modifier = Modifier
-            .width(98.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
-            .padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CoverImage(
-            url = item.cover,
-            size = 86.dp,
-            round = item.round,
-            cornerRadius = 14.dp,
-            requestPx = 200,
-            modifier = if (selected) {
-                Modifier.border(
-                    2.dp,
-                    colors.controlsColorPrimaryDefaultEnabled,
-                    if (item.round) CircleShape else RoundedCornerShape(14.dp),
-                )
-            } else {
-                Modifier
-            },
-        )
-        val wheelCardStrings = LocalStrings.current
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = localizeWaveText(item.name, wheelCardStrings.langCode),
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
-            fontSize = typo.fontSizeLabelS,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
     }
 }

@@ -9,9 +9,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The local source never changes the API's global network policy. */
 internal class OfflineWaveController(private val store: AppStore) {
+    private companion object {
+        const val MAX_FAILED_FILES = 4096
+        const val MAX_CONSECUTIVE_FAILURES = 10
+    }
+
+    private data class FailedFileMarker(val path: String?, val savedAtMs: Long?)
     private var recommender: TinyMlOfflineRecommender? = null
     private var recommenderUid = ""
     private var recommenderGeneration = -1L
@@ -37,23 +44,93 @@ internal class OfflineWaveController(private val store: AppStore) {
 
     private fun isCurrent(uid: String, generation: Long) =
         store._state.value.uid == uid && store.waveGeneration == generation
-    private val failedFiles = mutableMapOf<String, String?>()
+    private val failedFiles = LinkedHashMap<String, FailedFileMarker>()
     private var pendingAdvancePauseGeneration = 0L
+    private var consecutiveFailureCount = 0
 
-    private fun candidates(): List<Track> {
+    fun resetConsecutiveFailures() {
+        consecutiveFailureCount = 0
+    }
+
+    private fun recordFailedFile(trackId: String, marker: FailedFileMarker) {
+        failedFiles.remove(trackId)
+        while (failedFiles.size >= MAX_FAILED_FILES) {
+            val oldestKey = failedFiles.keys.firstOrNull() ?: break
+            failedFiles.remove(oldestKey)
+        }
+        failedFiles[trackId] = marker
+    }
+
+    private suspend fun candidates(): List<Track> {
         val state = store._state.value
-        return (store.offlineWaveCandidates?.invoke()
-            ?: OfflineMusicStore.loadIndex(state.uid).filter { OfflineMusicStore.localFilePath(it.id, state.uid) != null }.map { it.toTrack() })
-            .asSequence()
+        val uid = state.uid
+        val failedSnapshot = failedFiles.toMap()
+        val (rawTracks, activePaths, savedAtById) = withContext(store.ioDispatcher) {
+            val metas = OfflineMusicStore.loadIndex(uid)
+            val savedMap = metas.associate { it.id to it.savedAtMs }
+            val custom = store.offlineWaveCandidates?.invoke()
+            val tracks = custom ?: metas.mapNotNull { meta ->
+                if (OfflineMusicStore.localFilePath(meta.id, uid) != null) meta.toTrack() else null
+            }
+            val paths = HashMap<String, String?>(failedSnapshot.size)
+            for (track in tracks) {
+                if (track.id in failedSnapshot) {
+                    paths[track.id] = OfflineMusicStore.localFilePath(track.id, uid)
+                }
+            }
+            Triple(tracks, paths, savedMap)
+        }
+        val staleFailedIds = mutableListOf<String>()
+        val result = rawTracks.asSequence()
             .filter { track ->
-                (track.id !in failedFiles || failedFiles[track.id] != OfflineMusicStore.localFilePath(track.id, state.uid)) && !track.isNonMusic() &&
+                val marker = failedSnapshot[track.id]
+                val isFailed = if (marker != null) {
+                    val currentPath = activePaths[track.id]
+                    val currentSavedAt = savedAtById[track.id]
+                    val matchesSavedAt = marker.savedAtMs == null || marker.savedAtMs == currentSavedAt
+                    if (marker.path == currentPath && matchesSavedAt) {
+                        true
+                    } else {
+                        staleFailedIds += track.id
+                        false
+                    }
+                } else {
+                    false
+                }
+                !isFailed && !track.isNonMusic() &&
                     track.id !in state.dislikedTrackIds &&
                     (state.allowExplicit || !track.explicit) &&
                     track.allArtists().none { it.id in state.dislikedArtistIds }
             }.toList()
+        staleFailedIds.forEach { failedFiles.remove(it) }
+        return result
     }
 
-    fun canPlay(trackId: String): Boolean = candidates().any { it.id == trackId }
+    fun canPlay(trackId: String): Boolean {
+        val state = store._state.value
+        val tracks = store.offlineWaveCandidates?.invoke() ?: state.downloadedTracks
+        val track = tracks.firstOrNull { it.id == trackId } ?: return false
+        val marker = failedFiles[trackId]
+        if (marker != null) {
+            val currentSavedAt = state.downloadedTrackMetas.firstOrNull { it.id == trackId }?.savedAtMs
+            if (currentSavedAt != null && marker.savedAtMs != null && currentSavedAt != marker.savedAtMs) {
+                failedFiles.remove(trackId)
+            } else {
+                return false
+            }
+        }
+        return !track.isNonMusic() &&
+            track.id !in state.dislikedTrackIds &&
+            (state.allowExplicit || !track.explicit) &&
+            track.allArtists().none { it.id in state.dislikedArtistIds }
+    }
+
+    private fun isAllowedByState(track: Track, state: AppUiState): Boolean =
+        !track.isNonMusic() &&
+            track.id !in failedFiles &&
+            track.id !in state.dislikedTrackIds &&
+            (state.allowExplicit || !track.explicit) &&
+            track.allArtists().none { it.id in state.dislikedArtistIds }
 
     private suspend fun nextCandidate(uid: String, generation: Long, excludedId: String? = null): Pair<Track?, Int> {
         while (true) {
@@ -62,13 +139,15 @@ internal class OfflineWaveController(private val store: AppStore) {
             val pool = candidates()
             val next = recommender(uid, generation).next(pool, if (pool.size > 1) setOfNotNull(excludedId) else emptySet())
             if (!isCurrent(uid, generation)) throw CancellationException("Offline wave session changed")
-            val latest = candidates()
             if (next == null) {
-                if (latest.isEmpty()) return null to 0
-                continue
+                return null to 0
             }
-            val available = latest.firstOrNull { it.id == next.id }
-            if (available != null) return available.copy(batchId = next.batchId) to latest.size
+            val latestState = store._state.value
+            val available = pool.firstOrNull { it.id == next.id && isAllowedByState(it, latestState) }
+            if (available != null) {
+                val remainingCount = pool.count { isAllowedByState(it, latestState) }
+                return available.copy(batchId = next.batchId) to remainingCount
+            }
         }
     }
 
@@ -77,6 +156,7 @@ internal class OfflineWaveController(private val store: AppStore) {
         store._state.update { it.copy(player = it.player.copy(queue = player.queue.take(player.index + 1))) }
         store.recomputeActiveDjPlan()
         store.scheduleNextTrackAnalysisIfNeeded()
+        store.syncHostQueueToRoom()
         refill(advance = true)
     }
 
@@ -89,6 +169,9 @@ internal class OfflineWaveController(private val store: AppStore) {
         }
         store.wavePlayJob?.cancel()
         store.waveMoreJob?.cancel()
+        if (!keepCurrent) {
+            consecutiveFailureCount = 0
+        }
         val generation = ++store.waveGeneration
         val uid = store._state.value.uid
         val pauseGeneration = store.playbackPauseGeneration
@@ -123,6 +206,7 @@ internal class OfflineWaveController(private val store: AppStore) {
                     store._state.update { it.copy(player = it.player.copy(queue = queue), wave = it.wave.copy(tracks = queue)) }
                     store.recomputeActiveDjPlan()
                     store.scheduleNextTrackAnalysisIfNeeded()
+                    store.syncHostQueueToRoom()
                     if (advance && pauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(p.index + 1)
                 } else {
                     store._state.update { it.copy(wave = it.wave.copy(tracks = listOf(chosen))) }
@@ -176,6 +260,7 @@ internal class OfflineWaveController(private val store: AppStore) {
                 ) }
                 store.recomputeActiveDjPlan()
                 store.scheduleNextTrackAnalysisIfNeeded()
+                store.syncHostQueueToRoom()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
                     if (pendingAdvancePauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(newIndex)
@@ -196,7 +281,24 @@ internal class OfflineWaveController(private val store: AppStore) {
     }
 
     fun failed(trackId: String) {
-        failedFiles[trackId] = OfflineMusicStore.localFilePath(trackId, store._state.value.uid)
+        val state = store._state.value
+        val savedAtMs = state.downloadedTrackMetas.firstOrNull { it.id == trackId }?.savedAtMs
+        val localPath = OfflineMusicStore.localFilePath(trackId, state.uid)
+        recordFailedFile(trackId, FailedFileMarker(path = localPath, savedAtMs = savedAtMs))
+        consecutiveFailureCount++
+        if (consecutiveFailureCount >= MAX_CONSECUTIVE_FAILURES) {
+            consecutiveFailureCount = 0
+            store.pendingWaveAdvance = false
+            store._state.update {
+                it.copy(
+                    wave = it.wave.copy(loading = false, error = store.strings.offlineWaveEmpty),
+                    player = it.player.copy(isPlaying = false),
+                )
+            }
+            store.showToast(store.strings.offlineWaveEmpty)
+            store.stopUnavailablePlayback()
+            return
+        }
         replaceTailAndAdvance()
     }
 }

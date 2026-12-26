@@ -119,6 +119,46 @@ class MobileChromeInteractionTest {
         }
     }
 
+    @Test
+    fun nonInteractiveUnderlayTopBarIgnoresTapsAndUsesExplicitRoute() {
+        var backTaps = 0
+        var searchTaps = 0
+        var titleTaps = 0
+        val currentRoute = AppRoute.ListPage(target = "likes", title = "Мне нравится")
+        val prevRoute = AppRoute.Collection
+        val controller = MobileTopBarController(initialRoute = prevRoute)
+        controller.update(
+            token = "prev",
+            route = prevRoute,
+            title = "Коллекция",
+            onTitleClick = { titleTaps++ },
+        )
+        val scene = ImageComposeScene(width = 400, height = 80, density = Density(1f)) {
+            YaWaveTheme {
+                MobileTopBar(
+                    state = AppUiState(route = currentRoute),
+                    route = prevRoute,
+                    controller = controller,
+                    onBack = { backTaps++ },
+                    onOpenSearch = { searchTaps++ },
+                    interactive = false,
+                    animateBackground = false,
+                )
+            }
+        }
+        try {
+            scene.render()
+            scene.tap(28f, 26f)
+            scene.tap(200f, 26f)
+            scene.tap(372f, 26f)
+            assertEquals(0, backTaps)
+            assertEquals(0, titleTaps)
+            assertEquals(0, searchTaps)
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun ImageComposeScene.tap(x: Float, y: Float) {
         sendPointerEvent(PointerEventType.Press, Offset(x, y))
         sendPointerEvent(PointerEventType.Release, Offset(x, y))

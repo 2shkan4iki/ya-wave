@@ -2,12 +2,16 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.WheelItem
+import com.yawave.app.network.wheel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.screens.isLikesListPage
 import com.yawave.app.ui.screens.isOwnLikesListPage
@@ -50,7 +54,7 @@ class WaveAndPlaylistFixesTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test
@@ -586,5 +590,140 @@ class WaveAndPlaylistFixesTest {
         assertFalse(isOwnLikesListPage("playlist:999:3", "999", "3", "42"))
         assertFalse(isOwnLikesListPage("playlist:999:3", null, null, "42"))
         assertFalse(isOwnLikesListPage("playlist:42:1001", "42", "1001", "42"))
+    }
+
+    @Test
+    fun wheelItemPresetIconDetectionDistinguishesPresetsFromPhotos() {
+        // Preset icons that should be tinted with the active accent color
+        assertTrue(
+            WheelItem(
+                name = "Назад к привычному",
+                cover = "avatars.yandex.net/get-music-misc/28592/back/%%",
+                seeds = listOf(WAVE),
+            ).isPresetIcon(),
+        )
+        assertTrue(
+            WheelItem(
+                name = "Встряхнуть Мою волну",
+                cover = "avatars.yandex.net/get-music-misc/28592/reshuffle/%%",
+                seeds = listOf("diversity:reshuffle"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Незнакомое",
+                cover = "avatars.yandex.net/get-music-misc/28592/discover/%%",
+                seeds = listOf("diversity:discover"),
+            ).isPresetIcon(),
+        )
+        assertTrue(
+            WheelItem(
+                name = "Особый пресет",
+                cover = "avatars.yandex.net/get-music-misc/28592/custom/%%",
+                controlAccent = true,
+                entityType = "wave",
+                seeds = listOf("mood:energy"),
+            ).isPresetIcon(),
+        )
+
+        // Photo covers and non-control waves that must NOT be tinted solid accent
+        assertFalse(
+            WheelItem(
+                name = "Артист",
+                cover = "avatars.yandex.net/get-music-content/1/artist/%%",
+                round = true,
+                controlAccent = true,
+                entityType = "artist",
+                seeds = listOf("artist:123"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Альбом",
+                cover = "avatars.yandex.net/get-music-content/1/album/%%",
+                entityType = "album",
+                seeds = listOf("album:456"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Плейлист",
+                cover = "avatars.yandex.net/get-music-user-playlist/1/pl/%%",
+                entityType = "playlist",
+                seeds = listOf("playlist:42:1001"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "На двоих",
+                cover = "avatars.yandex.net/get-yapic/123/%%",
+                seeds = listOf("multivibe:room-1"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Альбом с флагом акцента",
+                cover = "avatars.yandex.net/get-music-content/1/album/%%",
+                controlAccent = true,
+                seeds = listOf("diversity:reshuffle"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Бодрое",
+                cover = "avatars.yandex.net/get-music-misc/1/mood/%%",
+                entityType = "wave",
+                seeds = listOf("mood:happy"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Любимое",
+                cover = "avatars.yandex.net/get-music-misc/1/favorite/%%",
+                entityType = "wave",
+                seeds = listOf("diversity:favorite"),
+            ).isPresetIcon(),
+        )
+    }
+
+    @Test
+    fun wheelApiParsesEntityTypeAndControlAccent() = runTest {
+        val api = mockApi { path ->
+            if (path.endsWith("/wheel/new")) {
+                HttpStatusCode.OK to """
+                    {
+                      "items": [
+                        {
+                          "style": "CONTROL_ACCENT",
+                          "description": "По умолчанию",
+                          "data": {
+                            "wave": { "name": "Назад к привычному", "seeds": ["user:onyourwave"] },
+                            "agent": { "cover": { "uri": "avatars.yandex.net/get-music-misc/1/back/%%" }, "entity": { "type": "wave" } }
+                          }
+                        },
+                        {
+                          "description": "Альбом",
+                          "data": {
+                            "wave": { "name": "Мой альбом", "seeds": ["album:42"] },
+                            "agent": { "cover": { "uri": "avatars.yandex.net/get-music-content/1/alb/%%" }, "entity": { "type": "album" } }
+                          }
+                        }
+                      ]
+                    }
+                """.trimIndent()
+            } else {
+                HttpStatusCode.OK to """{"result":{}}"""
+            }
+        }
+
+        val items = api.wheel().getOrThrow()
+        assertEquals(2, items.size)
+        assertEquals("wave", items[0].entityType)
+        assertTrue(items[0].controlAccent)
+        assertTrue(items[0].isPresetIcon())
+        assertEquals("album", items[1].entityType)
+        assertFalse(items[1].controlAccent)
+        assertFalse(items[1].isPresetIcon())
+        api.close()
     }
 }

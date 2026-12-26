@@ -265,6 +265,22 @@ class WindowsMediaSessionTest {
 
         // Seek while paused (> 900ms) DOES push immediately
         assertTrue(coordinator.shouldPushTimelineOnly(base.copy(isPlaying = false, positionMs = 50_000L)))
+
+        // DJ tempo matching & buffering transitions on the same track push timeline/rate immediately
+        val djCueIn = base.copy(positionMs = 18_000L, isPlaying = true, playbackRate = 1.08f, isBuffering = true, syncEpoch = 1L)
+        coordinator.recordMetadataPublished(djCueIn)
+
+        // Buffering -> playing immediately pushes timeline & rate
+        val djLive = djCueIn.copy(isBuffering = false, syncEpoch = 2L)
+        assertTrue(coordinator.shouldPushTimelineOnly(djLive))
+
+        // Tempo-matched tick (1000ms * 1.08 = 1080ms) stays within drift threshold -> suppressed
+        nowMs += 1_000L
+        assertFalse(coordinator.shouldPushTimelineOnly(djLive.copy(positionMs = 19_080L)))
+
+        // Tempo settles back to 1.0x -> immediate push
+        nowMs += 200L
+        assertTrue(coordinator.shouldPushTimelineOnly(djLive.copy(positionMs = 19_280L, playbackRate = 1.0f, syncEpoch = 3L)))
     }
 
     @Test

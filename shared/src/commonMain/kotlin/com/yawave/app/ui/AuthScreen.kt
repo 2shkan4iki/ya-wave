@@ -2,12 +2,15 @@ package com.yawave.app.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -44,16 +49,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.auth.AuthUiState
-import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.getPlatform
 import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.RgbColor
-import com.yawave.app.ui.components.YaDivider
+import com.yawave.app.ui.components.QrCodeMatrix
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.screens.OriginalWaveVibeCanvas
+import com.yawave.app.ui.shell.LocalSplashVisible
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.VibePalette
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
+import kotlin.math.floor
 
 @Composable
 fun LoginScreen(
@@ -61,12 +71,14 @@ fun LoginScreen(
     onStartDeviceFlow: () -> Unit,
     onCancelDeviceFlow: () -> Unit,
     onOpenVerificationUrl: (String) -> Unit,
+    showQrCode: Boolean = remember { getPlatform().isDesktop },
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
     val isDark = YaWaveTheme.isDark
+    val isWinter = YaWaveTheme.isNewYearTheme
     val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
     val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
     val accentColor = colors.controlsColorPrimaryDefaultEnabled
@@ -81,7 +93,14 @@ fun LoginScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color(0xFF07070B) else colors.backgroundColorPrimaryEnabledBasic),
+            .background(
+                when {
+                    isWinter && isDark -> Color(0xFF050B14)
+                    isWinter -> Color(0xFFEEF6FC)
+                    isDark -> Color(0xFF07070B)
+                    else -> colors.backgroundColorPrimaryEnabledBasic
+                },
+            ),
     ) {
         // Edge-to-edge ambient wave background (Desktop + Mobile)
         Box(
@@ -89,14 +108,23 @@ fun LoginScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
+                        colors = when {
+                            isWinter && isDark -> listOf(
+                                Color(0xFF050B14),
+                                Color(0xFF0A1A2E),
+                                Color(0xFF040911),
+                            )
+                            isWinter -> listOf(
+                                Color(0xFFD9EEFF),
+                                Color(0xFFEEF6FC),
+                                Color(0xFFE1F0FB),
+                            )
+                            isDark -> listOf(
                                 accentColor.copy(alpha = 0.24f),
                                 Color(0xFF0A0912),
                                 Color(0xFF050508),
                             )
-                        } else {
-                            listOf(
+                            else -> listOf(
                                 accentColor.copy(alpha = 0.18f),
                                 colors.backgroundColorPrimaryEnabledBasic,
                                 accentColor.copy(alpha = 0.10f),
@@ -113,6 +141,7 @@ fun LoginScreen(
             beatReactive = false,
             centerXFraction = 0.5f,
             centerYFraction = 0.48f,
+            paletteOverride = if (isWinter) VibePalette.winterFromRgb(waveAccentRgb) else null,
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(if (isDark) 0.72f else 0.42f),
@@ -140,6 +169,16 @@ fun LoginScreen(
                 ),
         )
 
+        if (isWinter) {
+            WinterSnowOverlay(
+                active = !LocalSplashVisible.current,
+                darkTheme = isDark,
+                flakeCount = 38,
+                alphaScale = if (isDark) 0.82f else 0.72f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -154,6 +193,7 @@ fun LoginScreen(
                 .clip(cardShape)
                 .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = if (isDark) 0.86f else 0.92f))
                 .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.85f), cardShape)
+                .verticalScroll(rememberScrollState())
                 .padding(sizes.spacerSizeXxxl),
             verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeL),
         ) {
@@ -184,7 +224,8 @@ fun LoginScreen(
             if (state.deviceCode != null) {
                 DeviceCodeBlock(
                     deviceCode = state.deviceCode,
-                    onOpenUrl = { onOpenVerificationUrl(state.deviceCode.url) },
+                    showQrCode = showQrCode,
+                    onOpenUrl = { onOpenVerificationUrl(state.deviceCode.urlWithCode) },
                     onCancel = onCancelDeviceFlow,
                 )
             } else {
@@ -237,6 +278,7 @@ fun LoginScreen(
 @Composable
 private fun DeviceCodeBlock(
     deviceCode: DeviceCodeResponse,
+    showQrCode: Boolean,
     onOpenUrl: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -248,6 +290,10 @@ private fun DeviceCodeBlock(
     val clipboard = LocalClipboardManager.current
     val codeBoxShape = RoundedCornerShape(sizes.radiusSizeL)
     val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
+    val qrUrl = deviceCode.urlWithCode
+    val qrMatrix = remember(showQrCode, qrUrl) {
+        if (showQrCode) QrCodeMatrix.encode(qrUrl) else null
+    }
 
     val codeInteraction = remember { MutableInteractionSource() }
     val codeHovered by codeInteraction.collectIsHoveredAsState()
@@ -294,6 +340,19 @@ private fun DeviceCodeBlock(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
     ) {
+        if (qrMatrix != null) {
+            DeviceQrCodeCard(
+                matrix = qrMatrix,
+                modifier = Modifier.size(168.dp),
+            )
+            Text(
+                text = strings.authScanQrHint,
+                fontSize = typo.fontSizeLabelS,
+                color = colors.controlsColorPrimaryTextEnabled,
+                textAlign = TextAlign.Center,
+            )
+        }
+
         Text(
             text = strings.authEnterCodeAt(deviceCode.url),
             fontSize = typo.fontSizeLabelM,
@@ -403,82 +462,49 @@ private fun DeviceCodeBlock(
 }
 
 @Composable
-fun ProfileScreen(
-    status: AccountStatusResult,
-    platformName: String,
-    onLogout: () -> Unit,
+private fun DeviceQrCodeCard(
+    matrix: QrCodeMatrix,
+    modifier: Modifier = Modifier,
 ) {
-    val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
-    val typo = YaWaveTheme.typography
-    val account = status.account
-    val hasPlus = status.plus?.hasPlus == true
-    val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
-    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
-
+    val colors = YaWaveTheme.colors
+    val cardShape = RoundedCornerShape(sizes.radiusSizeL)
+    val quietZoneModules = 4
+    val totalModules = matrix.size + quietZoneModules * 2
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledBasic)
-            .safeDrawingPadding()
-            .padding(sizes.spacerSizeXxl),
+        modifier = modifier
+            .clip(cardShape)
+            .background(Color.White)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(colors.backgroundColorPrimaryEnabledContent)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
-                .padding(sizes.spacerSizeXxxl),
-            verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
-        ) {
-            Text(
-                text = "YaWave",
-                fontFamily = typo.headlineFontFamily,
-                fontSize = typo.fontSizeHeadlineM,
-                fontWeight = FontWeight.Bold,
-                color = colors.controlsColorPrimaryDefaultEnabled,
-            )
-            YaDivider(color = colors.outlineColorPrimaryDisabled)
-            Text(
-                text = account?.bestName ?: strings.userFallback,
-                fontSize = typo.fontSizeHeadlineXs,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            if (!account?.login.isNullOrBlank()) {
-                Text(
-                    text = "@${account.login}  •  UID: ${account.uid}",
-                    fontSize = typo.fontSizeLabelS,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                )
-            }
-            Text(
-                text = strings.authPlatform(platformName),
-                fontSize = typo.fontSizeLabelXs,
-                color = colors.controlsColorPrimaryTextDisabled,
-            )
-            Spacer(modifier = Modifier.height(sizes.spacerSizeXs))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(pillShape)
-                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                    .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onLogout),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = strings.logout,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val side = minOf(size.width, size.height)
+            val offsetX = (size.width - side) / 2f
+            val offsetY = (size.height - side) / 2f
+            val cellSize = side / totalModules.toFloat()
+            val moduleColor = Color(0xFF111111)
+            for (y in 0 until matrix.size) {
+                var x = 0
+                while (x < matrix.size) {
+                    if (!matrix[x, y]) {
+                        x++
+                        continue
+                    }
+                    val startX = x
+                    while (x < matrix.size && matrix[x, y]) {
+                        x++
+                    }
+                    val left = floor(offsetX + (startX + quietZoneModules) * cellSize)
+                    val right = ceil(offsetX + (x + quietZoneModules) * cellSize)
+                    val top = floor(offsetY + (y + quietZoneModules) * cellSize)
+                    val bottom = ceil(offsetY + (y + 1 + quietZoneModules) * cellSize)
+                    drawRect(
+                        color = moduleColor,
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, bottom - top),
+                    )
+                }
             }
         }
     }

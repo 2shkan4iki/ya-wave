@@ -38,6 +38,80 @@ data class VibePalette(
             bottom = VibeHsl(300.0, 1.0, 0.5),
         )
 
+        /** Seasonal winter palette: snow-white, frosted cyan, and glacial ice blue. */
+        val WINTER = VibePalette(
+            top = VibeHsl(200.0, 0.85, 0.90),
+            middle = VibeHsl(196.0, 0.92, 0.62),
+            bottom = VibeHsl(216.0, 0.88, 0.44),
+        )
+
+        /**
+         * Seasonal winter palette tinted by the active track color while preserving
+         * the icy, snowy winter character (frost-white top, aurora-tinted middle, glacial bottom).
+         */
+        fun winterFromRgb(rgb: RgbColor?): VibePalette {
+            if (rgb == null) return WINTER
+            val (trackH, trackS100, trackL100) = rgbToHsl(rgb.r, rgb.g, rgb.b)
+            val trackS = (trackS100 / 100.0).coerceIn(0.0, 1.0)
+            val trackL = (trackL100 / 100.0).coerceIn(0.0, 1.0)
+            // If the track color is nearly neutral/achromatic, keep pure winter hues.
+            val chromaScale = (trackS / 0.25).coerceIn(0.0, 1.0)
+
+            fun blendWinter(
+                base: VibeHsl,
+                hueWeight: Double,
+                satWeight: Double,
+                lightWeight: Double,
+                minS: Double,
+                maxS: Double,
+                minL: Double,
+                maxL: Double,
+            ): VibeHsl {
+                val h = lerpHue(base.h, trackH, hueWeight * chromaScale)
+                val s = (base.s + (trackS - base.s) * satWeight).coerceIn(minS, maxS)
+                val l = (base.l + (trackL - base.l) * lightWeight).coerceIn(minL, maxL)
+                return VibeHsl(h = h, s = s, l = l)
+            }
+
+            return VibePalette(
+                top = blendWinter(
+                    base = WINTER.top,
+                    hueWeight = 0.22,
+                    satWeight = 0.20,
+                    lightWeight = 0.08,
+                    minS = 0.55,
+                    maxS = 0.88,
+                    minL = 0.85,
+                    maxL = 0.93,
+                ),
+                middle = blendWinter(
+                    base = WINTER.middle,
+                    hueWeight = 0.48,
+                    satWeight = 0.30,
+                    lightWeight = 0.18,
+                    minS = 0.62,
+                    maxS = 0.95,
+                    minL = 0.54,
+                    maxL = 0.68,
+                ),
+                bottom = blendWinter(
+                    base = WINTER.bottom,
+                    hueWeight = 0.36,
+                    satWeight = 0.28,
+                    lightWeight = 0.18,
+                    minS = 0.58,
+                    maxS = 0.92,
+                    minL = 0.36,
+                    maxL = 0.50,
+                ),
+            )
+        }
+
+        private fun lerpHue(fromDeg: Double, toDeg: Double, t: Double): Double {
+            val delta = (((toDeg - fromDeg) % 360.0) + 540.0) % 360.0 - 180.0
+            return ((fromDeg + delta * t) % 360.0 + 360.0) % 360.0
+        }
+
         /** Derive palette colors from the active track or vibe accent color. */
         fun fromRgb(rgb: RgbColor): VibePalette {
             val (h, s, l) = rgbToHsl(rgb.r, rgb.g, rgb.b)
@@ -129,6 +203,68 @@ class VibeUniforms(
     val audio: FloatArray = FloatArray(3),
     val react: FloatArray = FloatArray(3),
 )
+
+private const val STATIC_VIBE_TIME = 123.6f
+private const val STATIC_WAVE_RES = 256
+
+/**
+ * Build settled [VibeUniforms] for a static (non-animated) Light Mode render of the real My Vibe shader.
+ */
+fun buildStaticVibeUniforms(palette: VibePalette): VibeUniforms {
+    val bottomRgb = hslToRgb(palette.bottom.h, palette.bottom.s, palette.bottom.l)
+    val middleRgb = hslToRgb(palette.middle.h, palette.middle.s, palette.middle.l)
+    val topRgb = hslToRgb(palette.top.h, palette.top.s, palette.top.l)
+    val colors = FloatArray(18)
+    fun fill(rgb: DoubleArray, offset: Int) {
+        colors[offset] = rgb[0].toFloat()
+        colors[offset + 1] = rgb[1].toFloat()
+        colors[offset + 2] = rgb[2].toFloat()
+    }
+    fill(bottomRgb, 0)
+    fill(middleRgb, 3)
+    fill(topRgb, 6)
+    fill(bottomRgb, 9)
+    fill(middleRgb, 12)
+    fill(topRgb, 15)
+    return VibeUniforms(
+        time = STATIC_VIBE_TIME,
+        colors = colors,
+        audio = floatArrayOf(0.24f, 0.20f, 0.16f),
+        react = floatArrayOf(0f, 0f, 0f),
+    )
+}
+
+/**
+ * Stateless, thread-safe render of a single static Wave frame for [palette].
+ */
+fun renderStaticWaveBitmap(palette: VibePalette): ImageBitmap {
+    val renderer = OriginalVibeRenderer(res = STATIC_WAVE_RES, grid = 2)
+    renderer.renderFrame(buildStaticVibeUniforms(palette))
+    return createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
+}
+
+/**
+ * Lightweight UI-thread LRU cache for static Light Mode Wave bitmaps keyed by [VibePalette].
+ */
+internal object StaticWaveBitmapCache {
+    private const val MAX_ENTRIES = 8
+    private val entries = LinkedHashMap<VibePalette, ImageBitmap>()
+
+    fun get(palette: VibePalette): ImageBitmap? {
+        val hit = entries.remove(palette) ?: return null
+        entries[palette] = hit
+        return hit
+    }
+
+    fun put(palette: VibePalette, bitmap: ImageBitmap) {
+        entries.remove(palette)
+        entries[palette] = bitmap
+        while (entries.size > MAX_ENTRIES) {
+            val oldestKey = entries.keys.firstOrNull() ?: break
+            entries.remove(oldestKey)
+        }
+    }
+}
 
 class VibeWorkerState(initialTime: Double = 123.0) {
     private val energy = VibeTween(0.2, 1000.0)

@@ -48,13 +48,18 @@ private class AndroidConnectivityMonitor(
         }
         callback = networkCallback
         _networkAvailable.value = hasValidatedNetwork()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback)
-        } else {
-            connectivityManager.registerNetworkCallback(
-                NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
-                networkCallback,
-            )
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            } else {
+                connectivityManager.registerNetworkCallback(
+                    NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+                    networkCallback,
+                )
+            }
+        }
+        if (registered.isFailure) {
+            callback = null
         }
     }
 
@@ -150,7 +155,13 @@ private class FixedScreenLockMonitor(locked: Boolean) : PlatformScreenLockMonito
     override fun stop() = Unit
 }
 
+@Volatile
+private var lastAppliedThemeMode: ThemeMode? = null
+
 actual fun applyPlatformTheme(mode: ThemeMode) {
+    if (lastAppliedThemeMode == mode) return
+    lastAppliedThemeMode = mode
+
     val appCompatMode = when (mode) {
         ThemeMode.System -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         ThemeMode.Light -> AppCompatDelegate.MODE_NIGHT_NO

@@ -1,7 +1,7 @@
 package com.yawave.app.offline
 
-import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.OfflineTrackOwner
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -12,8 +12,8 @@ const val OFFLINE_RESERVE_UNLIMITED: Long = Long.MAX_VALUE
 
 @Serializable
 data class OfflineWaveSettings(
-    val autoWaveEnabled: Boolean = true,
-    val autoLikesEnabled: Boolean = true,
+    val autoWaveEnabled: Boolean = false,
+    val autoLikesEnabled: Boolean = false,
     val quotaBytes: Long = 1_000_000_000L,
 ) {
     init { require(quotaBytes > 0L) }
@@ -75,6 +75,8 @@ data class OfflineWaveSnapshot(
     val serverData: List<Int> = emptyList(),
     val serverDataSessionId: String = "",
     val serverDataBatchId: String = "",
+    val apiCooldownUntilMs: Long = 0L,
+    val apiCooldownKind: String = "",
 ) {
     fun withFeedback(event: OfflineWaveFeedback): OfflineWaveSnapshot =
         if (feedback.any { it.eventId == event.eventId }) this
@@ -107,30 +109,137 @@ class InMemoryOfflineWaveStore : OfflineWaveStore {
 internal class JsonOfflineWaveStore(
     private val read: suspend (String) -> String?,
     private val write: suspend (String, String) -> Unit,
+    private val readBinary: (suspend (String) -> ByteArray?)? = null,
+    private val writeBinary: (suspend (String, ByteArray) -> Unit)? = null,
+    private val deleteBinary: (suspend (String) -> Unit)? = null,
 ) : OfflineWaveStore {
+    private class PersistedBinaries(
+        var program: List<Int>? = null,
+        var machineState: List<Int>? = null,
+        var serverData: List<Int>? = null,
+    )
+
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val cache = mutableMapOf<String, OfflineWaveSnapshot>()
+    private val persistedBinaries = mutableMapOf<String, PersistedBinaries>()
 
-    private suspend fun readSnapshot(uid: String): OfflineWaveSnapshot {
-        val raw = read(offlineWaveAccountKey(uid)) ?: return OfflineWaveSnapshot()
-        return json.decodeFromString<OfflineWaveSnapshot>(raw).also {
+    private suspend fun readSnapshotLocked(key: String): OfflineWaveSnapshot {
+        cache[key]?.let { return it }
+        val raw = read(key) ?: return OfflineWaveSnapshot().also { cache[key] = it }
+        val base = json.decodeFromString<OfflineWaveSnapshot>(raw).also {
             check(it.schemaVersion == 1) { "Unsupported offline wave snapshot version: ${it.schemaVersion}" }
+        }
+        val readBin = readBinary
+        val hydrated = if (readBin != null) {
+            val programBytes = readBin("$key.program.bin")
+            val ramBytes = readBin("$key.ram.bin")
+            val serverBytes = readBin("$key.server.bin")
+            val program = if (programBytes != null) decodeIntListLe(programBytes) else base.program
+            val machineState = if (ramBytes != null) decodeIntListLe(ramBytes) else base.machineState
+            val serverData = if (serverBytes != null) decodeIntListLe(serverBytes) else base.serverData
+            persistedBinaries[key] = PersistedBinaries(
+                program = if (programBytes != null) program else if (program.isEmpty()) emptyList() else null,
+                machineState = if (ramBytes != null) machineState else if (machineState.isEmpty()) emptyList() else null,
+                serverData = if (serverBytes != null) serverData else if (serverData.isEmpty()) emptyList() else null,
+            )
+            if (programBytes != null || ramBytes != null || serverBytes != null) {
+                base.copy(program = program, machineState = machineState, serverData = serverData)
+            } else {
+                base
+            }
+        } else {
+            base
+        }
+        cache[key] = hydrated
+        return hydrated
+    }
+
+    private suspend fun writeSidecarIfChanged(
+        fileName: String,
+        current: List<Int>,
+        last: List<Int>?,
+        writeBin: suspend (String, ByteArray) -> Unit,
+    ) {
+        if (last === current || last == current) return
+        if (current.isEmpty()) {
+            val deleteBin = deleteBinary
+            if (deleteBin != null) deleteBin(fileName) else writeBin(fileName, ByteArray(0))
+        } else {
+            writeBin(fileName, encodeIntListLe(current))
         }
     }
 
-    override suspend fun load(uid: String): OfflineWaveSnapshot = mutex.withLock { readSnapshot(uid) }
+    private suspend fun writeSnapshotLocked(key: String, snapshot: OfflineWaveSnapshot) {
+        val writeBin = writeBinary
+        if (writeBin != null) {
+            val bin = persistedBinaries.getOrPut(key) { PersistedBinaries() }
+            writeSidecarIfChanged("$key.program.bin", snapshot.program, bin.program, writeBin)
+            writeSidecarIfChanged("$key.ram.bin", snapshot.machineState, bin.machineState, writeBin)
+            writeSidecarIfChanged("$key.server.bin", snapshot.serverData, bin.serverData, writeBin)
+            val jsonPayload = if (
+                snapshot.program.isEmpty() && snapshot.machineState.isEmpty() && snapshot.serverData.isEmpty()
+            ) {
+                snapshot
+            } else {
+                snapshot.copy(program = emptyList(), machineState = emptyList(), serverData = emptyList())
+            }
+            write(key, json.encodeToString(jsonPayload))
+            bin.program = snapshot.program
+            bin.machineState = snapshot.machineState
+            bin.serverData = snapshot.serverData
+        } else {
+            write(key, json.encodeToString(snapshot))
+        }
+        cache[key] = snapshot
+    }
+
+    override suspend fun load(uid: String): OfflineWaveSnapshot = mutex.withLock {
+        readSnapshotLocked(offlineWaveAccountKey(uid))
+    }
 
     override suspend fun save(uid: String, snapshot: OfflineWaveSnapshot) = mutex.withLock {
-        write(offlineWaveAccountKey(uid), json.encodeToString(snapshot))
+        writeSnapshotLocked(offlineWaveAccountKey(uid), snapshot)
     }
 
     override suspend fun update(uid: String, transform: (OfflineWaveSnapshot) -> OfflineWaveSnapshot): OfflineWaveSnapshot =
         mutex.withLock {
-            val previous = readSnapshot(uid)
+            val key = offlineWaveAccountKey(uid)
+            val previous = readSnapshotLocked(key)
             val updated = transform(previous)
-            if (updated != previous) write(offlineWaveAccountKey(uid), json.encodeToString(updated))
+            if (updated != previous) writeSnapshotLocked(key, updated)
             updated
         }
+}
+
+private fun encodeIntListLe(values: List<Int>): ByteArray {
+    val bytes = ByteArray(values.size * 4)
+    var offset = 0
+    for (i in values.indices) {
+        val v = values[i]
+        bytes[offset] = (v and 0xff).toByte()
+        bytes[offset + 1] = ((v ushr 8) and 0xff).toByte()
+        bytes[offset + 2] = ((v ushr 16) and 0xff).toByte()
+        bytes[offset + 3] = ((v ushr 24) and 0xff).toByte()
+        offset += 4
+    }
+    return bytes
+}
+
+private fun decodeIntListLe(bytes: ByteArray): List<Int> {
+    if (bytes.isEmpty() || bytes.size % 4 != 0) return emptyList()
+    val count = bytes.size / 4
+    val list = ArrayList<Int>(count)
+    var offset = 0
+    for (i in 0 until count) {
+        val v = (bytes[offset].toInt() and 0xff) or
+            ((bytes[offset + 1].toInt() and 0xff) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xff) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xff) shl 24)
+        list.add(v)
+        offset += 4
+    }
+    return list
 }
 
 /** UTF-8 hex preserves account identity and cannot escape the selected storage directory. */

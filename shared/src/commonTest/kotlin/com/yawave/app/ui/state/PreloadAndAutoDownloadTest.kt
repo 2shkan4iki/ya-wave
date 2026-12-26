@@ -5,6 +5,7 @@ import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.getPlatform
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
@@ -12,6 +13,7 @@ import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.offline.InMemoryOfflineWaveStore
 import com.yawave.app.offline.OfflineWaveSettings
@@ -164,11 +166,12 @@ class PreloadAndAutoDownloadTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val fake = FakeAudioPlayer()
         val store = AppStore(
             api = api,
             scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = 1L), plus = PlusInfo(hasPlus = true)),
             audioPlayer = fake,
             offlineWaveStorage = InMemoryOfflineWaveStore(),
             offlineReactionStorage = InMemoryOfflineReactionStorage(),
@@ -251,7 +254,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val fake = FakeAudioPlayer()
         val waveStore = InMemoryOfflineWaveStore()
         waveStore.update(uid) { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
@@ -278,7 +281,7 @@ class PreloadAndAutoDownloadTest {
 
             fake.emitPosition(42.5f)
             runCurrent()
-            assertEquals(42.5f, store.state.value.player.positionSec)
+            assertEquals(42.5f, store.playbackPositionSec.value)
 
             // Finish download while smoothly playing; must NOT reload/interrupt active playback (zero hiccup).
             downloadGate.complete(Unit)
@@ -290,7 +293,7 @@ class PreloadAndAutoDownloadTest {
                 assertEquals(setOf(OfflineTrackOwner.AutoLikes), meta.owners)
                 assertEquals(1, fake.loadedUrls.size)
                 assertTrue(store.state.value.player.isPlaying)
-                assertEquals(42.5f, store.state.value.player.positionSec)
+                assertEquals(42.5f, store.playbackPositionSec.value)
 
                 // Replaying/selecting the track afterwards uses the local OFFLINE file directly.
                 store.playQueue(listOf(likedTrack), 0)
@@ -341,7 +344,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val fake = FakeAudioPlayer()
         val waveStore = InMemoryOfflineWaveStore()
         waveStore.update(uid) { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
@@ -422,7 +425,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val fake = FakeAudioPlayer()
         val waveStore = InMemoryOfflineWaveStore()
         waveStore.update(uid) { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
@@ -501,7 +504,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val fake = FakeAudioPlayer()
         val store = AppStore(
             api = api,
@@ -588,7 +591,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val fake = FakeAudioPlayer().apply {
             failOnUrl = { it.startsWith(FckCensorService.KAJITSY_MIRROR_ORIGIN) }
         }
@@ -746,7 +749,7 @@ class PreloadAndAutoDownloadTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val store = AppStore(
             api = api,
             scope = backgroundScope,

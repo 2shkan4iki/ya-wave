@@ -125,9 +125,12 @@ internal class SmtcTimelineSyncCoordinator(
         }
     }
 
+    private fun metadataIdentityKey(metadata: PlatformMediaMetadata?): NowPlayingSyncTracker.PublishKey? =
+        metadata?.toPublishKey()?.copy(rateHundredths = 0, isBuffering = false)
+
     fun recordMetadataPublished(metadata: PlatformMediaMetadata?) {
         synchronized(lock) {
-            lastMetadataKey = metadata?.toPublishKey()
+            lastMetadataKey = metadataIdentityKey(metadata)
             tracker.recordPublished(metadata)
             lastPushMs = if (metadata != null) clockMs() else Long.MIN_VALUE
         }
@@ -135,7 +138,7 @@ internal class SmtcTimelineSyncCoordinator(
 
     fun shouldPushTimelineOnly(metadata: PlatformMediaMetadata): Boolean {
         synchronized(lock) {
-            val key = metadata.toPublishKey()
+            val key = metadataIdentityKey(metadata)
             // Metadata/play-state changes are published via updateMetadata() in LaunchedEffect.
             if (key != lastMetadataKey) return false
 
@@ -144,7 +147,7 @@ internal class SmtcTimelineSyncCoordinator(
                 lastPushMs = now
                 return true
             }
-            if (metadata.isPlaying && lastPushMs != Long.MIN_VALUE && (now - lastPushMs) >= periodicRefreshMs) {
+            if (metadata.isPlaying && !metadata.isBuffering && lastPushMs != Long.MIN_VALUE && (now - lastPushMs) >= periodicRefreshMs) {
                 tracker.recordPublished(metadata)
                 lastPushMs = now
                 return true
@@ -176,36 +179,6 @@ internal interface SmtcShcore : StdCallLibrary {
     ): Int
 }
 
-internal interface SmtcKernel32 : StdCallLibrary {
-    fun GetModuleHandleW(lpModuleName: WString?): Pointer?
-}
-
-internal interface SmtcUser32 : StdCallLibrary {
-    fun RegisterClassExW(lpwcx: WndClassExW): Short
-    fun UnregisterClassW(lpClassName: WString, hInstance: Pointer?): Boolean
-    fun CreateWindowExW(
-        dwExStyle: Int,
-        lpClassName: WString,
-        lpWindowName: WString,
-        dwStyle: Int,
-        x: Int,
-        y: Int,
-        nWidth: Int,
-        nHeight: Int,
-        hWndParent: Pointer?,
-        hMenu: Pointer?,
-        hInstance: Pointer?,
-        lpParam: Pointer?,
-    ): Pointer?
-    fun DestroyWindow(hWnd: Pointer): Boolean
-    fun DefWindowProcW(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
-    fun GetMessageW(lpMsg: WinMsg, hWnd: Pointer?, wMsgFilterMin: Int, wMsgFilterMax: Int): Int
-    fun TranslateMessage(lpMsg: WinMsg): Boolean
-    fun DispatchMessageW(lpMsg: WinMsg): Pointer?
-    fun PostMessageW(hWnd: Pointer, msg: Int, wParam: Pointer?, lParam: Pointer?): Boolean
-    fun PostQuitMessage(nExitCode: Int)
-}
-
 internal interface QiCallback : StdCallLibrary.StdCallCallback {
     fun invoke(thisPtr: Pointer?, riid: Pointer?, ppvObject: Pointer?): Int
 }
@@ -216,45 +189,6 @@ internal interface RefCallback : StdCallLibrary.StdCallCallback {
 
 internal interface InvokeCallback : StdCallLibrary.StdCallCallback {
     fun invoke(thisPtr: Pointer?, sender: Pointer?, args: Pointer?): Int
-}
-
-internal interface SmtcWindowProc : StdCallLibrary.StdCallCallback {
-    fun invoke(windowHandle: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
-}
-
-internal class WndClassExW : Structure() {
-    @JvmField var cbSize: Int = 0
-    @JvmField var style: Int = 0
-    @JvmField var lpfnWndProc: SmtcWindowProc? = null
-    @JvmField var cbClsExtra: Int = 0
-    @JvmField var cbWndExtra: Int = 0
-    @JvmField var hInstance: Pointer? = null
-    @JvmField var hIcon: Pointer? = null
-    @JvmField var hCursor: Pointer? = null
-    @JvmField var hbrBackground: Pointer? = null
-    @JvmField var lpszMenuName: WString? = null
-    @JvmField var lpszClassName: WString? = null
-    @JvmField var hIconSm: Pointer? = null
-
-    override fun getFieldOrder(): List<String> = listOf(
-        "cbSize", "style", "lpfnWndProc", "cbClsExtra", "cbWndExtra",
-        "hInstance", "hIcon", "hCursor", "hbrBackground",
-        "lpszMenuName", "lpszClassName", "hIconSm",
-    )
-}
-
-internal class WinMsg : Structure() {
-    @JvmField var hwnd: Pointer? = null
-    @JvmField var message: Int = 0
-    @JvmField var wParam: Pointer? = null
-    @JvmField var lParam: Pointer? = null
-    @JvmField var time: Int = 0
-    @JvmField var ptX: Int = 0
-    @JvmField var ptY: Int = 0
-
-    override fun getFieldOrder(): List<String> = listOf(
-        "hwnd", "message", "wParam", "lParam", "time", "ptX", "ptY",
-    )
 }
 
 internal data class WindowsMediaCallbacks(
@@ -284,7 +218,7 @@ internal class WindowsMediaController(
     private var hwnd: Pointer? = null
 
     @Volatile
-    private var user32: SmtcUser32? = null
+    private var user32: Win32MessageWindowUser32? = null
 
     fun start(): Boolean {
         if (!isWindows() || closed.get()) return false
@@ -361,7 +295,7 @@ internal class WindowsMediaController(
 
     private fun runStaLoop(initDone: CountDownLatch, initOk: AtomicBoolean) {
         var combase: SmtcCombase? = null
-        var u32: SmtcUser32? = null
+        var u32: Win32MessageWindowUser32? = null
         var hInstance: Pointer? = null
         var className: String? = null
         var window: Pointer? = null
@@ -372,8 +306,8 @@ internal class WindowsMediaController(
             val cb = Native.load("combase", SmtcCombase::class.java)
             val shlwapi = Native.load("shlwapi", SmtcShlwapi::class.java)
             val shcore = Native.load("shcore", SmtcShcore::class.java)
-            val k32 = Native.load("kernel32", SmtcKernel32::class.java)
-            val user = Native.load("user32", SmtcUser32::class.java)
+            val k32 = Native.load("kernel32", Win32Kernel32::class.java)
+            val user = Native.load("user32", Win32MessageWindowUser32::class.java)
             combase = cb
             u32 = user
             user32 = user
@@ -384,52 +318,34 @@ internal class WindowsMediaController(
 
             hInstance = k32.GetModuleHandleW(null)
             val uniqueClass = "YaWaveSmtcWindow_${CLASS_COUNTER.incrementAndGet()}"
-            val classNameW = WString(uniqueClass)
-
             // Hold strong reference to window proc for the lifetime of the hidden window.
-            val wndProc = object : SmtcWindowProc {
-                override fun invoke(windowHandle: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer? {
+            val wndProc = object : Win32WindowProc {
+                override fun invoke(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer? {
                     return when (uMsg) {
                         WM_DRAIN_QUEUE -> {
                             drainQueue()
                             null
                         }
                         WM_CLOSE -> {
-                            if (windowHandle != null) user.DestroyWindow(windowHandle)
+                            if (hWnd != null) user.DestroyWindow(hWnd)
                             null
                         }
                         WM_DESTROY -> {
                             user.PostQuitMessage(0)
                             null
                         }
-                        else -> user.DefWindowProcW(windowHandle, uMsg, wParam, lParam)
+                        else -> user.DefWindowProcW(hWnd, uMsg, wParam, lParam)
                     }
                 }
             }
 
-            val wc = WndClassExW().apply {
-                this.lpfnWndProc = wndProc
-                this.hInstance = hInstance
-                this.lpszClassName = classNameW
-                this.cbSize = size()
-            }
-            if (user.RegisterClassExW(wc).toInt() == 0) return
-            className = uniqueClass
-
-            // Top-level WS_OVERLAPPEDWINDOW without WS_VISIBLE (SMTC requires a non-message-only top-level HWND).
-            window = user.CreateWindowExW(
-                0,
-                classNameW,
-                WString("YaWave SMTC"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                0,
-                0,
-                null,
-                null,
-                hInstance,
-                null,
+            window = registerAndCreateHiddenWindow(
+                user = user,
+                hInstance = hInstance,
+                className = uniqueClass,
+                windowTitle = "YaWave SMTC",
+                wndProc = wndProc,
+                onClassRegistered = { className = it },
             ) ?: return
             hwnd = window
 
@@ -451,13 +367,7 @@ internal class WindowsMediaController(
             initOk.set(true)
             initDone.countDown()
 
-            val msg = WinMsg()
-            while (true) {
-                val res = user.GetMessageW(msg, null, 0, 0)
-                if (res <= 0) break
-                user.TranslateMessage(msg)
-                user.DispatchMessageW(msg)
-            }
+            runWin32MessageLoop(user)
             // Keep wndProc reachable until message loop terminates.
             @Suppress("UNUSED_EXPRESSION")
             wndProc
@@ -685,7 +595,7 @@ private class StaSmtcSession(
         }
 
         smtc2?.let { s2 ->
-            vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, 1.0)
+            vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, resolveSmtcPlaybackRate(metadata))
             vtableCall(s2, SMTC2_PUT_SHUFFLE_ENABLED, if (metadata.isShuffled) 1.toByte() else 0.toByte())
             vtableCall(s2, SMTC2_PUT_AUTO_REPEAT_MODE, mapRepeatModeToSmtcAutoRepeatMode(metadata.repeatMode))
         }
@@ -694,8 +604,19 @@ private class StaSmtcSession(
 
     fun applyTimeline(metadata: PlatformMediaMetadata) {
         val s2 = smtc2 ?: return
+        vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, resolveSmtcPlaybackRate(metadata))
         applyTimelineTicks(s2, computeSmtcTimelineTicks(metadata.durationMs, metadata.positionMs))
     }
+
+    private fun resolveSmtcPlaybackRate(metadata: PlatformMediaMetadata): Double =
+        if (metadata.isPlaying && !metadata.isBuffering) {
+            metadata.playbackRate.toDouble()
+                .takeIf { it.isFinite() && it > 0.0 }
+                ?.coerceIn(0.25, 4.0)
+                ?: 1.0
+        } else {
+            0.0
+        }
 
     private fun applyTimelineTicks(s2: Pointer, ticks: SmtcTimelineTicks) {
         val props = getOrCreateTimelineProperties() ?: return
@@ -911,10 +832,6 @@ private val CLASS_COUNTER = AtomicInteger(0)
 private const val RO_INIT_SINGLETHREADED = 0
 private const val BSOS_DEFAULT = 0
 
-private const val WS_OVERLAPPEDWINDOW = 0x00CF0000
-private const val WM_DESTROY = 0x0002
-private const val WM_CLOSE = 0x0010
-private const val WM_APP = 0x8000
 private const val WM_DRAIN_QUEUE = WM_APP + 1
 
 private const val S_OK = 0

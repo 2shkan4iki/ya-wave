@@ -1,10 +1,10 @@
 package com.yawave.app.offline.tinyml
 
-import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CancellationException
 
 class TinyMlWaveTest {
     @Test

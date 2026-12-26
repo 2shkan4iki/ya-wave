@@ -12,12 +12,21 @@ internal fun classifyMouseNavButton(
     button: PointerButton?,
     isBackPressed: Boolean,
     isForwardPressed: Boolean,
-): MouseNavDirection? {
-    // Windows/Wayland: AWT button 4/5 -> PointerButton(3)/PointerButton(4) (Back/Forward).
-    // Linux X11: AWT button 8/9 -> PointerButton(7)/PointerButton(8).
-    val isBack = button == PointerButton.Back || button == PointerButton(7) || isBackPressed
-    val isForward = button == PointerButton.Forward || button == PointerButton(8) || isForwardPressed
-    return when {
+    isX11Toolkit: Boolean = isX11AwtToolkit(),
+): MouseNavDirection? = if (isX11Toolkit) {
+    // OpenJDK XToolkit (X11/XWayland): AWT button 6/7 (X11 Back/Forward 8/9) maps to
+    // PointerButton(5)/PointerButton(6). Ignore PointerButton.Back/Forward and
+    // isBackPressed/isForwardPressed because AWT 4/5 are horizontal scroll wheel (X11 6/7).
+    when (button) {
+        PointerButton(5) -> MouseNavDirection.Back
+        PointerButton(6) -> MouseNavDirection.Forward
+        else -> null
+    }
+} else {
+    // Windows (WToolkit), macOS (LWCToolkit), and native Wayland (WLToolkit).
+    val isBack = button == PointerButton.Back || isBackPressed
+    val isForward = button == PointerButton.Forward || isForwardPressed
+    when {
         isBack -> MouseNavDirection.Back
         isForward -> MouseNavDirection.Forward
         else -> null

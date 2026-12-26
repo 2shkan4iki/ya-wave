@@ -13,6 +13,8 @@ data class MediaPlaybackSnapshot(
     val positionMs: Long,
     val isPlaying: Boolean,
     val isLiked: Boolean = false,
+    val playbackRate: Float = 1f,
+    val isBuffering: Boolean = false,
 )
 
 /** Whether the media session's track description or artwork needs publishing. */

@@ -10,8 +10,10 @@ import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlin.math.roundToLong
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
@@ -21,13 +23,27 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSLock
+import platform.Foundation.NSNumber
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
+import platform.Foundation.NSUserDomainMask
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.dataWithContentsOfURL
+import platform.Foundation.timeIntervalSince1970
+import platform.Foundation.writeToFile
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -59,6 +75,7 @@ internal actual fun PlatformMediaControlsEffect(
     onSetShuffle: (Boolean) -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
+    timelineFlow: StateFlow<MediaTimelineState>?,
     api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
@@ -137,8 +154,8 @@ internal actual fun PlatformMediaControlsEffect(
 
     // Collect StateFlow directly on Dispatchers.Main so Now Playing updates even when
     // iOS pauses Compose recomposition (CADisplayLink) in the background.
-    DisposableEffect(stateFlow, api) {
-        controller.bind(stateFlow = stateFlow, api = api)
+    DisposableEffect(stateFlow, timelineFlow, api) {
+        controller.bind(stateFlow = stateFlow, timelineFlow = timelineFlow, api = api)
         onDispose {
             controller.unbind()
         }
@@ -153,8 +170,148 @@ internal actual fun PlatformMediaControlsEffect(
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private object NowPlayingCoverDiskCache {
+    private const val DIR_NAME = "ya-wave-nowplaying-covers"
+    private const val MAX_BYTES = 20L * 1024L * 1024L
+    private const val PRUNE_TARGET_BYTES = 16L * 1024L * 1024L
+    private val lock = NSLock()
+
+    private fun cacheDirPath(): String? {
+        val caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory,
+            NSUserDomainMask,
+            true,
+        ).firstOrNull() as? String ?: return null
+        return "$caches/$DIR_NAME"
+    }
+
+    private fun fileNameForUrl(url: String): String {
+        var hash = 14695981039346656037uL
+        val prime = 1099511628211uL
+        for (byte in url.encodeToByteArray()) {
+            hash = hash xor byte.toUByte().toULong()
+            hash *= prime
+        }
+        return "cover_${hash.toString(16)}.img"
+    }
+
+    private fun ensureDir(path: String): Boolean {
+        val fm = NSFileManager.defaultManager
+        if (fm.fileExistsAtPath(path)) return true
+        return fm.createDirectoryAtPath(
+            path = path,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+    }
+
+    fun load(url: String): NSData? {
+        val dir = cacheDirPath() ?: return null
+        val path = "$dir/${fileNameForUrl(url)}"
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        if (data.length == 0uL) return null
+        runCatching {
+            NSFileManager.defaultManager.setAttributes(
+                attributes = mapOf<Any?, Any?>(NSFileModificationDate to NSDate()),
+                ofItemAtPath = path,
+                error = null,
+            )
+        }
+        return data
+    }
+
+    fun save(url: String, data: NSData) {
+        if (data.length == 0uL) return
+        val dir = cacheDirPath() ?: return
+        val name = fileNameForUrl(url)
+        lock.lock()
+        try {
+            if (!ensureDir(dir)) return
+            val path = "$dir/$name"
+            if (data.writeToFile(path, atomically = true)) {
+                pruneIfNeededLocked(dir = dir, protectedFileName = name)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun remove(url: String) {
+        val dir = cacheDirPath() ?: return
+        val path = "$dir/${fileNameForUrl(url)}"
+        lock.lock()
+        try {
+            NSFileManager.defaultManager.removeItemAtPath(path, error = null)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun clear(): Int {
+        val dir = cacheDirPath() ?: return 0
+        lock.lock()
+        try {
+            val fm = NSFileManager.defaultManager
+            val names = fm.contentsOfDirectoryAtPath(dir, error = null)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            var removed = 0
+            for (name in names) {
+                if (fm.removeItemAtPath("$dir/$name", error = null)) {
+                    removed++
+                }
+            }
+            fm.removeItemAtPath(dir, error = null)
+            return removed
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun pruneIfNeededLocked(dir: String, protectedFileName: String) {
+        val fm = NSFileManager.defaultManager
+        val names = fm.contentsOfDirectoryAtPath(dir, error = null)
+            ?.mapNotNull { it as? String }
+            .orEmpty()
+        if (names.isEmpty()) return
+
+        data class Entry(val name: String, val path: String, val size: Long, val mtime: Double)
+
+        var totalBytes = 0L
+        val entries = ArrayList<Entry>(names.size)
+        for (name in names) {
+            val path = "$dir/$name"
+            val attrs = fm.attributesOfItemAtPath(path, error = null) ?: continue
+            val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+            val mtime = (attrs[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
+            totalBytes += size
+            entries += Entry(name = name, path = path, size = size, mtime = mtime)
+        }
+        if (totalBytes <= MAX_BYTES) return
+
+        entries.sortBy { it.mtime }
+        for (entry in entries) {
+            if (totalBytes <= PRUNE_TARGET_BYTES) break
+            if (entry.name == protectedFileName) continue
+            if (fm.removeItemAtPath(entry.path, error = null)) {
+                totalBytes = (totalBytes - entry.size).coerceAtLeast(0L)
+            }
+        }
+    }
+}
+
+internal fun clearNowPlayingCoverCache(): Int = NowPlayingCoverDiskCache.clear()
+
+internal actual fun clearPlatformMediaCaches(): Int {
+    val animatedRemoved = runCatching { IosAnimatedArtworkBridge.handler?.clearCache() ?: 0 }.getOrDefault(0)
+    val coversRemoved = runCatching { clearNowPlayingCoverCache() }.getOrDefault(0)
+    return animatedRemoved + coversRemoved
+}
+
+@OptIn(ExperimentalForeignApi::class)
 private class IosNowPlayingController {
-    private val syncTracker = NowPlayingSyncTracker()
+    private val syncTracker = NowPlayingSyncTracker(driftThresholdMs = 500L)
     private val clipsApi = ClipsApi()
 
     private var scope: CoroutineScope? = null
@@ -162,30 +319,60 @@ private class IosNowPlayingController {
     private var coverJob: Job? = null
     private var videoJob: Job? = null
 
+    private var boundTimelineFlow: StateFlow<MediaTimelineState>? = null
     private var latestMetadata: PlatformMediaMetadata? = null
     private var activeCoverUrl: String? = null
     private var loadedCover: Triple<String, UIImage, MPMediaItemArtwork>? = null
     private var activeVideoTrackId: String? = null
     private var resolvedVideo: Pair<String, String?>? = null
 
-    fun bind(stateFlow: StateFlow<AppUiState>?, api: YaMusicApi?) {
+    private fun currentLiveMetadata(): PlatformMediaMetadata? {
+        val base = latestMetadata ?: return null
+        val timeline = boundTimelineFlow?.value ?: return base
+        val posMs = timeline.positionSec.takeIf { it.isFinite() && it >= 0f }
+            ?.let { (it * 1000f).roundToLong() }
+            ?: base.positionMs
+        val rate = timeline.playbackRate.takeIf { it.isFinite() && it > 0f } ?: base.playbackRate
+        return base.copy(
+            positionMs = posMs,
+            playbackRate = rate,
+            isBuffering = timeline.isBuffering,
+            syncEpoch = timeline.syncEpoch,
+        )
+    }
+
+    fun bind(
+        stateFlow: StateFlow<AppUiState>?,
+        timelineFlow: StateFlow<MediaTimelineState>?,
+        api: YaMusicApi?,
+    ) {
         unbind()
+        boundTimelineFlow = timelineFlow
         val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = mediaScope
 
         IosAnimatedArtworkBridge.onRefreshRequested = {
             mediaScope.launch {
-                publishNowPlaying(latestMetadata)
+                publishNowPlaying(currentLiveMetadata())
             }
         }
 
         if (stateFlow != null) {
+            val combinedFlow = if (timelineFlow != null) {
+                combine(stateFlow, timelineFlow) { uiState, timeline -> uiState to timeline }
+            } else {
+                stateFlow.map { it to null }
+            }
             collectJob = mediaScope.launch {
-                stateFlow.collect { uiState ->
+                combinedFlow.collect { (uiState, timeline) ->
                     val track = uiState.player.currentTrack
                     val meta = buildPlatformMediaMetadata(
                         player = uiState.player,
                         isLiked = track?.id in uiState.likedTrackIds,
+                        positionSecOverride = timeline?.positionSec,
+                        playbackRate = timeline?.playbackRate ?: 1f,
+                        isBuffering = timeline?.isBuffering ?: false,
+                        syncEpoch = timeline?.syncEpoch ?: 0L,
                     )
                     handleUpdate(meta = meta, track = track, api = api, mediaScope = mediaScope)
                 }
@@ -204,6 +391,7 @@ private class IosNowPlayingController {
 
     fun unbind() {
         IosAnimatedArtworkBridge.onRefreshRequested = null
+        boundTimelineFlow = null
         collectJob?.cancel()
         collectJob = null
         coverJob?.cancel()
@@ -246,9 +434,18 @@ private class IosNowPlayingController {
                 coverJob = mediaScope.launch {
                     val fetched = withContext(Dispatchers.IO) {
                         runCatching {
-                            val nsUrl = NSURL.URLWithString(url) ?: return@runCatching null
-                            val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
-                            val image = UIImage.imageWithData(data) ?: return@runCatching null
+                            val cachedData = NowPlayingCoverDiskCache.load(url)
+                            val cachedImage = cachedData?.let { UIImage.imageWithData(it) }
+                            if (cachedData != null && cachedImage == null) {
+                                NowPlayingCoverDiskCache.remove(url)
+                            }
+                            val image = cachedImage ?: run {
+                                val nsUrl = NSURL.URLWithString(url) ?: return@runCatching null
+                                val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
+                                val decoded = UIImage.imageWithData(data) ?: return@runCatching null
+                                NowPlayingCoverDiskCache.save(url, data)
+                                decoded
+                            }
                             val sourceSize = image.size.useContents {
                                 width to height
                             }
@@ -277,7 +474,7 @@ private class IosNowPlayingController {
                     }
                     if (activeCoverUrl == url && fetched != null) {
                         loadedCover = fetched
-                        publishNowPlaying(latestMetadata)
+                        publishNowPlaying(currentLiveMetadata())
                     }
                 }
             }
@@ -300,7 +497,7 @@ private class IosNowPlayingController {
                         }
                         if (activeVideoTrackId == trackId) {
                             resolvedVideo = trackId to mp4Url
-                            publishNowPlaying(latestMetadata)
+                            publishNowPlaying(currentLiveMetadata())
                         }
                     }
                 } else {
@@ -330,13 +527,18 @@ private class IosNowPlayingController {
             return
         }
 
+        val effectiveRate = if (metadata.isPlaying && !metadata.isBuffering) {
+            metadata.playbackRate.toDouble().takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.25, 4.0) ?: 1.0
+        } else {
+            0.0
+        }
         val info = mutableMapOf<Any?, Any?>(
             MPMediaItemPropertyTitle to metadata.title,
             MPMediaItemPropertyArtist to metadata.artists.joinToString(", "),
             MPMediaItemPropertyAlbumTitle to metadata.album,
             MPMediaItemPropertyPlaybackDuration to (metadata.durationMs / 1000.0),
             MPNowPlayingInfoPropertyElapsedPlaybackTime to (metadata.positionMs / 1000.0),
-            MPNowPlayingInfoPropertyPlaybackRate to (if (metadata.isPlaying) 1.0 else 0.0),
+            MPNowPlayingInfoPropertyPlaybackRate to effectiveRate,
             MPNowPlayingInfoPropertyMediaType to MPNowPlayingInfoMediaTypeAudio.toLong(),
             MPNowPlayingInfoPropertyIsLiveStream to false,
         )

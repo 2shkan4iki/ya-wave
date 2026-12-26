@@ -13,11 +13,12 @@ import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -32,32 +33,33 @@ data class YnisonPlaying(
     fun trackId(): String? = trackIds.getOrNull(index)
 }
 
-data class YnisonPlayable(
-    val id: String,
-    val albumId: String = "",
-    val title: String = "",
-)
-
-data class YnisonNow(
-    val entityType: String,
-    val entityId: String,
-    val from: String,
-    val tracks: List<YnisonPlayable>,
-    val index: Int,
-    val progressMs: Long,
-    val durationMs: Long,
-    val session: String = "",
-)
-
 /**
- * Ynison WebSocket API for reading and publishing playback state.
+ * Ynison WebSocket API for reading remote playback state.
  */
 class YnisonApi(
     private val client: HttpClient = HttpClientFactory.create(),
+    private val protectionGuard: ApiProtectionGuard? = null,
 ) {
     companion object {
         const val REDIRECT_URL = "wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison"
         const val TIMEOUT_MS = 10_000L
+        private const val FAILURE_COOLDOWN_MS = 60_000L
+        private val YNISON_HOST_REGEX = Regex("""^[A-Za-z0-9.-]+(:[0-9]{1,5})?$""")
+
+        internal fun isValidYnisonHost(host: String): Boolean {
+            val trimmed = host.trim()
+            if (trimmed.isEmpty()) return false
+            if (!YNISON_HOST_REGEX.matches(trimmed)) return false
+            val colonIdx = trimmed.indexOf(':')
+            val hostname = (if (colonIdx >= 0) trimmed.substring(0, colonIdx) else trimmed).lowercase()
+            if (colonIdx >= 0) {
+                val port = trimmed.substring(colonIdx + 1).toIntOrNull() ?: return false
+                if (port !in 1..65535) return false
+            }
+            if (hostname.startsWith('.') || hostname.endsWith('.') || hostname.contains("..")) return false
+            return hostname == "yandex.ru" || hostname.endsWith(".yandex.ru") ||
+                hostname == "yandex.net" || hostname.endsWith(".yandex.net")
+        }
 
         internal fun shadowHello(deviceId: String): JsonObject {
             val version = buildJsonObject {
@@ -160,126 +162,33 @@ class YnisonApi(
         }
     }
 
-    /** Fetch remote playback state in shadow mode. */
-    suspend fun playing(token: String, deviceId: String): Result<YnisonPlaying> = runCatching {
-        val (ws, state) = connect(token, deviceId)
-        try { ws.close() } catch (_: Throwable) {}
-        parseState(state) ?: error("ynison: пустое состояние")
+    private class YnisonCooldownException(message: String) : IllegalStateException(message)
+
+    @Volatile
+    private var lastFailureEpochMs: Long = 0L
+
+    private fun ensureAllowed() {
+        if (protectionGuard?.isBlocked(RequestClass.Catalog) == true) {
+            throw YnisonCooldownException("ynison: приостановлен защитной паузой API")
+        }
+        val lastFail = lastFailureEpochMs
+        if (lastFail > 0L && currentEpochMillis() - lastFail < FAILURE_COOLDOWN_MS) {
+            throw YnisonCooldownException("ynison: временная пауза после ошибки соединения")
+        }
     }
 
-    /** Publish current playback state so other clients and future launches resume here. */
-    suspend fun publish(token: String, deviceId: String, now: YnisonNow): Result<Unit> = runCatching {
-        val (ws, _) = connect(token, deviceId)
-        try {
-            val ts = currentEpochMillis()
-            val version = buildJsonObject {
-                put("device_id", deviceId)
-                put("version", ts)
-                put("timestamp_ms", ts)
-            }
-            val radio = now.entityType == "RADIO"
-            val list = now.tracks.map { t ->
-                buildJsonObject {
-                    put("playable_id", t.id)
-                    put("album_id_optional", t.albumId)
-                    put("playable_type", "TRACK")
-                    put("from", now.from)
-                    put("title", t.title)
-                    if (radio) {
-                        put("track_info", buildJsonObject { put("track_source_key", 0) })
-                    }
-                }
-            }
-            val queue = buildJsonObject {
-                put("current_playable_index", now.index)
-                put("entity_id", now.entityId)
-                put("entity_type", now.entityType)
-                put("playable_list", JsonArray(list))
-                put("options", buildJsonObject { put("repeat_mode", "NONE") })
-                put("entity_context", "BASED_ON_ENTITY_BY_DEFAULT")
-                put("version", version)
-                put("from_optional", now.from)
-                if (radio && now.session.isNotEmpty()) {
-                    val next = if (now.index + 1 < list.size) list.subList(now.index + 1, list.size) else emptyList()
-                    put(
-                        "adding_options_optional",
-                        buildJsonObject {
-                            put("radio_options", buildJsonObject { put("session_id", now.session) })
-                        },
-                    )
-                    put(
-                        "queue",
-                        buildJsonObject {
-                            put(
-                                "wave_queue",
-                                buildJsonObject {
-                                    put("recommended_playable_list", JsonArray(next))
-                                    put("live_playable_index", now.index)
-                                    put(
-                                        "entity_options",
-                                        buildJsonObject {
-                                            put(
-                                                "wave_entity_optional",
-                                                buildJsonObject {
-                                                    put("session_id", now.session)
-                                                    put("seeds", JsonArray(emptyList()))
-                                                },
-                                            )
-                                            put(
-                                                "track_sources",
-                                                buildJsonArray {
-                                                    add(
-                                                        buildJsonObject {
-                                                            put("key", 0)
-                                                            put(
-                                                                "wave_source",
-                                                                buildJsonObject { put("source_type", "ONLINE_BY_DEFAULT") },
-                                                            )
-                                                        },
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    )
-                                },
-                            )
-                        },
-                    )
-                }
-            }
-            val update = buildJsonObject {
-                put(
-                    "update_player_state",
-                    buildJsonObject {
-                        put(
-                            "player_state",
-                            buildJsonObject {
-                                put("player_queue", queue)
-                                put(
-                                    "status",
-                                    buildJsonObject {
-                                        put("duration_ms", now.durationMs)
-                                        put("paused", true)
-                                        put("playback_speed", 1)
-                                        put("progress_ms", now.progressMs)
-                                        put("version", version)
-                                    },
-                                )
-                            },
-                        )
-                    },
-                )
-                put("rid", "$deviceId-$ts")
-                put("player_action_timestamp_ms", ts)
-                put("activity_interception_type", "DO_NOT_INTERCEPT_BY_DEFAULT")
-            }
-            withTimeout(TIMEOUT_MS) {
-                ws.send(Frame.Text(HttpClientFactory.json.encodeToString(JsonElement.serializer(), update)))
-            }
-            val reply = readJson(ws)
-            reply.asObj()?.get("error")?.let { e -> error("ynison отклонил состояние: $e") }
-        } finally {
-            try { ws.close() } catch (_: Throwable) {}
+    /** Fetch remote playback state in shadow mode. */
+    suspend fun playing(token: String, deviceId: String): Result<YnisonPlaying> = runCatching {
+        ensureAllowed()
+        val (ws, state) = connect(token, deviceId)
+        try { ws.close() } catch (_: Throwable) {}
+        val parsed = parseState(state) ?: error("ynison: пустое состояние")
+        lastFailureEpochMs = 0L
+        parsed
+    }.onFailure { err ->
+        if (err is CancellationException) throw err
+        if (err !is YnisonCooldownException) {
+            lastFailureEpochMs = currentEpochMillis()
         }
     }
 
@@ -301,7 +210,8 @@ class YnisonApi(
         } finally {
             try { redirectWs.close() } catch (_: Throwable) {}
         }
-        val host = to.asObj()?.get("host").asStr() ?: error("ynison: нет host")
+        val host = (to.asObj()?.get("host").asStr() ?: error("ynison: нет host")).trim()
+        require(isValidYnisonHost(host)) { "ynison: недопустимый host" }
         val fullProtocol = buildJsonObject {
             put("Ynison-Device-Id", deviceId)
             put("Ynison-Device-Info", info)

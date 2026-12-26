@@ -17,6 +17,8 @@ interface IosAnimatedArtworkHandler {
     ): Map<Any?, *>
 
     fun clearState()
+
+    fun clearCache(): Int = 0
 }
 
 object IosAnimatedArtworkBridge {

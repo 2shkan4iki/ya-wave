@@ -3,10 +3,11 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
+import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
-import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Named
@@ -19,13 +20,13 @@ import com.yawave.app.offline.reactions.OfflineReactionSnapshot
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.util.UUID
 import kotlin.test.*
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -130,7 +131,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,
@@ -186,7 +187,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,
@@ -286,7 +287,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,
@@ -442,7 +443,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,
@@ -476,7 +477,7 @@ class OfflineWavePlaybackTest {
             assertEquals(before.queue.take(before.index + 1).map { it.id } + online.map { it.id }, after.queue.map { it.id })
             assertEquals(before.currentTrack, after.currentTrack)
             assertEquals(before.index, after.index)
-            assertEquals(37f, after.positionSec)
+            assertEquals(37f, store.playbackPositionSec.value)
             assertTrue(after.isPlaying)
             assertEquals(loadCount, player.urls.size)
         } finally {
@@ -501,7 +502,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,
@@ -527,7 +528,7 @@ class OfflineWavePlaybackTest {
             assertEquals(WavePlaybackMode.Offline, store.state.value.wave.playbackMode)
             assertEquals(before.queue, after.queue)
             assertEquals(before.index, after.index)
-            assertEquals(21f, after.positionSec)
+            assertEquals(21f, store.playbackPositionSec.value)
             assertTrue(after.isPlaying)
             assertEquals(loadCount, player.urls.size)
         } finally {
@@ -555,7 +556,7 @@ class OfflineWavePlaybackTest {
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player(PlaybackStatus.Loading)
         val store = AppStore(
             api, backgroundScope, AccountStatusResult(AccountInfo(uid = 4141)), player,

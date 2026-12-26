@@ -1,9 +1,13 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.currentEpochSeconds
+import com.yawave.app.network.ApiProtectionException
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.RequestClass
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
 import kotlin.concurrent.Volatile
@@ -45,6 +49,7 @@ data class OfflineReserveRunResult(
     val failed: Int = 0,
     val cancelled: Boolean = false,
     val likesQuotaReached: Boolean = false,
+    val blockedUntilMs: Long? = null,
 )
 
 // All process entry points share the catalog and staging directory. Keep transfer, publication
@@ -60,6 +65,7 @@ class OfflineReserveCoordinator(
     private val nowMs: () -> Long = { currentEpochSeconds() * 1_000L },
     private val isAccountActive: () -> Boolean = { true },
     private val canRun: () -> Boolean = { true },
+    private val protectionGuard: ApiProtectionGuard? = null,
 ) {
     @Volatile private var generation = 0L
     @Volatile private var activeTransfer: Deferred<OfflineReserveDownload>? = null
@@ -118,27 +124,38 @@ class OfflineReserveCoordinator(
         var result = OfflineReserveRunResult()
         val attempted = mutableSetOf<Pair<String, OfflineTrackOwner>>()
         while (isAccountActive() && canRun() && generation == currentGeneration) {
+            val now = nowMs()
             val snapshot = store.update(uid) { state ->
                 state.copy(downloadJobs = state.downloadJobs.filter { state.settings.enabled(it.owner) && it.track != null })
             }
+            if (snapshot.apiCooldownUntilMs > now) {
+                result = result.copy(blockedUntilMs = snapshot.apiCooldownUntilMs)
+                break
+            }
+            if (protectionGuard?.isBlocked(RequestClass.BackgroundAuto) == true) {
+                val guardUntil = protectionGuard.state.value.blockedUntilEpochMs.takeIf { it > now }
+                result = result.copy(blockedUntilMs = guardUntil)
+                break
+            }
             val job = snapshot.downloadJobs.firstOrNull {
-                it.retryAfterMs <= nowMs() && (it.trackId to it.owner) !in attempted
+                it.retryAfterMs <= now && (it.trackId to it.owner) !in attempted
             } ?: break
             attempted += job.trackId to job.owner
             var staged: OfflineReserveDownload? = null
             val removedIds = mutableSetOf<String>()
             try {
-                val indexed = catalog.loadIndex().firstOrNull { it.id == job.trackId }
+                val initialIndex = catalog.loadIndex()
+                val indexed = initialIndex.firstOrNull { it.id == job.trackId }
                 check(indexed == null || indexed.visibleTo(uid)) { "Track belongs to another account cache" }
                 val existing = indexed?.takeIf { it.visibleTo(uid) }
-                val victims: List<OfflineTrackMeta>
+                var victims: List<OfflineTrackMeta> = emptyList()
                 if (existing != null && catalog.isDownloaded(job.trackId)) {
                     if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     check(catalog.addOwner(job.trackId, job.owner)) { "Cannot retain downloaded track" }
-                    victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes)
+                    victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes, initialIndex)
                 } else {
                     if (job.owner == OfflineTrackOwner.AutoLikes &&
-                        (result.likesQuotaReached || automaticReserveSize() >= snapshot.settings.quotaBytes)) {
+                        (result.likesQuotaReached || automaticReserveSize(initialIndex) >= snapshot.settings.quotaBytes)) {
                         removeLikesJobs()
                         result = result.copy(likesQuotaReached = true)
                         continue
@@ -157,7 +174,8 @@ class OfflineReserveCoordinator(
                     if (!settings.enabled(job.owner)) { removeJob(job); continue }
                     require(completed.meta.id == job.trackId) { "Download returned another track" }
                     require(completed.meta.accountUid.isBlank() || completed.meta.accountUid == uid) { "Download belongs to another account" }
-                    check(catalog.loadIndex().none { it.id == job.trackId && !it.visibleTo(uid) }) {
+                    val postDownloadIndex = catalog.loadIndex()
+                    check(postDownloadIndex.none { it.id == job.trackId && !it.visibleTo(uid) }) {
                         "Track belongs to another account cache"
                     }
                     val download = completed.copy(meta = completed.meta.copy(
@@ -165,14 +183,14 @@ class OfflineReserveCoordinator(
                     ))
                     if (job.owner == OfflineTrackOwner.AutoLikes) {
                         require(download.meta.sizeBytes >= 0L) { "Invalid automatic download size" }
-                        if (download.meta.sizeBytes > (settings.quotaBytes - automaticReserveSize()).coerceAtLeast(0L)) {
+                        if (download.meta.sizeBytes > (settings.quotaBytes - automaticReserveSize(postDownloadIndex)).coerceAtLeast(0L)) {
                             removeLikesJobs()
                             result = result.copy(likesQuotaReached = true)
                             continue
                         }
                         victims = emptyList()
                     } else {
-                        victims = evictionCandidates(download.meta.sizeBytes, settings.quotaBytes)
+                        victims = evictionCandidates(download.meta.sizeBytes, settings.quotaBytes, postDownloadIndex)
                     }
                     if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     catalog.importDownload(download).getOrThrow()
@@ -198,6 +216,43 @@ class OfflineReserveCoordinator(
             } catch (cancelled: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancelled
                 return@withLock result.copy(cancelled = true)
+            } catch (err: ApiProtectionException) {
+                val failedAt = nowMs()
+                val cooldownUntil = err.retryAtEpochMs ?: 0L
+                val cooldownKind = protectionGuard?.state?.value?.activeEvent
+                    ?.takeIf { it != ProtectionEventKind.None }
+                    ?: inferProtectionEventKind(err)
+                store.update(uid) { state ->
+                    val persistedUntil = if (cooldownUntil > 0L) {
+                        maxOf(state.apiCooldownUntilMs, cooldownUntil)
+                    } else {
+                        state.apiCooldownUntilMs
+                    }
+                    val persistedKind = if (
+                        cooldownUntil > 0L &&
+                        cooldownUntil >= state.apiCooldownUntilMs &&
+                        cooldownKind != ProtectionEventKind.None
+                    ) {
+                        cooldownKind.name
+                    } else {
+                        state.apiCooldownKind
+                    }
+                    state.copy(
+                        apiCooldownUntilMs = persistedUntil,
+                        apiCooldownKind = persistedKind,
+                        downloadJobs = state.downloadJobs.map { queued ->
+                            if (!queued.matches(job)) queued else queued.copy(
+                                attempts = queued.attempts + 1,
+                                retryAfterMs = maxOf(failedAt + retryDelayMs(queued.attempts), cooldownUntil),
+                            )
+                        },
+                    )
+                }
+                result = result.copy(
+                    failed = result.failed + 1,
+                    blockedUntilMs = cooldownUntil.takeIf { it > 0L },
+                )
+                break
             } catch (_: Exception) {
                 store.update(uid) { state ->
                     state.copy(downloadJobs = state.downloadJobs.map { queued ->
@@ -218,9 +273,13 @@ class OfflineReserveCoordinator(
     private fun valid(expectedGeneration: Long): Boolean =
         generation == expectedGeneration && isAccountActive() && canRun()
 
-    private fun evictionCandidates(incomingBytes: Long, quota: Long): List<OfflineTrackMeta> {
+    private fun evictionCandidates(
+        incomingBytes: Long,
+        quota: Long,
+        index: List<OfflineTrackMeta> = catalog.loadIndex(),
+    ): List<OfflineTrackMeta> {
         require(incomingBytes >= 0 && incomingBytes <= quota) { "Track exceeds the automatic reserve quota" }
-        val automatic = catalog.loadIndex().filter { it.accountUid == uid && it.isAutomaticOnly }
+        val automatic = index.filter { it.accountUid == uid && it.isAutomaticOnly }
         var size = automatic.sumOf { it.sizeBytes.coerceAtLeast(0L) } + incomingBytes
         val victims = mutableListOf<OfflineTrackMeta>()
         for (candidate in automatic.sortedBy { it.savedAtMs }) {
@@ -232,7 +291,7 @@ class OfflineReserveCoordinator(
         return victims
     }
 
-    private fun automaticReserveSize(): Long = catalog.loadIndex()
+    private fun automaticReserveSize(index: List<OfflineTrackMeta> = catalog.loadIndex()): Long = index
         .filter { it.accountUid == uid && it.isAutomaticOnly }
         .sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
@@ -247,6 +306,19 @@ class OfflineReserveCoordinator(
     }
 
     private fun retryDelayMs(attempts: Int): Long = 30_000L * (1L shl attempts.coerceIn(0, 7))
+}
+
+private fun inferProtectionEventKind(err: ApiProtectionException): ProtectionEventKind = when (err) {
+    is ApiProtectionException.RateLimited -> ProtectionEventKind.RateLimited
+    is ApiProtectionException.CaptchaRequired -> ProtectionEventKind.CaptchaRequired
+    is ApiProtectionException.AccessRestricted -> ProtectionEventKind.AccessRestricted
+    is ApiProtectionException.WaveShadowbanned -> ProtectionEventKind.WaveShadowbanned
+    is ApiProtectionException.CooldownActive -> err.kind
+    is ApiProtectionException.Unauthorized,
+    is ApiProtectionException.SubscriptionRequired,
+    is ApiProtectionException.UnavailableForLegalReasons,
+    is ApiProtectionException.AdSubstituted,
+    -> ProtectionEventKind.None
 }
 
 private fun OfflineWaveSettings.enabled(owner: OfflineTrackOwner): Boolean = when (owner) {

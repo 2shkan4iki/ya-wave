@@ -50,7 +50,7 @@ Comment=Cross-platform Yandex Music client
 Exec=ya-wave %U
 Icon=ya-wave
 Categories=AudioVideo;Audio;Music;Player;
-MimeType=x-scheme-handler/yandexmusic;
+MimeType=x-scheme-handler/yandexmusic;x-scheme-handler/yawave-sync;
 Terminal=false
 StartupWMClass=com-yawave-app-MainKt
 Actions=wave;likes;play-pause;next;
@@ -126,9 +126,12 @@ if [ -z "$APPIMAGETOOL_BIN" ]; then
   if command -v appimagetool >/dev/null 2>&1; then
     APPIMAGETOOL_BIN="$(command -v appimagetool)"
   else
+    APPIMAGETOOL_VERSION="${APPIMAGETOOL_VERSION:-1.9.1}"
+    APPIMAGETOOL_SHA256="${APPIMAGETOOL_SHA256:-ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0}"
     APPIMAGETOOL_BIN="$WORK_DIR/appimagetool-x86_64.AppImage"
     curl -fsSL -o "$APPIMAGETOOL_BIN" \
-      "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+      "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+    echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL_BIN}" | sha256sum -c -
     chmod +x "$APPIMAGETOOL_BIN"
   fi
 fi

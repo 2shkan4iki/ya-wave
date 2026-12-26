@@ -47,10 +47,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,15 +61,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -97,22 +104,231 @@ import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.ActiveMixVisual
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+
+internal const val SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC = 0.5f
+internal const val SMOOTH_PROGRESS_MAX_EXTRAPOLATION_SEC = 0.40f
+
+private class SmoothPlaybackProgressTracker(
+    var trackId: String?,
+    var wasDragging: Boolean,
+    var lastFrameNanos: Long,
+)
+
+internal fun computeTargetPlaybackProgress(
+    positionSec: Float,
+    durationSec: Float,
+): Float = if (durationSec.isFinite() && durationSec > 0f && positionSec.isFinite()) {
+    (positionSec / durationSec).coerceIn(0f, 1f)
+} else {
+    0f
+}
+
+internal fun shouldSnapSmoothPlaybackProgress(
+    trackChanged: Boolean,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+    justFinishedDragging: Boolean,
+    positionSec: Float,
+    displayedProgress: Float,
+    durationSec: Float,
+): Boolean {
+    if (trackChanged || !isPlaying || isDragging || justFinishedDragging || !durationSec.isFinite() || durationSec <= 0f || !positionSec.isFinite()) {
+        return true
+    }
+    val displayedPosSec = displayedProgress.coerceIn(0f, 1f) * durationSec
+    return abs(positionSec - displayedPosSec) > SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC
+}
+
+internal fun advanceSmoothPlaybackProgress(
+    displayedProgress: Float,
+    positionSec: Float,
+    durationSec: Float,
+    dtSec: Float,
+): Float {
+    if (!durationSec.isFinite() || durationSec <= 0f || !positionSec.isFinite()) return 0f
+    if (dtSec <= 0f || !dtSec.isFinite()) return displayedProgress.coerceIn(0f, 1f)
+    val clampedDt = dtSec.coerceIn(0f, 0.1f)
+    val currentPosSec = displayedProgress.coerceIn(0f, 1f) * durationSec
+    val maxPosSec = min(
+        durationSec,
+        positionSec.coerceAtLeast(0f) + SMOOTH_PROGRESS_MAX_EXTRAPOLATION_SEC,
+    )
+    // Hold steady instead of stepping backward when a throttled tick arrives slightly behind the extrapolated clock.
+    val nextPosSec = if (currentPosSec >= maxPosSec) {
+        currentPosSec
+    } else {
+        min(currentPosSec + clampedDt, maxPosSec)
+    }
+    return (nextPosSec / durationSec).coerceIn(0f, 1f)
+}
+
+/**
+ * Collects [positionSecFlow] into a [MutableFloatState] inside a [LaunchedEffect] without
+ * reading it in the caller's composition scope, preventing high-frequency root recompositions.
+ */
+@Composable
+internal fun rememberPlaybackPositionProvider(
+    fallbackPositionSec: Float,
+    positionSecFlow: StateFlow<Float>?,
+): () -> Float {
+    val latestFallback = rememberUpdatedState(fallbackPositionSec)
+    val flowPositionState = remember(positionSecFlow) {
+        mutableFloatStateOf(positionSecFlow?.value ?: fallbackPositionSec)
+    }
+    LaunchedEffect(positionSecFlow) {
+        if (positionSecFlow != null) {
+            positionSecFlow.collect { pos ->
+                flowPositionState.floatValue = pos
+            }
+        }
+    }
+    return remember(positionSecFlow) {
+        if (positionSecFlow != null) {
+            { flowPositionState.floatValue }
+        } else {
+            { latestFallback.value }
+        }
+    }
+}
+
+/**
+ * Interpolates playback progress smoothly at display frame rate between throttled state ticks.
+ * Returns a [State] so callers can defer reads to draw/offset/derivedStateOf scopes without
+ * recomposing parent composables at 60-120 Hz.
+ */
+@Composable
+internal fun rememberSmoothPlaybackProgressState(
+    trackId: String?,
+    positionSecProvider: () -> Float,
+    durationSec: Float,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+): State<Float> {
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider)
+    val progressState = remember {
+        mutableFloatStateOf(computeTargetPlaybackProgress(positionSecProvider(), durationSec))
+    }
+    val tracker = remember {
+        SmoothPlaybackProgressTracker(
+            trackId = trackId,
+            wasDragging = isDragging,
+            lastFrameNanos = 0L,
+        )
+    }
+
+    LaunchedEffect(trackId, durationSec, isPlaying, isDragging) {
+        val effectTrackChanged = tracker.trackId != trackId
+        val effectJustFinishedDragging = tracker.wasDragging && !isDragging
+        tracker.trackId = trackId
+        tracker.wasDragging = isDragging
+
+        val initialPos = currentPositionProvider()
+        val initialTarget = computeTargetPlaybackProgress(initialPos, durationSec)
+        val shouldSnap = shouldSnapSmoothPlaybackProgress(
+            trackChanged = effectTrackChanged,
+            isPlaying = isPlaying,
+            isDragging = isDragging,
+            justFinishedDragging = effectJustFinishedDragging,
+            positionSec = initialPos,
+            displayedProgress = progressState.floatValue,
+            durationSec = durationSec,
+        )
+        if (shouldSnap) {
+            progressState.floatValue = initialTarget
+            tracker.lastFrameNanos = 0L
+        }
+
+        if (!isPlaying || isDragging || !durationSec.isFinite() || durationSec <= 0f) {
+            progressState.floatValue = initialTarget
+            tracker.lastFrameNanos = 0L
+            snapshotFlow { currentPositionProvider() }.collect { pos ->
+                progressState.floatValue = computeTargetPlaybackProgress(pos, durationSec)
+            }
+            return@LaunchedEffect
+        }
+
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val latestPos = currentPositionProvider()
+                val prevNanos = tracker.lastFrameNanos
+                tracker.lastFrameNanos = frameNanos
+                if (
+                    shouldSnapSmoothPlaybackProgress(
+                        trackChanged = false,
+                        isPlaying = true,
+                        isDragging = false,
+                        justFinishedDragging = false,
+                        positionSec = latestPos,
+                        displayedProgress = progressState.floatValue,
+                        durationSec = durationSec,
+                    )
+                ) {
+                    progressState.floatValue = computeTargetPlaybackProgress(latestPos, durationSec)
+                } else if (prevNanos != 0L) {
+                    val dtSec = ((frameNanos - prevNanos) / 1_000_000_000.0).toFloat()
+                    progressState.floatValue = advanceSmoothPlaybackProgress(
+                        displayedProgress = progressState.floatValue,
+                        positionSec = latestPos,
+                        durationSec = durationSec,
+                        dtSec = dtSec,
+                    )
+                }
+            }
+        }
+    }
+
+    return progressState
+}
+
+@Composable
+private fun PlaybackTimeLabel(
+    progressProvider: () -> Float,
+    durationSec: Float,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val currentProgressProvider by rememberUpdatedState(progressProvider)
+    val displayedSec by remember(durationSec) {
+        derivedStateOf {
+            if (durationSec.isFinite() && durationSec > 0f) {
+                (currentProgressProvider().coerceIn(0f, 1f) * durationSec).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+        }
+    }
+    Text(
+        text = "${Fmt.mmss(displayedSec.toFloat())} / ${Fmt.mmss(durationSec)}",
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        maxLines = 1,
+        overflow = overflow,
+    )
+}
 
 @Composable
 fun DesktopPlayerBar(
@@ -143,6 +359,15 @@ fun DesktopPlayerBar(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    positionSecFlow: StateFlow<Float>? = null,
+    isAnimationActive: Boolean = true,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -151,13 +376,17 @@ fun DesktopPlayerBar(
     val typo = YaWaveTheme.typography
     val track = player.currentTrack
     var showVolumePopup by remember { mutableStateOf(false) }
+    var showDevicesPopup by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
     var volumePopupHovered by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
     var showTrackMenu by remember { mutableStateOf(false) }
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
-    val currentVolume by rememberUpdatedState(player.volume)
-    val currentMuted by rememberUpdatedState(player.muted)
+    val isRemoteVolume = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
+    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice!!.volume else player.volume
+    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice!!.volume <= 0f else player.muted
+    val currentVolume by rememberUpdatedState(effectiveVolume)
+    val currentMuted by rememberUpdatedState(effectiveMuted)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
     LaunchedEffect(volumeIconHovered, volumePopupHovered, volumeDragging) {
         if (volumeIconHovered || volumePopupHovered || volumeDragging) {
@@ -187,26 +416,37 @@ fun DesktopPlayerBar(
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var hoverProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var seekTooltipWidthPx by remember { mutableStateOf(0) }
-    val displayProgress = dragProgress ?: player.progress
-    val tooltipProgress = dragProgress ?: hoverProgress ?: player.progress
-    val tooltipPositionSec = if (dragProgress != null || hoverProgress != null) {
-        tooltipProgress * player.durationSec
-    } else {
-        player.positionSec
-    }
+    val positionSecProvider = rememberPlaybackPositionProvider(player.positionSec, positionSecFlow)
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
+        trackId = track?.id,
+        positionSecProvider = positionSecProvider,
+        durationSec = player.durationSec,
+        isPlaying = player.isPlaying && isAnimationActive,
+        isDragging = dragProgress != null,
+    )
+    val displayProgressProvider: () -> Float = { dragProgress ?: smoothProgressState.value }
+    val tooltipProgressProvider: () -> Float = { dragProgress ?: hoverProgress ?: smoothProgressState.value }
     val density = LocalDensity.current
 
     val isDark = YaWaveTheme.isDark
+    val isNewYearTheme = YaWaveTheme.isNewYearTheme
     val barShape = RoundedCornerShape(sizes.radiusSizeL)
-    val targetBarBg = remember(track?.color, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
+    val targetBarBg = remember(track?.color, colors.backgroundColorPrimaryEnabledPlayer, isDark, isNewYearTheme) {
         val rgb = track?.color
         if (rgb != null) {
             // Subtle cover-tinted ambient bar (matching official Yandex Music ~18% brightness)
-            Color(
+            val baseBarColor = Color(
                 red = (rgb.r * 0.24f + 16f).toInt().coerceIn(16, 72),
                 green = (rgb.g * 0.24f + 16f).toInt().coerceIn(16, 72),
                 blue = (rgb.b * 0.24f + 16f).toInt().coerceIn(16, 72),
             )
+            if (isNewYearTheme) {
+                lerp(baseBarColor, WinterPalette.DarkPlayerBarBg, 0.18f)
+            } else {
+                baseBarColor
+            }
+        } else if (isNewYearTheme) {
+            WinterPalette.DarkPlayerBarBg
         } else if (isDark) {
             colors.backgroundColorPrimaryEnabledPlayer
         } else {
@@ -236,8 +476,21 @@ fun DesktopPlayerBar(
         }
     }
 
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val remoteActiveDevice = cloudSync.activeDevice
+        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+            RemoteDeviceBannerStrip(
+                activeDevice = remoteActiveDevice,
+                onOpenDevices = { showDevicesPopup = true },
+                onSwitchHere = onTakeOverHere,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     BoxWithConstraints(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(80.dp)
             .hoverable(barInteraction),
@@ -294,19 +547,26 @@ fun DesktopPlayerBar(
                 .border(1.dp, colors.outlineColorPrimaryDisabled, barShape),
         ) {
         // Subtle full-height progress wash across bar (official Yandex Music PlayerBar)
-        if (track != null && displayProgress > 0f) {
-            Box(
+        if (track != null) {
+            Spacer(
                 modifier = Modifier
-                    .fillMaxWidth(displayProgress)
-                    .fillMaxHeight()
-                    .background(Color.White.copy(alpha = 0.05f)),
+                    .fillMaxSize()
+                    .drawBehind {
+                        val progress = displayProgressProvider().coerceIn(0f, 1f)
+                        if (progress > 0f) {
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.05f),
+                                size = Size(size.width * progress, size.height),
+                            )
+                        }
+                    },
             )
         }
 
         MixTransitionOverlay(
             activeMix = activeMixVisual,
             enabled = mixTransitionAnimation,
-            isPlaying = player.isPlaying,
+            isPlaying = player.isPlaying && isAnimationActive,
             surface = MixVisualSurface.Bar,
             modifier = Modifier.fillMaxSize(),
         )
@@ -628,6 +888,68 @@ fun DesktopPlayerBar(
                     hoverBackground = barIconHoverBg,
                     contentDescription = strings.soundSettings,
                 )
+                Box {
+                    val devicesAccent = cloudSync.isRemoteControlling ||
+                        cloudSync.v1IncompatibleActiveDevice ||
+                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                    val devicesConnected = cloudSync.enabled &&
+                        cloudSync.connectionState == CloudSyncConnectionState.Connected
+                    val devicesInteraction = remember { MutableInteractionSource() }
+                    val devicesHovered by devicesInteraction.collectIsHoveredAsState()
+                    val devicesTint = when {
+                        devicesAccent -> colors.controlsColorPrimaryDefaultEnabled
+                        showDevicesPopup -> Color.White
+                        devicesHovered -> barIconHoverTint
+                        devicesConnected -> Color.White.copy(alpha = 0.82f)
+                        else -> barIconTint
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(rightBtnSize)
+                            .clip(CircleShape)
+                            .background(
+                                if (devicesHovered || showDevicesPopup) barIconHoverBg else Color.Transparent,
+                                CircleShape,
+                            )
+                            .hoverable(devicesInteraction)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = devicesInteraction,
+                                indication = null,
+                                onClick = { showDevicesPopup = !showDevicesPopup },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = YnisonIcons.Devices,
+                            contentDescription = strings.ynisonDevicesButtonDesc,
+                            tint = devicesTint,
+                            modifier = Modifier.size(playerIconSize),
+                        )
+                        if (devicesAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 5.dp, end = 5.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
+                    }
+                    YnisonDevicesPopup(
+                        expanded = showDevicesPopup,
+                        cloudSync = cloudSync,
+                        onDismissRequest = { showDevicesPopup = false },
+                        onTakeOverHere = onTakeOverHere,
+                        onTransferTo = onTransferTo,
+                        onDeviceVolumeChange = onDeviceVolumeChange,
+                        onTogglePrivateGroup = onTogglePrivateGroup,
+                        onReconnect = onReconnectSync,
+                        onOpenSettings = onOpenSyncSettings,
+                        preferAbove = true,
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .pointerInput(Unit) {
@@ -654,7 +976,7 @@ fun DesktopPlayerBar(
                         },
                 ) {
                     YaIconButton(
-                        icon = if (player.muted || player.volume == 0f) YaIconId.VolumeOff else YaIconId.Volume,
+                        icon = if (effectiveMuted || effectiveVolume == 0f) YaIconId.VolumeOff else YaIconId.Volume,
                         onClick = onToggleMute,
                         size = rightBtnSize,
                         iconSize = playerIconSize,
@@ -713,8 +1035,8 @@ fun DesktopPlayerBar(
                                 .padding(bottom = 8.dp),
                         ) {
                             YaVerticalVolumeSlider(
-                                volume = player.volume,
-                                muted = player.muted,
+                                volume = effectiveVolume,
+                                muted = effectiveMuted,
                                 onVolumeChange = onVolumeChange,
                                 onToggleMute = onToggleMute,
                                 onDraggingChange = { volumeDragging = it },
@@ -736,14 +1058,19 @@ fun DesktopPlayerBar(
                     .background(if (railVisible) Color.White.copy(alpha = 0.14f) else Color.Transparent),
             ) {
                 if (railVisible) {
-                    Box(
+                    val railFillColor = if (railActive) thumbColor else Color.White.copy(alpha = 0.24f)
+                    Spacer(
                         modifier = Modifier
-                            .fillMaxWidth(displayProgress)
-                            .fillMaxHeight()
-                            .background(
-                                if (railActive) thumbColor
-                                else Color.White.copy(alpha = 0.24f),
-                            ),
+                            .fillMaxSize()
+                            .drawBehind {
+                                val progress = displayProgressProvider().coerceIn(0f, 1f)
+                                if (progress > 0f) {
+                                    drawRect(
+                                        color = railFillColor,
+                                        size = Size(size.width * progress, size.height),
+                                    )
+                                }
+                            },
                     )
                 }
                 if (transitionStartFraction != null) {
@@ -855,11 +1182,14 @@ fun DesktopPlayerBar(
             if (track != null && railActive && barWidthPx > 0f) {
                 val thumbSizeDp = 12.dp
                 val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
-                val thumbX = (barWidthPx * displayProgress - thumbHalfPx)
-                    .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
+                val thumbOffsetY = with(density) { (-1).dp.roundToPx() }
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(thumbX.roundToInt(), with(density) { (-1).dp.roundToPx() }) }
+                        .offset {
+                            val thumbX = (barWidthPx * displayProgressProvider().coerceIn(0f, 1f) - thumbHalfPx)
+                                .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
+                            IntOffset(thumbX.roundToInt(), thumbOffsetY)
+                        }
                         .size(thumbSizeDp)
                         .clip(CircleShape)
                         .background(thumbColor),
@@ -870,28 +1200,40 @@ fun DesktopPlayerBar(
         // Unconstrained time tooltip pill above the progress bar so text is never clipped to the 14dp seek strip
         if (track != null && railActive && barWidthPx > 0f) {
             val pillWidthPx = if (seekTooltipWidthPx > 0) seekTooltipWidthPx.toFloat() else with(density) { 96.dp.toPx() }
-            val tooltipX = (barWidthPx * tooltipProgress - pillWidthPx / 2f)
-                .coerceIn(8f, (barWidthPx - pillWidthPx - 8f).coerceAtLeast(8f))
+            val tooltipOffsetY = with(density) { (-34).dp.roundToPx() }
+            val tooltipShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .zIndex(3f)
                     .wrapContentSize(unbounded = true)
-                    .offset { IntOffset(tooltipX.roundToInt(), with(density) { (-34).dp.roundToPx() }) }
+                    .offset {
+                        val tooltipX = (barWidthPx * tooltipProgressProvider().coerceIn(0f, 1f) - pillWidthPx / 2f)
+                            .coerceIn(8f, (barWidthPx - pillWidthPx - 8f).coerceAtLeast(8f))
+                        IntOffset(tooltipX.roundToInt(), tooltipOffsetY)
+                    }
                     .onSizeChanged { seekTooltipWidthPx = it.width }
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xEB0A0A0A))
+                    .clip(tooltipShape)
+                    .background(if (isNewYearTheme) Color(0xF0091829) else Color(0xEB0A0A0A))
+                    .then(
+                        if (isNewYearTheme) {
+                            Modifier.border(1.dp, Color(0x338CD8FF), tooltipShape)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Text(
-                    text = "${Fmt.mmss(tooltipPositionSec)} / ${Fmt.mmss(player.durationSec)}",
+                PlaybackTimeLabel(
+                    progressProvider = tooltipProgressProvider,
+                    durationSec = player.durationSec,
                     color = Color.White,
                     fontSize = typo.fontSizeLabelXs,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
                 )
             }
         }
+    }
     }
 }
 
@@ -956,15 +1298,26 @@ fun MiniPlayer(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    positionSecFlow: StateFlow<Float>? = null,
+    isAnimationActive: Boolean = true,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isDark = YaWaveTheme.isDark
+    val isNewYearTheme = YaWaveTheme.isNewYearTheme
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val track = player.currentTrack
+    var showDevicesSheet by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     val trackRgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
     val targetBgColor = remember(trackRgb, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
@@ -979,7 +1332,13 @@ fun MiniPlayer(
         animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         label = "miniPlayerBgTint",
     )
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    val borderColor = if (isNewYearTheme) {
+        if (isDark) Color(0x2EB8E4FF) else Color(0x2E1B4D7A)
+    } else if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.10f)
+    }
     val swipeController = rememberTrackSwipeController()
     var miniWidthPx by remember { mutableFloatStateOf(1f) }
     var scrubActive by remember(track?.id) { mutableStateOf(false) }
@@ -996,20 +1355,39 @@ fun MiniPlayer(
     val velThresholdPx = with(density) { TRACK_SWIPE_MIN_VELOCITY_DP_PER_SEC.dp.toPx() }
     val maxVisualPx = with(density) { 56.dp.toPx() }
 
-    val shownProgress = (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f)
-        ?: player.progress.coerceIn(0f, 1f)
+    val positionSecProvider = rememberPlaybackPositionProvider(player.positionSec, positionSecFlow)
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
+        trackId = track?.id,
+        positionSecProvider = positionSecProvider,
+        durationSec = player.durationSec,
+        isPlaying = player.isPlaying && isAnimationActive,
+        isDragging = scrubActive,
+    )
+    val shownProgressProvider: () -> Float = {
+        (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f) ?: smoothProgressState.value
+    }
     val topBarHeight by animateDpAsState(
         targetValue = if (scrubActive) 4.dp else 2.dp,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "miniScrubBarHeight",
     )
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val remoteActiveDevice = cloudSync.activeDevice
+        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+            RemoteDeviceBannerStrip(
+                activeDevice = remoteActiveDevice,
+                onOpenDevices = { showDevicesSheet = true },
+                onSwitchHere = onTakeOverHere,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1154,17 +1532,25 @@ fun MiniPlayer(
                 },
         ) {
             if (scrubActive) {
-                Box(
+                val scrubWashColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)
+                Spacer(
                     modifier = Modifier
-                        .fillMaxWidth(shownProgress)
-                        .fillMaxHeight()
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)),
+                        .fillMaxSize()
+                        .drawBehind {
+                            val progress = shownProgressProvider().coerceIn(0f, 1f)
+                            if (progress > 0f) {
+                                drawRect(
+                                    color = scrubWashColor,
+                                    size = Size(size.width * progress, size.height),
+                                )
+                            }
+                        },
                 )
             }
             MixTransitionOverlay(
                 activeMix = activeMixVisual,
                 enabled = mixTransitionAnimation,
-                isPlaying = player.isPlaying,
+                isPlaying = player.isPlaying && isAnimationActive,
                 surface = MixVisualSurface.MiniBar,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1175,11 +1561,19 @@ fun MiniPlayer(
                         .height(topBarHeight)
                         .background(colors.sliderColorPrimaryProgress),
                 ) {
-                    Box(
+                    val progressBarColor = colors.controlsColorPrimaryDefaultEnabled
+                    Spacer(
                         modifier = Modifier
-                            .fillMaxWidth(shownProgress)
-                            .fillMaxHeight()
-                            .background(colors.controlsColorPrimaryDefaultEnabled),
+                            .fillMaxSize()
+                            .drawBehind {
+                                val progress = shownProgressProvider().coerceIn(0f, 1f)
+                                if (progress > 0f) {
+                                    drawRect(
+                                        color = progressBarColor,
+                                        size = Size(size.width * progress, size.height),
+                                    )
+                                }
+                            },
                     )
                     if (track != null && transitionStartFraction != null) {
                         val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
@@ -1211,12 +1605,12 @@ fun MiniPlayer(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             if (scrubActive && player.durationSec > 0f) {
-                                Text(
-                                    text = "${Fmt.mmss(shownProgress * player.durationSec)} / ${Fmt.mmss(player.durationSec)}",
+                                PlaybackTimeLabel(
+                                    progressProvider = shownProgressProvider,
+                                    durationSec = player.durationSec,
                                     color = colors.controlsColorPrimaryTextEnabledVariant,
                                     fontSize = typo.fontSizeLabelM,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -1243,6 +1637,9 @@ fun MiniPlayer(
                                     if (track?.explicit == true) {
                                         ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
                                     }
+                                    if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                                        AiBadge()
+                                    }
                                 }
                                 if (!track?.artists.isNullOrEmpty()) {
                                     Text(
@@ -1256,6 +1653,40 @@ fun MiniPlayer(
                             }
                         }
                     }
+            if (cloudSync.enabled) {
+                val devicesAccent = cloudSync.isRemoteControlling ||
+                    cloudSync.v1IncompatibleActiveDevice ||
+                    cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { showDevicesSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = YnisonIcons.Devices,
+                        contentDescription = strings.ynisonDevicesButtonDesc,
+                        tint = if (devicesAccent) {
+                            colors.controlsColorPrimaryDefaultEnabled
+                        } else {
+                            colors.controlsColorPrimaryTextEnabled
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                    if (devicesAccent) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                        )
+                    }
+                }
+            }
             if (track != null) {
                 YaIconButton(
                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
@@ -1328,5 +1759,18 @@ fun MiniPlayer(
                 }
             }
         }
+    }
+
+    if (showDevicesSheet) {
+        YnisonDevicesBottomSheet(
+            cloudSync = cloudSync,
+            onDismissRequest = { showDevicesSheet = false },
+            onTakeOverHere = onTakeOverHere,
+            onTransferTo = onTransferTo,
+            onDeviceVolumeChange = onDeviceVolumeChange,
+            onTogglePrivateGroup = onTogglePrivateGroup,
+            onReconnect = onReconnectSync,
+            onOpenSettings = onOpenSyncSettings,
+        )
     }
 }

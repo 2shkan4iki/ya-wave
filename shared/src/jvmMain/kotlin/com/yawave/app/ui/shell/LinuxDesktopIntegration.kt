@@ -1,5 +1,7 @@
 package com.yawave.app.ui.shell
 
+import com.sun.jna.Library
+import com.sun.jna.Native
 import com.yawave.app.ui.i18n.stringsForLang
 import java.io.IOException
 import java.nio.file.Files
@@ -31,6 +33,68 @@ private const val SCREENSAVER_PATH = "/org/freedesktop/ScreenSaver"
 private const val SCREENSAVER_IFACE = "org.freedesktop.ScreenSaver"
 
 private const val MAX_CACHED_COVERS = 10
+
+private const val AWT_NON_REPARENTING_ENV = "_JAVA_AWT_WM_NONREPARENTING"
+private val NON_REPARENTING_SOCKET_VARS = arrayOf(
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "SWAYSOCK",
+    "NIRI_SOCKET",
+)
+private val NON_REPARENTING_DESKTOP_VARS = arrayOf(
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_DESKTOP",
+    "DESKTOP_SESSION",
+)
+private val NON_REPARENTING_WMS = setOf(
+    "hyprland",
+    "sway",
+    "niri",
+    "river",
+    "wayfire",
+    "dwl",
+    "dwm",
+    "bspwm",
+    "awesome",
+    "xmonad",
+    "qtile",
+    "herbstluftwm",
+    "leftwm",
+    "spectrwm",
+    "ratpoison",
+    "stumpwm",
+    "exwm",
+)
+private val DESKTOP_TOKEN_DELIMITERS = Regex("[:,\\s]+")
+
+private interface LinuxCLib : Library {
+    fun setenv(name: String, value: String, overwrite: Int): Int
+}
+
+internal fun shouldEnableLinuxNonReparentingAwt(
+    osName: String = System.getProperty("os.name").orEmpty(),
+    env: Map<String, String> = System.getenv(),
+): Boolean {
+    if (!isLinuxDesktopOs(osName)) return false
+    if (env.containsKey(AWT_NON_REPARENTING_ENV)) return false
+    if (NON_REPARENTING_SOCKET_VARS.any { !env[it].isNullOrBlank() }) return true
+    return NON_REPARENTING_DESKTOP_VARS.any { key ->
+        env[key]
+            ?.split(DESKTOP_TOKEN_DELIMITERS)
+            ?.any { token -> token.isNotEmpty() && token.lowercase() in NON_REPARENTING_WMS } == true
+    }
+}
+
+/**
+ * Sets `_JAVA_AWT_WM_NONREPARENTING=1` in the process environment before AWT/X11 initializes
+ * when running under a known non-reparenting tiling WM or Wayland compositor (such as Hyprland,
+ * Sway, Niri, dwm, or bspwm) and the user has not explicitly configured the variable.
+ */
+fun initLinuxAwtNonReparentingWorkaround() {
+    if (!shouldEnableLinuxNonReparentingAwt()) return
+    runCatching {
+        Native.load("c", LinuxCLib::class.java).setenv(AWT_NON_REPARENTING_ENV, "1", 0)
+    }
+}
 
 /**
  * Resolves the Linux desktop entry ID for notifications and launcher badges,

@@ -41,6 +41,11 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -65,12 +70,15 @@ private fun collectGenres(list: JsonElement?, out: MutableMap<String, String>) {
     }
 }
 
-internal suspend fun collectArtistTracks(fetch: suspend (Int) -> JsonElement): List<Track> {
+internal suspend fun collectArtistTracks(
+    maxPages: Int = 20,
+    fetch: suspend (Int) -> JsonElement,
+): List<Track> {
     val tracks = mutableListOf<Track>()
     var received = 0
     var previous: JsonArray? = null
     var page = 0
-    while (true) {
+    while (page < maxPages) {
         val data = fetch(page)
         val items = data.asObj()?.get("tracks").asArr() ?: break
         if (items.isEmpty() || previous == items) break
@@ -296,10 +304,23 @@ suspend fun YaMusicApi.newReleases(): Result<List<Card>> = runCatching {
         s(el) ?: s(el.asObj()?.get("id")) ?: s(el.pointer("/album/id"))
     }
     if (ids.isNotEmpty()) {
-        val resultCards = mutableListOf<Card>()
-        for (chunk in ids.chunked(100)) {
-            val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
-            resultCards.addAll(batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard))
+        val chunks = ids.chunked(100)
+        val resultCards = if (chunks.size == 1) {
+            val batch = get("/albums", listOf("album-ids" to chunks[0].joinToString(",")))
+            batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
+        } else {
+            coroutineScope {
+                val sem = Semaphore(requestConcurrencyLimit())
+                chunks.map { chunk ->
+                    async {
+                        sem.withPermit {
+                            if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
+                            val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
+                            batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
         }
         if (resultCards.isNotEmpty()) return@runCatching resultCards
     }
@@ -331,22 +352,41 @@ suspend fun YaMusicApi.newReleases(): Result<List<Card>> = runCatching {
 suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Card>>> = runCatching {
     val v = getRaw("/non-music/category/$id/albums")
     val ids = v.asObj()?.get("albums").asArr().orEmpty().mapNotNull(::s)
-    val resultCards = mutableListOf<Card>()
-    for (chunk in ids.chunked(100)) {
-        val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
-        resultCards.addAll(batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard))
+    val chunks = ids.chunked(100)
+    val resultCards = if (chunks.size <= 1) {
+        chunks.flatMap { chunk ->
+            val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
+            batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
+        }
+    } else {
+        coroutineScope {
+            val sem = Semaphore(requestConcurrencyLimit())
+            chunks.map { chunk ->
+                async {
+                    sem.withPermit {
+                        if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
+                        val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
+                        batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
+                    }
+                }
+            }.awaitAll().flatten()
+        }
     }
     strOf(v, "title") to resultCards
 }
 
 /** User bookshelf with recently played and saved items. */
 suspend fun YaMusicApi.bookshelf(): Result<List<Pair<String, List<Card>>>> = runCatching {
-    listOf("recently-played", "liked").map { part ->
-        val v = getRaw("/non-music/bookshelf/$part")
-        val list = v.asObj()?.get("entities").asArr().orEmpty()
-            .mapNotNull { e -> e.asObj()?.get("album")?.let(::parseAlbum) }
-            .map(::albumCard)
-        strOf(v, "title") to list
+    coroutineScope {
+        listOf("recently-played", "liked").map { part ->
+            async {
+                val v = getRaw("/non-music/bookshelf/$part")
+                val list = v.asObj()?.get("entities").asArr().orEmpty()
+                    .mapNotNull { e -> e.asObj()?.get("album")?.let(::parseAlbum) }
+                    .map(::albumCard)
+                strOf(v, "title") to list
+            }
+        }.awaitAll()
     }
 }
 
@@ -429,13 +469,30 @@ suspend fun YaMusicApi.tracks(
     includeUnavailable: Boolean = false,
 ): Result<List<Track>> = runCatching {
     if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded() }
+        runCatching { FckCensorService.ensureLoaded(client) }
     }
     val remoteIds = ids.filterNot { FckCensorService.isVirtualTrack(it) }
-    val out = mutableListOf<Track>()
-    for (chunk in remoteIds.chunked(250)) {
-        val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
-        out.addAll(v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) })
+    val chunks = remoteIds.chunked(250)
+    val out = if (chunks.size <= 1) {
+        val list = mutableListOf<Track>()
+        for (chunk in chunks) {
+            val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
+            list.addAll(v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) })
+        }
+        list
+    } else {
+        coroutineScope {
+            val sem = Semaphore(requestConcurrencyLimit())
+            chunks.map { chunk ->
+                async {
+                    sem.withPermit {
+                        if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
+                        val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
+                        v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) }
+                    }
+                }
+            }.awaitAll().flatten().toMutableList()
+        }
     }
     val returnedIds = out.mapTo(HashSet()) { it.id }
     for (id in ids) {
@@ -558,7 +615,7 @@ suspend fun YaMusicApi.artistTracks(id: String): Result<List<Track>> = runCatchi
 
 suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = runCatching {
     if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded() }
+        runCatching { FckCensorService.ensureLoaded(client) }
     }
     val albumOv = FckCensorService.albumOverride(id)
     val remoteRes = if (albumOv?.virtual == true) {
@@ -687,7 +744,7 @@ suspend fun YaMusicApi.clipPlayerId(clipId: String): Result<String?> = runCatchi
 
 /** Fetch track lyrics with LRCLIB fallback. */
 suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
-    if (hasPlusKnownFalse) {
+    if (!isConfirmedPlus) {
         return@runCatching lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
             ?: Lyrics()
     }
@@ -711,10 +768,15 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
 }
 
 suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
+    val effectiveClient = clientHeader
     val ts = currentEpochSeconds().toString()
-    val sg = ApiCrypto.sign("$trackId$ts")
+    val sg = ApiCrypto.signForClient("$trackId$ts", effectiveClient)
     val vResult = runCatching {
-        get("/tracks/$trackId/lyrics", listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg))
+        get(
+            "/tracks/$trackId/lyrics",
+            listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg),
+            clientHeader = effectiveClient,
+        )
     }
     val v = vResult.getOrElse { err ->
         if (err.message?.startsWith("HTTP 404") == true) return@runCatching Lyrics()

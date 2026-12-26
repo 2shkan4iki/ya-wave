@@ -29,10 +29,14 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
+import com.yawave.app.ui.state.AppIconVariant
+import com.yawave.app.ui.theme.LocalWinterMotion
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -48,19 +52,18 @@ import kotlin.math.sin
 val LocalSplashVisible = compositionLocalOf { false }
 
 internal const val SPLASH_VIDEO_DURATION_MS = 3000
-internal const val SPLASH_FADE_OUT_DURATION_MS = 200
-internal const val SPLASH_MAX_FRAME_DELTA_MS = 50f
+internal const val SPLASH_MAX_FRAME_DELTA_MS = 24f
+internal const val SPLASH_INITIAL_PROGRESS = 0.015f
 
 /**
  * Unified, continuous frame state for the 3.0-second YaWave startup animation.
  *
  * A single continuous lilac soundwave pulse morphs smoothly through every phase:
- * 1. `0.00..0.04`: brief dark/light lead-in before ignition.
- * 2. `0.04..0.34`: Sonic Bloom — waveform unfolds symmetrically from center with lilac aura,
- *    harmonic ghost echo trails, and expanding acoustic rings.
- * 3. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
- * 4. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
- * 5. `0.92..1.00`: Dissolve — soft scale-down and fade-out before the 200ms overlay fade.
+ * 1. `0.00..0.34`: Sonic Bloom — waveform ignites immediately (`t > 0`) and unfolds symmetrically
+ *    from center with lilac aura, harmonic ghost echo trails, and expanding acoustic rings.
+ * 2. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
+ * 3. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
+ * 4. `0.92..1.00`: Dissolve — soft scale-down and simultaneous overlay crossfade to reveal content.
  */
 internal data class SplashFrameState(
     val logoScale: Float,
@@ -78,7 +81,7 @@ internal data class SplashFrameState(
 internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
     val t = progress.coerceIn(0f, 1f)
 
-    if (t <= 0.04f || t >= 1f) {
+    if (t <= 0f || t >= 1f) {
         return SplashFrameState(
             logoScale = 0f,
             logoAlpha = 0f,
@@ -94,11 +97,11 @@ internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
     }
 
     return when {
-        // Phase 1: Ignition & Sonic Bloom (0.04 .. 0.34)
+        // Phase 1: Ignition & Sonic Bloom (0.00 .. 0.34)
         t < 0.34f -> {
-            val u = (t - 0.04f) / 0.30f
+            val u = t / 0.34f
             val eo = easeOutCubic(u)
-            val alphaIn = (u / 0.16f).coerceIn(0f, 1f)
+            val alphaIn = lerp(0.18f, 1f, (u / 0.16f).coerceIn(0f, 1f))
             SplashFrameState(
                 logoScale = lerp(0.28f, 2.35f, eo),
                 logoAlpha = alphaIn,
@@ -260,37 +263,41 @@ private val YaWaveSplashPath: PreSampledWave = run {
 
 /**
  * Full-screen startup splash screen:
- * - Renders `content` immediately underneath so session restore, asset loading, and bootstrap run in parallel.
+ * - Runs `content` underneath so session restore, asset loading, and bootstrap proceed in parallel.
  * - Overlays a `#000000` (dark) or `#FFFFFF` (light) layer with the 3.0s YaWave soundwave animation.
- * - Fades out over `200ms` (`0ms` when `smoothMotion` is disabled) and unmounts cleanly.
+ * - Signals `onReadyToMountContent` during Hold (`0.72f`) and crossfades simultaneously with Dissolve (`0.92..1.00`).
  */
 @Composable
 fun SplashScreenHost(
     dark: Boolean,
+    iconVariant: AppIconVariant = AppIconVariant.Default,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
     smoothMotion: Boolean = true,
     enabled: Boolean = true,
+    onReadyToMountContent: () -> Unit = {},
     onFinished: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     var finished by remember(enabled) { mutableStateOf(!enabled) }
-    var progress by remember(enabled) { mutableFloatStateOf(0f) }
+    var progress by remember(enabled) { mutableFloatStateOf(SPLASH_INITIAL_PROGRESS) }
     var overlayAlpha by remember(enabled) { mutableFloatStateOf(1f) }
 
     LaunchedEffect(enabled, smoothMotion) {
         if (!enabled) {
+            onReadyToMountContent()
             finished = true
+            onFinished()
             return@LaunchedEffect
         }
-        progress = 0f
+        progress = SPLASH_INITIAL_PROGRESS
         overlayAlpha = 1f
 
-        // Wait for two painted frames so the native window is mapped and visible
-        // before the 3-second startup timeline begins ticking.
-        withFrameNanos { }
+        // Anchor the timeline on the first frame so animation advances immediately from frame 1.
         var lastFrameNanos = withFrameNanos { it }
+        var contentMountSignaled = false
 
-        var elapsedMs = 0f
         val videoDurationMs = SPLASH_VIDEO_DURATION_MS.toFloat()
+        var elapsedMs = SPLASH_INITIAL_PROGRESS * videoDurationMs
         while (elapsedMs < videoDurationMs) {
             val nowNanos = withFrameNanos { it }
             // Clamp per-frame delta so cold-start stalls never skip past the splash animation.
@@ -299,23 +306,19 @@ fun SplashScreenHost(
             lastFrameNanos = nowNanos
             elapsedMs = (elapsedMs + dtMs).coerceAtMost(videoDurationMs)
             progress = (elapsedMs / videoDurationMs).coerceIn(0f, 1f)
-        }
-
-        if (smoothMotion) {
-            var fadeElapsedMs = 0f
-            val fadeDurationMs = SPLASH_FADE_OUT_DURATION_MS.toFloat()
-            while (fadeElapsedMs < fadeDurationMs) {
-                val nowNanos = withFrameNanos { it }
-                val dtMs = ((nowNanos - lastFrameNanos) / 1_000_000f)
-                    .coerceIn(0f, SPLASH_MAX_FRAME_DELTA_MS)
-                lastFrameNanos = nowNanos
-                fadeElapsedMs = (fadeElapsedMs + dtMs).coerceAtMost(fadeDurationMs)
-                overlayAlpha = (1f - fadeElapsedMs / fadeDurationMs).coerceIn(0f, 1f)
+            if (progress >= 0.72f && !contentMountSignaled) {
+                contentMountSignaled = true
+                onReadyToMountContent()
             }
-        } else {
-            overlayAlpha = 0f
+            if (smoothMotion && progress >= 0.92f) {
+                overlayAlpha = (1f - ((progress - 0.92f) / 0.08f)).coerceIn(0f, 1f)
+            }
         }
 
+        if (!contentMountSignaled) {
+            onReadyToMountContent()
+        }
+        overlayAlpha = 0f
         finished = true
         onFinished()
     }
@@ -327,6 +330,8 @@ fun SplashScreenHost(
             if (!finished) {
                 SplashScreenVisual(
                     dark = dark,
+                    iconVariant = iconVariant,
+                    isWinter = isWinter,
                     progressProvider = { progress },
                     overlayAlphaProvider = { overlayAlpha },
                     modifier = Modifier
@@ -346,14 +351,60 @@ fun SplashScreenVisual(
     dark: Boolean,
     progress: Float,
     overlayAlpha: Float = 1f,
+    iconVariant: AppIconVariant = AppIconVariant.Default,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
     modifier: Modifier = Modifier,
 ) {
     SplashScreenVisual(
         dark = dark,
+        iconVariant = iconVariant,
+        isWinter = isWinter,
         progressProvider = { progress },
         overlayAlphaProvider = { overlayAlpha },
         modifier = modifier,
     )
+}
+
+internal data class SplashPalette(
+    val bgCenter: Color,
+    val bgEdge: Color,
+    val waveTop: Color,
+    val waveMid: Color,
+    val waveBottom: Color,
+    val solid: Color,
+    val ring: Color,
+)
+
+internal fun splashPaletteFor(
+    iconVariant: AppIconVariant,
+    dark: Boolean,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
+): SplashPalette {
+    val rawTop = Color(iconVariant.waveTopHex)
+    val rawMid = Color(iconVariant.waveMidHex)
+    val rawBottom = Color(iconVariant.waveBottomHex)
+    return if (dark) {
+        SplashPalette(
+            bgCenter = Color(iconVariant.bgCenterHex),
+            bgEdge = Color(iconVariant.bgEdgeHex),
+            waveTop = rawTop,
+            waveMid = rawMid,
+            waveBottom = rawBottom,
+            solid = lerpColor(rawTop, rawMid, 0.35f),
+            ring = lerpColor(rawTop, rawMid, 0.25f),
+        )
+    } else {
+        // Keep light splash bright & airy with a soft icon tint and crisp high-contrast wave.
+        SplashPalette(
+            bgCenter = if (isWinter) Color(0xFFE3F2FD) else lerpColor(Color.White, rawTop, 0.14f),
+            bgEdge = if (isWinter) Color(0xFFEEF6FC) else lerpColor(Color.White, rawMid, 0.04f),
+            waveTop = lerpColor(rawTop, rawBottom, 0.22f),
+            waveMid = lerpColor(rawMid, Color.Black, 0.14f),
+            waveBottom = lerpColor(rawBottom, Color.Black, 0.24f),
+            solid = lerpColor(rawMid, Color.Black, 0.14f),
+            ring = lerpColor(rawBottom, Color.Black, 0.12f),
+        )
+    }
 }
 
 internal fun computeSplashStageSize(maxWidth: Dp, maxHeight: Dp): Dp =
@@ -369,18 +420,24 @@ internal fun computeSplashStageSize(maxWidth: Dp, maxHeight: Dp): Dp =
 @Composable
 private fun SplashScreenVisual(
     dark: Boolean,
+    iconVariant: AppIconVariant,
+    isWinter: Boolean,
     progressProvider: () -> Float,
     overlayAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val bgColor = if (dark) Color.Black else Color.White
+    val palette = remember(iconVariant, dark, isWinter) { splashPaletteFor(iconVariant, dark, isWinter) }
     val wavePath = remember { Path() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer { alpha = overlayAlphaProvider().coerceIn(0f, 1f) }
-            .background(bgColor)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(palette.bgCenter, palette.bgEdge),
+                ),
+            )
             .pointerInput(Unit) {
                 // Consume pointer input while the splash overlay is active so clicks don't leak through.
                 detectTapGestures { }
@@ -388,6 +445,18 @@ private fun SplashScreenVisual(
         contentAlignment = Alignment.Center,
     ) {
         val stageSize = computeSplashStageSize(maxWidth, maxHeight)
+
+        if (isWinter) {
+            WinterSnowOverlay(
+                animate = LocalWinterMotion.current.animate,
+                smoothMotion = LocalWinterMotion.current.smoothMotion,
+                active = overlayAlphaProvider() > 0.01f,
+                darkTheme = dark,
+                flakeCount = 34,
+                alphaScale = 0.85f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Canvas(modifier = Modifier.size(stageSize)) {
             val progress = progressProvider().coerceIn(0f, 1f)
@@ -410,17 +479,19 @@ private fun SplashScreenVisual(
                     baseMarkPx = baseMarkPx,
                     frame = f,
                     dark = dark,
+                    palette = palette,
                 )
                 drawAcousticRings(
                     baseMarkPx = baseMarkPx,
                     frame = f,
                     dark = dark,
+                    palette = palette,
                 )
                 drawEchoTrails(
                     path = wavePath,
                     s = s,
                     frame = f,
-                    dark = dark,
+                    palette = palette,
                     progress = progress,
                 )
                 drawMainWaveform(
@@ -428,6 +499,7 @@ private fun SplashScreenVisual(
                     s = s,
                     frame = f,
                     dark = dark,
+                    palette = palette,
                     progress = progress,
                 )
                 if (f.shimmerPos in -0.15f..1.15f) {
@@ -448,22 +520,23 @@ private fun DrawScope.drawBloomAura(
     baseMarkPx: Float,
     frame: SplashFrameState,
     dark: Boolean,
+    palette: SplashPalette,
 ) {
     if (frame.glowIntensity > 0.004f) {
         val haloR = (stageMin * (0.24f + 0.38f * frame.glowIntensity)).coerceAtLeast(1f)
         val haloBrush = if (dark) {
             Brush.radialGradient(
-                0.00f to Color(0xFFD4B5FF).copy(alpha = (0.34f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
-                0.32f to Color(0xFF9B6BFF).copy(alpha = (0.18f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
-                0.68f to Color(0xFF6B35D9).copy(alpha = (0.06f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.00f to palette.waveTop.copy(alpha = (0.34f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.32f to palette.waveMid.copy(alpha = (0.18f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.68f to palette.waveBottom.copy(alpha = (0.06f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
                 1.00f to Color.Transparent,
                 center = Offset.Zero,
                 radius = haloR,
             )
         } else {
             Brush.radialGradient(
-                0.00f to Color(0xFF9B6BFF).copy(alpha = (0.24f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
-                0.45f to Color(0xFF7C4DFF).copy(alpha = (0.10f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.00f to palette.waveMid.copy(alpha = (0.24f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.45f to palette.waveBottom.copy(alpha = (0.10f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
                 1.00f to Color.Transparent,
                 center = Offset.Zero,
                 radius = haloR,
@@ -474,8 +547,8 @@ private fun DrawScope.drawBloomAura(
         val haloR = (baseMarkPx * 0.85f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to Color(0xFF9B6BFF).copy(alpha = (0.13f * frame.logoAlpha).coerceIn(0f, 1f)),
-                0.65f to Color(0xFF7C4DFF).copy(alpha = (0.03f * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.00f to palette.waveMid.copy(alpha = (0.13f * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.65f to palette.waveBottom.copy(alpha = (0.03f * frame.logoAlpha).coerceIn(0f, 1f)),
                 1.00f to Color.Transparent,
                 center = Offset.Zero,
                 radius = haloR,
@@ -490,6 +563,7 @@ private fun DrawScope.drawAcousticRings(
     baseMarkPx: Float,
     frame: SplashFrameState,
     dark: Boolean,
+    palette: SplashPalette,
 ) {
     if (frame.ringAlpha <= 0.005f) return
     val ringCount = if (frame.isHoldPhase) 1 else 2
@@ -501,11 +575,11 @@ private fun DrawScope.drawAcousticRings(
         }
         val rad = (baseMarkPx * rScale).coerceAtLeast(1f)
         val ringColor = if (dark) {
-            Color(0xFFBA94FF).copy(
+            palette.ring.copy(
                 alpha = (frame.ringAlpha * (if (idx == 0) 0.65f else 0.45f) * frame.logoAlpha).coerceIn(0f, 1f),
             )
         } else {
-            Color(0xFF7C4DFF).copy(
+            palette.ring.copy(
                 alpha = (frame.ringAlpha * 0.55f * frame.logoAlpha).coerceIn(0f, 1f),
             )
         }
@@ -522,7 +596,7 @@ private fun DrawScope.drawEchoTrails(
     path: Path,
     s: Float,
     frame: SplashFrameState,
-    dark: Boolean,
+    palette: SplashPalette,
     progress: Float,
 ) {
     if (frame.glowIntensity <= 0.02f) return
@@ -536,7 +610,7 @@ private fun DrawScope.drawEchoTrails(
         alpha = 0.16f * frame.glowIntensity * frame.logoAlpha,
         lineWidth = 24f * s,
         useGrad = false,
-        dark = dark,
+        palette = palette,
         progress = progress,
     )
     drawWaveStroke(
@@ -549,7 +623,7 @@ private fun DrawScope.drawEchoTrails(
         alpha = 0.24f * frame.glowIntensity * frame.logoAlpha,
         lineWidth = 24f * s,
         useGrad = false,
-        dark = dark,
+        palette = palette,
         progress = progress,
     )
 }
@@ -559,6 +633,7 @@ private fun DrawScope.drawMainWaveform(
     s: Float,
     frame: SplashFrameState,
     dark: Boolean,
+    palette: SplashPalette,
     progress: Float,
 ) {
     val glowStrokeAlpha = if (frame.glowIntensity > 0.01f) {
@@ -581,7 +656,7 @@ private fun DrawScope.drawMainWaveform(
         alpha = glowStrokeAlpha,
         lineWidth = glowStrokeWidth,
         useGrad = false,
-        dark = dark,
+        palette = palette,
         progress = progress,
     )
     drawWaveStroke(
@@ -594,7 +669,7 @@ private fun DrawScope.drawMainWaveform(
         alpha = frame.logoAlpha,
         lineWidth = 30f * s,
         useGrad = true,
-        dark = dark,
+        palette = palette,
         progress = progress,
     )
 }
@@ -609,7 +684,7 @@ private fun DrawScope.drawWaveStroke(
     alpha: Float,
     lineWidth: Float,
     useGrad: Boolean,
-    dark: Boolean,
+    palette: SplashPalette,
     progress: Float,
 ) {
     val clampedAlpha = alpha.coerceIn(0f, 1f)
@@ -660,19 +735,11 @@ private fun DrawScope.drawWaveStroke(
         scale(scaleX = scaleX, scaleY = scaleY, pivot = Offset.Zero)
     }) {
         if (useGrad) {
-            val colors = if (dark) {
-                listOf(
-                    Color(0xFFDFC4FF).copy(alpha = clampedAlpha),
-                    Color(0xFFA875FF).copy(alpha = clampedAlpha),
-                    Color(0xFF7C4DFF).copy(alpha = clampedAlpha),
-                )
-            } else {
-                listOf(
-                    Color(0xFFB589FF).copy(alpha = clampedAlpha),
-                    Color(0xFF8A56F5).copy(alpha = clampedAlpha),
-                    Color(0xFF622FE0).copy(alpha = clampedAlpha),
-                )
-            }
+            val colors = listOf(
+                palette.waveTop.copy(alpha = clampedAlpha),
+                palette.waveMid.copy(alpha = clampedAlpha),
+                palette.waveBottom.copy(alpha = clampedAlpha),
+            )
             drawPath(
                 path = path,
                 brush = Brush.linearGradient(
@@ -683,7 +750,7 @@ private fun DrawScope.drawWaveStroke(
                 style = stroke,
             )
         } else {
-            val solid = (if (dark) Color(0xFFB88CFF) else Color(0xFF8A56F5)).copy(alpha = clampedAlpha)
+            val solid = palette.solid.copy(alpha = clampedAlpha)
             drawPath(path = path, color = solid, style = stroke)
         }
     }

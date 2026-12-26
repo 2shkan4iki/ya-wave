@@ -2,6 +2,7 @@ package com.yawave.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -14,20 +15,38 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
-import com.yawave.app.audio.AndroidAudioVisualizerPermission
+import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.sync.discovery.AndroidSyncPermissions
+import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
+import com.yawave.app.sync.lifecycle.SyncLifecycleEvent
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.ui.theme.isNewYearSeasonNow
 import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.widget.WidgetActionReceiver
+import com.yawave.app.widget.WidgetCommandBus
 
 class MainActivity : AppCompatActivity() {
 
-    private val requestAudioVisualizerPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    private var hasStoppedOnce: Boolean = false
+
+    private val requestLocalNetworkPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            AndroidSyncPermissions.dispatchLocalNetworkResult(granted)
+        }
+
+    private val requestMultipleSyncPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            AndroidSyncPermissions.dispatchPermissionsResult(results)
+        }
+
+    private var localNetworkRequesterHandle: (() -> Unit)? = null
+    private var multiplePermissionsRequesterHandle: ((Array<String>) -> Unit)? = null
 
     private val requestNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -39,6 +58,9 @@ class MainActivity : AppCompatActivity() {
                 MediaPlaybackBridge.latestSnapshot
                     ?.takeIf { it.isPlaying }
                     ?.let { MediaPlaybackService.sync(appCtx, it) }
+                PlatformSyncSessionKeeper.activeRoomTitle?.let { roomTitle ->
+                    SyncForegroundService.start(appCtx, roomTitle, PlatformSyncSessionKeeper.isHostSession)
+                }
             }
         }
 
@@ -78,13 +100,34 @@ class MainActivity : AppCompatActivity() {
                 OfflineDownloadService.stop(appCtx)
             },
         )
-        AndroidAudioVisualizerPermission.registerRequester {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        PlatformSyncSessionKeeper.registerServiceHooks(
+            onStart = { roomTitle, isHost ->
+                notificationPermissionRequester?.invoke()
+                SyncForegroundService.start(appCtx, roomTitle, isHost)
+            },
+            onStop = {
+                SyncForegroundService.stop(appCtx)
+            },
+        )
+        val localNetRequester: () -> Unit = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
             ) {
-                requestAudioVisualizerPermission.launch(Manifest.permission.RECORD_AUDIO)
+                requestLocalNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            } else {
+                AndroidSyncPermissions.dispatchLocalNetworkResult(true)
             }
         }
+        localNetworkRequesterHandle = localNetRequester
+        AndroidSyncPermissions.registerLocalNetworkRequester(localNetRequester)
+        val multiPermsRequester: (Array<String>) -> Unit = { perms ->
+            requestMultipleSyncPermissions.launch(perms)
+        }
+        multiplePermissionsRequesterHandle = multiPermsRequester
+        AndroidSyncPermissions.registerPermissionsRequester(
+            requester = multiPermsRequester,
+            rationaleChecker = { perm -> shouldShowRequestPermissionRationale(perm) },
+        )
         PlatformAssetStorage.init(applicationContext)
         val initialSettings = createAppSettingsStorage().load()
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -93,7 +136,15 @@ class MainActivity : AppCompatActivity() {
             ThemeMode.Light -> false
             ThemeMode.System -> systemDark
         }
-        window.decorView.setBackgroundColor(if (initialDark) AndroidColor.BLACK else AndroidColor.WHITE)
+        val initialWinter = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+        window.decorView.setBackgroundColor(
+            when {
+                initialWinter && initialDark -> 0xFF050B14.toInt()
+                initialWinter -> 0xFFEEF6FC.toInt()
+                initialDark -> AndroidColor.BLACK
+                else -> AndroidColor.WHITE
+            },
+        )
         enableEdgeToEdge(
             statusBarStyle = if (initialDark) {
                 SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -121,25 +172,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("force_onboarding", false) == true) {
-            OnboardingLaunchConfig.forceShowOnboarding = true
-        }
-        if (intent?.getBooleanExtra("force_update", false) == true) {
-            val customVersion = intent.getStringExtra("force_update_version")?.takeIf { it.isNotBlank() }
-            if (customVersion != null) {
-                AppUpdateManager.simulateUpdateAvailable(customVersion)
-            } else {
-                AppUpdateManager.simulateUpdateAvailable()
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebuggable) {
+            if (intent?.getBooleanExtra("force_onboarding", false) == true) {
+                OnboardingLaunchConfig.forceShowOnboarding = true
+            }
+            if (intent?.getBooleanExtra("force_update", false) == true) {
+                val customVersion = intent.getStringExtra("force_update_version")?.takeIf { it.isNotBlank() }
+                if (customVersion != null) {
+                    AppUpdateManager.simulateUpdateAvailable(customVersion)
+                } else {
+                    AppUpdateManager.simulateUpdateAvailable()
+                }
             }
         }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }
         }
+        WidgetActionReceiver.consumePendingColdStartCommand()?.let { command ->
+            WidgetCommandBus.emit(command)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        BassMeterBus.uiVisible = true
+        if (hasStoppedOnce) {
+            PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.WillEnterForeground)
+        }
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            hasStoppedOnce = true
+            BassMeterBus.uiVisible = false
+            PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.EnteredBackground)
+            PlatformAppIcon.flushPendingApply()
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
         notificationPermissionRequester = null
-        AndroidAudioVisualizerPermission.registerRequester(null)
+        val cancelPending = !isChangingConfigurations
+        localNetworkRequesterHandle?.let {
+            AndroidSyncPermissions.unregisterLocalNetworkRequester(it, cancelPending = cancelPending)
+        }
+        localNetworkRequesterHandle = null
+        multiplePermissionsRequesterHandle?.let {
+            AndroidSyncPermissions.unregisterPermissionsRequester(it, cancelPending = cancelPending)
+        }
+        multiplePermissionsRequesterHandle = null
         super.onDestroy()
     }
 

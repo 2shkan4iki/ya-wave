@@ -1,15 +1,19 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.AuthSession
+import com.yawave.app.auth.CURRENT_SESSION_SCHEMA_VERSION
 import com.yawave.app.auth.TokenStorage
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.PersistedSettings
@@ -69,7 +73,11 @@ class OfflineReserveTransferTest {
                 else -> respond("{}", HttpStatusCode.NotFound)
             }
         })
-        return YaMusicApi(client = client).apply { quality = 0; offlineMode = false }
+        return YaMusicApi(client = client).apply {
+            quality = 0
+            offlineMode = false
+            setSubscriptionTier(SubscriptionTier.Plus)
+        }
     }
 
     @Test
@@ -158,7 +166,11 @@ class OfflineReserveTransferTest {
                 }
             }
         })
-        val api = YaMusicApi(client = client).apply { quality = 0; offlineMode = false }
+        val api = YaMusicApi(client = client).apply {
+            quality = 0
+            offlineMode = false
+            setSubscriptionTier(SubscriptionTier.Plus)
+        }
         val stagingUncensored = Staging()
         val stagingYandex = Staging()
         try {
@@ -221,7 +233,11 @@ class OfflineReserveTransferTest {
             }
         """.trimIndent()
         val tokens = object : TokenStorage {
-            var session: AuthSession? = AuthSession("tok", accountStatus = AccountStatusResult(AccountInfo(uid = 42)))
+            var session: AuthSession? = AuthSession(
+                "tok",
+                accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
+                sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+            )
             override fun getOrCreateDeviceId() = "dev"
             override fun loadSession() = session
             override fun saveSession(session: AuthSession) { this.session = session }
@@ -363,7 +379,11 @@ class OfflineReserveTransferTest {
                 else -> respond("Not found", HttpStatusCode.NotFound)
             }
         })
-        val api = YaMusicApi(client = client).apply { quality = 0; offlineMode = false }
+        val api = YaMusicApi(client = client).apply {
+            quality = 0
+            offlineMode = false
+            setSubscriptionTier(SubscriptionTier.Plus)
+        }
         val staging = Staging()
         try {
             val result = downloadOfflineReserveTrack(
@@ -378,6 +398,112 @@ class OfflineReserveTransferTest {
                 uncensoredTracks = true,
             )
             assertTrue(result.meta.fileName.endsWith(".m4a"), "Expected .m4a from succeeded URL, got ${result.meta.fileName}")
+        } finally {
+            staging.delete()
+            api.client.close()
+        }
+    }
+
+    @Test
+    fun doesNotRetry429Or403AndPropagatesApiProtectionException() = runTest {
+        for (statusCode in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.Forbidden)) {
+            var audioHits = 0
+            val client = HttpClient(MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/get-file-info" -> respond(
+                        """{"result":{"downloadInfo":{"trackId":"one","codec":"flac-mp4","url":"https://audio.example/one.flac"}}}""",
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    "/one.flac" -> {
+                        audioHits++
+                        respond(
+                            "",
+                            status = statusCode,
+                            headers = if (statusCode == HttpStatusCode.TooManyRequests) {
+                                headersOf(HttpHeaders.RetryAfter, "60")
+                            } else headersOf(),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.NotFound)
+                }
+            })
+            val api = YaMusicApi(client = client).apply {
+                quality = 0
+                offlineMode = false
+                setSubscriptionTier(SubscriptionTier.Plus)
+            }
+            val staging = Staging()
+            try {
+                if (statusCode == HttpStatusCode.TooManyRequests) {
+                    assertFailsWith<ApiProtectionException.RateLimited> {
+                        downloadOfflineReserveTrack(api, "42", Track(id = "one", title = "One"), OfflineTrackOwner.AutoWave, { 0 }, DownloadSpeedLimiter(), {}, { staging }, uncensoredTracks = false)
+                    }
+                } else {
+                    assertFailsWith<ApiProtectionException.AccessRestricted> {
+                        downloadOfflineReserveTrack(api, "42", Track(id = "one", title = "One"), OfflineTrackOwner.AutoWave, { 0 }, DownloadSpeedLimiter(), {}, { staging }, uncensoredTracks = false)
+                    }
+                }
+                assertEquals(1, audioHits, "Must not retry HTTP ${statusCode.value}")
+                assertTrue(staging.deleted)
+            } finally {
+                staging.delete()
+                api.client.close()
+            }
+        }
+    }
+
+    @Test
+    fun freeAccountTransferRunsWithSafePacingAndDoesNotRequestLossless() = runTest {
+        val mp3Audio = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x01, 0x02, 0x03, 0x04)
+        val requestedCodecs = mutableListOf<String>()
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/tracks/one/download-info" -> respond(
+                    """{"result":[{"codec":"mp3","bitrateInKbps":192,"direct":true,"downloadInfoUrl":"https://audio.example/info"}]}""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "/info" -> respond(
+                    """<download-info><host>audio.example</host><path>/one.mp3</path><ts>1</ts><region>0</region><s>abc</s></download-info>""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/xml"),
+                )
+                "/get-file-info" -> {
+                    requestedCodecs += request.url.parameters["codecs"].orEmpty()
+                    respond(
+                        """{"result":{"downloadInfo":{"trackId":"one","codec":"mp3","url":"https://audio.example/one.mp3"}}}""",
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                else -> if (request.url.encodedPath.endsWith("/one.mp3")) {
+                    respond(
+                        mp3Audio,
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentLength, mp3Audio.size.toString()),
+                    )
+                } else {
+                    respond("{}", HttpStatusCode.NotFound)
+                }
+            }
+        })
+        val api = YaMusicApi(client).apply {
+            quality = 0 // Lossless requested, must fall back to non-lossless for Free/Unknown
+            offlineMode = false
+            setSubscriptionTier(SubscriptionTier.Free)
+        }
+        val staging = Staging()
+        try {
+            val result = downloadOfflineReserveTrack(
+                api,
+                "42",
+                Track(id = "one", title = "One"),
+                OfflineTrackOwner.AutoWave,
+                { 0 },
+                DownloadSpeedLimiter(),
+                {},
+                { staging },
+                uncensoredTracks = false,
+            )
+            assertTrue(result.meta.fileName.endsWith(".mp3"))
+            assertTrue(requestedCodecs.none { "flac" in it.lowercase() }, "Must not request FLAC on Free tier: $requestedCodecs")
         } finally {
             staging.delete()
             api.client.close()

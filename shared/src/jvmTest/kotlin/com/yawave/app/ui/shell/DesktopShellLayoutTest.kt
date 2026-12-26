@@ -530,4 +530,69 @@ class DesktopShellLayoutTest {
             scene.close()
         }
     }
+
+    @Test
+    fun albumCardTileHoverTriggersPlayPinAndLikeOverlayActions() {
+        val sprite = loadRealSprite()
+        var played = false
+        var pinned = false
+        var liked = false
+        val scene = ImageComposeScene(width = 240, height = 260, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF141414))
+                            .padding(16.dp),
+                    ) {
+                        CardTile(
+                            title = "Test Album",
+                            subtitle = "Test Artist",
+                            isPinned = false,
+                            isLiked = false,
+                            cardWidth = 186.dp,
+                            onClick = {},
+                            onPlay = { played = true },
+                            onPin = { pinned = true },
+                            onLike = { liked = true },
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            scene.render(nanoTime = 0L)
+            // Hover over the album card and advance frames so the 160ms overlay fade-in completes
+            scene.sendPointerEvent(PointerEventType.Move, Offset(100f, 100f))
+            scene.render(nanoTime = 16_000_000L)
+            scene.render(nanoTime = 32_000_000L)
+            scene.render(nanoTime = 250_000_000L)
+            scene.render(nanoTime = 270_000_000L)
+
+            // Pin button is aligned TopEnd inside 186x186 box (offset 16,16) with 10dp padding -> center ~(174, 44)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(174f, 44f))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(174f, 44f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(174f, 44f))
+            scene.render(nanoTime = 290_000_000L)
+
+            // Play button is aligned BottomStart (48dp) -> center ~(50, 168)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(50f, 168f))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(50f, 168f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(50f, 168f))
+            scene.render(nanoTime = 310_000_000L)
+
+            // Like button is aligned BottomEnd (36dp) -> center ~(174, 174)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(174f, 174f))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(174f, 174f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(174f, 174f))
+            scene.render(nanoTime = 330_000_000L)
+
+            assertTrue(pinned, "Expected Pin overlay button click to invoke onPin")
+            assertTrue(played, "Expected Play overlay button click to invoke onPlay")
+            assertTrue(liked, "Expected Like overlay button click to invoke onLike")
+        } finally {
+            scene.close()
+        }
+    }
 }

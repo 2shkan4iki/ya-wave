@@ -36,6 +36,8 @@ class MediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastWakeLockPlaying: Boolean = false
+    private var lastWakeLockTrackId: String? = null
     private var isInForeground: Boolean = false
     private var lastMetadataSnapshot: MediaPlaybackSnapshot? = null
     private var lastMetadataArtwork: Bitmap? = null
@@ -95,6 +97,7 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> MediaPlaybackBridge.controlHandler?.onTogglePlayPause()
             ACTION_NEXT -> MediaPlaybackBridge.controlHandler?.onNext()
@@ -102,11 +105,12 @@ class MediaPlaybackService : Service() {
             ACTION_TOGGLE_LIKE -> MediaPlaybackBridge.controlHandler?.onToggleLike()
             ACTION_STOP -> {
                 MediaPlaybackBridge.controlHandler?.onPause()
+                if (startedAsForeground) ensureForegroundBeforeStop()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
         }
-        syncFromBridge()
+        syncFromBridge(startedAsForeground = startedAsForeground)
         return START_STICKY
     }
 
@@ -144,9 +148,10 @@ class MediaPlaybackService : Service() {
         super.onDestroy()
     }
 
-    private fun syncFromBridge() {
+    private fun syncFromBridge(startedAsForeground: Boolean = false) {
         val snapshot = MediaPlaybackBridge.latestSnapshot
         if (snapshot == null) {
+            if (startedAsForeground) ensureForegroundBeforeStop()
             stopForegroundAndSelf()
             return
         }
@@ -157,18 +162,24 @@ class MediaPlaybackService : Service() {
             null
         }
 
-        updateWakeLock(snapshot.isPlaying)
+        updateWakeLock(snapshot)
         updateMediaSession(snapshot, coverBitmap)
         val notificationChanged = snapshot.needsMediaNotificationUpdate(
             lastNotificationSnapshot,
             artworkChanged = coverBitmap !== lastNotificationArtwork,
         )
-        if (!notificationChanged && (!snapshot.isPlaying || isInForeground)) return
+        if (!notificationChanged && (!snapshot.isPlaying || isInForeground) && (!startedAsForeground || isInForeground)) return
         val notification = buildNotification(snapshot, coverBitmap)
 
         val published = if (snapshot.isPlaying) {
             startForegroundCompat(notification)
         } else {
+            // Android 8+ requires startForeground() to be called at least once after
+            // Context.startForegroundService() before detaching/stopping, or it throws
+            // ForegroundServiceDidNotStartInTimeException 5 seconds later.
+            if (startedAsForeground && !isInForeground) {
+                startForegroundCompat(notification)
+            }
             if (isInForeground) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_DETACH)
@@ -185,6 +196,23 @@ class MediaPlaybackService : Service() {
             lastNotificationSnapshot = snapshot
             lastNotificationArtwork = coverBitmap
         }
+    }
+
+    private fun ensureForegroundBeforeStop() {
+        if (isInForeground) return
+        ensureNotificationChannel()
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val fallback = builder
+            .setSmallIcon(R.drawable.ic_notif_heart_outline)
+            .setContentTitle("Ya Wave")
+            .setOngoing(false)
+            .build()
+        startForegroundCompat(fallback)
     }
 
     private fun ensureCoverLoaded(coverUrl: String?) {
@@ -260,18 +288,25 @@ class MediaPlaybackService : Service() {
         stopSelf()
     }
 
-    private fun updateWakeLock(playing: Boolean) {
+    private fun updateWakeLock(snapshot: MediaPlaybackSnapshot) {
         val wl = wakeLock ?: return
-        if (playing) {
-            // Renew with a 30-minute safety timeout on every state/track update so CPU stays awake
-            // across track completion and next-track network loading when screen is off.
-            runCatching { wl.acquire(WAKE_LOCK_TIMEOUT_MS) }
-        } else {
+        if (!snapshot.isPlaying) {
             releaseWakeLock()
+            return
+        }
+        val shouldAcquire = !lastWakeLockPlaying || lastWakeLockTrackId != snapshot.trackId
+        lastWakeLockPlaying = true
+        lastWakeLockTrackId = snapshot.trackId
+        if (shouldAcquire) {
+            // Acquire transiently for playback start / track transitions; Android's audio pipeline
+            // holds the wake lock during steady-state playback.
+            runCatching { wl.acquire(WAKE_LOCK_TIMEOUT_MS) }
         }
     }
 
     private fun releaseWakeLock() {
+        lastWakeLockPlaying = false
+        lastWakeLockTrackId = null
         val wl = wakeLock ?: return
         if (wl.isHeld) {
             runCatching { wl.release() }
@@ -311,14 +346,19 @@ class MediaPlaybackService : Service() {
             PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_STOP
 
-        val stateCode = if (snapshot.isPlaying) {
-            PlaybackState.STATE_PLAYING
+        val stateCode = when {
+            !snapshot.isPlaying -> PlaybackState.STATE_PAUSED
+            snapshot.isBuffering -> PlaybackState.STATE_BUFFERING
+            else -> PlaybackState.STATE_PLAYING
+        }
+        val speed = if (snapshot.isPlaying && !snapshot.isBuffering) {
+            snapshot.playbackRate.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.25f, 4f) ?: 1.0f
         } else {
-            PlaybackState.STATE_PAUSED
+            0.0f
         }
         val playbackState = PlaybackState.Builder()
             .setActions(actions)
-            .setState(stateCode, snapshot.positionMs.coerceAtLeast(0L), if (snapshot.isPlaying) 1.0f else 0.0f)
+            .setState(stateCode, snapshot.positionMs.coerceAtLeast(0L), speed)
             .build()
         session.setPlaybackState(playbackState)
     }
@@ -426,7 +466,7 @@ class MediaPlaybackService : Service() {
     companion object {
         private const val CHANNEL_ID = "yawave_playback"
         private const val NOTIFICATION_ID = 1001
-        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
+        private const val WAKE_LOCK_TIMEOUT_MS = 30_000L
 
         private const val ACTION_SYNC = "com.yawave.app.action.SYNC"
         private const val ACTION_PLAY_PAUSE = "com.yawave.app.action.PLAY_PAUSE"
@@ -434,6 +474,7 @@ class MediaPlaybackService : Service() {
         private const val ACTION_PREV = "com.yawave.app.action.PREV"
         private const val ACTION_TOGGLE_LIKE = "com.yawave.app.action.TOGGLE_LIKE"
         private const val ACTION_STOP = "com.yawave.app.action.STOP"
+        private const val EXTRA_STARTED_AS_FOREGROUND = "com.yawave.app.extra.STARTED_AS_FOREGROUND"
 
         @Volatile
         private var activeInstance: MediaPlaybackService? = null
@@ -451,6 +492,7 @@ class MediaPlaybackService : Service() {
             val intent = Intent(appCtx, MediaPlaybackService::class.java).setAction(ACTION_SYNC)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
                     appCtx.startForegroundService(intent)
                 } else {
                     appCtx.startService(intent)

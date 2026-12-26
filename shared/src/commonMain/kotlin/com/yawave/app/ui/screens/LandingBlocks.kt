@@ -1,5 +1,9 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,19 +36,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
@@ -55,7 +66,11 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.MobileTrackColumnsGrid
+import com.yawave.app.ui.components.LocalSloplessAiArtistIds
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -77,15 +92,19 @@ internal fun SpecialBannerBlock(
     val typo = YaWaveTheme.typography
     val b = block.banner ?: return
     val bannerTarget = resolveBannerTarget(block)
-    val bannerBg = Color(0xFF0A0A0A)
+    val bannerBg = if (YaWaveTheme.isNewYearTheme) Color(0xFF0A1B2E) else Color(0xFF0A0A0A)
     val titleColor = Color.White
     val buttonInteraction = remember { MutableInteractionSource() }
     val buttonHovered by buttonInteraction.collectIsHoveredAsState()
-    val buttonBg = if (buttonHovered) {
-        colors.controlsColorPrimaryDefaultHovered
-    } else {
-        colors.controlsColorPrimaryDefaultEnabled
-    }
+    val buttonBg by animateColorAsState(
+        targetValue = if (buttonHovered) {
+            colors.controlsColorPrimaryDefaultHovered
+        } else {
+            colors.controlsColorPrimaryDefaultEnabled
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "bannerBtnBg",
+    )
     val buttonFg = colors.controlsColorPrimaryOnDefaultEnabled
 
     Row(
@@ -181,11 +200,29 @@ internal fun TracksLandingBlock(
     narrow: Boolean,
 ) {
     var pageIndex by remember(def.id) { mutableStateOf(0) }
+    val hideSlopless = LocalSloplessHideFromLists.current
+    val sloplessTrackIds = LocalSloplessAiTrackIds.current
+    val sloplessArtistIds = LocalSloplessAiArtistIds.current
+    val visibleIndexed = remember(block.tracks, hideSlopless, sloplessTrackIds, sloplessArtistIds) {
+        if (!hideSlopless || (sloplessTrackIds.isEmpty() && sloplessArtistIds.isEmpty())) {
+            block.tracks.mapIndexed { idx, track -> idx to track }
+        } else {
+            block.tracks.mapIndexedNotNull { origIdx, track ->
+                if (isTrackHiddenBySlopless(track, hideSlopless, sloplessTrackIds, sloplessArtistIds)) {
+                    null
+                } else {
+                    origIdx to track
+                }
+            }
+        }
+    }
+    val visibleTracks = remember(visibleIndexed) { visibleIndexed.map { it.second } }
+    if (visibleTracks.isEmpty()) return
     val pageSize = 8
-    val totalPages = ((block.tracks.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    val totalPages = ((visibleTracks.size + pageSize - 1) / pageSize).coerceAtLeast(1)
     val safePage = pageIndex.coerceIn(0, totalPages - 1)
     val startOffset = safePage * pageSize
-    val pageTracks = block.tracks.drop(startOffset).take(pageSize)
+    val pageTracks = visibleTracks.drop(startOffset).take(pageSize)
     val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() }
     val internalBlockTarget = block.target?.takeIf { it.isNotBlank() && !it.startsWith("url:") }
     val openTarget = when {
@@ -221,11 +258,12 @@ internal fun TracksLandingBlock(
             )
             Spacer(Modifier.height(12.dp))
             MobileTrackColumnsGrid(
-                tracks = block.tracks,
+                tracks = visibleTracks,
                 rowsPerColumn = 4,
                 maxColumns = 3,
             ) { idx, track ->
-                val chartEntry = block.chart.getOrNull(idx)
+                val origIdx = visibleIndexed.getOrNull(idx)?.first ?: idx
+                val chartEntry = block.chart.getOrNull(origIdx)
                 TrackRow(
                     track = track,
                     isCurrent = state.player.currentTrack?.id == track.id,
@@ -234,7 +272,7 @@ internal fun TracksLandingBlock(
                     compact = true,
                     leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                     chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                    onPlay = { store.playOrToggleQueueTrack(block.tracks, idx, def.title) },
+                    onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, idx, def.title, sourceTarget = openTarget.orEmpty()) },
                     onLike = { store.toggleLike(track) },
                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -293,7 +331,8 @@ internal fun TracksLandingBlock(
         if (narrow || pageTracks.size <= 4) {
             pageTracks.forEachIndexed { localIdx, track ->
                 val globalIdx = startOffset + localIdx
-                val chartEntry = block.chart.getOrNull(globalIdx)
+                val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                val chartEntry = block.chart.getOrNull(origIdx)
                 TrackRow(
                     track = track,
                     isCurrent = state.player.currentTrack?.id == track.id,
@@ -302,7 +341,7 @@ internal fun TracksLandingBlock(
                     compact = narrow,
                     leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                     chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                    onPlay = { store.playOrToggleQueueTrack(block.tracks, globalIdx, def.title) },
+                    onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                     onLike = { store.toggleLike(track) },
                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -315,7 +354,8 @@ internal fun TracksLandingBlock(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     left.forEachIndexed { localIdx, track ->
                         val globalIdx = startOffset + localIdx
-                        val chartEntry = block.chart.getOrNull(globalIdx)
+                        val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                        val chartEntry = block.chart.getOrNull(origIdx)
                         TrackRow(
                             track = track,
                             isCurrent = state.player.currentTrack?.id == track.id,
@@ -323,7 +363,7 @@ internal fun TracksLandingBlock(
                             isLiked = track.id in state.likedTrackIds,
                             leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                             chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                            onPlay = { store.playOrToggleQueueTrack(block.tracks, globalIdx, def.title) },
+                            onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -333,7 +373,8 @@ internal fun TracksLandingBlock(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     right.forEachIndexed { localIdx, track ->
                         val globalIdx = startOffset + 4 + localIdx
-                        val chartEntry = block.chart.getOrNull(globalIdx)
+                        val origIdx = visibleIndexed.getOrNull(globalIdx)?.first ?: globalIdx
+                        val chartEntry = block.chart.getOrNull(origIdx)
                         TrackRow(
                             track = track,
                             isCurrent = state.player.currentTrack?.id == track.id,
@@ -341,7 +382,7 @@ internal fun TracksLandingBlock(
                             isLiked = track.id in state.likedTrackIds,
                             leadingNumber = chartEntry?.first?.takeIf { it > 0 },
                             chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
-                            onPlay = { store.playOrToggleQueueTrack(block.tracks, globalIdx, def.title) },
+                            onPlay = { store.playOrTogglePreviewQueueTrack(visibleTracks, globalIdx, def.title, sourceTarget = openTarget.orEmpty()) },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -361,13 +402,18 @@ internal fun WavePillCard(
     onClick: () -> Unit,
 ) {
     val typo = YaWaveTheme.typography
-    val bgColor = resolveWavePillBackgroundColor(card)
+    val bgColor = resolveWavePillBackgroundColor(card, isWinter = YaWaveTheme.isNewYearTheme)
     val headerText = card.extra.ifEmpty { card.subtitle }
     val fgColor = card.fg?.toComposeColor() ?: Color.White
     val titleColor = resolveWavePillTitleColor(isNeuro = isNeuro, fgColor = fgColor)
     val coverUrl = resolveCoverUrl(card.covers.firstOrNull { it.isNotBlank() }, requestPx = 400)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val hoverOverlayAlpha by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = tween(durationMillis = if (hovered) 160 else 120, easing = FastOutSlowInEasing),
+        label = "wavePillHoverAlpha",
+    )
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -382,8 +428,19 @@ internal fun WavePillCard(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (!coverUrl.isNullOrBlank()) {
+            val platformContext = LocalPlatformContext.current
+            val density = LocalDensity.current
+            val decodeW = with(density) { wavePillWidth(narrow).roundToPx() }.coerceIn(100, 800)
+            val decodeH = with(density) { WAVE_PILL_HEIGHT.roundToPx() }.coerceIn(48, 400)
+            val coverRequest = remember(platformContext, coverUrl, decodeW, decodeH) {
+                ImageRequest.Builder(platformContext)
+                    .data(coverUrl)
+                    .size(decodeW, decodeH)
+                    .precision(Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = coverUrl,
+                model = coverRequest,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
@@ -392,10 +449,11 @@ internal fun WavePillCard(
                 filterQuality = FilterQuality.Medium,
             )
         }
-        if (hovered) {
+        if (hoverOverlayAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = hoverOverlayAlpha }
                     .background(Color.White.copy(alpha = 0.08f)),
             )
         }
@@ -454,7 +512,8 @@ internal fun NewReleaseCard(
     val circleSize = newReleaseCircleSize(narrow)
     val artistPhoto = card.covers.firstOrNull { it.isNotBlank() }
     val albumCover = card.covers.getOrNull(1)?.takeIf { it.isNotBlank() } ?: artistPhoto
-    val barColor = (card.bg ?: card.bg2)?.toComposeColor()?.let(::darkenForWhiteText) ?: Color(0xFF4A4038)
+    val barColor = (card.bg ?: card.bg2)?.toComposeColor()?.let(::darkenForWhiteText)
+        ?: if (YaWaveTheme.isNewYearTheme) Color(0xFF1F3B57) else Color(0xFF4A4038)
 
     Box(
         modifier = Modifier
@@ -463,7 +522,7 @@ internal fun NewReleaseCard(
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),
     ) {
-        // Large circular artist photo on top with overlaid artist name
+        // Large circular artist photo on top
         Box(
             modifier = Modifier
                 .size(circleSize)
@@ -487,7 +546,18 @@ internal fun NewReleaseCard(
                         ),
                     ),
             )
-            if (card.subtitle.isNotEmpty()) {
+        }
+
+        // Artist name outside CircleShape so wider names are never sliced by the circular mask
+        if (card.subtitle.isNotEmpty()) {
+            val isDark = YaWaveTheme.isDark
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = if (isDark) 92.dp else 90.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = card.subtitle,
                     color = Color.White,
@@ -495,11 +565,23 @@ internal fun NewReleaseCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+                    style = LocalTextStyle.current.copy(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.72f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 6f,
+                        ),
+                    ),
+                    modifier = if (isDark) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                    },
                 )
             }
         }
@@ -619,13 +701,16 @@ private fun ConcertPricePill(
     val typo = YaWaveTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val pillBg by animateColorAsState(
+        targetValue = if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "concertPricePillBg",
+    )
     Box(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(100.dp))
-            .background(
-                if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
-            )
+            .background(pillBg)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)

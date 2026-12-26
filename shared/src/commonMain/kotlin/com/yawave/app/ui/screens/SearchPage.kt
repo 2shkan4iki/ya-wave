@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,15 +47,23 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.extractSloplessArtistId
+import com.yawave.app.ui.components.rememberSloplessFilteredArtists
+import com.yawave.app.ui.components.rememberSloplessFilteredCards
+import com.yawave.app.ui.components.rememberSloplessFilteredChartTracks
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -98,9 +107,7 @@ fun SearchPage(
             ) {
                 NavArrows(
                     canBack = state.canBack || search.query.isNotEmpty(),
-                    canForward = state.canForward,
                     onBack = store::back,
-                    onForward = store::forward,
                 )
                 YaTextField(
                     value = search.query,
@@ -124,7 +131,11 @@ fun SearchPage(
                     contentPadding = PaddingValues(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(search.suggestions) { suggestion ->
+                    itemsIndexed(
+                        items = search.suggestions,
+                        key = { idx, suggestion -> "${suggestion}_$idx" },
+                        contentType = { _, _ -> "suggestion" },
+                    ) { _, suggestion ->
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(100.dp))
@@ -167,7 +178,21 @@ fun SearchPage(
             },
             label = "searchModeTransition",
         ) { isSearchHome ->
+        val listState = if (isSearchHome) {
+            rememberRestorableLazyListState("search")
+        } else {
+            rememberRestorableLazyListState("search:results:${search.query.trim()}")
+        }
+        val landing = search.landing
+        val histTracks = rememberSloplessFilteredTracks(search.historyTracks)
+        val histCards = rememberSloplessFilteredCards(search.historyCards.ifEmpty { landing?.history.orEmpty() })
+        val visibleMixes = rememberSloplessFilteredCards(landing?.mixes.orEmpty())
+        val visibleChart = rememberSloplessFilteredChartTracks(landing?.chart.orEmpty())
+        val visibleNewPlaylists = rememberSloplessFilteredCards(landing?.newPlaylists.orEmpty())
+        val visibleTracks = rememberSloplessFilteredTracks(search.result?.tracks.orEmpty())
+        val visibleArtists = rememberSloplessFilteredArtists(search.result?.artists.orEmpty())
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -182,10 +207,7 @@ fun SearchPage(
                     )
                 }
 
-                val landing = search.landing
                 if (search.selectedTab == 1) {
-                    val histTracks = search.historyTracks
-                    val histCards = search.historyCards.ifEmpty { landing?.history.orEmpty() }
                     when {
                         search.historyLoading && histTracks.isEmpty() && histCards.isEmpty() -> {
                             item {
@@ -229,19 +251,31 @@ fun SearchPage(
                                         title = if (histTracks.isEmpty()) strings.searchHistoryTitle else strings.searchRecentlySearched,
                                         items = histCards,
                                     ) { _, card ->
+                                        ObserveSloplessArtist(extractSloplessArtistId(card.target))
                                         val isLikesCard = isLikesTarget(card.target)
                                         val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                        val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
+                                        val album = albumFromTargetOrNull(
+                                            target = card.target,
+                                            title = card.title,
+                                            artists = card.subtitle,
+                                            covers = card.covers,
+                                            explicit = card.explicit,
+                                        )
+                                        val isAlbumCard = album != null
+                                        val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                                        val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                                         CardTile(
                                             title = card.title,
                                             subtitle = card.subtitle,
                                             covers = card.covers,
                                             round = card.round,
+                                            explicit = card.explicit,
                                             isLikes = isLikesCard,
                                             isPinned = isPinned,
+                                            isLiked = isAlbumLiked,
                                             onClick = { store.openTarget(card.target, card.title) },
                                             onPlay = when {
-                                                isPlaylistCard -> {
+                                                isPlaylistCard || isAlbumCard -> {
                                                     { store.playTarget(card.target, card.title) }
                                                 }
                                                 card.round && card.target.startsWith("artist:") -> {
@@ -254,11 +288,12 @@ fun SearchPage(
                                             } else {
                                                 null
                                             },
-                                            onPin = if (isPlaylistCard) {
+                                            onPin = if (isPlaylistCard || isAlbumCard) {
                                                 { store.togglePin(card.target) }
                                             } else {
                                                 null
                                             },
+                                            onLike = album?.let { { store.toggleLikeAlbum(it) } },
                                             moreMenuContent = if (isPlaylistCard) {
                                                 { dismiss ->
                                                     PlaylistCardMenuItems(
@@ -287,25 +322,37 @@ fun SearchPage(
                         }
                     }
                 } else if (landing != null) {
-                    if (landing.mixes.isNotEmpty()) {
+                    if (visibleMixes.isNotEmpty()) {
                             item {
                                 Shelf(
                                     title = strings.searchCollections,
-                                    items = landing.mixes,
-                                    onMoreClick = { store.openGrid(strings.searchCollections, landing.mixes) },
+                                    items = visibleMixes,
+                                    onMoreClick = { store.openGrid(strings.searchCollections, visibleMixes) },
                                 ) { _, card ->
+                                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
                                     val isLikesCard = isLikesTarget(card.target)
                                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                    val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
+                                    val album = albumFromTargetOrNull(
+                                        target = card.target,
+                                        title = card.title,
+                                        artists = card.subtitle,
+                                        covers = card.covers,
+                                        explicit = card.explicit,
+                                    )
+                                    val isAlbumCard = album != null
+                                    val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                                    val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
                                         covers = card.covers,
+                                        explicit = card.explicit,
                                         isMix = true,
                                         isLikes = isLikesCard,
                                         isPinned = isPinned,
+                                        isLiked = isAlbumLiked,
                                         onClick = { store.openTarget(card.target, card.title) },
-                                        onPlay = if (isPlaylistCard) {
+                                        onPlay = if (isPlaylistCard || isAlbumCard) {
                                             { store.playTarget(card.target, card.title) }
                                         } else {
                                             null
@@ -315,11 +362,12 @@ fun SearchPage(
                                         } else {
                                             null
                                         },
-                                        onPin = if (isPlaylistCard) {
+                                        onPin = if (isPlaylistCard || isAlbumCard) {
                                             { store.togglePin(card.target) }
                                         } else {
                                             null
                                         },
+                                        onLike = album?.let { { store.toggleLikeAlbum(it) } },
                                         moreMenuContent = if (isPlaylistCard) {
                                             { dismiss ->
                                                 PlaylistCardMenuItems(
@@ -339,10 +387,10 @@ fun SearchPage(
                                 }
                             }
                         }
-                        if (landing.chart.isNotEmpty()) {
+                        if (visibleChart.isNotEmpty()) {
                             item {
                                 if (narrow) {
-                                    val chartEntries = landing.chart.take(12)
+                                    val chartEntries = visibleChart.take(12)
                                     val chartTracks = chartEntries.map { it.track }
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         BlockHeader(
@@ -375,7 +423,7 @@ fun SearchPage(
                                             onMoreClick = { store.navigate(AppRoute.Chart) },
                                         )
                                         Spacer(Modifier.height(12.dp))
-                                        val top10 = landing.chart.take(10)
+                                        val top10 = visibleChart.take(10)
                                         val chartTracks = top10.map { it.track }
                                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -411,33 +459,54 @@ fun SearchPage(
                                 }
                             }
                         }
-                        if (landing.newPlaylists.isNotEmpty()) {
+                        if (visibleNewPlaylists.isNotEmpty()) {
                             item {
                                 Shelf(
                                     title = strings.searchNewPlaylists,
-                                    items = landing.newPlaylists,
-                                    onMoreClick = { store.openGrid(strings.searchNewPlaylists, landing.newPlaylists) },
+                                    items = visibleNewPlaylists,
+                                    onMoreClick = { store.openGrid(strings.searchNewPlaylists, visibleNewPlaylists) },
                                 ) { _, card ->
+                                    ObserveSloplessArtist(extractSloplessArtistId(card.target))
+                                    val album = albumFromTargetOrNull(
+                                        target = card.target,
+                                        title = card.title,
+                                        artists = card.subtitle,
+                                        covers = card.covers,
+                                        explicit = card.explicit,
+                                    )
+                                    val isAlbumCard = album != null
+                                    val isAlbumLiked = album != null && album.id in state.likedAlbumIds
                                     val isPinned = state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
                                         covers = card.covers,
+                                        explicit = card.explicit,
                                         isPinned = isPinned,
+                                        isLiked = isAlbumLiked,
                                         onClick = { store.openTarget(card.target, card.title) },
                                         onPlay = { store.playTarget(card.target, card.title) },
-                                        onWave = { store.startPlaylistWave(card.target, card.title) },
+                                        onWave = if (!isAlbumCard) {
+                                            { store.startPlaylistWave(card.target, card.title) }
+                                        } else {
+                                            null
+                                        },
                                         onPin = { store.togglePin(card.target) },
-                                        moreMenuContent = { dismiss ->
-                                            PlaylistCardMenuItems(
-                                                target = card.target,
-                                                isPinned = isPinned,
-                                                onPlay = { store.playTarget(card.target, card.title) },
-                                                onWave = { store.startPlaylistWave(card.target, card.title) },
-                                                onTogglePin = { store.togglePin(card.target) },
-                                                onOpen = { store.openTarget(card.target, card.title) },
-                                                onDismiss = dismiss,
-                                            )
+                                        onLike = album?.let { { store.toggleLikeAlbum(it) } },
+                                        moreMenuContent = if (!isAlbumCard) {
+                                            { dismiss ->
+                                                PlaylistCardMenuItems(
+                                                    target = card.target,
+                                                    isPinned = isPinned,
+                                                    onPlay = { store.playTarget(card.target, card.title) },
+                                                    onWave = { store.startPlaylistWave(card.target, card.title) },
+                                                    onTogglePin = { store.togglePin(card.target) },
+                                                    onOpen = { store.openTarget(card.target, card.title) },
+                                                    onDismiss = dismiss,
+                                                )
+                                            }
+                                        } else {
+                                            null
                                         },
                                     )
                                 }
@@ -454,7 +523,7 @@ fun SearchPage(
                         }
                     }
                 } else if (res != null) {
-                    if (res.tracks.isNotEmpty()) {
+                    if (visibleTracks.isNotEmpty()) {
                         item {
                             if (narrow) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -464,7 +533,7 @@ fun SearchPage(
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     MobileTrackColumnsGrid(
-                                        tracks = res.tracks,
+                                        tracks = visibleTracks,
                                         rowsPerColumn = 4,
                                         maxColumns = 3,
                                     ) { idx, track ->
@@ -485,7 +554,7 @@ fun SearchPage(
                                                         track = track,
                                                     )
                                                 }
-                                                store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                             },
                                             onLike = {
                                                 store.recordSearchClick(
@@ -507,7 +576,7 @@ fun SearchPage(
                                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                     BlockHeader(title = strings.tracks)
                                     Spacer(Modifier.height(10.dp))
-                                    val preview = res.tracks.take(8)
+                                    val preview = visibleTracks.take(8)
                                     if (preview.size <= 4) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             preview.forEachIndexed { idx, track ->
@@ -528,7 +597,7 @@ fun SearchPage(
                                                                 track = track,
                                                             )
                                                         }
-                                                        store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                        store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                                     },
                                                     onLike = {
                                                         store.recordSearchClick(
@@ -571,7 +640,7 @@ fun SearchPage(
                                                                     track = track,
                                                                 )
                                                             }
-                                                            store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                            store.playOrToggleQueueTrack(visibleTracks, idx, strings.searchTitle(search.query))
                                                         },
                                                         onLike = {
                                                             store.recordSearchClick(
@@ -610,7 +679,7 @@ fun SearchPage(
                                                                     track = track,
                                                                 )
                                                             }
-                                                            store.playOrToggleQueueTrack(res.tracks, idx + 4, strings.searchTitle(search.query))
+                                                            store.playOrToggleQueueTrack(visibleTracks, idx + 4, strings.searchTitle(search.query))
                                                         },
                                                         onLike = {
                                                             store.recordSearchClick(
@@ -634,9 +703,10 @@ fun SearchPage(
                             }
                         }
                     }
-                    if (res.artists.isNotEmpty()) {
+                    if (visibleArtists.isNotEmpty()) {
                         item {
-                            Shelf(title = strings.artists, items = res.artists) { idx, artist ->
+                            Shelf(title = strings.artists, items = visibleArtists) { idx, artist ->
+                                ObserveSloplessArtist(artist.id)
                                 val artistCard = Card(
                                     title = artist.name,
                                     covers = listOfNotNull(artist.cover),
@@ -676,16 +746,23 @@ fun SearchPage(
                     if (res.albums.isNotEmpty()) {
                         item {
                             Shelf(title = strings.albums, items = res.albums) { idx, alb ->
+                                val target = ApiTarget.album(alb.id)
+                                val isPinned = state.isTargetPinned(target)
+                                val isLiked = alb.id in state.likedAlbumIds
                                 val albumCard = Card(
                                     title = alb.title,
                                     subtitle = alb.artists,
                                     covers = listOfNotNull(alb.cover),
-                                    target = ApiTarget.album(alb.id),
+                                    target = target,
+                                    explicit = alb.explicit,
                                 )
                                 CardTile(
                                     title = alb.title,
                                     subtitle = alb.artists,
                                     covers = listOfNotNull(alb.cover),
+                                    explicit = alb.explicit,
+                                    isPinned = isPinned,
+                                    isLiked = isLiked,
                                     onClick = {
                                         store.recordSearchClick(
                                             blockType = "album",
@@ -695,7 +772,30 @@ fun SearchPage(
                                             position = idx,
                                             card = albumCard,
                                         )
-                                        store.openTarget(ApiTarget.album(alb.id), alb.title)
+                                        store.openTarget(target, alb.title)
+                                    },
+                                    onPlay = {
+                                        store.recordSearchClick(
+                                            blockType = "album",
+                                            rawId = alb.id,
+                                            clickType = "play",
+                                            blockPosition = 2,
+                                            position = idx,
+                                            card = albumCard,
+                                        )
+                                        store.playTarget(target, alb.title)
+                                    },
+                                    onPin = { store.togglePin(target) },
+                                    onLike = {
+                                        store.recordSearchClick(
+                                            blockType = "album",
+                                            rawId = alb.id,
+                                            clickType = "like",
+                                            blockPosition = 2,
+                                            position = idx,
+                                            card = albumCard,
+                                        )
+                                        store.toggleLikeAlbum(alb)
                                     },
                                 )
                             }
@@ -762,7 +862,7 @@ fun SearchPage(
                             }
                         }
                     }
-                    if (res.tracks.isEmpty() && res.artists.isEmpty() && res.albums.isEmpty() && res.playlists.isEmpty()) {
+                    if (visibleTracks.isEmpty() && visibleArtists.isEmpty() && res.albums.isEmpty() && res.playlists.isEmpty()) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                                 Text(strings.searchNothingFound, color = colors.controlsColorPrimaryTextEnabled)

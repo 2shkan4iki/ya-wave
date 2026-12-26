@@ -1,27 +1,18 @@
 package com.yawave.app.audio
 
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.tanh
-import kotlin.math.withSign
 import kotlinx.serialization.Serializable
 
 /**
- * 10-band equalizer with preamp and soft limiter.
+ * 10-band equalizer constants, presets, and settings.
  */
 object AudioEq {
     val FREQS: List<Float> = listOf(60f, 170f, 310f, 600f, 1000f, 3000f, 6000f, 12000f, 14000f, 16000f)
     val FREQ_LABELS: List<String> = listOf("60", "170", "310", "600", "1k", "3k", "6k", "12k", "14k", "16k")
 
-    const val Q: Float = 1.4f
     const val MIN_GAIN_DB: Float = -12f
     const val MAX_GAIN_DB: Float = 12f
     const val MIN_PREAMP: Float = 0.5f
     const val MAX_PREAMP: Float = 1.5f
-    const val LIMIT_KNEE: Float = 0.9f
 
     data class Preset(
         val name: String,
@@ -49,41 +40,6 @@ object AudioEq {
         Preset("Софт-рок", listOf(2.0f, 2.0f, 1.0f, -0.5f, -2.0f, -2.5f, -1.5f, -0.5f, 1.0f, 4.0f)),
         Preset("Техно", listOf(4.0f, 2.5f, -0.5f, -2.5f, -2.0f, -0.5f, 4.0f, 4.5f, 4.5f, 4.0f)),
     )
-
-    /** Soft limiter that leaves signals within ±0.9 untouched and smoothly saturates toward ±1. */
-    fun softLimit(sample: Float): Float {
-        val magnitude = abs(sample)
-        if (magnitude <= LIMIT_KNEE) return sample
-        val rise = (1f - LIMIT_KNEE) * tanh(((magnitude - LIMIT_KNEE) / (1f - LIMIT_KNEE)).toDouble()).toFloat()
-        return (LIMIT_KNEE + rise).withSign(sample)
-    }
-
-    /** RBJ peaking EQ filter with Q = 1.4. */
-    data class Biquad(
-        val b0: Float = 1f,
-        val b1: Float = 0f,
-        val b2: Float = 0f,
-        val a1: Float = 0f,
-        val a2: Float = 0f,
-    ) {
-        companion object {
-            fun peaking(freq: Float, gainDb: Float, sampleRate: Float): Biquad {
-                val a = 10.0.pow((gainDb / 40f).toDouble()).toFloat()
-                val clampedFreq = freq.coerceAtMost(sampleRate * 0.45f)
-                val w0 = (2.0 * PI * clampedFreq / sampleRate).toFloat()
-                val alpha = sin(w0.toDouble()).toFloat() / (2f * Q)
-                val cosW0 = cos(w0.toDouble()).toFloat()
-                val a0 = 1f + alpha / a
-                return Biquad(
-                    b0 = (1f + alpha * a) / a0,
-                    b1 = (-2f * cosW0) / a0,
-                    b2 = (1f - alpha * a) / a0,
-                    a1 = (-2f * cosW0) / a0,
-                    a2 = (1f - alpha / a) / a0,
-                )
-            }
-        }
-    }
 }
 
 @Serializable
@@ -105,51 +61,5 @@ data class AudioEqSettings(
             preamp = cleanPreamp,
             gains = cleanGains,
         )
-    }
-}
-
-/**
- * 10-band equalizer processor for raw PCM audio streams.
- */
-class AudioEqProcessor(
-    private val sampleRate: Float = 48_000f,
-    private val channels: Int = 2,
-) {
-    private var settings = AudioEqSettings()
-    private var filters = Array(10) { AudioEq.Biquad() }
-    private val state = Array(channels.coerceAtLeast(1)) { Array(10) { FloatArray(4) } }
-
-    fun update(newSettings: AudioEqSettings) {
-        val normalized = newSettings.normalized()
-        if (normalized == settings) return
-        settings = normalized
-        for (i in 0 until 10) {
-            filters[i] = AudioEq.Biquad.peaking(AudioEq.FREQS[i], normalized.gains[i], sampleRate)
-        }
-    }
-
-    fun reset() {
-        for (ch in state) {
-            for (band in ch) {
-                band.fill(0f)
-            }
-        }
-    }
-
-    fun processSample(sample: Float, channel: Int): Float {
-        if (!settings.enabled) return sample
-        var y = sample * settings.preamp
-        val chState = state[channel % state.size]
-        for (i in 0 until 10) {
-            val f = filters[i]
-            val s = chState[i]
-            val out = f.b0 * y + f.b1 * s[0] + f.b2 * s[1] - f.a1 * s[2] - f.a2 * s[3]
-            s[1] = s[0]
-            s[0] = y
-            s[3] = s[2]
-            s[2] = out
-            y = out
-        }
-        return AudioEq.softLimit(y)
     }
 }

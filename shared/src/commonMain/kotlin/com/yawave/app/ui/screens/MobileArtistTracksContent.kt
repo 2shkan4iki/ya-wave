@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
@@ -53,6 +54,7 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -88,14 +90,17 @@ fun MobileArtistTracksContent(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val page = state.listPage
+    val artistId = page.target.removePrefix("artist-tracks:")
+    val listState = rememberRestorableLazyListState("artist_tracks:$artistId")
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
 
     var sort by rememberSaveable(page.target) { mutableStateOf(ArtistTracksSort.Rating) }
     var sortMenuOpen by remember { mutableStateOf(false) }
 
-    val sortedTracks = remember(page.tracks, sort) {
-        sortArtistTracks(page.tracks, sort)
+    val visibleTracks = rememberSloplessFilteredTracks(page.tracks)
+    val sortedTracks = remember(visibleTracks, sort) {
+        sortArtistTracks(visibleTracks, sort)
     }
     val q = page.filterQuery.trim().lowercase()
     val displayTracks = remember(sortedTracks, q) {
@@ -298,6 +303,7 @@ fun MobileArtistTracksContent(
 
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = 2.dp,

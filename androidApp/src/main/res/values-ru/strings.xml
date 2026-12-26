@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_large_label">Большой виджет 4×2</string>
+    <string name="widget_large_description">Управление плеером и 5 быстрых плиток</string>
+    <string name="widget_medium_label">Средний виджет 4×1</string>
+    <string name="widget_medium_description">Компактный плеер с обложкой трека</string>
+    <string name="widget_small_label">Маленький виджет 2×2</string>
+    <string name="widget_small_description">Обложка и основные кнопки управления</string>
+    <string name="widget_default_title">YaWave</string>
+    <string name="widget_default_artist">Нажмите для воспроизведения</string>
+    <string name="widget_quick_wave">Моя волна</string>
+    <string name="widget_quick_likes">Мне нравится</string>
+    <string name="widget_cd_open_app">Открыть YaWave</string>
+    <string name="widget_cd_like">Нравится</string>
+    <string name="widget_cd_play_pause">Воспроизведение или пауза</string>
+    <string name="widget_cd_next">Следующий трек</string>
+</resources>

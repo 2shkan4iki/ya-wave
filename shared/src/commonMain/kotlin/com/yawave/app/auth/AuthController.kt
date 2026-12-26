@@ -1,21 +1,32 @@
 package com.yawave.app.auth
 
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.DevicePollResult
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.TokenPair
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.network.model.resolveSubscriptionTier
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.offline.cancelOfflineReserveBackgroundWork
 import com.yawave.app.offline.refreshOfflineReserveBackgroundWork
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface AuthUiState {
     data object CheckingSession : AuthUiState
@@ -27,6 +38,7 @@ sealed interface AuthUiState {
 
     data class Authenticated(
         val accountStatus: AccountStatusResult,
+        val statusVerified: Boolean = true,
     ) : AuthUiState
 }
 
@@ -40,8 +52,16 @@ class AuthController(
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.CheckingSession)
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
+    private val ioDispatcher: CoroutineDispatcher =
+        (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher)
+            ?.takeIf { it.toString().contains("TestDispatcher") }
+            ?: offlineIoDispatcher
+    private val storageMutex = Mutex()
+
     private var currentSession: AuthSession? = null
+    @Volatile
     private var sessionGeneration = 0L
+    private var savedSessionGeneration = 0L
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
 
@@ -49,11 +69,14 @@ class AuthController(
         restoreSession()
     }
 
-    private fun restoreSession() {
-        val generation = sessionGeneration
+    internal fun restoreSession() {
+        val generation = cancelAuthenticationWork()
         restoreJob = scope.launch {
             if (!isCurrent(generation)) return@launch
-            val saved = storage.loadSession()
+            val saved = withContext(ioDispatcher) {
+                storageMutex.withLock { storage.loadSession() }
+            }
+            if (!isCurrent(generation)) return@launch
             if (saved == null || saved.accessToken.isBlank()) {
                 _state.value = AuthUiState.LoggedOut()
                 cancelOfflineReserveBackgroundWork()
@@ -61,9 +84,24 @@ class AuthController(
             }
 
             api.setToken(saved.accessToken)
-            val cachedStatus = saved.accountStatus
-            currentSession = saved
-            _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
+            val effectiveClient = saved.clientHeader?.takeIf { it.isNotBlank() } ?: YaMusicApi.CLIENT
+            api.setClientHeader(effectiveClient)
+            val isLegacySession = saved.sessionSchemaVersion < CURRENT_SESSION_SCHEMA_VERSION
+            val initialStatus = if (isLegacySession) {
+                saved.accountStatus?.copy(plus = null) ?: AccountStatusResult()
+            } else {
+                saved.accountStatus ?: AccountStatusResult()
+            }
+            val initialSession = if (isLegacySession) {
+                saved.copy(accountStatus = initialStatus, clientHeader = effectiveClient)
+            } else if (saved.clientHeader.isNullOrBlank()) {
+                saved.copy(clientHeader = effectiveClient)
+            } else {
+                saved
+            }
+            api.setSubscriptionTier(initialStatus.resolveSubscriptionTier(verified = !isLegacySession))
+            currentSession = initialSession
+            _state.value = AuthUiState.Authenticated(initialStatus, statusVerified = !isLegacySession)
             refreshOfflineReserveBackgroundWork()
             if (api.offlineMode) return@launch
 
@@ -71,7 +109,7 @@ class AuthController(
             val needsRefresh = saved.expiresAtEpochSec != null && now >= saved.expiresAtEpochSec - 60
 
             if (needsRefresh && !saved.refreshToken.isNullOrBlank()) {
-                val refreshed = tryRefresh(saved.refreshToken)
+                val refreshed = tryRefresh(saved.refreshToken, effectiveClient)
                 if (!isCurrent(generation)) return@launch
                 if (refreshed != null) {
                     verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
@@ -83,24 +121,46 @@ class AuthController(
             if (!isCurrent(generation)) return@launch
             statusResult.fold(
                 onSuccess = { status ->
-                    val updatedSession = saved.copy(accountStatus = status)
+                    val updatedSession = saved.copy(
+                        accountStatus = status,
+                        sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+                        statusVerifiedAtEpochSec = currentEpochSeconds(),
+                        clientHeader = effectiveClient,
+                    )
+                    withContext(ioDispatcher) {
+                        storageMutex.withLock {
+                            if (generation == sessionGeneration) {
+                                storage.saveSession(updatedSession)
+                                savedSessionGeneration = maxOf(savedSessionGeneration, generation)
+                            }
+                        }
+                    }
+                    if (!isCurrent(generation)) return@launch
                     currentSession = updatedSession
-                    storage.saveSession(updatedSession)
-                    _state.value = AuthUiState.Authenticated(status)
+                    api.setSubscriptionTier(status.resolveSubscriptionTier(verified = true))
+                    _state.value = AuthUiState.Authenticated(status, statusVerified = true)
                     refreshOfflineReserveBackgroundWork()
                 },
                 onFailure = { err ->
+                    val isAuthFailure = isAuthenticationFailure(err)
                     val refresh = saved.refreshToken
-                    if (!refresh.isNullOrBlank()) {
-                        val refreshed = tryRefresh(refresh)
+                    if (isAuthFailure && !refresh.isNullOrBlank()) {
+                        val refreshed = tryRefresh(refresh, effectiveClient)
                         if (!isCurrent(generation)) return@launch
                         if (refreshed != null) {
                             verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
                             return@launch
                         }
                     }
-                    if (isAuthenticationFailure(err)) {
-                        storage.clearSession()
+                    if (isAuthFailure) {
+                        withContext(ioDispatcher) {
+                            storageMutex.withLock {
+                                if (generation == sessionGeneration) {
+                                    storage.clearSession()
+                                }
+                            }
+                        }
+                        if (!isCurrent(generation)) return@launch
                         currentSession = null
                         api.clearToken()
                         cancelOfflineReserveBackgroundWork()
@@ -108,9 +168,10 @@ class AuthController(
                             error = "Сессия истекла, войдите снова",
                         )
                     } else {
-                        currentSession = saved
+                        currentSession = initialSession
                         api.setToken(saved.accessToken)
-                        _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
+                        api.setSubscriptionTier(initialStatus.resolveSubscriptionTier(verified = !isLegacySession))
+                        _state.value = AuthUiState.Authenticated(initialStatus, statusVerified = !isLegacySession)
                         refreshOfflineReserveBackgroundWork()
                     }
                 },
@@ -124,7 +185,10 @@ class AuthController(
         pollJob = scope.launch {
             if (!isCurrent(generation)) return@launch
             _state.value = AuthUiState.LoggedOut(isLoading = true)
-            val deviceId = storage.getOrCreateDeviceId()
+            val deviceId = withContext(ioDispatcher) {
+                storageMutex.withLock { storage.getOrCreateDeviceId() }
+            }
+            if (!isCurrent(generation)) return@launch
             val codeResult = api.requestDeviceCode(
                 deviceId = deviceId,
                 deviceName = "YaWave ($platformName)",
@@ -135,7 +199,7 @@ class AuthController(
                 return@launch
             }
 
-            openVerificationUrl(code.url)
+            openVerificationUrl(code.urlWithCode)
             _state.value = AuthUiState.LoggedOut(deviceCode = code)
 
             var intervalSec = code.interval.coerceAtLeast(3).toLong()
@@ -150,7 +214,7 @@ class AuthController(
                 if (!isCurrent(generation)) return@launch
                 when (poll) {
                     is DevicePollResult.Authorized -> {
-                        val session = poll.tokens.toAuthSession()
+                        val session = poll.tokens.toAuthSession(clientHeader = YaMusicApi.pickRandomClient())
                         verifyAndApplySession(session, saveOnSuccess = true, generation = generation)
                         return@launch
                     }
@@ -179,56 +243,129 @@ class AuthController(
     }
 
     fun logout() {
-        cancelAuthenticationWork()
-        val tokenToRevoke = currentSession?.accessToken ?: storage.loadSession()?.accessToken
-        storage.clearSession()
+        val logoutGen = cancelAuthenticationWork()
+        val cachedToken = currentSession?.accessToken
         currentSession = null
         api.clearToken()
         cancelOfflineReserveBackgroundWork()
         _state.value = AuthUiState.LoggedOut()
 
-        if (!tokenToRevoke.isNullOrBlank()) {
-            scope.launch {
+        scope.launch {
+            val tokenToRevoke = withContext(NonCancellable + ioDispatcher) {
+                storageMutex.withLock {
+                    if (savedSessionGeneration < logoutGen) {
+                        val token = cachedToken ?: runCatching { storage.loadSession()?.accessToken }.getOrNull()
+                        runCatching { storage.clearSession() }
+                        token
+                    } else {
+                        cachedToken
+                    }
+                }
+            }
+            if (!tokenToRevoke.isNullOrBlank()) {
                 api.revokeToken(tokenToRevoke)
             }
         }
     }
 
-    private fun isAuthenticationFailure(error: Throwable): Boolean {
-        val message = error.message.orEmpty()
-        return message.contains("401") ||
-            message.contains("403") ||
-            message.contains("недействителен", ignoreCase = true) ||
-            message.contains("не авторизован", ignoreCase = true)
+    fun updateCachedAccountStatus(status: AccountStatusResult) {
+        val existing = currentSession ?: return
+        val existingUid = existing.accountStatus?.account?.uid
+        val newUid = status.account?.uid
+        if (existingUid != null && existingUid != newUid) return
+        val generation = sessionGeneration
+        val updated = existing.copy(
+            accountStatus = status,
+            sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+            statusVerifiedAtEpochSec = currentEpochSeconds(),
+        )
+        currentSession = updated
+        api.setSubscriptionTier(status.resolveSubscriptionTier(verified = true))
+        if (_state.value is AuthUiState.Authenticated) {
+            _state.value = AuthUiState.Authenticated(status, statusVerified = true)
+        }
+        scope.launch(ioDispatcher) {
+            storageMutex.withLock {
+                if (generation == sessionGeneration && currentSession?.accessToken == updated.accessToken) {
+                    storage.saveSession(updated)
+                    savedSessionGeneration = maxOf(savedSessionGeneration, generation)
+                }
+            }
+        }
     }
 
-    private suspend fun tryRefresh(refreshToken: String): AuthSession? {
-        return api.refreshToken(refreshToken).getOrNull()?.toAuthSession()
+    private fun isAuthenticationFailure(error: Throwable): Boolean = when (error) {
+        is ApiProtectionException.Unauthorized -> true
+        is ApiProtectionException -> false
+        else -> {
+            val msg = error.message.orEmpty()
+            msg.contains("401") ||
+                msg.contains("invalid_grant", ignoreCase = true) ||
+                msg.contains("invalid_token", ignoreCase = true)
+        }
+    }
+
+    private suspend fun tryRefresh(refreshToken: String, clientHeader: String): AuthSession? {
+        return api.refreshToken(refreshToken).getOrNull()?.toAuthSession(clientHeader = clientHeader)
     }
 
     private suspend fun verifyAndApplySession(session: AuthSession, saveOnSuccess: Boolean, generation: Long) {
         if (!isCurrent(generation)) return
+        val effectiveClient = session.clientHeader?.takeIf { it.isNotBlank() } ?: YaMusicApi.CLIENT
+        api.setClientHeader(effectiveClient)
         val result = api.getAccountStatus(session.accessToken)
         if (!isCurrent(generation)) return
         result.fold(
             onSuccess = { status ->
-                val updatedSession = session.copy(accountStatus = status)
+                val updatedSession = session.copy(
+                    accountStatus = status,
+                    sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+                    statusVerifiedAtEpochSec = currentEpochSeconds(),
+                    clientHeader = effectiveClient,
+                )
                 if (saveOnSuccess) {
-                    storage.saveSession(updatedSession)
+                    withContext(ioDispatcher) {
+                        storageMutex.withLock {
+                            if (generation == sessionGeneration) {
+                                storage.saveSession(updatedSession)
+                                savedSessionGeneration = maxOf(savedSessionGeneration, generation)
+                            }
+                        }
+                    }
+                    if (!isCurrent(generation)) return
                 }
                 currentSession = updatedSession
                 api.setToken(updatedSession.accessToken)
-                _state.value = AuthUiState.Authenticated(status)
+                api.setClientHeader(effectiveClient)
+                api.setSubscriptionTier(status.resolveSubscriptionTier(verified = true))
+                _state.value = AuthUiState.Authenticated(status, statusVerified = true)
                 refreshOfflineReserveBackgroundWork()
             },
             onFailure = { err ->
                 val previous = currentSession
                 if (previous != null && !isAuthenticationFailure(err)) {
+                    val verified = previous.sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION
+                    val prevStatus = if (verified) {
+                        previous.accountStatus ?: AccountStatusResult()
+                    } else {
+                        previous.accountStatus?.copy(plus = null) ?: AccountStatusResult()
+                    }
                     api.setToken(previous.accessToken)
-                    _state.value = AuthUiState.Authenticated(previous.accountStatus ?: AccountStatusResult())
+                    api.setClientHeader(previous.clientHeader)
+                    api.setSubscriptionTier(prevStatus.resolveSubscriptionTier(verified = verified))
+                    _state.value = AuthUiState.Authenticated(prevStatus, statusVerified = verified)
                     refreshOfflineReserveBackgroundWork()
                 } else {
-                    if (previous != null || !saveOnSuccess) storage.clearSession()
+                    if (previous != null || !saveOnSuccess) {
+                        withContext(ioDispatcher) {
+                            storageMutex.withLock {
+                                if (generation == sessionGeneration) {
+                                    storage.clearSession()
+                                }
+                            }
+                        }
+                        if (!isCurrent(generation)) return
+                    }
                     currentSession = null
                     api.clearToken()
                     cancelOfflineReserveBackgroundWork()
@@ -240,12 +377,13 @@ class AuthController(
         )
     }
 
-    private fun TokenPair.toAuthSession(): AuthSession {
+    private fun TokenPair.toAuthSession(clientHeader: String): AuthSession {
         val expiresAt = expiresIn?.let { currentEpochSeconds() + it }
         return AuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,
             expiresAtEpochSec = expiresAt,
+            clientHeader = clientHeader,
         )
     }
 
@@ -270,7 +408,9 @@ class AuthController(
         api.clearToken()
         if (session != null) {
             api.setToken(session.accessToken)
-            session.accountStatus?.plus?.let { api.setHasPlus(it.hasPlus) }
+            api.setClientHeader(session.clientHeader)
+            val verified = session.sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION
+            api.setSubscriptionTier(session.accountStatus.resolveSubscriptionTier(verified = verified))
         }
     }
 }

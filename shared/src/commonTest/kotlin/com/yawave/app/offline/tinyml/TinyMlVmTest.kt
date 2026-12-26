@@ -99,7 +99,7 @@ class TinyMlVmTest {
     }
 
     @Test fun stringReadsRespectWorkBudgetAndCancellation() {
-        val program = tinyMlProgram(instruction(37, 0, 0), 0, 32, *halt)
+        val program = tinyMlProgram(instruction(37, 0, 0), 0, 544, *halt)
         val words = program.words().also { it[32] = 'A'.code; it[33] = 'B'.code; it[34] = 0 }
         val budget = assertFailsWith<TinyMlException> {
             TinyMlVm(TinyMlProgram.parse(words), environment = TinyMlEnvironment(maxWorkUnits = 2))

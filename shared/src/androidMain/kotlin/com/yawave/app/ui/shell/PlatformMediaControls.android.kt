@@ -14,9 +14,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.StateFlow
+
+internal actual fun clearPlatformMediaCaches(): Int = 0
 
 @Composable
 internal actual fun PlatformMediaControlsEffect(
@@ -27,13 +31,40 @@ internal actual fun PlatformMediaControlsEffect(
     onSetShuffle: (Boolean) -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
+    timelineFlow: StateFlow<MediaTimelineState>?,
     api: YaMusicApi?,
 ) {
     val context = LocalContext.current.applicationContext
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnSeekToSec by rememberUpdatedState(onSeekToSec)
+    val latestMetadata by rememberUpdatedState(metadata)
+    val syncTracker = remember { NowPlayingSyncTracker(driftThresholdMs = 900L) }
 
     var session by remember { mutableStateOf<MediaSession?>(null) }
+
+    fun publishPlaybackState(activeSession: MediaSession, meta: PlatformMediaMetadata?) {
+        val actions = PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_STOP or
+            (if ((meta?.durationMs ?: 0L) > 0L) PlaybackState.ACTION_SEEK_TO else 0L) or
+            (if (meta?.canGoNext == true) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
+            (if (meta?.canGoPrevious == true) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)
+
+        val stateCode = when {
+            meta == null -> PlaybackState.STATE_STOPPED
+            !meta.isPlaying -> PlaybackState.STATE_PAUSED
+            meta.isBuffering -> PlaybackState.STATE_BUFFERING
+            else -> PlaybackState.STATE_PLAYING
+        }
+        val speed = meta?.effectivePlaybackRate() ?: 0f
+        activeSession.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(stateCode, meta?.positionMs ?: 0L, speed)
+                .build(),
+        )
+    }
 
     DisposableEffect(context) {
         val created = runCatching {
@@ -50,7 +81,10 @@ internal actual fun PlatformMediaControlsEffect(
                         override fun onStop() = currentOnAction(SystemMediaAction.Stop, SystemMediaSource.OsMediaSession)
                         override fun onSkipToNext() = currentOnAction(SystemMediaAction.NextTrack, SystemMediaSource.OsMediaSession)
                         override fun onSkipToPrevious() = currentOnAction(SystemMediaAction.PrevTrack, SystemMediaSource.OsMediaSession)
-                        override fun onSeekTo(pos: Long) = currentOnSeekToSec((pos.coerceAtLeast(0L) / 1000f))
+                        override fun onSeekTo(pos: Long) {
+                            syncTracker.requestForceSync()
+                            currentOnSeekToSec((pos.coerceAtLeast(0L) / 1000f))
+                        }
                     },
                 )
                 isActive = true
@@ -78,38 +112,54 @@ internal actual fun PlatformMediaControlsEffect(
         metadata?.canGoPrevious,
     ) {
         val activeSession = session ?: return@LaunchedEffect
-        val actions = PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_STOP or
-            (if ((metadata?.durationMs ?: 0L) > 0L) PlaybackState.ACTION_SEEK_TO else 0L) or
-            (if (metadata?.canGoNext == true) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
-            (if (metadata?.canGoPrevious == true) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)
-
-        val stateCode = when {
-            metadata == null -> PlaybackState.STATE_STOPPED
-            metadata.isPlaying -> PlaybackState.STATE_PLAYING
-            else -> PlaybackState.STATE_PAUSED
+        val liveTimeline = timelineFlow?.value
+        val merged = metadata?.let { base ->
+            if (liveTimeline != null) {
+                base.copy(
+                    positionMs = liveTimeline.positionSec.takeIf { it.isFinite() && it >= 0f }
+                        ?.let { (it * 1000f).roundToLong() }
+                        ?: 0L,
+                    playbackRate = liveTimeline.playbackRate,
+                    isBuffering = liveTimeline.isBuffering,
+                    syncEpoch = liveTimeline.syncEpoch,
+                )
+            } else {
+                base
+            }
         }
-        val speed = if (metadata?.isPlaying == true) 1f else 0f
-        activeSession.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                .setState(stateCode, metadata?.positionMs ?: 0L, speed)
-                .build(),
-        )
-        if (metadata != null) {
+        publishPlaybackState(activeSession, merged)
+        syncTracker.recordPublished(merged)
+        if (merged != null) {
             activeSession.setMetadata(
                 MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, metadata.trackId)
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, metadata.title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, metadata.artists.joinToString(", "))
-                    .putString(MediaMetadata.METADATA_KEY_ALBUM, metadata.album)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, metadata.durationMs)
+                    .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, merged.trackId)
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, merged.title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, merged.artists.joinToString(", "))
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, merged.album)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, merged.durationMs)
                     .build(),
             )
         } else {
             activeSession.setMetadata(null)
+        }
+    }
+
+    LaunchedEffect(session, timelineFlow) {
+        val activeSession = session ?: return@LaunchedEffect
+        val flow = timelineFlow ?: return@LaunchedEffect
+        flow.collect { timeline ->
+            val base = latestMetadata ?: return@collect
+            val merged = base.copy(
+                positionMs = timeline.positionSec.takeIf { it.isFinite() && it >= 0f }
+                    ?.let { (it * 1000f).roundToLong() }
+                    ?: 0L,
+                playbackRate = timeline.playbackRate,
+                isBuffering = timeline.isBuffering,
+                syncEpoch = timeline.syncEpoch,
+            )
+            if (syncTracker.shouldPublish(merged)) {
+                publishPlaybackState(activeSession, merged)
+            }
         }
     }
 }

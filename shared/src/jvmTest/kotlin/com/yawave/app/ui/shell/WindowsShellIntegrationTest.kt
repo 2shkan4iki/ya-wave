@@ -1,6 +1,7 @@
 package com.yawave.app.ui.shell
 
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
@@ -101,6 +102,13 @@ class WindowsShellIntegrationTest {
     }
 
     @Test
+    fun trackMouseEventStructLayoutMatchesWin32Abi() {
+        if (Native.POINTER_SIZE == 8) {
+            assertEquals(24, TrackMouseEventStruct().size())
+        }
+    }
+
+    @Test
     fun hitTestHandlesNegativeMonitorCoordsDpiScalingSidebarAndMaximizedState() {
         // Negative monitor coordinates (secondary monitor left of primary) at 150% DPI
         val winLeft = -1920
@@ -156,7 +164,16 @@ class WindowsShellIntegrationTest {
             classifyWindowHitTest(-1920 + 400, -120 + 20, winLeft, winTop, winRight, winBottom, false, dpiScale, dragStartDp),
         )
 
-        // Caption buttons region on the right remains HTCLIENT
+        // Caption buttons region on the right: Minimize -> HTCLIENT, Maximize -> HTMAXBUTTON, Close -> HTCLIENT
+        // At 150% DPI (69px per button): [1593, 1662) Minimize, [1662, 1731) Maximize, [1731, 1800) Close
+        assertEquals(
+            HTCLIENT,
+            classifyWindowHitTest(-1920 + 1630, -120 + 20, winLeft, winTop, winRight, winBottom, false, dpiScale, dragStartDp),
+        )
+        assertEquals(
+            HTMAXBUTTON,
+            classifyWindowHitTest(-1920 + 1700, -120 + 20, winLeft, winTop, winRight, winBottom, false, dpiScale, dragStartDp),
+        )
         assertEquals(
             HTCLIENT,
             classifyWindowHitTest(-121 - 50, -120 + 20, winLeft, winTop, winRight, winBottom, false, dpiScale, dragStartDp),
@@ -168,7 +185,8 @@ class WindowsShellIntegrationTest {
             classifyWindowHitTest(-1920 + 500, -120 + 80, winLeft, winTop, winRight, winBottom, false, dpiScale, dragStartDp),
         )
 
-        // When maximized: no resize borders even at top-left or top-right pixels, drag zone still HTCAPTION
+        // When maximized: no resize borders even at top-left or top-right pixels, drag zone still HTCAPTION,
+        // Minimize/Close remain HTCLIENT, and Maximize/Restore still returns HTMAXBUTTON for Snap Layouts
         assertEquals(
             HTCLIENT,
             classifyWindowHitTest(-1920, -120, winLeft, winTop, winRight, winBottom, true, dpiScale, dragStartDp),
@@ -180,6 +198,14 @@ class WindowsShellIntegrationTest {
         assertEquals(
             HTCAPTION,
             classifyWindowHitTest(-1920 + 400, -120 + 5, winLeft, winTop, winRight, winBottom, true, dpiScale, dragStartDp),
+        )
+        assertEquals(
+            HTCLIENT,
+            classifyWindowHitTest(-1920 + 1630, -120 + 5, winLeft, winTop, winRight, winBottom, true, dpiScale, dragStartDp),
+        )
+        assertEquals(
+            HTMAXBUTTON,
+            classifyWindowHitTest(-1920 + 1700, -120 + 5, winLeft, winTop, winRight, winBottom, true, dpiScale, dragStartDp),
         )
 
         // Signed lParam unpacking preserves negative coordinates
@@ -233,11 +259,16 @@ class WindowsShellIntegrationTest {
             listOf(WindowsLaunchCommand.DeepLink("https://music.yandex.ru/album/123")),
             parseWindowsLaunchCommands(listOf("https://music.yandex.ru/album/123")),
         )
+        assertEquals(
+            listOf(WindowsLaunchCommand.DeepLink("yawave-sync://v1?room=r1&platform=win&mode=LAN_BONJOUR&token=t1")),
+            parseWindowsLaunchCommands(listOf("yawave-sync://v1?room=r1&platform=win&mode=LAN_BONJOUR&token=t1")),
+        )
 
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.ShowWindow)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.JumpWave)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.JumpLikes)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.DeepLink("yandexmusic://album/1"))))
+        assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.DeepLink("yawave-sync://v1?room=r1"))))
         assertFalse(shouldBringWindowToFront(listOf(WindowsLaunchCommand.PlayPause)))
         assertFalse(shouldBringWindowToFront(listOf(WindowsLaunchCommand.NextTrack)))
 

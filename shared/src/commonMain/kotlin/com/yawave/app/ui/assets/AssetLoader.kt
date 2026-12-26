@@ -6,11 +6,20 @@ import androidx.compose.ui.text.font.FontWeight
 import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.Uri
+import coil3.fetch.Fetcher
 import coil3.memory.MemoryCache
+import coil3.network.ConnectivityChecker
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.Options
 import coil3.svg.SvgDecoder
 import com.yawave.app.network.HttpClientFactory
+import com.yawave.app.sync.transport.createLocalLanHttpClient
+import com.yawave.app.sync.transport.isLocalLanCoverUrl
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.isSuccess
@@ -19,6 +28,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 /**
  * Platform access to the local asset cache and local `app.asar` (Desktop).
@@ -130,6 +141,7 @@ enum class YaIconId(val symbolId: String) {
  */
 class SpriteSheet(private val src: String) {
     private val cache = LinkedHashMap<String, ByteArray?>()
+    private val cacheLock = SyncReLock()
 
     private fun elementById(id: String): String? {
         if (id.isEmpty()) return null
@@ -228,7 +240,7 @@ class SpriteSheet(private val src: String) {
 
         val fillAttr = if (symbolFill != null) """ fill="$symbolFill"""" else ""
         val defsBlock = if (defs.isNotEmpty()) "<defs>$defs</defs>" else ""
-        val vbParts = viewBox.trim().split(Regex("\\s+"))
+        val vbParts = viewBox.trim().split(WHITESPACE_REGEX)
         val sizeAttrs = if (vbParts.size >= 4) {
             """ width="${vbParts[2]}" height="${vbParts[3]}""""
         } else {
@@ -268,17 +280,21 @@ class SpriteSheet(private val src: String) {
 
     fun svgBytes(id: String, vars: Map<String, String> = emptyMap()): ByteArray? {
         val key = if (vars.isEmpty()) id else "$id|${vars.entries.sortedBy { it.key }.joinToString(",")}"
-        if (cache.containsKey(key)) {
-            val hit = cache.remove(key)
-            cache[key] = hit
-            return hit
+        cacheLock.withLock {
+            if (cache.containsKey(key)) {
+                val hit = cache.remove(key)
+                cache[key] = hit
+                return hit
+            }
         }
         val computed = svgString(id, vars)?.encodeToByteArray()
-        while (cache.size >= 128) {
-            val oldest = cache.keys.firstOrNull() ?: break
-            cache.remove(oldest)
+        cacheLock.withLock {
+            while (cache.size >= 128) {
+                val oldest = cache.keys.firstOrNull() ?: break
+                cache.remove(oldest)
+            }
+            cache[key] = computed
         }
-        cache[key] = computed
         return computed
     }
 }
@@ -403,23 +419,61 @@ val LocalSpriteSheet = compositionLocalOf<SpriteSheet?> { null }
 
 expect fun ComponentRegistry.Builder.addPlatformImageDecoders()
 
+private const val MAX_IMAGE_MEMORY_CACHE_BYTES = 12L * 1024 * 1024
+
 fun createYaWaveImageLoader(
     context: PlatformContext,
     httpClient: HttpClient,
 ): ImageLoader = ImageLoader.Builder(context)
     .memoryCache {
-        val heapBudget = MemoryCache.Builder()
+        val proportional = MemoryCache.Builder()
             .maxSizePercent(context, 0.05)
-            .build()
-            .maxSize
-        MemoryCache.Builder()
-            .maxSizeBytes(minOf(heapBudget, 12L * 1024 * 1024))
             .weakReferencesEnabled(false)
             .build()
+        if (proportional.maxSize <= MAX_IMAGE_MEMORY_CACHE_BYTES) {
+            proportional
+        } else {
+            MemoryCache.Builder()
+                .maxSizeBytes(MAX_IMAGE_MEMORY_CACHE_BYTES)
+                .weakReferencesEnabled(false)
+                .build()
+        }
     }
     .components {
+        add(LocalLanCoverFetcherFactory())
         add(KtorNetworkFetcherFactory(httpClient = { httpClient }))
         add(SvgDecoder.Factory(renderToBitmap = com.yawave.app.getPlatform().isAndroid))
         addPlatformImageDecoders()
     }
     .build()
+
+@OptIn(coil3.annotation.ExperimentalCoilApi::class)
+private class LocalLanCoverFetcherFactory : Fetcher.Factory<Uri> {
+    private val delegateFactory: Fetcher.Factory<Uri> by lazy {
+        KtorNetworkFetcherFactory(
+            httpClient = { LocalLanCoverClientHolder.client },
+            connectivityChecker = { ConnectivityChecker.ONLINE },
+        )
+    }
+
+    override fun create(
+        data: Uri,
+        options: Options,
+        imageLoader: ImageLoader,
+    ): Fetcher? {
+        if (!isLocalLanCoverUrl(data.toString())) return null
+        return delegateFactory.create(data, options, imageLoader)
+    }
+}
+
+private object LocalLanCoverClientHolder {
+    val client: HttpClient by lazy {
+        createLocalLanHttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000L
+                socketTimeoutMillis = 15_000L
+                requestTimeoutMillis = 20_000L
+            }
+        }
+    }
+}
