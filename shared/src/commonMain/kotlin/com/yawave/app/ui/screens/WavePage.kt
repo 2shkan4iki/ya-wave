@@ -238,6 +238,7 @@ internal data class WaveSurfacePalette(
     val wheelSubtitle: Color,
     val wheelTitleSelected: Color,
     val wheelTitleNormal: Color,
+    val mobileWheelSubtitle: Color,
     val mobileWheelLabelSelected: Color,
     val mobileWheelLabelNormal: Color,
     val auraAlpha: Float,
@@ -290,6 +291,7 @@ internal fun resolveWaveSurfacePalette(
             wheelSubtitle = ink.copy(alpha = 0.54f),
             wheelTitleSelected = ink,
             wheelTitleNormal = ink.copy(alpha = 0.86f),
+            mobileWheelSubtitle = ink.copy(alpha = 0.62f),
             mobileWheelLabelSelected = ink,
             mobileWheelLabelNormal = ink.copy(alpha = 0.72f),
             auraAlpha = 0.60f,
@@ -328,8 +330,9 @@ internal fun resolveWaveSurfacePalette(
             wheelSubtitle = Color.White.copy(alpha = 0.50f),
             wheelTitleSelected = Color.White,
             wheelTitleNormal = Color.White.copy(alpha = 0.92f),
+            mobileWheelSubtitle = Color.White.copy(alpha = 0.74f),
             mobileWheelLabelSelected = Color.White,
-            mobileWheelLabelNormal = Color.White.copy(alpha = 0.78f),
+            mobileWheelLabelNormal = Color.White.copy(alpha = 0.94f),
             auraAlpha = 1f,
         )
     }
@@ -365,7 +368,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
             coverSize = 84.dp,
             playToPillGap = 10.dp,
             pillToTuneGap = 8.dp,
-            wheelHeight = 144.dp,
+            wheelHeight = 152.dp,
         )
         tight -> WaveMobileStageMetrics(
             compactTitle = true,
@@ -376,7 +379,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
             coverSize = 98.dp,
             playToPillGap = 14.dp,
             pillToTuneGap = 10.dp,
-            wheelHeight = 158.dp,
+            wheelHeight = 166.dp,
         )
         else -> WaveMobileStageMetrics(
             compactTitle = false,
@@ -387,7 +390,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
             coverSize = 116.dp,
             playToPillGap = 22.dp,
             pillToTuneGap = 14.dp,
-            wheelHeight = 176.dp,
+            wheelHeight = 182.dp,
         )
     }
 }
@@ -3866,6 +3869,9 @@ private data class MobileWaveApplyBurst(
     val originYInWheelPx: Float,
 )
 
+internal fun shouldShowMobileWaveBlob(item: WheelItem): Boolean =
+    !item.isPresetIcon() && !item.controlAccent
+
 @Composable
 private fun MobileHorizontalWaveArcWheel(
     items: List<WheelItem>,
@@ -3878,7 +3884,6 @@ private fun MobileHorizontalWaveArcWheel(
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
     val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
         ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
     }
@@ -3973,7 +3978,7 @@ private fun MobileHorizontalWaveArcWheel(
         val slideWPx = areaWPx / perView
         lastSlideWPx = slideWPx
 
-        val slotWidth = 104.dp
+        val slotWidth = 124.dp
         val slotWidthPx = with(density) { slotWidth.toPx() }
         val firstOrdinal = floor(scrollOffset).toInt() - (perView / 2) - 2
         val slotCount = perView + 5
@@ -3990,7 +3995,7 @@ private fun MobileHorizontalWaveArcWheel(
             val arcY = mobileWaveArcYDp(p).dp
             val slotX = (xcPx - slotWidthPx / 2f).roundToInt()
             val slotY = with(density) { arcY.toPx().roundToInt() }
-            val orbCenterYInWheelPx = slotY + with(density) { 46.dp.toPx() }
+            val orbCenterYInWheelPx = slotY + with(density) { 40.dp.toPx() }
             val isSelected = idx == selectedIndex
             val isBursting = activeBurstIndex == idx && burstProgress > 0f && burstProgress < 1f
             val burstMetrics = if (isBursting) {
@@ -4006,9 +4011,10 @@ private fun MobileHorizontalWaveArcWheel(
             val itemScale = orbScale * (if (isSelected) 1.04f else 0.94f)
             val blobAlpha = when {
                 isBursting -> 1f
-                isSelected -> 0.95f
-                else -> 0.65f
+                isSelected -> 1f
+                else -> 0.94f
             }
+            val showBlob = shouldShowMobileWaveBlob(item)
 
             key(ordinal) {
                 Box(
@@ -4038,26 +4044,30 @@ private fun MobileHorizontalWaveArcWheel(
                         },
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    MobileWaveBlobImage(
-                        coverColor = item.color,
-                        modifier = Modifier
-                            .padding(top = 28.dp)
-                            .requiredWidth(116.dp)
-                            .height(138.dp)
-                            .alpha(blobAlpha),
-                    )
+                    if (showBlob) {
+                        MobileWaveBlobImage(
+                            coverColor = item.color,
+                            modifier = Modifier
+                                .padding(top = 28.dp)
+                                .requiredWidth(152.dp)
+                                .height(158.dp)
+                                .alpha(blobAlpha),
+                        )
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            modifier = Modifier.size(84.dp),
+                            modifier = Modifier.size(64.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
                             if (resolvedCover != null) {
+                                val isPreset = item.isPresetIcon()
+                                val iconSize = if (isPreset) 54.dp else 64.dp
                                 val platformContext = LocalPlatformContext.current
-                                val decodePx = with(density) { 64.dp.roundToPx() }.coerceIn(48, 800)
+                                val decodePx = with(density) { iconSize.roundToPx() }.coerceIn(48, 800)
                                 val iconRequest = remember(platformContext, resolvedCover, decodePx) {
                                     ImageRequest.Builder(platformContext)
                                         .data(resolvedCover)
@@ -4068,32 +4078,67 @@ private fun MobileHorizontalWaveArcWheel(
                                 AsyncImage(
                                     model = iconRequest,
                                     contentDescription = item.name,
-                                    contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
+                                    contentScale = if (!isPreset && item.round) ContentScale.Crop else ContentScale.Fit,
                                     filterQuality = FilterQuality.Medium,
-                                    colorFilter = if (item.isPresetIcon()) presetIconTint else null,
+                                    colorFilter = if (isPreset) presetIconTint else null,
                                     modifier = Modifier
-                                        .size(64.dp)
-                                        .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
+                                        .size(iconSize)
+                                        .then(
+                                            if (!isPreset && item.round) {
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 )
                             } else {
                                 Box(
                                     modifier = Modifier
                                         .size(60.dp)
                                         .clip(CircleShape)
-                                        .background(palette.wheelFallbackBg),
+                                        .background(palette.wheelFallbackBg)
+                                        .then(
+                                            if (showBlob) {
+                                                Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = palette.wheelFallbackIconTint)
                                 }
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(10.dp))
+                        val subtitle = item.description.trim()
+                        if (subtitle.isNotEmpty()) {
+                            Text(
+                                text = localizeWaveText(subtitle, strings.langCode),
+                                color = if (showBlob) Color.White.copy(alpha = 0.78f) else palette.mobileWheelSubtitle,
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                        }
                         Text(
                             text = localizeWaveText(item.name, strings.langCode),
-                            color = if (isSelected) palette.mobileWheelLabelSelected else palette.mobileWheelLabelNormal,
-                            fontSize = typo.fontSizeLabelS,
-                            lineHeight = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (showBlob) {
+                                Color.White
+                            } else if (isSelected) {
+                                palette.mobileWheelLabelSelected
+                            } else {
+                                palette.mobileWheelLabelNormal
+                            },
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,

@@ -19,6 +19,7 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.components.FullScreenWindowPopupPositionProvider
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
@@ -203,7 +204,7 @@ class MobileLayoutLogicTest {
         val tall = computeWaveMobileStageMetrics(availableHeight = 680.dp, hasTrack = true)
         assertFalse(tall.compactTitle)
         assertEquals(82.dp, tall.playButtonSize)
-        assertEquals(176.dp, tall.wheelHeight)
+        assertEquals(182.dp, tall.wheelHeight)
 
         val tight = computeWaveMobileStageMetrics(availableHeight = 520.dp, hasTrack = true)
         assertTrue(tight.compactTitle)
@@ -214,6 +215,45 @@ class MobileLayoutLogicTest {
         assertTrue(veryTight.compactTitle)
         assertTrue(veryTight.playButtonSize < tight.playButtonSize)
         assertTrue(veryTight.wheelHeight < tight.wheelHeight)
+    }
+
+    @Test
+    fun shouldShowMobileWaveBlobHidesPresetsAndControlItemsAndShowsEntityWaves() {
+        val backToFamiliar = WheelItem(
+            name = "Назад к привычному",
+            controlAccent = true,
+            seeds = listOf("user:onyourwave"),
+        )
+        val reshuffle = WheelItem(
+            name = "Встряхнуть",
+            seeds = listOf("diversity:reshuffle"),
+        )
+        val defaultWave = WheelItem(
+            name = "Моя волна",
+            seeds = emptyList(),
+        )
+        val artistWave = WheelItem(
+            name = "Soltwine",
+            description = "В стиле артиста",
+            round = true,
+            entityType = "artist",
+            seeds = listOf("artist:12345"),
+        )
+        val favoriteWave = WheelItem(
+            name = "Любимое",
+            seeds = listOf("diversity:favorite"),
+        )
+        val genreWave = WheelItem(
+            name = "Электроника",
+            seeds = listOf("genre:electronics"),
+        )
+
+        assertFalse(shouldShowMobileWaveBlob(backToFamiliar))
+        assertFalse(shouldShowMobileWaveBlob(reshuffle))
+        assertFalse(shouldShowMobileWaveBlob(defaultWave))
+        assertTrue(shouldShowMobileWaveBlob(artistWave))
+        assertTrue(shouldShowMobileWaveBlob(favoriteWave))
+        assertTrue(shouldShowMobileWaveBlob(genreWave))
     }
 
     @Test

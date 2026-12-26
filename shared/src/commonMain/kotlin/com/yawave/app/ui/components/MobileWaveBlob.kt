@@ -23,30 +23,29 @@ import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.createPremulRgbaBitmap
 import kotlin.concurrent.Volatile
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * 1:1 port of `yamusic-rs/android/src/blob.rs`:
- * Renders the 3D volumetric lit arch (134x160 dp) underneath each wave wheel card,
- * illuminated from top-right (0.6, -0.8) with a soft shadowed left edge, crisp specular
- * right rim highlight, volumetric horizontal shading, and smoothstep bottom fade.
+ * Renders the 3D volumetric glowing orb (152x158 dp) underneath mobile wave wheel entity cards,
+ * illuminated from top-right (0.82, -0.57) with a softly diffused shadowed left edge, crisp
+ * circular outer right edge with a specular crescent rim highlight, rich horizontal shading,
+ * and smoothstep bottom dissolve above the navigation bar.
  *
  * The color-independent body and specular rim masks are rendered once on [Dispatchers.Default]
  * and tinted on the GPU via [ColorFilter.tint] with [BlendMode.Modulate], avoiding any
  * synchronous per-color CPU bitmap rendering on the Main thread.
  */
 internal object MobileWaveBlobCache {
-    internal const val WIDTH_DP = 134f
-    internal const val HEIGHT_DP = 160f
+    internal const val WIDTH_DP = 152f
+    internal const val HEIGHT_DP = 158f
     internal const val DENSITY = 2f
 
     internal data class BlobMasks(
@@ -60,16 +59,10 @@ internal object MobileWaveBlobCache {
     private var cachedMasks: BlobMasks? = null
 
     fun tintFor(coverRgb: ApiRgbColor?, isWinter: Boolean = false): RgbColor {
-        if (isWinter) {
-            if (coverRgb == null) return WinterPalette.FallbackThemeRgb
-            return RgbColor(
-                r = (coverRgb.r * 0.6f + 0x8C * 0.4f).toInt().coerceIn(0, 255),
-                g = (coverRgb.g * 0.6f + 0xD8 * 0.4f).toInt().coerceIn(0, 255),
-                b = (coverRgb.b * 0.6f + 0xFF * 0.4f).toInt().coerceIn(0, 255),
-            )
+        if (coverRgb == null) {
+            return if (isWinter) WinterPalette.FallbackThemeRgb else WavePalette.bucketForColor(null).primary
         }
-        val themeRgb = coverRgb?.let { RgbColor(it.r, it.g, it.b) }
-        return WavePalette.bucketForColor(themeRgb).primary
+        return WavePalette.bucketForColor(RgbColor(coverRgb.r, coverRgb.g, coverRgb.b)).primary
     }
 
     fun cachedMasksOrNull(): BlobMasks? = cachedMasks
@@ -91,56 +84,59 @@ internal object MobileWaveBlobCache {
     internal fun renderMasks(): BlobMasks {
         val w = (WIDTH_DP * DENSITY).toInt()
         val h = (HEIGHT_DP * DENSITY).toInt()
-        val r = w / 2f
-        val lx = 0.6f
-        val ly = -0.8f
+        val cx = w * 0.50f
+        val cy = h * 0.47f
+        val rx = w * 0.47f
+        val ry = h * 0.45f
+        val avgR = (rx + ry) * 0.5f
+        val lx = 0.82f
+        val ly = -0.57f
         val bodyBytes = ByteArray(w * h * 4)
         val rimBytes = ByteArray(w * h * 4)
 
         var idx = 0
         for (py in 0 until h) {
             val y = py + 0.5f
-            val fadeRaw = (1f - ((y / DENSITY - 15f) / 140f).coerceIn(0f, 1f))
+            val yFrac = y / h
+            val fadeRaw = (1f - ((yFrac - 0.56f) / 0.42f).coerceIn(0f, 1f))
             val fade = fadeRaw * fadeRaw * (3f - 2f * fadeRaw)
 
             for (px in 0 until w) {
                 val x = px + 0.5f
-                val dx = x - r
+                val ex = (x - cx) / rx
+                val ey = (y - cy) / ry
+                val eLen = max(hypot(ex, ey), 1e-4f)
+                val dist = (1f - eLen) * avgR
 
-                val dist: Float
-                val nx: Float
-                val ny: Float
-                if (y >= r) {
-                    dist = r - abs(dx)
-                    nx = dx.sign
-                    ny = 0f
-                } else {
-                    val len = max(hypot(dx, y - r), 1e-3f)
-                    dist = r - len
-                    nx = dx / len
-                    ny = (y - r) / len
-                }
+                val gnx = ex / rx
+                val gny = ey / ry
+                val gLen = max(hypot(gnx, gny), 1e-4f)
+                val nx = gnx / gLen
+                val ny = gny / gLen
 
-                // Shadowed left edge blurred by 10dp, lit right edge sharp
-                val soft = 1f + 10f * DENSITY * max(-nx, 0f)
-                val cover = ((dist + 0.5f) / soft).coerceIn(0f, 1f)
+                // Shadowed left edge softly diffused into darkness, lit right edge razor-crisp
+                val soft = (1.15f + 16f * max(-nx, 0f)) * DENSITY
+                val cover = ((dist + 0.75f) / soft).coerceIn(0f, 1f)
                 if (cover > 0f && fade > 0f) {
-                    val u = x / w
+                    val u = ((x - (cx - rx)) / (2f * rx)).coerceIn(0f, 1f)
+                    val sideGlow = u.toDouble().pow(0.85).toFloat()
                     val lit = max(nx * lx + ny * ly, 0f)
-                    val rim = lit * exp(-dist / (2f * DENSITY))
-                    val body = (0.15f + 0.55f * u + 0.35f * rim).coerceIn(0f, 1f)
+                    val rimBand = lit * exp(-max(dist, 0f) / (10f * DENSITY))
+                    val specRim = lit * lit * exp(-max(dist, 0f) / (2.2f * DENSITY))
+                    val body = (0.12f + 0.72f * sideGlow + 0.28f * rimBand).coerceIn(0f, 1f)
                     val a = (cover * fade).coerceIn(0f, 1f)
 
                     // Premultiplied monochrome body mask (modulated by tint color on GPU)
-                    val bodyPremul = (body * a * 255f).toInt().coerceIn(0, 255).toByte()
-                    val alphaByte = (a * 255f).toInt().coerceIn(0, 255).toByte()
+                    val alphaInt = (a * 255f).roundToInt().coerceIn(0, 255)
+                    val bodyPremul = (body * a * 255f).roundToInt().coerceIn(0, alphaInt).toByte()
+                    val alphaByte = alphaInt.toByte()
                     bodyBytes[idx] = bodyPremul
                     bodyBytes[idx + 1] = bodyPremul
                     bodyBytes[idx + 2] = bodyPremul
                     bodyBytes[idx + 3] = alphaByte
 
                     // Premultiplied white specular rim highlight
-                    val rimPremul = (255f * 0.12f * rim * a).toInt().coerceIn(0, 255).toByte()
+                    val rimPremul = (255f * 0.42f * specRim * a).roundToInt().coerceIn(0, 255).toByte()
                     rimBytes[idx] = rimPremul
                     rimBytes[idx + 1] = rimPremul
                     rimBytes[idx + 2] = rimPremul
@@ -192,7 +188,7 @@ fun MobileWaveBlobImage(
             )
         } else {
             // Instant GPU fallback while the color-independent masks render off-thread on first launch.
-            val radius = max(size.width, size.height) * 0.72f
+            val radius = minOf(size.width, size.height) * 0.52f
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -200,7 +196,7 @@ fun MobileWaveBlobImage(
                         tintColor.copy(alpha = 0.28f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.65f, size.height * 0.25f),
+                    center = Offset(size.width * 0.58f, size.height * 0.42f),
                     radius = radius.coerceAtLeast(1f),
                 ),
             )

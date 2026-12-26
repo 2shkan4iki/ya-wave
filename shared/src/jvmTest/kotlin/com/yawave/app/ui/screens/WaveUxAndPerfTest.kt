@@ -5,6 +5,7 @@ import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.ui.components.MobileWaveBlobCache
 import com.yawave.app.ui.state.DEFAULT_WAVE_FPS
 import com.yawave.app.ui.state.WAVE_FPS_VSYNC
+import com.yawave.app.ui.theme.WinterPalette
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -108,13 +109,58 @@ class WaveUxAndPerfTest {
         }
         assertTrue(visibleRim > 100, "Rim mask must contain specular highlight pixels")
 
-        // Distinct Winter colors reuse the exact same cached masks without thrashing.
+        // Distinct Winter colors remain vivid and reuse the exact same cached masks without thrashing.
         val tintA = MobileWaveBlobCache.tintFor(ApiRgbColor(200, 40, 60), isWinter = true)
         val tintB = MobileWaveBlobCache.tintFor(ApiRgbColor(40, 200, 80), isWinter = true)
         assertTrue(tintA != tintB)
+        assertEquals(MobileWaveBlobCache.tintFor(ApiRgbColor(200, 40, 60), isWinter = false), tintA)
+        assertEquals(WinterPalette.FallbackThemeRgb, MobileWaveBlobCache.tintFor(null, isWinter = true))
         assertSame(masks1, MobileWaveBlobCache.getOrCreateMasks())
 
         MobileWaveBlobCache.clear()
         assertNull(MobileWaveBlobCache.cachedMasksOrNull())
+    }
+
+    @Test
+    fun mobileWaveBlobCacheRendersLitCircularOrbWithSoftLeftEdgeAndBottomDissolve() = runBlocking {
+        MobileWaveBlobCache.clear()
+        val masks = MobileWaveBlobCache.getOrCreateMasks()
+        val w = masks.body.width
+        val h = masks.body.height
+        val bodyPixels = IntArray(w * h)
+        val rimPixels = IntArray(w * h)
+        masks.body.readPixels(bodyPixels)
+        masks.rim.readPixels(rimPixels)
+
+        fun alphaAt(pixels: IntArray, x: Int, y: Int): Int = (pixels[y * w + x] ushr 24) and 0xFF
+        fun redAt(pixels: IntArray, x: Int, y: Int): Int = (pixels[y * w + x] ushr 16) and 0xFF
+
+        // Bottom corners and bottom edge dissolve cleanly to zero alpha.
+        assertEquals(0, alphaAt(bodyPixels, 0, h - 1), "Bottom-left corner must be transparent")
+        assertEquals(0, alphaAt(bodyPixels, w - 1, h - 1), "Bottom-right corner must be transparent")
+        assertEquals(0, alphaAt(bodyPixels, w / 2, h - 1), "Bottom center must dissolve to transparent")
+
+        // Top corners are outside the circular orb.
+        assertEquals(0, alphaAt(bodyPixels, 0, 0), "Top-left corner must be transparent")
+        assertEquals(0, alphaAt(bodyPixels, w - 1, 0), "Top-right corner must be transparent")
+
+        // Along the horizontal midline, right side is brighter than shadowed left side.
+        val midY = (h * 0.45f).toInt()
+        val leftLum = redAt(bodyPixels, (w * 0.20f).toInt(), midY)
+        val rightLum = redAt(bodyPixels, (w * 0.80f).toInt(), midY)
+        assertTrue(rightLum > leftLum + 40, "Lit right side ($rightLum) must be brighter than shadowed left ($leftLum)")
+
+        // Specular rim highlight concentrates on the upper-right arc and is absent on the shadowed left half.
+        var leftRimAlpha = 0L
+        var rightRimAlpha = 0L
+        for (py in 0 until h) {
+            for (px in 0 until w) {
+                val a = alphaAt(rimPixels, px, py)
+                if (px < w / 2) leftRimAlpha += a else rightRimAlpha += a
+            }
+        }
+        assertTrue(rightRimAlpha > leftRimAlpha * 5, "Right rim ($rightRimAlpha) must dominate left ($leftRimAlpha)")
+
+        MobileWaveBlobCache.clear()
     }
 }
