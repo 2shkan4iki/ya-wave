@@ -88,203 +88,122 @@ fun MobileArtistFamiliarScreen(
         transparentBackground = false,
     )
 
-    Column(
+    val hasAnyContent = visibleCollectionTracks.isNotEmpty() ||
+        fam.collectionAlbums.isNotEmpty() ||
+        visibleWaveTracks.isNotEmpty()
+
+    LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent)
-            .padding(top = topOverlay),
+            .background(colors.backgroundColorPrimaryEnabledContent),
+        contentPadding = PaddingValues(
+            top = topOverlay,
+            bottom = bottomOverlay + 20.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (resolvedArtistName.isNotBlank()) {
-            Text(
-                text = strings.familiarToYou,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = typo.fontSizeLabelS,
-                lineHeight = typo.fontLineHeightLabelS,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-            Spacer(Modifier.height(6.dp))
-        } else {
-            Spacer(Modifier.height(8.dp))
+        item(key = "familiar_header_tabs") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (resolvedArtistName.isNotBlank()) {
+                    Text(
+                        text = strings.familiarToYou,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                        lineHeight = typo.fontLineHeightLabelS,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                FamiliarPillTabs(
+                    tabs = listOf(strings.familiarInCollection, strings.familiarInMyWave),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                )
+
+                Spacer(Modifier.height(10.dp))
+            }
         }
-
-        FamiliarPillTabs(
-            tabs = listOf(strings.familiarInCollection, strings.familiarInMyWave),
-            selectedIndex = selectedTab,
-            onSelect = { selectedTab = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        val hasAnyContent = visibleCollectionTracks.isNotEmpty() ||
-            fam.collectionAlbums.isNotEmpty() ||
-            visibleWaveTracks.isNotEmpty()
 
         when {
             fam.loading && !hasAnyContent -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                item(key = "familiar_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
                 }
             }
 
             fam.error != null && !hasAnyContent -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = fam.error,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        textAlign = TextAlign.Center,
-                    )
+                item(key = "familiar_error") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f)
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = fam.error,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
 
             selectedTab == 0 -> {
                 if (visibleCollectionTracks.isEmpty() && fam.collectionAlbums.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = bottomOverlay),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = strings.emptyHere,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelM,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = bottomOverlay + 20.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (visibleCollectionTracks.isNotEmpty()) {
-                            item(key = "header_collection_tracks") {
-                                Text(
-                                    text = strings.tracksTitle,
-                                    fontFamily = typo.headlineFontFamily,
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                            itemsIndexed(
-                                items = visibleCollectionTracks,
-                                key = { idx, t -> "col_track_${t.id}_$idx" },
-                            ) { idx, track ->
-                                TrackRow(
-                                    track = track,
-                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                    isPlaying = state.player.isPlaying,
-                                    isLiked = track.id in state.likedTrackIds,
-                                    isDisliked = track.id in state.dislikedTrackIds,
-                                    compact = true,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    onPlay = {
-                                        store.playOrToggleQueueTrack(
-                                            tracks = visibleCollectionTracks,
-                                            startIndex = idx,
-                                            sourceTitle = resolvedArtistName.ifBlank { strings.familiarToYou },
-                                            sourceHeader = strings.familiarToYou,
-                                            sourceTarget = "artist-familiar:${fam.artistId}",
-                                        )
-                                    },
-                                    onLike = { store.toggleLike(track) },
-                                    onDislike = { store.toggleDislike(track) },
-                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                )
-                            }
-                        }
-
-                        if (fam.collectionAlbums.isNotEmpty()) {
-                            if (visibleCollectionTracks.isNotEmpty()) {
-                                item(key = "spacer_collection_albums") {
-                                    Spacer(Modifier.height(16.dp))
-                                }
-                            }
-                            item(key = "header_collection_albums") {
-                                Text(
-                                    text = strings.albumsTitle,
-                                    fontFamily = typo.headlineFontFamily,
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                            items(
-                                items = fam.collectionAlbums,
-                                key = { "col_album_${it.id}" },
-                            ) { album ->
-                                FamiliarAlbumRow(
-                                    album = album,
-                                    onClick = { store.openTarget(ApiTarget.album(album.id), album.title) },
-                                )
-                            }
+                    item(key = "familiar_collection_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillParentMaxHeight(0.65f)
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.emptyHere,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelM,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
-                }
-            }
-
-            else -> {
-                if (visibleWaveTracks.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = bottomOverlay),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = strings.emptyHere,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelM,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = bottomOverlay + 20.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                    if (visibleCollectionTracks.isNotEmpty()) {
+                        item(key = "header_collection_tracks") {
+                            Text(
+                                text = strings.tracksTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
                         itemsIndexed(
-                            items = visibleWaveTracks,
-                            key = { idx, t -> "wave_track_${t.id}_$idx" },
+                            items = visibleCollectionTracks,
+                            key = { idx, t -> "col_track_${t.id}_$idx" },
                         ) { idx, track ->
                             TrackRow(
                                 track = track,
@@ -296,11 +215,11 @@ fun MobileArtistFamiliarScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                                 onPlay = {
                                     store.playOrToggleQueueTrack(
-                                        tracks = visibleWaveTracks,
+                                        tracks = visibleCollectionTracks,
                                         startIndex = idx,
                                         sourceTitle = resolvedArtistName.ifBlank { strings.familiarToYou },
-                                        sourceHeader = strings.familiarInMyWave,
-                                        sourceTarget = "artist-familiar:${fam.artistId}:wave",
+                                        sourceHeader = strings.familiarToYou,
+                                        sourceTarget = "artist-familiar:${fam.artistId}",
                                     )
                                 },
                                 onLike = { store.toggleLike(track) },
@@ -309,6 +228,84 @@ fun MobileArtistFamiliarScreen(
                                 onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                             )
                         }
+                    }
+
+                    if (fam.collectionAlbums.isNotEmpty()) {
+                        if (visibleCollectionTracks.isNotEmpty()) {
+                            item(key = "spacer_collection_albums") {
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        item(key = "header_collection_albums") {
+                            Text(
+                                text = strings.albumsTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        items(
+                            items = fam.collectionAlbums,
+                            key = { "col_album_${it.id}" },
+                        ) { album ->
+                            FamiliarAlbumRow(
+                                album = album,
+                                onClick = { store.openTarget(ApiTarget.album(album.id), album.title) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (visibleWaveTracks.isEmpty()) {
+                    item(key = "familiar_wave_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillParentMaxHeight(0.65f)
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.emptyHere,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelM,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = visibleWaveTracks,
+                        key = { idx, t -> "wave_track_${t.id}_$idx" },
+                    ) { idx, track ->
+                        TrackRow(
+                            track = track,
+                            isCurrent = state.player.currentTrack?.id == track.id,
+                            isPlaying = state.player.isPlaying,
+                            isLiked = track.id in state.likedTrackIds,
+                            isDisliked = track.id in state.dislikedTrackIds,
+                            compact = true,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            onPlay = {
+                                store.playOrToggleQueueTrack(
+                                    tracks = visibleWaveTracks,
+                                    startIndex = idx,
+                                    sourceTitle = resolvedArtistName.ifBlank { strings.familiarToYou },
+                                    sourceHeader = strings.familiarInMyWave,
+                                    sourceTarget = "artist-familiar:${fam.artistId}:wave",
+                                )
+                            },
+                            onLike = { store.toggleLike(track) },
+                            onDislike = { store.toggleDislike(track) },
+                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                        )
                     }
                 }
             }

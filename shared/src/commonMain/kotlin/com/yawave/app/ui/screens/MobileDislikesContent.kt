@@ -87,188 +87,181 @@ fun MobileDislikesContent(
         },
     )
 
-    Column(
+    LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
+        contentPadding = PaddingValues(
+            top = topOverlay + 8.dp,
+            bottom = bottomOverlay + 24.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Spacer(Modifier.height(topOverlay + 8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DislikesTabPill(
-                label = strings.tracksTitle,
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-            )
-            DislikesTabPill(
-                label = strings.artistsTitle,
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-            )
+        item(key = "dislikes_tabs") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DislikesTabPill(
+                    label = strings.tracksTitle,
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                )
+                DislikesTabPill(
+                    label = strings.artistsTitle,
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                )
+            }
         }
-
-        Spacer(Modifier.height(8.dp))
 
         when {
             page.loading && page.tracks.isEmpty() && page.dislikedArtists.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                item(key = "dislikes_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
                 }
             }
             page.error != null && page.tracks.isEmpty() && page.dislikedArtists.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 24.dp)
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = page.error,
-                        color = colors.messageColorErrorTextEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        textAlign = TextAlign.Center,
-                    )
+                item(key = "dislikes_error") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f)
+                            .padding(horizontal = 24.dp, vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = page.error,
+                            color = colors.messageColorErrorTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
             selectedTab == 0 -> {
                 if (page.tracks.isEmpty()) {
-                    DislikesEmptyState(
-                        text = strings.emptyHere,
-                        bottomOverlay = bottomOverlay,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
+                    item(key = "dislikes_tracks_empty") {
+                        DislikesEmptyState(
+                            text = strings.emptyHere,
+                            bottomOverlay = 0.dp,
+                            modifier = Modifier.fillMaxWidth().fillParentMaxHeight(0.65f),
+                        )
+                    }
                 } else if (filteredTracks.isEmpty()) {
-                    DislikesEmptyState(
-                        text = strings.searchNothingFound,
-                        bottomOverlay = bottomOverlay,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
+                    item(key = "dislikes_tracks_not_found") {
+                        DislikesEmptyState(
+                            text = strings.searchNothingFound,
+                            bottomOverlay = 0.dp,
+                            modifier = Modifier.fillMaxWidth().fillParentMaxHeight(0.65f),
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = bottomOverlay + 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        itemsIndexed(
-                            items = filteredTracks,
-                            key = { idx, track -> "${track.id}_$idx" },
-                        ) { idx, track ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TrackRow(
-                                    track = track,
-                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                    isPlaying = state.player.isPlaying,
-                                    isLiked = track.id in state.likedTrackIds,
-                                    isDisliked = track.id in state.dislikedTrackIds,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f),
-                                    onPlay = {
-                                        store.playOrToggleQueueTrack(
-                                            tracks = filteredTracks,
-                                            startIndex = idx,
-                                            sourceTitle = page.title.ifEmpty { strings.dislikesTitle },
-                                            sourceHeader = strings.playlist,
-                                            sourceTarget = page.target,
-                                        )
-                                    },
-                                    onLike = { store.toggleLike(track) },
-                                    onDislike = { store.toggleDislike(track) },
-                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                )
-                                YaIconButton(
-                                    icon = YaIconId.Disliked,
-                                    onClick = { store.toggleDislike(track) },
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    tint = colors.messageColorErrorTextEnabled,
-                                    contentDescription = strings.removeFromDisliked,
-                                )
-                            }
+                    itemsIndexed(
+                        items = filteredTracks,
+                        key = { idx, track -> "${track.id}_$idx" },
+                    ) { idx, track ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isCurrent = state.player.currentTrack?.id == track.id,
+                                isPlaying = state.player.isPlaying,
+                                isLiked = track.id in state.likedTrackIds,
+                                isDisliked = track.id in state.dislikedTrackIds,
+                                compact = true,
+                                modifier = Modifier.weight(1f),
+                                onPlay = {
+                                    store.playOrToggleQueueTrack(
+                                        tracks = filteredTracks,
+                                        startIndex = idx,
+                                        sourceTitle = page.title.ifEmpty { strings.dislikesTitle },
+                                        sourceHeader = strings.playlist,
+                                        sourceTarget = page.target,
+                                    )
+                                },
+                                onLike = { store.toggleLike(track) },
+                                onDislike = { store.toggleDislike(track) },
+                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                            )
+                            YaIconButton(
+                                icon = YaIconId.Disliked,
+                                onClick = { store.toggleDislike(track) },
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                tint = colors.messageColorErrorTextEnabled,
+                                contentDescription = strings.removeFromDisliked,
+                            )
                         }
                     }
                 }
             }
             else -> {
                 if (page.dislikedArtists.isEmpty()) {
-                    DislikesEmptyState(
-                        text = strings.emptyHere,
-                        bottomOverlay = bottomOverlay,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
+                    item(key = "dislikes_artists_empty") {
+                        DislikesEmptyState(
+                            text = strings.emptyHere,
+                            bottomOverlay = 0.dp,
+                            modifier = Modifier.fillMaxWidth().fillParentMaxHeight(0.65f),
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = bottomOverlay + 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(
-                            items = page.dislikedArtists,
-                            key = { artist -> artist.id },
-                        ) { artist ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.navigate(AppRoute.Artist(artist.id)) }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                CoverImage(
-                                    url = artist.cover,
-                                    size = 48.dp,
-                                    round = true,
-                                    requestPx = 200,
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    text = artist.name,
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                YaIconButton(
-                                    icon = YaIconId.Disliked,
-                                    onClick = { store.toggleDislikeArtist(artist.id, artist.name) },
-                                    size = 40.dp,
-                                    iconSize = 18.dp,
-                                    tint = colors.messageColorErrorTextEnabled,
-                                    contentDescription = strings.removeFromDisliked,
-                                )
-                            }
+                    items(
+                        items = page.dislikedArtists,
+                        key = { artist -> artist.id },
+                    ) { artist ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { store.navigate(AppRoute.Artist(artist.id)) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CoverImage(
+                                url = artist.cover,
+                                size = 48.dp,
+                                round = true,
+                                requestPx = 200,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = artist.name,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            YaIconButton(
+                                icon = YaIconId.Disliked,
+                                onClick = { store.toggleDislikeArtist(artist.id, artist.name) },
+                                size = 40.dp,
+                                iconSize = 18.dp,
+                                tint = colors.messageColorErrorTextEnabled,
+                                contentDescription = strings.removeFromDisliked,
+                            )
                         }
                     }
                 }

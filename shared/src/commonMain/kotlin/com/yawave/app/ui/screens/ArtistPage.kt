@@ -178,11 +178,15 @@ fun ArtistPage(
     val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
+    val topBarBlurThresholdPx = with(density) { 24.dp.roundToPx() }
+    val topBarScrolled by remember(listState, topBarBlurThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > topBarBlurThresholdPx }
+    }
 
     RegisterMobileTopBar(
         enabled = narrow,
         title = if (scrolledPastHeader) artist?.name.orEmpty() else "",
-        transparentBackground = !scrolledPastHeader,
+        transparentBackground = !topBarScrolled,
         lightIconsOnTransparent = true,
         contextMenu = if (artist != null) {
             val isArtistDisliked = artist.id in state.dislikedArtistIds

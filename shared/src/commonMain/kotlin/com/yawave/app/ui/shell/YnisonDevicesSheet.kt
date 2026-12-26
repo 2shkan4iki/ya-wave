@@ -1,5 +1,7 @@
 package com.yawave.app.ui.shell
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,10 +62,12 @@ import com.yawave.app.ui.components.YnisonIcons
 import kotlin.math.abs
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncDeviceUi
 import com.yawave.app.ui.state.CloudSyncMode
 import com.yawave.app.ui.state.CloudSyncUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveColors
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -132,10 +138,33 @@ fun YnisonDevicesContent(
         cloudSync.devices.filter { !it.isSelf && it.canBePlayer && !it.isOffline }
     }
 
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 24.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(scrollState, topBlurFadePx) {
+        derivedStateOf { (scrollState.value / topBlurFadePx).coerceIn(0f, 1f) }
+    }
+    val canScrollForward by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "ynisonDevicesBottomBlurFactor",
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .progressiveEdgeBlur(
+                topHeight = 24.dp,
+                bottomHeight = 24.dp,
+                topMaxRadius = 16.dp * topBlurFactor,
+                bottomMaxRadius = 16.dp * bottomBlurFactor,
+                enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+            )
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Header: title + status dot/label

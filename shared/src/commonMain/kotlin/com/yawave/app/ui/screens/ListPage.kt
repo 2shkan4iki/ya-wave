@@ -366,11 +366,16 @@ fun ListPage(
     val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
+    val topBarBlurThresholdPx = with(density) { 24.dp.roundToPx() }
+    val topBarScrolled by remember(listState, topBarBlurThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > topBarBlurThresholdPx }
+    }
 
     ListPageMobileTopBarRegistration(
         enabled = narrow,
         page = page,
         scrolledPastHeader = scrolledPastHeader,
+        topBarScrolled = topBarScrolled,
         hasDarkHero = heroTheme.hasDarkHero,
         entityMeta = entityMeta,
         actions = actions,
@@ -852,6 +857,7 @@ private fun ListPageMobileTopBarRegistration(
     enabled: Boolean,
     page: ListPageUiState,
     scrolledPastHeader: Boolean,
+    topBarScrolled: Boolean,
     hasDarkHero: Boolean,
     entityMeta: ListPageEntityMeta,
     actions: ListPageActionHandlers,
@@ -863,7 +869,7 @@ private fun ListPageMobileTopBarRegistration(
     RegisterMobileTopBar(
         enabled = enabled,
         title = if (scrolledPastHeader) page.title.ifEmpty { strings.trackListFallback } else "",
-        transparentBackground = !scrolledPastHeader,
+        transparentBackground = !topBarScrolled,
         lightIconsOnTransparent = hasDarkHero,
         onTitleClick = if (scrolledPastHeader) onScrollToTop else null,
         searchConfig = if (page.tracks.size > 5 || page.filterQuery.isNotEmpty()) {

@@ -139,38 +139,28 @@ fun SearchPage(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (narrow) {
-                Spacer(Modifier.height(topOverlay + 8.dp))
-                SearchSuggestionsBar(
-                    visible = hasSuggestions,
-                    suggestions = search.suggestions,
-                    onSelect = store::updateSearchQuery,
-                )
-            }
-
-            AnimatedContent(
-                targetState = search.query.isBlank(),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                transitionSpec = {
-                    if (targetState) {
-                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
-                            .togetherWith(
-                                fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
-                            )
-                    } else {
-                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
-                            .togetherWith(
-                                fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
-                            )
-                    }
-                },
-                label = "searchModeTransition",
-            ) { isSearchHome ->
+        AnimatedContent(
+            targetState = search.query.isBlank(),
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (targetState) {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
+                        )
+                } else {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
+                        )
+                }
+            },
+            label = "searchModeTransition",
+        ) { isSearchHome ->
             val listState = if (isSearchHome) homeListState else resultsListState
             val landing = search.landing
             val histTracks = rememberSloplessFilteredTracks(search.historyTracks)
@@ -192,11 +182,20 @@ fun SearchPage(
                         enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
                     ),
                 contentPadding = PaddingValues(
-                    top = if (narrow) 0.dp else desktopHeaderHeight,
+                    top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight,
                     bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
+                if (narrow && hasSuggestions) {
+                    item(key = "mobile_search_suggestions") {
+                        SearchSuggestionsBar(
+                            visible = true,
+                            suggestions = search.suggestions,
+                            onSelect = store::updateSearchQuery,
+                        )
+                    }
+                }
             if (isSearchHome) {
                 item {
                     PillTabs(
@@ -871,7 +870,6 @@ fun SearchPage(
                     }
                 }
             }
-        }
         }
         }
 

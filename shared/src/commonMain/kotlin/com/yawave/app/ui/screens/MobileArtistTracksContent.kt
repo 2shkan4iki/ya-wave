@@ -127,217 +127,220 @@ fun MobileArtistTracksContent(
         },
     )
 
-    Column(
+    LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent)
-            .padding(top = topOverlay),
+            .background(colors.backgroundColorPrimaryEnabledContent),
+        contentPadding = PaddingValues(
+            top = topOverlay,
+            bottom = bottomOverlay + 20.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val playBg by animateColorAsState(
-                targetValue = if (canPlay) {
-                    colors.controlsColorPrimaryDefaultEnabled
-                } else {
-                    colors.controlsColorSecondaryDefaultDisabled
-                },
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "artistTracksPlayBg",
-            )
-            val playFg = if (canPlay) {
-                colors.controlsColorPrimaryOnDefaultEnabled
-            } else {
-                colors.controlsColorSecondaryOnDefaultDisabled
-            }
-
-            Box(
+        item(key = "artist_tracks_actions") {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(playBg)
-                    .then(if (canPlay) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .clickable(
-                        enabled = canPlay,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        if (isThisSourceActive) {
-                            store.togglePlayPause()
-                        } else {
-                            store.playQueue(
-                                tracks = displayTracks,
-                                startIndex = 0,
-                                sourceTitle = page.title,
-                                sourceHeader = strings.popularTracks,
-                                sourceTarget = page.target,
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                ) {
-                    YaIcon(
-                        icon = if (isThisSourcePlaying) YaIconId.PauseSmall else YaIconId.PlaySmall,
-                        size = 18.dp,
-                        tint = playFg,
-                    )
-                    Text(
-                        text = if (isThisSourcePlaying) strings.pause else strings.listen,
-                        color = playFg,
-                        fontSize = typo.fontSizeLabelL,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Box {
-                val sortTint = if (sort != ArtistTracksSort.Rating) {
-                    colors.controlsColorPrimaryDefaultEnabled
+                val playBg by animateColorAsState(
+                    targetValue = if (canPlay) {
+                        colors.controlsColorPrimaryDefaultEnabled
+                    } else {
+                        colors.controlsColorSecondaryDefaultDisabled
+                    },
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "artistTracksPlayBg",
+                )
+                val playFg = if (canPlay) {
+                    colors.controlsColorPrimaryOnDefaultEnabled
                 } else {
-                    colors.controlsColorPrimaryTextEnabledVariant
+                    colors.controlsColorSecondaryOnDefaultDisabled
                 }
+
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorSecondaryDefaultEnabled)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { sortMenuOpen = !sortMenuOpen },
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(playBg)
+                        .then(if (canPlay) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                        .clickable(
+                            enabled = canPlay,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (isThisSourceActive) {
+                                store.togglePlayPause()
+                            } else {
+                                store.playQueue(
+                                    tracks = displayTracks,
+                                    startIndex = 0,
+                                    sourceTitle = page.title,
+                                    sourceHeader = strings.popularTracks,
+                                    sourceTarget = page.target,
+                                )
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    SortBarsIcon(tint = sortTint, modifier = Modifier.size(20.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        YaIcon(
+                            icon = if (isThisSourcePlaying) YaIconId.PauseSmall else YaIconId.PlaySmall,
+                            size = 18.dp,
+                            tint = playFg,
+                        )
+                        Text(
+                            text = if (isThisSourcePlaying) strings.pause else strings.listen,
+                            color = playFg,
+                            fontSize = typo.fontSizeLabelL,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
-                YaDropdownPopover(
-                    expanded = sortMenuOpen,
-                    onDismissRequest = { sortMenuOpen = false },
-                    preferAbove = false,
-                    horizontalAlignment = Alignment.End,
-                    minWidth = 200.dp,
-                ) {
-                    YaDropdownMenuItem(
-                        text = strings.sortByRating,
-                        checked = sort == ArtistTracksSort.Rating,
-                        onClick = {
-                            sort = ArtistTracksSort.Rating
-                            sortMenuOpen = false
-                        },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.sortByTitle,
-                        checked = sort == ArtistTracksSort.Title,
-                        onClick = {
-                            sort = ArtistTracksSort.Title
-                            sortMenuOpen = false
-                        },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.sortByAlbum,
-                        checked = sort == ArtistTracksSort.Album,
-                        onClick = {
-                            sort = ArtistTracksSort.Album
-                            sortMenuOpen = false
-                        },
-                    )
+                Box {
+                    val sortTint = if (sort != ArtistTracksSort.Rating) {
+                        colors.controlsColorPrimaryDefaultEnabled
+                    } else {
+                        colors.controlsColorPrimaryTextEnabledVariant
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { sortMenuOpen = !sortMenuOpen },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SortBarsIcon(tint = sortTint, modifier = Modifier.size(20.dp))
+                    }
+
+                    YaDropdownPopover(
+                        expanded = sortMenuOpen,
+                        onDismissRequest = { sortMenuOpen = false },
+                        preferAbove = false,
+                        horizontalAlignment = Alignment.End,
+                        minWidth = 200.dp,
+                    ) {
+                        YaDropdownMenuItem(
+                            text = strings.sortByRating,
+                            checked = sort == ArtistTracksSort.Rating,
+                            onClick = {
+                                sort = ArtistTracksSort.Rating
+                                sortMenuOpen = false
+                            },
+                        )
+                        YaDropdownMenuItem(
+                            text = strings.sortByTitle,
+                            checked = sort == ArtistTracksSort.Title,
+                            onClick = {
+                                sort = ArtistTracksSort.Title
+                                sortMenuOpen = false
+                            },
+                        )
+                        YaDropdownMenuItem(
+                            text = strings.sortByAlbum,
+                            checked = sort == ArtistTracksSort.Album,
+                            onClick = {
+                                sort = ArtistTracksSort.Album
+                                sortMenuOpen = false
+                            },
+                        )
+                    }
                 }
             }
         }
 
         when {
             page.loading && page.tracks.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                item(key = "artist_tracks_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
                 }
             }
 
             page.error != null && page.tracks.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = page.error,
-                        color = colors.messageColorErrorTextEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        textAlign = TextAlign.Center,
-                    )
+                item(key = "artist_tracks_error") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f)
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = page.error,
+                            color = colors.messageColorErrorTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
 
             displayTracks.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = bottomOverlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (q.isNotEmpty()) strings.searchNothingFound else strings.artistTracksNotFound,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        textAlign = TextAlign.Center,
-                    )
+                item(key = "artist_tracks_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillParentMaxHeight(0.65f)
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (q.isNotEmpty()) strings.searchNothingFound else strings.artistTracksNotFound,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
 
             else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = 2.dp,
-                        bottom = bottomOverlay + 20.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    itemsIndexed(
-                        items = displayTracks,
-                        key = { idx, t -> "${t.id}_$idx" },
-                    ) { idx, track ->
-                        TrackRow(
-                            track = track,
-                            isCurrent = state.player.currentTrack?.id == track.id,
-                            isPlaying = state.player.isPlaying,
-                            isLiked = track.id in state.likedTrackIds,
-                            isDisliked = track.id in state.dislikedTrackIds,
-                            compact = true,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            onPlay = {
-                                store.playOrToggleQueueTrack(
-                                    tracks = displayTracks,
-                                    startIndex = idx,
-                                    sourceTitle = page.title,
-                                    sourceHeader = strings.popularTracks,
-                                    sourceTarget = page.target,
-                                )
-                            },
-                            onLike = { store.toggleLike(track) },
-                            onDislike = { store.toggleDislike(track) },
-                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                        )
-                    }
+                itemsIndexed(
+                    items = displayTracks,
+                    key = { idx, t -> "${t.id}_$idx" },
+                ) { idx, track ->
+                    TrackRow(
+                        track = track,
+                        isCurrent = state.player.currentTrack?.id == track.id,
+                        isPlaying = state.player.isPlaying,
+                        isLiked = track.id in state.likedTrackIds,
+                        isDisliked = track.id in state.dislikedTrackIds,
+                        compact = true,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        onPlay = {
+                            store.playOrToggleQueueTrack(
+                                tracks = displayTracks,
+                                startIndex = idx,
+                                sourceTitle = page.title,
+                                sourceHeader = strings.popularTracks,
+                                sourceTarget = page.target,
+                            )
+                        },
+                        onLike = { store.toggleLike(track) },
+                        onDislike = { store.toggleDislike(track) },
+                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                    )
                 }
             }
         }

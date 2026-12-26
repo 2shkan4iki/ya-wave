@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,9 +67,11 @@ import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.TRAILER_PREVIEW_LIMIT_MS
 import com.yawave.app.ui.state.TrailerSheetUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -347,11 +351,39 @@ fun MobileTrailerSheet(
                     YaSpinner(size = 28.dp, color = Color.White)
                 }
             } else {
+                val lightMode = LocalLightMode.current
+                val trailerDensity = LocalDensity.current
+                val topBlurFadePx = with(trailerDensity) { 24.dp.toPx().coerceAtLeast(1f) }
+                val topBlurFactor by remember(listState, topBlurFadePx) {
+                    derivedStateOf {
+                        if (listState.firstVisibleItemIndex > 0) {
+                            1f
+                        } else {
+                            (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+                        }
+                    }
+                }
+                val canScrollForward by remember(listState) {
+                    derivedStateOf { listState.canScrollForward }
+                }
+                val bottomBlurFactor by animateFloatAsState(
+                    targetValue = if (canScrollForward) 1f else 0f,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "trailerBottomBlurFactor",
+                )
+
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
+                        .progressiveEdgeBlur(
+                            topHeight = 24.dp,
+                            bottomHeight = 24.dp,
+                            topMaxRadius = 16.dp * topBlurFactor,
+                            bottomMaxRadius = 16.dp * bottomBlurFactor,
+                            enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                        )
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
