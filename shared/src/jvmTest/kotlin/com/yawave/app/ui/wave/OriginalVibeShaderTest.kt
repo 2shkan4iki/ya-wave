@@ -99,6 +99,7 @@ class OriginalVibeShaderTest {
         val uniforms = VibeUniforms()
         state.setPalette(VibePalette.DEFAULT)
         state.setPlaying(true)
+        repeat(20) { state.step(33.33, uniforms) }
         state.step(16.67, uniforms, beatLevel = 0.6f, beatReactive = true)
 
         val cpuRenderer = OriginalVibeRenderer(res = size, grid = 1)

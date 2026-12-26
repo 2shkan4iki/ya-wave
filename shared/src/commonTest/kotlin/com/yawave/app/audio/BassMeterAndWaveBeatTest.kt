@@ -142,8 +142,11 @@ class BassMeterAndWaveBeatTest {
         val workerCalm = VibeWorkerState(initialTime = 10.0).apply { setPlaying(true) }
         val workerBeat = VibeWorkerState(initialTime = 10.0).apply { setPlaying(true) }
 
-        workerCalm.step(40.0, uniformsCalm, beatLevel = 0.9f, beatReactive = false)
-        workerBeat.step(40.0, uniformsBeat, beatLevel = 0.9f, beatReactive = true)
+        // Warm up resume fade-in so playPresence reaches full amplitude
+        repeat(15) {
+            workerCalm.step(40.0, uniformsCalm, beatLevel = 0.9f, beatReactive = false)
+            workerBeat.step(40.0, uniformsBeat, beatLevel = 0.9f, beatReactive = true)
+        }
 
         assertTrue(
             uniformsBeat.audio[0] > uniformsCalm.audio[0] + 0.4f,
@@ -151,9 +154,17 @@ class BassMeterAndWaveBeatTest {
         )
         assertTrue(uniformsBeat.time > uniformsCalm.time, "Beat-reactive wave should accelerate time on strong beat")
 
-        // When paused, audio is 0 even if beatReactive = true
+        // On pause, audio smoothly damps down rather than snapping abruptly to 0, then settles to exact 0
+        val peakBeforePause = uniformsBeat.audio[0]
         workerBeat.setPlaying(false)
         workerBeat.step(40.0, uniformsBeat, beatLevel = 1.0f, beatReactive = true)
+        assertTrue(
+            uniformsBeat.audio[0] > 0f && uniformsBeat.audio[0] < peakBeforePause,
+            "Audio should damp smoothly on pause (peak=$peakBeforePause, after40ms=${uniformsBeat.audio[0]})",
+        )
+        repeat(20) {
+            workerBeat.step(40.0, uniformsBeat, beatLevel = 1.0f, beatReactive = true)
+        }
         assertEquals(0f, uniformsBeat.audio[0])
         assertEquals(0f, uniformsBeat.audio[1])
         assertEquals(0f, uniformsBeat.audio[2])

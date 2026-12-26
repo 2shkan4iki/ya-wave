@@ -200,6 +200,7 @@ actual fun WaveClipVideoSurface(
     blurProgress: Float,
     blurTopEndFraction: Float,
     blurBottomStartFraction: Float,
+    alpha: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
@@ -219,7 +220,18 @@ actual fun WaveClipVideoSurface(
     val clampedBlur by rememberUpdatedState(blurProgress.coerceIn(0f, 1f))
     val currentTopEnd by rememberUpdatedState(blurTopEndFraction.coerceIn(0f, 1f))
     val currentBotStart by rememberUpdatedState(blurBottomStartFraction.coerceIn(0f, 1f))
+    val currentAlpha by rememberUpdatedState(alpha.coerceIn(0f, 1f))
     val lastBlurState = remember { intArrayOf(-1, -1, -1, -1) }
+    fun applyAlpha(view: TextureView) {
+        // Keep TextureView always VISIBLE so onSurfaceTextureAvailable fires even when alpha starts at 0f.
+        val clamped = currentAlpha
+        if (view.alpha != clamped) {
+            view.alpha = clamped
+        }
+        if (view.visibility != android.view.View.VISIBLE) {
+            view.visibility = android.view.View.VISIBLE
+        }
+    }
     fun applyBlur(view: TextureView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val blur = clampedBlur
@@ -325,11 +337,13 @@ actual fun WaveClipVideoSurface(
                     }
                 }
                 applyBlur(this)
+                applyAlpha(this)
             }
         },
         update = { view ->
             controller.update(videoUrl, playing)
             applyBlur(view)
+            applyAlpha(view)
         },
     )
     return true

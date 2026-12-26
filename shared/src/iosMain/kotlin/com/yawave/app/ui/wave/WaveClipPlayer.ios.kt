@@ -85,6 +85,8 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
     private var lastEdgeBotQ: Int = -1
     private var edgeBlurActive: Boolean = false
     private var currentBlurProgress: Double = 0.0
+    private var currentAlpha: Float = 1f
+    private var readyForDisplay: Boolean = false
 
     init {
         userInteractionEnabled = false
@@ -157,18 +159,28 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
         edgeBlurView.hidden = !edgeBlurActive || currentBlurProgress >= 0.995
     }
 
+    fun setVideoAlpha(alpha: Float) {
+        currentAlpha = alpha.coerceIn(0f, 1f)
+        applyVisualState()
+    }
+
     fun setReadyForDisplay(ready: Boolean) {
+        readyForDisplay = ready
+        applyVisualState()
+    }
+
+    private fun applyVisualState() {
+        val clamped = currentAlpha.coerceIn(0f, 1f)
+        val showOpaque = readyForDisplay && clamped >= 0.995f
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if (ready) {
-            opaque = true
-            backgroundColor = UIColor.blackColor
-            playerLayer.backgroundColor = UIColor.blackColor.CGColor
-        } else {
-            opaque = false
-            backgroundColor = UIColor.clearColor
-            playerLayer.backgroundColor = null
-        }
+        // Keep hidden = false and alpha = 1.0 before readyForDisplay so CoreAnimation composites
+        // the first frame and AVPlayerLayer.isReadyForDisplay fires reliably.
+        hidden = false
+        alpha = if (readyForDisplay) clamped.toDouble() else 1.0
+        opaque = showOpaque
+        backgroundColor = if (showOpaque) UIColor.blackColor else UIColor.clearColor
+        playerLayer.backgroundColor = if (showOpaque) UIColor.blackColor.CGColor else null
         CATransaction.commit()
     }
 
@@ -394,6 +406,7 @@ actual fun WaveClipVideoSurface(
     blurProgress: Float,
     blurTopEndFraction: Float,
     blurBottomStartFraction: Float,
+    alpha: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
@@ -438,6 +451,7 @@ actual fun WaveClipVideoSurface(
                 controller.update(videoUrl, playing)
                 view.setEdgeBlurWindow(blurTopEndFraction, blurBottomStartFraction)
                 view.setBlurProgress(blurProgress)
+                view.setVideoAlpha(alpha)
             }
         },
         modifier = modifier,
@@ -445,6 +459,7 @@ actual fun WaveClipVideoSurface(
             controller.update(videoUrl, playing)
             view.setEdgeBlurWindow(blurTopEndFraction, blurBottomStartFraction)
             view.setBlurProgress(blurProgress)
+            view.setVideoAlpha(alpha)
         },
         onRelease = { view ->
             controller.detach(view)

@@ -179,6 +179,7 @@ actual fun WaveClipVideoSurface(
     blurProgress: Float,
     blurTopEndFraction: Float,
     blurBottomStartFraction: Float,
+    alpha: Float,
 ): Boolean = false
 
 private fun readPpmHeader(input: BufferedInputStream): Pair<Int, Int>? {
