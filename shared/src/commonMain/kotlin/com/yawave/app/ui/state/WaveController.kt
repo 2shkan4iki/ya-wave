@@ -89,9 +89,57 @@ internal class WaveController(
     private var wheelDirty: Boolean = false
     private var lastWheelContextKey: String? = null
     private var lastWheelRefreshMs: Long = 0L
+    internal var pendingRemoteWaveRecommended: Track? = null
 
     internal fun clearSavedOnlineWave() {
         savedOnlineWave = null
+        pendingRemoteWaveRecommended = null
+    }
+
+    internal fun nextRecommendedTrackForSync(): Track? {
+        pendingRemoteWaveRecommended?.let { return it }
+        val p = store._state.value.player
+        if (!p.isWaveQueue) return null
+        return p.queue.getOrNull(p.index + 1)
+    }
+
+    internal fun adoptRemoteWaveSession(
+        sessionId: String,
+        station: String,
+        tracks: List<Track>,
+        currentIndex: Int,
+        recommendedNext: Track?,
+    ) {
+        store.wavePlayJob?.cancel()
+        store.waveMoreJob?.cancel()
+        store.waveGeneration++
+        val effectiveStation = station.trim().ifBlank { WAVE }
+        store.activeWaveSessionId = sessionId.trim()
+        store.activeWaveStation = effectiveStation
+        pendingRemoteWaveRecommended = recommendedNext
+        store.pendingWaveAdvance = false
+        store.pendingWaveFeedbacks.clear()
+        savedOnlineWave = null
+        store._state.update { st ->
+            val nextWheelIdx = if (st.wave.wheel.isNotEmpty()) {
+                st.wave.wheel.indexOfFirst { item ->
+                    effectiveStation in item.seeds || item.station() == effectiveStation
+                }.takeIf { it >= 0 } ?: st.wave.selectedWheelIndex
+            } else {
+                st.wave.selectedWheelIndex
+            }
+            st.copy(
+                wave = st.wave.copy(
+                    playbackMode = WavePlaybackMode.Online,
+                    sessionId = store.activeWaveSessionId,
+                    activeStation = effectiveStation,
+                    selectedWheelIndex = nextWheelIdx,
+                    tracks = tracks,
+                    loading = false,
+                    error = null,
+                ),
+            )
+        }
     }
 
     private fun captureOnlineBatch(batch: Batch, station: String, uid: String, generation: Long) {
@@ -552,14 +600,48 @@ internal class WaveController(
             store.pendingWaveAdvance = true
         }
         if (!advanceOnArrival && remainingWaveTracks(p) > 2) return
+
+        val pendingRec = pendingRemoteWaveRecommended
+        if (pendingRec != null) {
+            pendingRemoteWaveRecommended = null
+            val upcomingIds = p.queue.drop(p.index.coerceAtLeast(0)).mapTo(mutableSetOf()) { it.id }
+            if (pendingRec.id !in upcomingIds) {
+                var appendedIndex = p.queue.size
+                store._state.update { st ->
+                    val pl = st.player
+                    appendedIndex = pl.queue.size
+                    val updatedQueue = pl.queue + pendingRec
+                    if (pl.shuffle && store.shuffleOrder.isNotEmpty()) {
+                        store.shuffleOrder = store.shuffleOrder + appendedIndex
+                    }
+                    st.copy(
+                        wave = st.wave.copy(
+                            sessionId = store.activeWaveSessionId,
+                            tracks = updatedQueue,
+                        ),
+                        player = pl.copy(queue = updatedQueue),
+                    )
+                }
+                store.observeUpcomingQueueForSlopless(store._state.value.player.queue, store._state.value.player.index)
+                store.recomputeActiveDjPlan()
+                store.scheduleNextTrackAnalysisIfNeeded()
+                store.syncHostQueueToRoom()
+                store.cloudSyncController.onLocalWaveQueueExtended()
+                if (store.pendingWaveAdvance) {
+                    store.pendingWaveAdvance = false
+                    store.selectQueueIndex(appendedIndex)
+                }
+                return
+            }
+        }
+
         if (store.waveMoreJob?.isActive == true) return
 
         val reqGen = store.waveGeneration
         val requestUid = store._state.value.uid
         val station = store.activeWaveStation
         val sessionId = store.activeWaveSessionId
-        val queueIds = p.queue.drop(p.index.coerceAtLeast(0)).map { it.id }
-            .ifEmpty { p.queue.takeLast(5).map { it.id } }
+        val queueIds = p.queue.takeLast(100).map { it.fullId() }
         val feedbacks = store.pendingWaveFeedbacks.toList()
         store.pendingWaveFeedbacks.clear()
         val sessionArg = if (sessionId.isNotEmpty()) WaveSession.Next(sessionId) else WaveSession.New
@@ -617,6 +699,7 @@ internal class WaveController(
                 store.recomputeActiveDjPlan()
                 store.scheduleNextTrackAnalysisIfNeeded()
                 store.syncHostQueueToRoom()
+                store.cloudSyncController.onLocalWaveQueueExtended()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
                     store.selectQueueIndex(firstFreshIndex)

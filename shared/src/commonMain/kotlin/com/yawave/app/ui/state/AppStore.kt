@@ -41,6 +41,16 @@ import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
+import com.yawave.app.network.reporting.PlayChangeReason
+import com.yawave.app.network.reporting.PlayReportingTransport
+import com.yawave.app.network.ynison.AdoptedRemoteQueue
+import com.yawave.app.network.ynison.YnisonPhonotekaEntity
+import com.yawave.app.network.ynison.YnisonPlayerCommand
+import com.yawave.app.network.ynison.YnisonQueueMapper
+import com.yawave.app.network.ynison.YnisonShuffleMode
+import com.yawave.app.network.ynison.YnisonSocketConnector
+import com.yawave.app.network.ynison.YnisonTrackRef
+import com.yawave.app.network.ynison.YnisonTrackSource
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
 import com.yawave.app.network.artistTracks
@@ -204,6 +214,12 @@ class AppStore(
     internal val sloplessClient: io.ktor.client.HttpClient? = null,
     initialStatusVerified: Boolean = initialAccount != null,
     private val onAccountStatusRefreshed: ((AccountStatusResult) -> Unit)? = null,
+    private val ynisonConnector: YnisonSocketConnector? = null,
+    private val playReportingTransport: PlayReportingTransport? = null,
+    private val enableCloudSync: Boolean = ynisonConnector != null ||
+        (audioPlayer != null && ynisonFetcher == null && !isTestScopeContext(scope)),
+    private val cloudSyncClockMs: () -> Long = ::currentEpochMillis,
+    private val cloudSyncIsMobile: () -> Boolean = { getPlatform().isMobile },
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val isTestScope: Boolean =
@@ -320,6 +336,10 @@ class AppStore(
             offlineRoomTransportMode = initialSettings.parsedOfflineRoomTransportMode(getPlatform().isMobile),
             offlineRoomGuestPermissions = initialSettings.offlineRoomGuestPermissions,
             offlineRoomBluetoothOffsetMs = initialSettings.offlineRoomBluetoothOffsetMs,
+            cloudSyncEnabled = initialSettings.cloudSyncEnabled,
+            cloudSyncPrivateGroup = initialSettings.cloudSyncPrivateGroup,
+            cloudSyncDeviceName = initialSettings.cloudSyncDeviceName,
+            cloudSyncReportPlays = initialSettings.cloudSyncReportPlays,
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
                 ?: initialAccount?.account?.login.orEmpty(),
@@ -391,7 +411,7 @@ class AppStore(
     }
 
     private val settingsController = SettingsController(this)
-    private val waveController = WaveController(this)
+    internal val waveController = WaveController(this)
     private val libraryController = LibraryController(this)
     private val pagesController = PagesController(this)
     val syncRoomController = SyncRoomController(
@@ -418,6 +438,14 @@ class AppStore(
             crossfade = initialSettings.crossfade,
             crossfadeSecs = initialSettings.crossfadeSecs,
         ),
+    )
+    val cloudSyncController = CloudSyncController(
+        store = this,
+        enabled = enableCloudSync,
+        connector = ynisonConnector,
+        playReportingTransport = playReportingTransport,
+        clockMs = cloudSyncClockMs,
+        isMobileProvider = cloudSyncIsMobile,
     )
 
     private var tickerJob: Job? = null
@@ -682,6 +710,13 @@ class AppStore(
         syncGuestFeedbackJob = scope.launch {
             syncRoomController.guestActionFeedback.collect(::handleGuestActionFeedback)
         }
+        scope.launch {
+            syncRoomController.state
+                .map { it.isActive to it.role }
+                .distinctUntilChanged()
+                .collect { cloudSyncController.onSyncRoomStateChanged() }
+        }
+        cloudSyncController.startIfAllowed()
     }
 
     fun trimMemoryCaches() {
@@ -740,6 +775,7 @@ class AppStore(
             }
             com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
         }
+        cloudSyncController.onAuthStateChanged(api.token.isNotBlank())
     }
 
     fun refreshAccountStatusIfStale(force: Boolean = false) {
@@ -835,6 +871,7 @@ class AppStore(
         syncGuestFeedbackJob?.cancel()
         syncGuestFeedbackJob = null
         syncRoomController.onExecuteHostGuestAction = null
+        cloudSyncController.release(releaseActivity = true)
         currentTrackAnalysisJob?.cancel()
         currentTrackAnalysisJob = null
         nextTrackAnalysisJob?.cancel()
@@ -968,6 +1005,10 @@ class AppStore(
             offlineRoomTransportMode = st.offlineRoomTransportMode.name,
             offlineRoomGuestPermissions = st.offlineRoomGuestPermissions,
             offlineRoomBluetoothOffsetMs = st.offlineRoomBluetoothOffsetMs,
+            cloudSyncEnabled = st.cloudSyncEnabled,
+            cloudSyncPrivateGroup = st.cloudSyncPrivateGroup,
+            cloudSyncDeviceName = st.cloudSyncDeviceName,
+            cloudSyncReportPlays = st.cloudSyncReportPlays,
         )
     }
 
@@ -1151,6 +1192,7 @@ class AppStore(
 
     private fun restoreLastPlayedFromServer() {
         if (_state.value.offlineMode || _state.value.wave.playbackMode == WavePlaybackMode.Offline) return
+        if (enableCloudSync && _state.value.cloudSyncEnabled && ynisonFetcher == null) return
         val restoreWaveGeneration = waveGeneration
         fun mayRestore() = playbackGeneration == 0L && waveGeneration == restoreWaveGeneration &&
             !_state.value.player.isPlaying && _state.value.wave.playbackMode != WavePlaybackMode.Offline
@@ -1762,6 +1804,7 @@ class AppStore(
             offlineMode = updated.offlineMode,
             networkAvailable = updated.networkAvailable,
         )
+        cloudSyncController.onNetworkOrOfflineChanged()
         clearPreloadedNext()
         persistSettingsNow()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
@@ -1783,6 +1826,7 @@ class AppStore(
             offlineMode = afterOfflineUpdate.offlineMode,
             networkAvailable = afterOfflineUpdate.networkAvailable,
         )
+        cloudSyncController.onNetworkOrOfflineChanged()
         clearPreloadedNext()
         offlineReserve?.pause()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
@@ -1825,6 +1869,7 @@ class AppStore(
                 offlineMode = updated.offlineMode,
                 networkAvailable = updated.networkAvailable,
             )
+            cloudSyncController.onNetworkOrOfflineChanged()
             offlineReserve?.pause()
             com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
             if (!updated.offlineMode &&
@@ -1851,6 +1896,7 @@ class AppStore(
             offlineMode = updated.offlineMode,
             networkAvailable = updated.networkAvailable,
         )
+        cloudSyncController.onNetworkOrOfflineChanged()
         if (nextOffline != current.offlineMode) {
             clearPreloadedNext()
         }
@@ -1877,6 +1923,7 @@ class AppStore(
             offlineMode = st.offlineMode,
             networkAvailable = st.networkAvailable,
         )
+        cloudSyncController.onNetworkOrOfflineChanged()
         clearPreloadedNext()
         offlineReserve?.pause()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
@@ -1990,6 +2037,10 @@ class AppStore(
         settingsController.setOfflineRoomQueuePermission(mode)
     fun setOfflineRoomBluetoothOffsetMs(offsetMs: Long) =
         settingsController.setOfflineRoomBluetoothOffsetMs(offsetMs)
+    fun setCloudSyncEnabled(enabled: Boolean) = settingsController.setCloudSyncEnabled(enabled)
+    fun setCloudSyncPrivateGroup(enabled: Boolean) = settingsController.setCloudSyncPrivateGroup(enabled)
+    fun setCloudSyncDeviceName(name: String) = settingsController.setCloudSyncDeviceName(name)
+    fun setCloudSyncReportPlays(enabled: Boolean) = settingsController.setCloudSyncReportPlays(enabled)
 
     fun handleSyncInviteLink(uri: String) {
         val trimmed = uri.trim()
@@ -2548,6 +2599,23 @@ class AppStore(
         if (!isWave && !trailerMode) {
             waveController.onNonWaveQueueStarted(sourceTarget = sourceTarget, trackId = current.id)
         }
+        if (!trailerMode) {
+            if (prevTrack != null && prevPlaying && prevTrack.id != current.id) {
+                cloudSyncController.onLocalTrackEnded(
+                    reason = PlayChangeReason.OTHER_TRACK,
+                    positionMs = (prevPosSec * 1000f).toLong().coerceAtLeast(0L),
+                )
+            }
+            cloudSyncController.onLocalPlaybackInitiated()
+            cloudSyncController.onLocalTrackStarted(
+                track = current,
+                positionMs = 0L,
+                isPlaying = true,
+                speed = _state.value.player.playbackSpeed.toDouble(),
+            )
+        } else {
+            cloudSyncController.onLocalStateChanged()
+        }
     }
 
     fun playNextInQueue(track: Track) {
@@ -2556,6 +2624,21 @@ class AppStore(
                 targetTrack = track.toGuestRequestedTrack(),
             )
         ) {
+            return
+        }
+        if (cloudSyncController.isRemoteControlling) {
+            val p = _state.value.player
+            val insertAt = if (p.queue.isEmpty()) 0 else (p.index + 1).coerceAtMost(p.queue.size)
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.AddTracksToQueue(
+                    tracks = listOf(YnisonTrackRef(id = track.id, albumId = track.albumId)),
+                    insertIndex = insertAt,
+                    trackSource = YnisonTrackSource.PhonotekaSource(
+                        entity = YnisonPhonotekaEntity.SourceTrack(id = track.id, title = track.title),
+                    ),
+                ),
+            )
+            showToast(strings.trackAddedNext)
             return
         }
         if (_state.value.player.queue.isEmpty()) {
@@ -2582,6 +2665,7 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
+        cloudSyncController.onLocalStateChanged()
         showToast(strings.trackAddedNext)
     }
 
@@ -2591,6 +2675,19 @@ class AppStore(
                 targetTrack = track.toGuestRequestedTrack(),
             )
         ) {
+            return
+        }
+        if (cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.AddTracksToQueue(
+                    tracks = listOf(YnisonTrackRef(id = track.id, albumId = track.albumId)),
+                    insertIndex = null,
+                    trackSource = YnisonTrackSource.PhonotekaSource(
+                        entity = YnisonPhonotekaEntity.SourceTrack(id = track.id, title = track.title),
+                    ),
+                ),
+            )
+            showToast(strings.trackAddedToEnd)
             return
         }
         _state.update { st ->
@@ -2613,6 +2710,7 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
+        cloudSyncController.onLocalStateChanged()
         showToast(strings.trackAddedToEnd)
     }
 
@@ -2627,6 +2725,22 @@ class AppStore(
             } else {
                 showToast(strings.guestActionSingleTrackOnly)
             }
+            return
+        }
+        if (cloudSyncController.isRemoteControlling) {
+            val p = _state.value.player
+            val insertAt = if (p.queue.isEmpty()) 0 else (p.index + 1).coerceAtMost(p.queue.size)
+            val first = tracks.first()
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.AddTracksToQueue(
+                    tracks = tracks.map { YnisonTrackRef(id = it.id, albumId = it.albumId) },
+                    insertIndex = insertAt,
+                    trackSource = YnisonTrackSource.PhonotekaSource(
+                        entity = YnisonPhonotekaEntity.SourceTrack(id = first.id, title = first.title),
+                    ),
+                ),
+            )
+            showToast(strings.tracksAddedNext)
             return
         }
         if (_state.value.player.queue.isEmpty()) {
@@ -2653,6 +2767,7 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
+        cloudSyncController.onLocalStateChanged()
         showToast(strings.tracksAddedNext)
     }
 
@@ -2667,6 +2782,20 @@ class AppStore(
             } else {
                 showToast(strings.guestActionSingleTrackOnly)
             }
+            return
+        }
+        if (cloudSyncController.isRemoteControlling) {
+            val first = tracks.first()
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.AddTracksToQueue(
+                    tracks = tracks.map { YnisonTrackRef(id = it.id, albumId = it.albumId) },
+                    insertIndex = null,
+                    trackSource = YnisonTrackSource.PhonotekaSource(
+                        entity = YnisonPhonotekaEntity.SourceTrack(id = first.id, title = first.title),
+                    ),
+                ),
+            )
+            showToast(strings.tracksAddedToEnd)
             return
         }
         _state.update { st ->
@@ -2689,10 +2818,115 @@ class AppStore(
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
+        cloudSyncController.onLocalStateChanged()
         showToast(strings.tracksAddedToEnd)
     }
 
+    fun removeFromQueue(indices: List<Int>, fromCloudSync: Boolean = false) {
+        if (indices.isEmpty()) return
+        if (guardGuestPlaybackControl()) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.RemoveFromQueue(indices))
+            return
+        }
+        val p = _state.value.player
+        val validIndices = indices.filter { it in p.queue.indices }.toSet()
+        if (validIndices.isEmpty()) return
+        val currentRemoved = p.index in validIndices
+        val nextQueue = p.queue.filterIndexed { idx, _ -> idx !in validIndices }
+        if (nextQueue.isEmpty()) {
+            stopPlayback()
+            _state.update { it.copy(player = it.player.copy(queue = emptyList(), index = -1)) }
+            shuffleOrder = emptyList()
+            syncHostQueueToRoom()
+            if (!fromCloudSync) cloudSyncController.onLocalStateChanged()
+            return
+        }
+        val removedBefore = validIndices.count { it < p.index }
+        val nextIndex = (p.index - removedBefore).coerceIn(0, nextQueue.lastIndex)
+        shuffleOrder = if (p.shuffle) buildShuffleOrder(nextQueue.size, nextIndex) else emptyList()
+        _state.update { st ->
+            st.copy(player = st.player.copy(queue = nextQueue, index = nextIndex))
+        }
+        if (currentRemoved && p.isPlaying) {
+            selectQueueIndexInternal(nextIndex, recordFeedback = false)
+        } else {
+            if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+                scheduleNextTrackPreload()
+            }
+            recomputeActiveDjPlan()
+            scheduleNextTrackAnalysisIfNeeded()
+            syncHostQueueToRoom()
+        }
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalStateChanged()
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int, fromCloudSync: Boolean = false) {
+        if (fromIndex == toIndex) return
+        if (guardGuestPlaybackControl()) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.MoveInQueue(sourceIndex = fromIndex, destinationIndex = toIndex),
+            )
+            return
+        }
+        val p = _state.value.player
+        if (fromIndex !in p.queue.indices || toIndex !in p.queue.indices) return
+        val nextQueue = p.queue.toMutableList()
+        val moved = nextQueue.removeAt(fromIndex)
+        nextQueue.add(toIndex, moved)
+        val nextIndex = when {
+            p.index == fromIndex -> toIndex
+            fromIndex < p.index && toIndex >= p.index -> p.index - 1
+            fromIndex > p.index && toIndex <= p.index -> p.index + 1
+            else -> p.index
+        }
+        if (p.shuffle) {
+            shuffleOrder = buildShuffleOrder(nextQueue.size, nextIndex)
+        }
+        _state.update { st ->
+            st.copy(player = st.player.copy(queue = nextQueue, index = nextIndex))
+        }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
+        }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalStateChanged()
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float, fromCloudSync: Boolean = false) {
+        if (!speed.isFinite()) return
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.SetPlaybackSpeed(clamped.toDouble()))
+            return
+        }
+        if (_state.value.player.playbackSpeed == clamped) return
+        _state.update { st -> st.copy(player = st.player.copy(playbackSpeed = clamped)) }
+        audioPlayer?.setPlaybackRate(clamped)
+        updateMediaTimeline(positionSec = _playbackPositionSec.value, playbackRate = clamped)
+        if (!fromCloudSync) {
+            val p = _state.value.player
+            cloudSyncController.onLocalPlaybackStatusChanged(
+                isPlaying = p.isPlaying,
+                positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+                durationMs = p.currentTrack?.durationMs?.coerceAtLeast(0L) ?: 0L,
+                speed = clamped.toDouble(),
+            )
+        }
+    }
+
     fun play() {
+        if (cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.Play)
+            return
+        }
         val p = _state.value.player
         if (p.currentTrack == null || !p.isPlaying) {
             togglePlayPause()
@@ -2700,6 +2934,10 @@ class AppStore(
     }
 
     fun pause() {
+        if (cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.Pause)
+            return
+        }
         val p = _state.value.player
         if (p.currentTrack != null && p.isPlaying) {
             togglePlayPause()
@@ -2745,6 +2983,12 @@ class AppStore(
         val p = _state.value.player
         val toggleAction = if (p.isPlaying) GuestActionKind.PAUSE else GuestActionKind.PLAY
         if (interceptGuestPlaybackAction(toggleAction)) return
+        if (cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                if (p.isPlaying) YnisonPlayerCommand.Pause else YnisonPlayerCommand.Play,
+            )
+            return
+        }
         val current = p.currentTrack
         if (current == null) {
             playWave()
@@ -2768,6 +3012,12 @@ class AppStore(
             }
             lastPlayedAtMs = currentEpochMillis()
             persistSettingsDebounced()
+            cloudSyncController.onLocalPlaybackStatusChanged(
+                isPlaying = false,
+                positionMs = (pausePos * 1000f).toLong().coerceAtLeast(0L),
+                durationMs = current.durationMs.coerceAtLeast(0L),
+                speed = p.playbackSpeed.toDouble(),
+            )
         } else {
             val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
             val effectiveDur = if (p.trailerMode) {
@@ -2817,15 +3067,37 @@ class AppStore(
                     startTicker()
                 }
             }
+            val latestP = _state.value.player
+            if (latestP.isPlaying && !latestP.trailerMode) {
+                cloudSyncController.onLocalPlaybackInitiated()
+                cloudSyncController.onLocalPlaybackStatusChanged(
+                    isPlaying = true,
+                    positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+                    durationMs = (latestP.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                    speed = latestP.playbackSpeed.toDouble(),
+                )
+            }
         }
     }
 
-    fun nextTrack() {
+    fun nextTrack(fromCloudSync: Boolean = false) {
         if (interceptGuestPlaybackAction(GuestActionKind.SKIP_NEXT)) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.Next)
+            return
+        }
         val p = _state.value.player
         if (p.queue.isEmpty()) return
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
+            if (!fromCloudSync) {
+                cloudSyncController.onLocalPlaybackStatusChanged(
+                    isPlaying = true,
+                    positionMs = 0L,
+                    durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                    speed = p.playbackSpeed.toDouble(),
+                )
+            }
             return
         }
         val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
@@ -2833,30 +3105,48 @@ class AppStore(
             if (p.isWaveQueue) {
                 recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             }
+            cloudSyncController.onLocalTrackEnded(
+                reason = PlayChangeReason.SKIP,
+                positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+            )
             selectQueueIndexWithOptionalManualDjMix(nextIdx, recordFeedback = false)
+            if (!fromCloudSync) {
+                cloudSyncController.onLocalStateChanged()
+            }
         } else if (p.isWaveQueue) {
             recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
         }
     }
 
-    fun prevTrack() {
+    fun prevTrack(force: Boolean = false, fromCloudSync: Boolean = false) {
         if (interceptGuestPlaybackAction(GuestActionKind.SKIP_PREV)) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.Prev(force = force))
+            return
+        }
         val p = _state.value.player
         if (p.queue.isEmpty()) return
-        if (_playbackPositionSec.value > 3f) {
-            seekTo(0f)
+        if (!force && _playbackPositionSec.value > 3f) {
+            seekToPosition(0f, fromCloudSync = fromCloudSync)
             return
         }
         val prevIdx = computePrevIndex(p)
         if (prevIdx == null || prevIdx == p.index) {
-            seekTo(0f)
+            seekToPosition(0f, fromCloudSync = fromCloudSync)
             return
         }
+        cloudSyncController.onLocalTrackEnded(
+            reason = PlayChangeReason.BACK_SKIP,
+            positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+        )
         selectQueueIndexWithOptionalManualDjMix(prevIdx, recordFeedback = true)
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalStateChanged()
+        }
     }
 
-    fun selectQueueIndex(index: Int) {
+    fun selectQueueIndex(index: Int, fromCloudSync: Boolean = false) {
         val p = _state.value.player
         if (syncRoomController.isActiveGuest) {
             if (index == p.index && p.currentTrack != null) {
@@ -2871,11 +3161,24 @@ class AppStore(
             }
             return
         }
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(YnisonPlayerCommand.PlayItem(index))
+            return
+        }
         if (index == p.index && p.currentTrack != null) {
             togglePlayPause()
             return
         }
+        if (p.currentTrack != null && p.isPlaying) {
+            cloudSyncController.onLocalTrackEnded(
+                reason = PlayChangeReason.OTHER_TRACK,
+                positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
+            )
+        }
         selectQueueIndexWithOptionalManualDjMix(index, recordFeedback = true)
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalStateChanged()
+        }
     }
 
     private fun computeSafeCueInSec(rawCueInSec: Float, track: Track?, fadeSec: Float): Float {
@@ -3004,6 +3307,14 @@ class AppStore(
         )
         loadTrackMetadata(track)
         syncHostQueueToRoom()
+        if (!p.trailerMode) {
+            cloudSyncController.onLocalTrackStarted(
+                track = track,
+                positionMs = (initialPos * 1000f).toLong().coerceAtLeast(0L),
+                isPlaying = true,
+                speed = _state.value.player.playbackSpeed.toDouble(),
+            )
+        }
         if (p.isWaveQueue) {
             maybeFetchMoreWaveTracks()
         }
@@ -3057,7 +3368,7 @@ class AppStore(
         }
     }
 
-    fun seekToPosition(sec: Float) {
+    fun seekToPosition(sec: Float, fromCloudSync: Boolean = false) {
         if (!sec.isFinite()) return
         val st = _state.value
         val p = st.player
@@ -3073,6 +3384,12 @@ class AppStore(
                 targetPositionMs = (clamped * 1000f).toLong().coerceAtLeast(0L),
             )
         ) {
+            return
+        }
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.Seek((clamped * 1000f).toLong().coerceAtLeast(0L)),
+            )
             return
         }
         updateListenedTime(false)
@@ -3105,18 +3422,44 @@ class AppStore(
         lastPlayedAtMs = currentEpochMillis()
         persistSettingsDebounced()
         armPlaybackWatchdog()
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalPlaybackStatusChanged(
+                isPlaying = p.isPlaying,
+                positionMs = (clamped * 1000f).toLong().coerceAtLeast(0L),
+                durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                speed = p.playbackSpeed.toDouble(),
+            )
+        }
     }
 
-    fun setVolume(volume: Float) {
+    fun setVolume(volume: Float, fromCloudSync: Boolean = false) {
         val v = volume.coerceIn(0f, 1f)
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            val remoteDev = _state.value.cloudSync.activeDevice
+            if (remoteDev != null) {
+                cloudSyncController.setDeviceVolume(remoteDev.id, v)
+            }
+            return
+        }
         val muted = v == 0f
         _state.update { it.copy(player = it.player.copy(volume = v, muted = muted)) }
         audioPlayer?.setVolume(v)
         audioPlayer?.setMuted(muted)
         persistSettingsDebounced()
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalVolumeChanged(v, muted)
+        }
     }
 
     fun toggleMute() {
+        if (cloudSyncController.isRemoteControlling) {
+            val remoteDev = _state.value.cloudSync.activeDevice
+            if (remoteDev != null) {
+                val nextVol = if (remoteDev.volume > 0f) 0f else 0.5f
+                cloudSyncController.setDeviceVolume(remoteDev.id, nextVol)
+            }
+            return
+        }
         val p = _state.value.player
         val nextMuted = !p.muted
         val nextVolume = if (!nextMuted && p.volume == 0f) 0.5f else p.volume
@@ -3124,10 +3467,19 @@ class AppStore(
         audioPlayer?.setVolume(nextVolume)
         audioPlayer?.setMuted(nextMuted)
         persistSettingsNow()
+        cloudSyncController.onLocalVolumeChanged(nextVolume, nextMuted)
     }
 
-    fun setShuffle(enabled: Boolean) {
+    fun setShuffle(enabled: Boolean, fromCloudSync: Boolean = false) {
         if (guardGuestPlaybackControl()) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.SetShuffleMode(
+                    if (enabled) YnisonShuffleMode.SHUFFLE_MODE_ON else YnisonShuffleMode.SHUFFLE_MODE_OFF_BY_DEFAULT,
+                ),
+            )
+            return
+        }
         val p = _state.value.player
         if (p.isWaveQueue || p.shuffle == enabled) return
         shuffleOrder = if (enabled && p.queue.isNotEmpty()) {
@@ -3144,14 +3496,23 @@ class AppStore(
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
         persistSettingsNow()
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalOptionsChanged()
+        }
     }
 
     fun toggleShuffle() {
         setShuffle(!_state.value.player.shuffle)
     }
 
-    fun setRepeatMode(mode: RepeatMode) {
+    fun setRepeatMode(mode: RepeatMode, fromCloudSync: Boolean = false) {
         if (guardGuestPlaybackControl()) return
+        if (!fromCloudSync && cloudSyncController.isRemoteControlling) {
+            cloudSyncController.sendRemoteCommand(
+                YnisonPlayerCommand.SetRepeatMode(YnisonQueueMapper.toYnisonRepeatMode(mode)),
+            )
+            return
+        }
         if (_state.value.player.repeatMode == mode) return
         _state.update { st -> st.copy(player = st.player.copy(repeatMode = mode)) }
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
@@ -3161,6 +3522,9 @@ class AppStore(
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
         persistSettingsNow()
+        if (!fromCloudSync) {
+            cloudSyncController.onLocalOptionsChanged()
+        }
     }
 
     fun cycleRepeat() {
@@ -5858,6 +6222,12 @@ class AppStore(
                     }
                     val st = _state.value
                     val p = st.player
+                    cloudSyncController.onLocalProgressTick(
+                        positionMs = (audio.positionSec * 1000f).toLong().coerceAtLeast(0L),
+                        durationMs = (p.currentTrack?.durationMs ?: 0L).coerceAtLeast(0L),
+                        isPlaying = true,
+                        speed = p.playbackSpeed.toDouble(),
+                    )
                     val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
                     if (p.trailerMode &&
                         audio.positionSec >= trailerLimitSec &&
@@ -6261,6 +6631,11 @@ class AppStore(
             return
         }
         autoDownloadFinishedTrack()
+        cloudSyncController.onLocalTrackEnded(
+            reason = PlayChangeReason.FINISH,
+            positionMs = ((p.currentTrack?.durationMs ?: 0L).takeIf { it > 0L }
+                ?: (_playbackPositionSec.value * 1000f).toLong()).coerceAtLeast(0L),
+        )
         if (p.sleepTimerEndOfTrack) {
             sleepTimerJob?.cancel()
             sleepTimerJob = null
@@ -8035,7 +8410,293 @@ class AppStore(
             }
         }
     }
+
+    // ---------- Cloud Sync Internal Bridge Helpers ----------
+
+    internal fun updatePlaybackPositionFromCloudSync(
+        positionSec: Float,
+        playbackRate: Float,
+        isPlaying: Boolean,
+    ) {
+        val safePos = positionSec.coerceAtLeast(0f)
+        _playbackPositionSec.value = safePos
+        updateMediaTimeline(positionSec = safePos, playbackRate = playbackRate, isBuffering = false)
+        _state.update { st ->
+            if (st.player.positionSec == safePos && st.player.isPlaying == isPlaying) {
+                st
+            } else {
+                st.copy(player = st.player.copy(positionSec = safePos, isPlaying = isPlaying))
+            }
+        }
+    }
+
+    internal fun projectRemoteCloudState(
+        queue: List<Track>,
+        index: Int,
+        isPlaying: Boolean,
+        positionSec: Float,
+        playbackSpeed: Float,
+        repeatMode: RepeatMode,
+        shuffle: Boolean,
+        isWaveQueue: Boolean,
+        sourceTitle: String,
+        sourceHeader: String,
+        sourceTarget: String,
+        waveSessionId: String,
+        waveStation: String,
+    ) {
+        if (queue.isEmpty()) return
+        val safeIndex = index.coerceIn(0, queue.lastIndex)
+        val safePos = positionSec.coerceAtLeast(0f)
+        val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
+        _playbackPositionSec.value = safePos
+        updateMediaTimeline(positionSec = safePos, playbackRate = safeSpeed, isBuffering = false, bumpEpoch = true)
+        _state.update { st ->
+            st.copy(
+                wave = if (isWaveQueue) {
+                    st.wave.copy(
+                        sessionId = waveSessionId.ifBlank { st.wave.sessionId },
+                        activeStation = waveStation.ifBlank { st.wave.activeStation },
+                    )
+                } else {
+                    st.wave
+                },
+                player = st.player.copy(
+                    queue = queue,
+                    index = safeIndex,
+                    isPlaying = isPlaying,
+                    positionSec = safePos,
+                    playbackSpeed = safeSpeed,
+                    repeatMode = repeatMode,
+                    shuffle = shuffle,
+                    isWaveQueue = isWaveQueue,
+                    trailerMode = false,
+                    sourceTitle = sourceTitle.ifBlank { st.player.sourceTitle },
+                    sourceHeader = sourceHeader.ifBlank { st.player.sourceHeader },
+                    sourceTarget = sourceTarget.ifBlank { st.player.sourceTarget },
+                ),
+            )
+        }
+    }
+
+    internal fun canRestoreInitialStateFromCloud(remoteTimestampMs: Long): Boolean {
+        val st = _state.value
+        if (st.offlineMode || st.wave.playbackMode == WavePlaybackMode.Offline) return false
+        if (playbackGeneration != 0L || st.player.isPlaying) return false
+        val hasLocalTrack = st.player.currentTrack != null
+        return !hasLocalTrack || (remoteTimestampMs > 0L && remoteTimestampMs > lastPlayedAtMs)
+    }
+
+    internal fun applyCloudRestoredQueue(
+        tracks: List<Track>,
+        adopted: AdoptedRemoteQueue,
+        nextRecommended: Track?,
+        positionMs: Long,
+        speed: Double,
+        remoteTimestampMs: Long,
+    ) {
+        if (tracks.isEmpty()) return
+        val safeIndex = adopted.currentIndex.coerceIn(0, tracks.lastIndex)
+        val current = tracks[safeIndex]
+        val durSec = current.durationMs / 1000f
+        val posSec = if (durSec > 0f) (positionMs / 1000f).coerceIn(0f, durSec) else (positionMs / 1000f).coerceAtLeast(0f)
+        val safeSpeed = speed.toFloat().coerceIn(0.5f, 2.0f)
+        if (remoteTimestampMs > 0L) {
+            lastPlayedAtMs = remoteTimestampMs
+        }
+        val waveStation = adopted.waveSeeds.joinToString(",").ifBlank { WAVE }
+        if (adopted.isWaveQueue) {
+            waveController.adoptRemoteWaveSession(
+                sessionId = adopted.waveSessionId,
+                station = waveStation,
+                tracks = tracks,
+                currentIndex = safeIndex,
+                recommendedNext = nextRecommended,
+            )
+        }
+        shuffleOrder = if (adopted.shuffleEnabled && adopted.shuffleOrder.size == tracks.size) {
+            adopted.shuffleOrder
+        } else {
+            emptyList()
+        }
+        _playbackPositionSec.value = posSec
+        updateMediaTimeline(positionSec = posSec, playbackRate = safeSpeed, isBuffering = false, bumpEpoch = true)
+        _state.update { st ->
+            st.copy(
+                player = st.player.copy(
+                    queue = tracks,
+                    index = safeIndex,
+                    isPlaying = false,
+                    positionSec = posSec,
+                    playbackSpeed = safeSpeed,
+                    repeatMode = adopted.repeatMode,
+                    shuffle = if (adopted.isWaveQueue) false else adopted.shuffleEnabled,
+                    isWaveQueue = adopted.isWaveQueue,
+                    trailerMode = false,
+                    sourceTarget = adopted.sourceTarget,
+                    formatLabel = "",
+                    lyrics = null,
+                ),
+            )
+        }
+        loadTrackMetadata(current)
+        persistSettingsDebounced()
+    }
+
+    internal fun applyCloudHandover(
+        tracks: List<Track>,
+        adopted: AdoptedRemoteQueue,
+        nextRecommended: Track?,
+        positionMs: Long,
+        paused: Boolean,
+        speed: Double,
+    ) {
+        if (tracks.isEmpty()) return
+        val safeIndex = adopted.currentIndex.coerceIn(0, tracks.lastIndex)
+        val current = tracks[safeIndex]
+        val posSec = (positionMs / 1000f).coerceAtLeast(0f)
+        val safeSpeed = speed.toFloat().coerceIn(0.5f, 2.0f)
+        queueExpandJob?.cancel()
+        queueExpandJob = null
+        isProjectingGuestQueue = false
+        val waveStation = adopted.waveSeeds.joinToString(",").ifBlank { WAVE }
+        if (adopted.isWaveQueue) {
+            waveController.adoptRemoteWaveSession(
+                sessionId = adopted.waveSessionId,
+                station = waveStation,
+                tracks = tracks,
+                currentIndex = safeIndex,
+                recommendedNext = nextRecommended,
+            )
+        } else {
+            wavePlayJob?.cancel()
+            waveMoreJob?.cancel()
+            waveGeneration++
+            activeWaveSessionId = ""
+            activeWaveStation = ""
+            pendingWaveAdvance = false
+            pendingWaveFeedbacks.clear()
+            waveController.clearSavedOnlineWave()
+        }
+        shuffleOrder = if (adopted.shuffleEnabled && !adopted.isWaveQueue) {
+            adopted.shuffleOrder.takeIf { it.size == tracks.size } ?: buildShuffleOrder(tracks.size, safeIndex)
+        } else {
+            emptyList()
+        }
+        _playbackPositionSec.value = posSec
+        audioPlayer?.setPlaybackRate(safeSpeed)
+        updateMediaTimeline(positionSec = posSec, playbackRate = safeSpeed, isBuffering = !paused, bumpEpoch = true)
+        _state.update { st ->
+            st.copy(
+                player = st.player.copy(
+                    queue = tracks,
+                    index = safeIndex,
+                    isPlaying = !paused,
+                    positionSec = posSec,
+                    playbackSpeed = safeSpeed,
+                    repeatMode = adopted.repeatMode,
+                    shuffle = if (adopted.isWaveQueue) false else adopted.shuffleEnabled,
+                    isWaveQueue = adopted.isWaveQueue,
+                    trailerMode = false,
+                    sourceTarget = adopted.sourceTarget,
+                    formatLabel = "",
+                    lyrics = null,
+                    lyricsLoading = false,
+                    similarTracks = emptyList(),
+                ),
+            )
+        }
+        if (!paused) {
+            startTrackPlayback(current, startPositionSec = posSec)
+            cloudSyncController.onLocalTrackStarted(
+                track = current,
+                positionMs = positionMs,
+                isPlaying = true,
+                speed = safeSpeed.toDouble(),
+            )
+        } else {
+            playbackPauseGeneration++
+            playbackWatchdog?.cancel()
+            audioPlayer?.pause()
+            tickerJob?.cancel()
+        }
+        observeUpcomingQueueForSlopless(tracks, safeIndex)
+        syncHostQueueToRoom()
+        loadTrackMetadata(current)
+        lastPlayedAtMs = currentEpochMillis()
+        persistSettingsDebounced()
+    }
+
+    internal fun playFromCloudSync() {
+        val p = _state.value.player
+        val current = p.currentTrack ?: return
+        if (p.isPlaying) return
+        val currentPos = _playbackPositionSec.value
+        if (audioPlayer != null) {
+            val audioStatus = audioPlayer.state.value.status
+            if (activeAudioGen != playbackGeneration ||
+                audioStatus == PlaybackStatus.Idle ||
+                audioStatus == PlaybackStatus.Error
+            ) {
+                _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos)) }
+                startTrackPlayback(current, startPositionSec = currentPos)
+            } else {
+                updateMediaTimeline(positionSec = currentPos, isBuffering = false, bumpEpoch = true)
+                _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos)) }
+                audioPlayer.play()
+                armPlaybackWatchdog()
+            }
+        } else {
+            _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos)) }
+            startTicker()
+        }
+    }
+
+    internal fun pauseFromCloudSync() {
+        val p = _state.value.player
+        if (!p.isPlaying) return
+        playbackPauseGeneration++
+        playbackWatchdog?.cancel()
+        updateListenedTime(false)
+        clearMixVisual()
+        val pausePos = _playbackPositionSec.value
+        updateMediaTimeline(positionSec = pausePos, isBuffering = false, bumpEpoch = true)
+        _state.update { it.copy(player = it.player.copy(isPlaying = false, positionSec = pausePos)) }
+        if (audioPlayer != null) {
+            audioPlayer.pause()
+        } else {
+            tickerJob?.cancel()
+        }
+        lastPlayedAtMs = currentEpochMillis()
+        persistSettingsDebounced()
+    }
+
+    internal fun addTracksFromCloudSync(tracks: List<Track>, insertIndex: Int?) {
+        if (tracks.isEmpty()) return
+        _state.update { st ->
+            val p = st.player
+            val nextQueue = p.queue.toMutableList()
+            val nextIndex: Int
+            if (insertIndex != null && insertIndex in 0..nextQueue.size) {
+                nextQueue.addAll(insertIndex, tracks)
+                nextIndex = if (p.index >= insertIndex && p.index >= 0) p.index + tracks.size else p.index.coerceAtLeast(0)
+            } else {
+                nextQueue.addAll(tracks)
+                nextIndex = if (p.index < 0) 0 else p.index
+            }
+            if (p.shuffle) {
+                shuffleOrder = buildShuffleOrder(nextQueue.size, nextIndex)
+            }
+            st.copy(player = p.copy(queue = nextQueue, index = nextIndex))
+        }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
+    }
 }
+
+private fun isTestScopeContext(scope: CoroutineScope): Boolean =
+    scope.coroutineContext[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
 
 internal fun Track.toGuestRequestedTrack(): GuestRequestedTrack = GuestRequestedTrack(
     trackId = id,

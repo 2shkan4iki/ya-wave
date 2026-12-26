@@ -159,6 +159,10 @@ data class PersistedSettings(
     val offlineRoomTransportMode: String = OfflineRoomTransportMode.WIFI.name,
     val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
     val offlineRoomBluetoothOffsetMs: Long = 0L,
+    val cloudSyncEnabled: Boolean = true,
+    val cloudSyncPrivateGroup: Boolean = false,
+    val cloudSyncDeviceName: String = "",
+    val cloudSyncReportPlays: Boolean = true,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -195,6 +199,7 @@ data class PersistedSettings(
         hotkeys = serializeHotkeyBindings(resolveHotkeyBindings(hotkeys)),
         offlineRoomTransportMode = parsedOfflineRoomTransportMode().name,
         offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
+        cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
     )
 
     fun parsedRepeatMode(): RepeatMode =

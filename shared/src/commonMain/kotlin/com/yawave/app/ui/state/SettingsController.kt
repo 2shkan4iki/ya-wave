@@ -987,6 +987,31 @@ internal class SettingsController(
         store.persistSettingsDebounced()
     }
 
+    fun setCloudSyncEnabled(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncEnabled = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncPrivateGroup(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncPrivateGroup = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncDeviceName(name: String) {
+        val sanitized = name.trim().take(64)
+        store._state.update { it.copy(cloudSyncDeviceName = sanitized) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun setCloudSyncReportPlays(enabled: Boolean) {
+        store._state.update { it.copy(cloudSyncReportPlays = enabled) }
+        store.persistSettingsNow()
+        store.cloudSyncController.onSettingsChanged()
+    }
+
 }
 
 internal fun formatStorageSizeBytes(bytes: Long): String {

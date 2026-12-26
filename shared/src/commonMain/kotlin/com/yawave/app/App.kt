@@ -1011,12 +1011,15 @@ fun App(
                                             appStore.refreshAccountStatusIfStale()
                                             com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
                                             appStore.syncRoomController.setAppForeground(true)
+                                            appStore.cloudSyncController.setAppForeground(true)
                                         }
                                         Lifecycle.Event.ON_PAUSE -> {
                                             appStore.syncRoomController.setAppForeground(false)
+                                            appStore.cloudSyncController.setAppForeground(false)
                                         }
                                         Lifecycle.Event.ON_STOP -> {
                                             BassMeterBus.uiVisible = false
+                                            appStore.cloudSyncController.setAppForeground(false)
                                         }
                                         else -> Unit
                                     }
@@ -1026,6 +1029,7 @@ fun App(
                                     lifecycleOwner.lifecycle.removeObserver(observer)
                                     BassMeterBus.uiVisible = false
                                     appStore.syncRoomController.setAppForeground(false)
+                                    appStore.cloudSyncController.setAppForeground(false)
                                 }
                             }
                             val uiState by appStore.state.collectAsState()

@@ -32,6 +32,7 @@ import com.yawave.app.network.model.TrackInfo
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.network.model.WheelItem
+import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
@@ -58,6 +59,57 @@ data class AccountProtectionBannerState(
     val detailMessage: String? = null,
 )
 
+enum class CloudSyncConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Displaced,
+    ProtocolV1Incompatible,
+    PausedByProtection,
+    Unauthorized,
+}
+
+enum class CloudSyncMode {
+    Standard,
+    PrivateGroup,
+}
+
+@Immutable
+data class CloudSyncDeviceUi(
+    val id: String,
+    val title: String,
+    val type: YnisonDeviceType,
+    val appName: String,
+    val isActive: Boolean,
+    val isSelf: Boolean,
+    val isOffline: Boolean,
+    val volume: Float,
+    val canBePlayer: Boolean,
+    val canBeVolumeControlled: Boolean,
+)
+
+@Immutable
+data class CloudSyncUiState(
+    val enabled: Boolean = true,
+    val connectionState: CloudSyncConnectionState = CloudSyncConnectionState.Disconnected,
+    val mode: CloudSyncMode = CloudSyncMode.Standard,
+    val myDeviceId: String = "",
+    val myDeviceTitle: String = "",
+    val activeDevice: CloudSyncDeviceUi? = null,
+    val devices: List<CloudSyncDeviceUi> = emptyList(),
+    val v1IncompatibleActiveDevice: Boolean = false,
+    val lastErrorMessage: String? = null,
+    val protectionRetryAtMs: Long? = null,
+) {
+    val isRemoteControlling: Boolean
+        get() = enabled &&
+            connectionState == CloudSyncConnectionState.Connected &&
+            mode == CloudSyncMode.Standard &&
+            activeDevice != null &&
+            !activeDevice.isSelf
+}
+
 @Immutable
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
@@ -79,6 +131,7 @@ data class PlayerUiState(
     val sourceTarget: String = "",
     val isWaveQueue: Boolean = false,
     val trailerMode: Boolean = false,
+    val playbackSpeed: Float = 1f,
     val sleepTimerEndOfTrack: Boolean = false,
     val sleepTimerRemainingSec: Int? = null,
 ) {
@@ -424,6 +477,11 @@ data class AppUiState(
     val isSyncRoomGuest: Boolean = false,
     val syncRoomTransitionStartSec: Float? = null,
     val syncRoomTransitionStartAuthoritative: Boolean = false,
+    val cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    val cloudSyncEnabled: Boolean = true,
+    val cloudSyncPrivateGroup: Boolean = false,
+    val cloudSyncDeviceName: String = "",
+    val cloudSyncReportPlays: Boolean = true,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
