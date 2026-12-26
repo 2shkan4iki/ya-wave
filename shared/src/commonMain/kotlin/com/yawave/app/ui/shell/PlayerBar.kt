@@ -895,15 +895,11 @@ fun DesktopPlayerBar(
                     val devicesAccent = cloudSync.isRemoteControlling ||
                         cloudSync.v1IncompatibleActiveDevice ||
                         cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                    val devicesConnected = cloudSync.enabled &&
-                        cloudSync.connectionState == CloudSyncConnectionState.Connected
                     val devicesInteraction = remember { MutableInteractionSource() }
                     val devicesHovered by devicesInteraction.collectIsHoveredAsState()
                     val devicesTint = when {
-                        devicesAccent -> colors.controlsColorPrimaryDefaultEnabled
-                        showDevicesPopup -> Color.White
+                        devicesAccent || showDevicesPopup -> colors.controlsColorPrimaryDefaultEnabled
                         devicesHovered -> barIconHoverTint
-                        devicesConnected -> Color.White.copy(alpha = 0.82f)
                         else -> barIconTint
                     }
                     Box(
@@ -1666,7 +1662,7 @@ fun MiniPlayer(
                     cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { showDevicesSheet = true },
@@ -1680,7 +1676,7 @@ fun MiniPlayer(
                         } else {
                             colors.controlsColorPrimaryTextEnabled
                         },
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     if (devicesAccent) {
                         Box(
