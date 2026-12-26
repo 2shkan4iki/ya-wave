@@ -14,6 +14,7 @@ enum class SettingsSection {
     Network,
     Storage,
     OfflineRoom,
+    DevTools,
 }
 
 enum class OfflineSection {

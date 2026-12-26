@@ -126,6 +126,7 @@ fun OnboardingOverlay(
         SettingsSection.Notifications -> strings.settingsNotifications
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
+        SettingsSection.DevTools -> strings.settingsDevTools
     }
 
     CompositionLocalProvider(
@@ -408,6 +409,7 @@ fun OnboardingOverlay(
                         SettingsSection.Notifications -> NotificationsSettingsContent(state, store)
                         SettingsSection.System -> SystemSettingsContent(state, store)
                         SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
+                        SettingsSection.DevTools -> DevToolsSettingsContent(state, store)
                     }
                 }
             }

@@ -1,6 +1,8 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.AppBuildInfo
+import com.yawave.app.audio.PlatformDeviceVolume
+import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.getPlatform
 import com.yawave.app.network.ApiTarget
@@ -36,6 +38,7 @@ import com.yawave.app.network.ynison.YnisonTrackResolver
 import com.yawave.app.network.ynison.YnisonTrackSource
 import com.yawave.app.network.ynison.YnisonV2Codec
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -116,6 +119,12 @@ class CloudSyncController internal constructor(
     private var lastRemoteQueueKey: String = ""
     private var lastAppliedConnectionType: YnisonConnectionType? = null
     private var lastAppliedDeviceTitle: String = ""
+    @Volatile
+    private var simultaneousPlaybackEnabled: Boolean = false
+    private var mirroredTrackId: String? = null
+
+    val isSimultaneousMirroring: Boolean
+        get() = simultaneousPlaybackEnabled && isRemoteControlling && !store.syncRoomController.isActiveGuest
 
     init {
         refreshStaticUiState()
@@ -150,7 +159,9 @@ class CloudSyncController internal constructor(
         isAppForeground = foreground
 
         if (!foreground) {
-            stopRemoteInterpolation()
+            if (!isSimultaneousMirroring) {
+                stopRemoteInterpolation()
+            }
             if (enabled && engineRunning && !isLocallyPlaying()) {
                 store.scope.launch {
                     engine?.setMuteEventsIfPassive(true)
@@ -199,8 +210,54 @@ class CloudSyncController internal constructor(
     fun setDeviceVolume(deviceId: String, volume: Float) {
         if (!enabled || released || deviceId.isBlank()) return
         val clamped = volume.coerceIn(0f, 1f)
+        store._state.update { st ->
+            val cs = st.cloudSync
+            val updatedDevices = cs.devices.map { dev ->
+                if (dev.id == deviceId) dev.copy(volume = clamped) else dev
+            }
+            val updatedActive = cs.activeDevice?.let { act ->
+                if (act.id == deviceId) act.copy(volume = clamped) else act
+            }
+            st.copy(
+                cloudSync = cs.copy(
+                    devices = updatedDevices,
+                    activeDevice = updatedActive,
+                ),
+            )
+        }
         store.scope.launch {
             engine?.setRemoteDeviceVolume(deviceId, clamped.toDouble())
+        }
+    }
+
+    fun setSimultaneousPlayback(enabled: Boolean) {
+        if (released || simultaneousPlaybackEnabled == enabled) return
+        simultaneousPlaybackEnabled = enabled
+        store._state.update { st ->
+            st.copy(cloudSync = st.cloudSync.copy(simultaneousPlaybackEnabled = enabled))
+        }
+        if (enabled) {
+            val snap = engine?.snapshot?.value
+            val remote = snap?.remoteState
+            if (snap != null && isRemoteControlling && remote != null && !store.syncRoomController.isActiveGuest) {
+                mirrorRemotePlaybackToLocalAudio(snap, remote)
+                updateRemoteInterpolation(snap)
+            }
+        } else {
+            stopSimultaneousMirroring(pauseLocal = isRemoteControlling)
+        }
+    }
+
+    fun toggleSimultaneousPlayback() {
+        setSimultaneousPlayback(!simultaneousPlaybackEnabled)
+    }
+
+    private fun stopSimultaneousMirroring(pauseLocal: Boolean) {
+        mirroredTrackId = null
+        val normalSpeed = store._state.value.player.playbackSpeed.coerceIn(0.5f, 2.0f)
+        store.audioPlayer?.setPlaybackRate(normalSpeed)
+        if (pauseLocal) {
+            store.pauseMirroredCloudAudio()
         }
     }
 
@@ -479,6 +536,10 @@ class CloudSyncController internal constructor(
         snapshotObserverJob?.cancel()
         snapshotObserverJob = null
         playReporter.onInterrupted(currentPositionMs())
+        if (PlatformDeviceVolume.controlsSystemVolume) {
+            PlatformDeviceVolume.stopObserving()
+        }
+        stopSimultaneousMirroring(pauseLocal = false)
         engineRunning = false
         engine?.stop(releaseActivityIfActive = releaseActivity)
     }
@@ -498,7 +559,8 @@ class CloudSyncController internal constructor(
 
     private fun isLocallyPlaying(): Boolean {
         val st = store._state.value
-        return st.player.isPlaying && !isRemoteControlling
+        return (st.player.isPlaying && !isRemoteControlling) ||
+            (isSimultaneousMirroring && st.player.isPlaying)
     }
 
     private fun updatePlayReporterSuppression() {
@@ -531,6 +593,9 @@ class CloudSyncController internal constructor(
     )
 
     private fun currentLocalVolume(): Double {
+        if (PlatformDeviceVolume.controlsSystemVolume) {
+            PlatformDeviceVolume.getVolume()?.let { return it.coerceIn(0f, 1f).toDouble() }
+        }
         val p = store._state.value.player
         return if (p.muted) 0.0 else p.volume.coerceIn(0f, 1f).toDouble()
     }
@@ -584,12 +649,22 @@ class CloudSyncController internal constructor(
             initialLocalProvider = ::buildLocalPlaybackSnapshot,
             initialVolumeProvider = ::currentLocalVolume,
         )
+        if (PlatformDeviceVolume.controlsSystemVolume) {
+            PlatformDeviceVolume.startObserving { vol ->
+                val clamped = vol.coerceIn(0f, 1f)
+                onLocalVolumeChanged(clamped, clamped <= 0.001f)
+            }
+        }
     }
 
     private fun stopEngine(releaseActivityIfActive: Boolean) {
         pendingLocalTakeoverUntilMs = 0L
         cancelBackgroundGraceDisconnect()
         stopRemoteInterpolation()
+        stopSimultaneousMirroring(pauseLocal = false)
+        if (PlatformDeviceVolume.controlsSystemVolume) {
+            PlatformDeviceVolume.stopObserving()
+        }
         remoteHydrationJob?.cancel()
         remoteHydrationJob = null
         lastRemoteQueueKey = ""
@@ -607,6 +682,7 @@ class CloudSyncController internal constructor(
                     devices = emptyList(),
                     v1IncompatibleActiveDevice = false,
                     protectionRetryAtMs = null,
+                    simultaneousPlaybackEnabled = simultaneousPlaybackEnabled,
                 ),
             )
         }
@@ -621,6 +697,7 @@ class CloudSyncController internal constructor(
                     mode = if (st.cloudSyncPrivateGroup) CloudSyncMode.PrivateGroup else CloudSyncMode.Standard,
                     myDeviceId = myDeviceId,
                     myDeviceTitle = effectiveDeviceTitle(),
+                    simultaneousPlaybackEnabled = simultaneousPlaybackEnabled,
                 ),
             )
         }
@@ -676,10 +753,14 @@ class CloudSyncController internal constructor(
             v1IncompatibleActiveDevice = snap.v1IncompatibleActiveDevice,
             lastErrorMessage = snap.lastErrorMessage,
             protectionRetryAtMs = snap.protectionRetryAtMs,
+            simultaneousPlaybackEnabled = simultaneousPlaybackEnabled,
         )
 
         if (snap.isActive) {
             pendingLocalTakeoverUntilMs = 0L
+            if (mirroredTrackId != null) {
+                stopSimultaneousMirroring(pauseLocal = false)
+            }
         }
 
         store._state.update { it.copy(cloudSync = nextCloudSync) }
@@ -689,10 +770,16 @@ class CloudSyncController internal constructor(
         if (nextCloudSync.isRemoteControlling && !isLocalTakeoverPending() && remoteState != null) {
             handledInitialFullState = true
             projectRemoteSnapshot(snap, remoteState)
+            if (simultaneousPlaybackEnabled && !store.syncRoomController.isActiveGuest) {
+                mirrorRemotePlaybackToLocalAudio(snap, remoteState)
+            }
             updateRemoteInterpolation(snap)
             return
         }
 
+        if (mirroredTrackId != null) {
+            stopSimultaneousMirroring(pauseLocal = false)
+        }
         stopRemoteInterpolation()
         lastRemoteQueueKey = ""
 
@@ -802,6 +889,80 @@ class CloudSyncController internal constructor(
                     waveSessionId = latestAdopted.waveSessionId,
                     waveStation = if (latestAdopted.isWaveQueue) waveStation else "",
                 )
+                if (simultaneousPlaybackEnabled && !store.syncRoomController.isActiveGuest) {
+                    mirrorRemotePlaybackToLocalAudio(latestSnap, latestRemote)
+                }
+            }
+        }
+    }
+
+    private fun mirrorRemotePlaybackToLocalAudio(
+        snap: YnisonEngineSnapshot,
+        remoteState: YnisonPlayerState,
+    ) {
+        if (!simultaneousPlaybackEnabled || !isRemoteControlling || store.syncRoomController.isActiveGuest) return
+        val audio = store.audioPlayer ?: return
+        val track = store._state.value.player.currentTrack ?: return
+        val status = remoteState.playingStatus
+        val speed = status.playbackSpeed.toFloat().coerceIn(0.5f, 2.0f)
+        val paused = status.paused
+        val expectedSec = computeExtrapolatedPositionMs(
+            progressMs = status.progressMs,
+            durationMs = status.durationMs,
+            paused = paused,
+            speed = speed.toDouble(),
+            receivedAtMs = snap.remoteStateReceivedAtMs,
+        ) / 1000f
+
+        val audioState = audio.state.value
+        val needsLoad = mirroredTrackId != track.id ||
+            audioState.status == PlaybackStatus.Idle ||
+            audioState.status == PlaybackStatus.Error
+        if (needsLoad) {
+            mirroredTrackId = track.id
+            store.playMirroredCloudTrack(
+                track = track,
+                startPositionSec = expectedSec,
+                autoPlay = !paused,
+                playbackSpeed = speed,
+            )
+            return
+        }
+
+        if (paused && audioState.status == PlaybackStatus.Playing) {
+            audio.pause()
+            audio.setPlaybackRate(speed)
+            return
+        }
+        if (!paused && audioState.status == PlaybackStatus.Paused) {
+            audio.play()
+        }
+        if (!paused) {
+            applySimultaneousDriftCorrection(
+                localPosSec = audioState.positionSec,
+                expectedSec = expectedSec,
+                baseSpeed = speed,
+            )
+        }
+    }
+
+    private fun applySimultaneousDriftCorrection(
+        localPosSec: Float,
+        expectedSec: Float,
+        baseSpeed: Float,
+    ) {
+        val audio = store.audioPlayer ?: return
+        if (audio.state.value.status != PlaybackStatus.Playing) return
+        when (val action = computeSimultaneousDriftAction(localPosSec, expectedSec, baseSpeed)) {
+            is SimultaneousDriftAction.Seek -> {
+                audio.seekTo(action.targetSec)
+                audio.setPlaybackRate(action.resetSpeed)
+            }
+            is SimultaneousDriftAction.NudgeRate -> {
+                audio.setPlaybackRate(action.playbackRate)
+            }
+            is SimultaneousDriftAction.HoldRate -> {
+                audio.setPlaybackRate(action.playbackRate)
             }
         }
     }
@@ -840,7 +1001,7 @@ class CloudSyncController internal constructor(
     private fun updateRemoteInterpolation(snap: YnisonEngineSnapshot) {
         val status = snap.remoteState?.playingStatus
         val shouldTick = isRemoteControlling &&
-            isAppForeground &&
+            (isAppForeground || simultaneousPlaybackEnabled) &&
             status != null &&
             !status.paused &&
             status.durationMs > 0L
@@ -852,7 +1013,7 @@ class CloudSyncController internal constructor(
 
         if (remoteInterpolationJob?.isActive == true) return
         remoteInterpolationJob = store.scope.launch {
-            while (isActive && !released && isAppForeground && isRemoteControlling) {
+            while (isActive && !released && (isAppForeground || simultaneousPlaybackEnabled) && isRemoteControlling) {
                 delay(REMOTE_INTERPOLATION_INTERVAL_MS)
                 val latest = engine?.snapshot?.value ?: break
                 val latestStatus = latest.remoteState?.playingStatus ?: break
@@ -865,11 +1026,22 @@ class CloudSyncController internal constructor(
                     speed = speed.toDouble(),
                     receivedAtMs = latest.remoteStateReceivedAtMs,
                 )
+                val expectedSec = posMs / 1000f
                 store.updatePlaybackPositionFromCloudSync(
-                    positionSec = posMs / 1000f,
+                    positionSec = expectedSec,
                     playbackRate = speed,
                     isPlaying = true,
                 )
+                if (simultaneousPlaybackEnabled && !store.syncRoomController.isActiveGuest) {
+                    val localPos = store.audioPlayer?.state?.value?.positionSec
+                    if (localPos != null && localPos >= 0f) {
+                        applySimultaneousDriftCorrection(
+                            localPosSec = localPos,
+                            expectedSec = expectedSec,
+                            baseSpeed = speed,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1011,7 +1183,11 @@ class CloudSyncController internal constructor(
             playReporter.onInterrupted(currentPositionMs())
             playReporter.flushNow()
             playReporter.setSuppressed(true)
-            store.pauseFromCloudSync(publishStatus = false)
+            if (!simultaneousPlaybackEnabled) {
+                store.pauseFromCloudSync(publishStatus = false)
+            } else {
+                mirroredTrackId = store._state.value.player.currentTrack?.id
+            }
         }
 
         override suspend fun onRemoteSeek(positionMs: Long) {
@@ -1021,7 +1197,13 @@ class CloudSyncController internal constructor(
 
         override suspend fun onRemoteSetVolume(volume: Double) {
             if (released || isBlockedBySyncRoom()) return
-            store.setVolume(volume.toFloat(), fromCloudSync = true)
+            if (PlatformDeviceVolume.controlsSystemVolume) {
+                val clamped = volume.toFloat().coerceIn(0f, 1f)
+                PlatformDeviceVolume.setVolume(clamped)
+                store.syncSystemVolumeFromCloudSync(clamped)
+            } else {
+                store.setVolume(volume.toFloat(), fromCloudSync = true)
+            }
         }
 
         override suspend fun onRemoteSetSpeed(speed: Double) {
@@ -1132,4 +1314,34 @@ private fun YnisonConnectionState.toUiState(): CloudSyncConnectionState = when (
     YnisonConnectionState.ProtocolV1Incompatible -> CloudSyncConnectionState.ProtocolV1Incompatible
     YnisonConnectionState.PausedByProtection -> CloudSyncConnectionState.PausedByProtection
     YnisonConnectionState.Unauthorized -> CloudSyncConnectionState.Unauthorized
+}
+
+internal sealed interface SimultaneousDriftAction {
+    data class Seek(val targetSec: Float, val resetSpeed: Float) : SimultaneousDriftAction
+    data class NudgeRate(val playbackRate: Float) : SimultaneousDriftAction
+    data class HoldRate(val playbackRate: Float) : SimultaneousDriftAction
+}
+
+internal const val SIMULTANEOUS_SEEK_THRESHOLD_SEC = 0.55f
+internal const val SIMULTANEOUS_NUDGE_THRESHOLD_SEC = 0.14f
+
+internal fun computeSimultaneousDriftAction(
+    localPosSec: Float,
+    expectedSec: Float,
+    baseSpeed: Float,
+): SimultaneousDriftAction {
+    val safeSpeed = baseSpeed.coerceIn(0.5f, 2.0f)
+    val safeExpected = expectedSec.coerceAtLeast(0f)
+    val drift = localPosSec - safeExpected
+    val absDrift = abs(drift)
+    return when {
+        absDrift > SIMULTANEOUS_SEEK_THRESHOLD_SEC ->
+            SimultaneousDriftAction.Seek(targetSec = safeExpected, resetSpeed = safeSpeed)
+        absDrift > SIMULTANEOUS_NUDGE_THRESHOLD_SEC -> {
+            val factor = if (localPosSec < safeExpected) 1.03f else 0.97f
+            SimultaneousDriftAction.NudgeRate((safeSpeed * factor).coerceIn(0.5f, 2.0f))
+        }
+        else ->
+            SimultaneousDriftAction.HoldRate(safeSpeed)
+    }
 }

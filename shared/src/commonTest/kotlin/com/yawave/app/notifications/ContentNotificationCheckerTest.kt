@@ -371,4 +371,11 @@ class ContentNotificationCheckerTest {
         assertEquals(NotificationCategory.Recommendations, delivered.single().category)
         assertTrue(delivered.single().body.contains("Premiere"))
     }
+
+    @Test
+    fun defaultCheckIntervalIsSixHours() {
+        assertEquals(360, DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES)
+        assertEquals(360, normalizeNotificationCheckIntervalMinutes(999))
+        assertEquals(60, normalizeNotificationCheckIntervalMinutes(60))
+    }
 }

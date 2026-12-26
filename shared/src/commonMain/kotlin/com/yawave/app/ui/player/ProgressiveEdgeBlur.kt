@@ -1,11 +1,14 @@
 package com.yawave.app.ui.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.theme.LocalLightMode
+
+val LocalProgressiveBlurDisabled = compositionLocalOf { false }
 
 internal const val PROGRESSIVE_EDGE_BLUR_PYRAMID_SHADER: String = """
 uniform shader content;
@@ -63,7 +66,7 @@ fun Modifier.progressiveEdgeBlur(
     bottomMaxRadius: Dp = 20.dp,
     enabled: Boolean = true,
 ): Modifier {
-    if (!enabled || LocalLightMode.current) return this
+    if (!enabled || LocalLightMode.current || LocalProgressiveBlurDisabled.current) return this
     val density = LocalDensity.current
     val topHeightPx = with(density) { topHeight.toPx() }.coerceAtLeast(0f)
     val bottomHeightPx = with(density) { bottomHeight.toPx() }.coerceAtLeast(0f)

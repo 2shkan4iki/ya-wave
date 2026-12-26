@@ -84,6 +84,8 @@ val WAVE_FPS_OPTIONS = listOf(15, 30, 60, 90, 120, 144, WAVE_FPS_VSYNC)
 fun normalizeWaveFps(fps: Int): Int =
     if (fps in WAVE_FPS_OPTIONS) fps else DEFAULT_WAVE_FPS
 
+internal fun defaultNotificationsEnabled(): Boolean = com.yawave.app.getPlatform().isMobile
+
 @Serializable
 data class PersistedSettings(
     val volume: Float = 0.8f,
@@ -122,6 +124,7 @@ data class PersistedSettings(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
@@ -165,7 +168,7 @@ data class PersistedSettings(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
-    val notificationsEnabled: Boolean = false,
+    val notificationsEnabled: Boolean = defaultNotificationsEnabled(),
     val notifyNewReleases: Boolean = true,
     val notifyReleasesFavoriteArtistsOnly: Boolean = true,
     val notifyConcerts: Boolean = true,

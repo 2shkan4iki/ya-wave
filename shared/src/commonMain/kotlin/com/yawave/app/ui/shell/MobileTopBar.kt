@@ -101,6 +101,7 @@ private fun defaultMobileRouteTitle(
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
+        SettingsSection.DevTools -> strings.settingsDevTools
     }
     is AppRoute.Grid -> route.title
     AppRoute.Chart -> strings.chart

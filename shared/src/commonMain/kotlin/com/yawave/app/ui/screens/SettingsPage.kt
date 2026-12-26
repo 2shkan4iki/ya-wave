@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,10 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import com.yawave.app.ui.components.SettingsSliderTrack
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -72,7 +75,12 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
 import com.yawave.app.PlatformAppIcon
+import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.getPlatform
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import com.yawave.app.ui.player.progressiveEdgeBlur
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
 import com.yawave.app.sync.protocol.GuestPermissionMode
@@ -279,6 +287,7 @@ fun SettingsDetailPage(
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
+        SettingsSection.DevTools -> strings.settingsDevTools
     }
 
     SettingsPageScaffold(
@@ -291,7 +300,8 @@ fun SettingsDetailPage(
         maxContentWidth = if (
             section == SettingsSection.DjMix ||
             section == SettingsSection.OfflineRoom ||
-            section == SettingsSection.Storage
+            section == SettingsSection.Storage ||
+            section == SettingsSection.DevTools
         ) 560.dp else 482.dp,
         modifier = modifier,
     ) {
@@ -307,6 +317,7 @@ fun SettingsDetailPage(
             SettingsSection.Network -> NetworkSettingsContent(state, store)
             SettingsSection.Storage -> StorageSettingsContent(state, store)
             SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
+            SettingsSection.DevTools -> DevToolsSettingsContent(state, store)
         }
     }
 }
@@ -1374,6 +1385,14 @@ internal fun AppearanceSettingsContent(
             checked = state.mixTransitionAnimation,
             onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
         )
+
+        SettingItemRow(
+            title = strings.settingsPlayerVideoClips,
+            description = strings.settingsPlayerVideoClipsDesc,
+            toggle = true,
+            checked = state.playerVideoClips,
+            onClick = { store.setPlayerVideoClips(!state.playerVideoClips) },
+        )
     }
 
     val waveMediaActive = state.waveVideoClips || state.waveTrackCover
@@ -2105,60 +2124,148 @@ private fun SettingsPageScaffold(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val lightMode = LocalLightMode.current
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val scrollState = rememberRestorableScrollState("settings:$title")
 
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!narrow) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (showBack) {
-                    YaCircleButton(
-                        icon = YaIconId.ArrowLeftSmall,
-                        onClick = onBack,
-                        size = 32.dp,
-                        iconSize = 16.dp,
-                        contentDescription = strings.back,
-                    )
-                }
-                Text(
-                    text = title,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeHeadlineXl,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
+    if (narrow) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+            modifier = modifier
+                .fillMaxSize()
                 .verticalScroll(scrollState)
                 .padding(
-                    start = if (narrow) 16.dp else 24.dp,
-                    top = if (narrow) topOverlay + 12.dp else 24.dp,
-                    end = if (narrow) 16.dp else 24.dp,
-                    bottom = if (narrow) bottomOverlay + 32.dp else 40.dp,
+                    start = 16.dp,
+                    top = topOverlay + 12.dp,
+                    end = 16.dp,
+                    bottom = bottomOverlay + 32.dp,
+                ),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(36.dp),
+            ) {
+                content()
+            }
+        }
+        return
+    }
+
+    val canScrollBackward by remember { derivedStateOf { scrollState.value > 0 } }
+    val canScrollForward by remember {
+        derivedStateOf { scrollState.maxValue > 0 && scrollState.value < scrollState.maxValue }
+    }
+    val topBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollBackward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "settingsTopBlurFactor",
+    )
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "settingsBottomBlurFactor",
+    )
+    val desktopHeaderHeight = 76.dp
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp * topBlurFactor,
+                    bottomMaxRadius = 18.dp * bottomBlurFactor,
+                    enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                )
+                .verticalScroll(scrollState)
+                .padding(
+                    start = 24.dp,
+                    top = desktopHeaderHeight + 16.dp,
+                    end = 24.dp,
+                    bottom = 40.dp,
                 ),
         ) {
             Column(
                 modifier = Modifier
-                    .then(if (narrow) Modifier else Modifier.widthIn(max = maxContentWidth))
+                    .widthIn(max = maxContentWidth)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(36.dp),
             ) {
                 content()
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .drawBehind {
+                    if (topBlurFactor > 0.005f) {
+                        val extraBottomPx = 18.dp.toPx()
+                        val veilHeight = size.height + extraBottomPx
+                        val brush = if (lightMode) {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        }
+                        drawRect(
+                            brush = brush,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, veilHeight),
+                        )
+                    }
+                }
+                .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (showBack) {
+                YaCircleButton(
+                    icon = YaIconId.ArrowLeftSmall,
+                    onClick = onBack,
+                    size = 32.dp,
+                    iconSize = 16.dp,
+                    contentDescription = strings.back,
+                )
+            }
+            Text(
+                text = title,
+                fontFamily = typo.headlineFontFamily,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = typo.fontSizeHeadlineXl,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (bottomBlurFactor > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                        ),
+                    ),
+            )
         }
     }
 }
@@ -2250,47 +2357,202 @@ internal fun NotificationsSettingsContent(
             onClick = { store.setNotifyRecommendations(!state.notifyRecommendations) },
         )
     }
+}
 
-    if (state.notificationsEnabled) {
-        SettingSectionGroup(title = strings.settingsNotificationsScheduleGroup) {
-            val intervalOptions = remember(strings) {
-                NOTIFICATION_CHECK_INTERVAL_OPTIONS.map { mins ->
-                    strings.settingsNotificationsIntervalOption(mins / 60)
-                }
+@Composable
+internal fun DevToolsSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val platformContext = LocalPlatformContext.current
+    val guardState by store.api.protectionGuard.state.collectAsState()
+    val audioStateFlow = store.audioPlayer?.state
+    val audioState = audioStateFlow?.collectAsState()?.value
+
+    LaunchedEffect(Unit) {
+        store.refreshNotificationPermission()
+    }
+
+    // 1. Notifications (Schedule & Checks)
+    SettingSectionGroup(title = strings.settingsDevToolsNotifGroup) {
+        val intervalOptions = remember(strings) {
+            NOTIFICATION_CHECK_INTERVAL_OPTIONS.map { mins ->
+                strings.settingsNotificationsIntervalOption(mins / 60)
             }
-            val selectedIntervalIndex = NOTIFICATION_CHECK_INTERVAL_OPTIONS
-                .indexOf(state.notificationsCheckIntervalMinutes)
-                .coerceAtLeast(0)
+        }
+        val selectedIntervalIndex = NOTIFICATION_CHECK_INTERVAL_OPTIONS
+            .indexOf(state.notificationsCheckIntervalMinutes)
+            .coerceAtLeast(0)
 
-            SettingChipRow(
-                title = strings.settingsNotificationsIntervalTitle,
-                description = strings.settingsNotificationsIntervalDesc,
-                options = intervalOptions,
-                selectedIndex = selectedIntervalIndex,
-                onSelect = { idx ->
-                    NOTIFICATION_CHECK_INTERVAL_OPTIONS.getOrNull(idx)?.let { mins ->
-                        store.setNotificationsCheckIntervalMinutes(mins)
-                    }
-                },
-            )
+        SettingChipRow(
+            title = strings.settingsNotificationsIntervalTitle,
+            description = strings.settingsNotificationsIntervalDesc,
+            options = intervalOptions,
+            selectedIndex = selectedIntervalIndex,
+            onSelect = { idx ->
+                NOTIFICATION_CHECK_INTERVAL_OPTIONS.getOrNull(idx)?.let { mins ->
+                    store.setNotificationsCheckIntervalMinutes(mins)
+                }
+            },
+        )
 
-            SettingItemRow(
-                title = strings.settingsNotificationsCheckNow,
-                description = if (state.notificationsChecking) {
-                    strings.settingsNotificationsChecking
-                } else {
-                    state.notificationsLastCheckResult.orEmpty()
-                },
-                enabled = !state.notificationsChecking,
-                onClick = { store.checkNotificationsNow(silent = false) },
-            )
+        SettingItemRow(
+            title = strings.settingsNotificationsCheckNow,
+            description = if (state.notificationsChecking) {
+                strings.settingsNotificationsChecking
+            } else {
+                state.notificationsLastCheckResult.orEmpty()
+            },
+            enabled = !state.notificationsChecking,
+            onClick = { store.checkNotificationsNow(silent = false) },
+        )
 
-            SettingItemRow(
-                title = strings.settingsNotificationsSendTest,
-                description = strings.settingsNotificationsSendTestDesc,
-                onClick = store::sendTestNotification,
+        SettingItemRow(
+            title = strings.settingsNotificationsSendTest,
+            description = strings.settingsNotificationsSendTestDesc,
+            onClick = store::sendTestNotification,
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsResetSeen,
+            description = strings.settingsDevToolsResetSeenDesc,
+            onClick = store::resetNotificationSeenState,
+        )
+
+        val enabledCategories = (if (state.notifyNewReleases) 1 else 0) +
+            (if (state.notifyConcerts) 1 else 0) +
+            (if (state.notifyPodcasts) 1 else 0) +
+            (if (state.notifyRecommendations) 1 else 0)
+        SettingItemRow(
+            title = "Telemetry",
+            description = "enabled=${state.notificationsEnabled}, perm=${state.notificationPermissionState.name}, categories=$enabledCategories, last=${state.notificationsLastCheckResult ?: "—"}",
+            enabled = false,
+            onClick = {},
+        )
+    }
+
+    // 2. Debug Overrides
+    SettingSectionGroup(title = strings.settingsDevToolsOverridesGroup) {
+        val nyOptions = remember(strings) {
+            listOf(
+                strings.settingsDevToolsForceNewYearAuto,
+                strings.settingsDevToolsForceNewYearOn,
+                strings.settingsDevToolsForceNewYearOff,
             )
         }
+        val nySelected = when (state.devForceNewYearTheme) {
+            null -> 0
+            true -> 1
+            false -> 2
+        }
+        SettingChipRow(
+            title = strings.settingsDevToolsForceNewYear,
+            description = strings.settingsDevToolsForceNewYearDesc,
+            options = nyOptions,
+            selectedIndex = nySelected,
+            onSelect = { idx ->
+                store.setDevForceNewYearTheme(
+                    when (idx) {
+                        1 -> true
+                        2 -> false
+                        else -> null
+                    },
+                )
+            },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsPerfOverlay,
+            description = strings.settingsDevToolsPerfOverlayDesc,
+            toggle = true,
+            checked = state.devShowPerfOverlay,
+            onClick = { store.setDevShowPerfOverlay(!state.devShowPerfOverlay) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsDisableBlur,
+            description = strings.settingsDevToolsDisableBlurDesc,
+            toggle = true,
+            checked = state.devDisableProgressiveBlur,
+            onClick = { store.setDevDisableProgressiveBlur(!state.devDisableProgressiveBlur) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsReopenOnboarding,
+            description = strings.settingsDevToolsReopenOnboardingDesc,
+            onClick = store::reopenOnboarding,
+        )
+    }
+
+    // 3. Runtime Diagnostics & Actions
+    SettingSectionGroup(title = strings.settingsDevToolsDiagnosticsGroup) {
+        val platformName = remember { getPlatform().name }
+        SettingItemRow(
+            title = "App & Platform",
+            description = "v${AppBuildInfo.VERSION_NAME} (${AppBuildInfo.VERSION_CODE}) · $platformName",
+            enabled = false,
+            onClick = {},
+        )
+
+        SettingItemRow(
+            title = "Account & Protection",
+            description = "UID ${state.uid.ifBlank { "—" }}, tier=${state.subscriptionTier}, offline=${state.offlineMode}, guard=${guardState.activeEvent}, rateLimits=${guardState.consecutiveRateLimits}",
+            enabled = false,
+            onClick = {},
+        )
+
+        SettingItemRow(
+            title = "Ynison Cloud Sync",
+            description = "state=${state.cloudSync.connectionState}, device=${state.cloudSync.myDeviceId.take(10)}, active=${state.cloudSync.activeDevice?.title ?: "—"}, devices=${state.cloudSync.devices.size}, simultaneous=${state.cloudSync.simultaneousPlaybackEnabled}",
+            enabled = false,
+            onClick = {},
+        )
+
+        val audioStatusLabel = audioState?.status?.name ?: if (state.player.isPlaying) "Playing" else "Paused"
+        SettingItemRow(
+            title = "Audio & Beat",
+            description = "status=$audioStatusLabel, track=${state.player.currentTrack?.id ?: "—"}, pos=${state.player.positionSec.toInt()}s, pcmTap=${BassMeterBus.hasLivePcmTap}",
+            enabled = false,
+            onClick = {},
+        )
+
+        SettingItemRow(
+            title = "Caches",
+            description = "lists=${state.cachedListPages.size}, artists=${state.cachedArtistPages.size}, offline=${formatStorageSizeBytes(state.offlineSizeBytes)}",
+            enabled = false,
+            onClick = {},
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsResetCooldown,
+            description = strings.settingsDevToolsResetCooldownDesc,
+            onClick = store::devResetApiProtectionGuard,
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsReconnectYnison,
+            description = strings.settingsDevToolsReconnectYnisonDesc,
+            onClick = { store.cloudSyncController.reconnectNow() },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsClearCaches,
+            description = strings.settingsDevToolsClearCachesDesc,
+            onClick = {
+                runCatching { SingletonImageLoader.get(platformContext).memoryCache?.clear() }
+                store.clearCache()
+            },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDevToolsForceRefresh,
+            description = strings.settingsDevToolsForceRefreshDesc,
+            onClick = {
+                store.refreshAccountStatusIfStale(force = true)
+                store.loadWaveSettings()
+            },
+        )
     }
 }
 

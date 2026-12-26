@@ -302,6 +302,7 @@ class AppStore(
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else initialSettings.playerCoverShake,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
+            playerVideoClips = initialSettings.playerVideoClips,
             mixTransitionAnimation = initialSettings.mixTransitionAnimation,
             waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
@@ -982,6 +983,7 @@ class AppStore(
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
             playerPulseSharpness = st.playerPulseSharpness,
+            playerVideoClips = st.playerVideoClips,
             mixTransitionAnimation = st.mixTransitionAnimation,
             waveLiveAura = st.waveLiveAura,
             waveAuraPulse = st.waveAuraPulse,
@@ -2030,6 +2032,13 @@ class AppStore(
     fun setWaveLiveAura(enabled: Boolean) = settingsController.setWaveLiveAura(enabled)
     fun setWaveAuraPulse(enabled: Boolean) = settingsController.setWaveAuraPulse(enabled)
     fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
+    fun setPlayerVideoClips(enabled: Boolean) = settingsController.setPlayerVideoClips(enabled)
+    fun setDevForceNewYearTheme(value: Boolean?) = settingsController.setDevForceNewYearTheme(value)
+    fun setDevShowPerfOverlay(enabled: Boolean) = settingsController.setDevShowPerfOverlay(enabled)
+    fun setDevDisableProgressiveBlur(enabled: Boolean) = settingsController.setDevDisableProgressiveBlur(enabled)
+    fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
+    fun reopenOnboarding() = settingsController.reopenOnboarding()
+    fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()
     fun setWaveTrackCover(enabled: Boolean) = settingsController.setWaveTrackCover(enabled)
     fun setWaveFps(fps: Int) = settingsController.setWaveFps(fps)
     fun setSloplessEnabled(enabled: Boolean) = settingsController.setSloplessEnabled(enabled)
@@ -3076,6 +3085,7 @@ class AppStore(
         }
         if (p.isPlaying) {
             playbackPauseGeneration++
+            crossfadeActiveUntilMs = 0L
             playbackWatchdog?.cancel()
             updateListenedTime(false)
             clearMixVisual()
@@ -6210,6 +6220,18 @@ class AppStore(
         }
         if (activeAudioGen != playbackGeneration) return
         if (expectedAudioInstance != 0L && audio.playbackInstanceId != expectedAudioInstance) return
+        if (cloudSyncController.isRemoteControlling) {
+            if (audio.status == PlaybackStatus.Playing || audio.status == PlaybackStatus.Paused) {
+                val pending = pendingSeekSec
+                if (pending != null) {
+                    pendingSeekSec = null
+                    if (kotlin.math.abs(audio.positionSec - pending) > 1.0f) {
+                        audioPlayer?.seekTo(pending)
+                    }
+                }
+            }
+            return
+        }
         val gen = playbackGeneration
         val audible = audio.status == PlaybackStatus.Playing && !audio.buffering
         updateListenedTime(audible)
@@ -8729,6 +8751,7 @@ class AppStore(
         val p = _state.value.player
         if (!p.isPlaying) return
         playbackPauseGeneration++
+        crossfadeActiveUntilMs = 0L
         playbackWatchdog?.cancel()
         updateListenedTime(false)
         clearMixVisual()
@@ -8775,6 +8798,37 @@ class AppStore(
         scheduleNextTrackAnalysisIfNeeded()
         syncHostQueueToRoom()
         cloudSyncController.onLocalStateChanged()
+    }
+
+    internal fun syncSystemVolumeFromCloudSync(volume: Float) {
+        val v = volume.coerceIn(0f, 1f)
+        val muted = v <= 0.001f
+        _state.update { it.copy(player = it.player.copy(volume = v, muted = muted)) }
+        audioPlayer?.setVolume(1f)
+        audioPlayer?.setMuted(false)
+    }
+
+    internal fun playMirroredCloudTrack(
+        track: Track,
+        startPositionSec: Float,
+        autoPlay: Boolean,
+        playbackSpeed: Float,
+    ) {
+        val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
+        audioPlayer?.setPlaybackRate(safeSpeed)
+        startTrackPlayback(
+            track = track,
+            startPositionSec = startPositionSec.coerceAtLeast(0f),
+            preservePlayState = true,
+            preserveFeedbackState = true,
+        )
+        if (!autoPlay) {
+            audioPlayer?.pause()
+        }
+    }
+
+    internal fun pauseMirroredCloudAudio() {
+        audioPlayer?.pause()
     }
 }
 

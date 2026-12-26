@@ -46,10 +46,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +81,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yawave.app.ui.player.LocalProgressiveBlurDisabled
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.ProtectionEventKind
@@ -339,6 +343,7 @@ fun AppShell(
         LocalTextInputFocusTracker provides textInputFocusTracker,
         LocalTrackMenuCallbacks provides trackMenuCallbacks,
         LocalArtistCoverLoader provides artistCoverLoader,
+        LocalProgressiveBlurDisabled provides state.devDisableProgressiveBlur,
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -737,6 +742,7 @@ fun AppShell(
                                 onOpenSyncSettings = {
                                     store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
                                 },
+                                onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
                             )
                         }
                         MobileNavbar(
@@ -746,6 +752,7 @@ fun AppShell(
                             hideNavNonMusic = state.hideNavNonMusic,
                             lightIconsOnTransparent = mobileTopBarController.lightIconsOnTransparent,
                             onSelectRoute = store::navigate,
+                            onOpenDevTools = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DevTools)) },
                         )
                     }
                 }
@@ -788,6 +795,7 @@ fun AppShell(
                             { store.openImageViewer(url, state.accountName.ifEmpty { state.accountLogin }, round = true) }
                         },
                         onLogout = onLogout,
+                        onOpenDevTools = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DevTools)) },
                         subtleOnWave = isWave,
                         modifier = Modifier
                             .padding(start = 8.dp)
@@ -952,6 +960,7 @@ fun AppShell(
                             onOpenSyncSettings = {
                                 store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
                             },
+                            onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -1056,6 +1065,10 @@ fun AppShell(
                     store.setFullscreen(false)
                     store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
                 },
+                onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
+                playerVideoClips = state.playerVideoClips && !state.effectiveLightMode,
+                api = store.api,
+                offlineMode = state.offlineMode,
             )
         }
 
@@ -1321,8 +1334,63 @@ fun AppShell(
                 )
             }
         }
+        if (state.devShowPerfOverlay) {
+            DevPerfOverlayPill(
+                routeName = state.route::class.simpleName.orEmpty(),
+                playbackLabel = if (state.player.isPlaying) "PLAY" else "PAUSE",
+                ynisonLabel = state.cloudSync.connectionState.name,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .safeDrawingPadding()
+                    .padding(top = windowTop + 6.dp, start = 10.dp),
+            )
+        }
         }
     }
+    }
+}
+
+@Composable
+private fun DevPerfOverlayPill(
+    routeName: String,
+    playbackLabel: String,
+    ynisonLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    var fps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        var frameCount = 0
+        var windowStartNs = 0L
+        while (true) {
+            withFrameNanos { frameTimeNs ->
+                if (windowStartNs == 0L) {
+                    windowStartNs = frameTimeNs
+                }
+                frameCount++
+                val elapsedNs = frameTimeNs - windowStartNs
+                if (elapsedNs >= 500_000_000L) {
+                    fps = ((frameCount * 1_000_000_000L) / elapsedNs).toInt().coerceIn(0, 999)
+                    frameCount = 0
+                    windowStartNs = frameTimeNs
+                }
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = "${fps} FPS · $routeName · $playbackLabel · $ynisonLabel",
+            color = Color(0xFF9EF7B0),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -41,9 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.yawave.app.auth.currentEpochMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -144,12 +147,15 @@ fun DesktopNavbar(
     onOpenShortcuts: () -> Unit,
     onLogout: () -> Unit,
     onOpenAvatar: (() -> Unit)? = null,
+    onOpenDevTools: () -> Unit = {},
     subtleOnWave: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
+    var collectionTapCount by remember { mutableIntStateOf(0) }
+    var lastCollectionTapMs by remember { mutableLongStateOf(0L) }
 
     val width by animateDpAsState(
         targetValue = if (collapsed) 72.dp else DESKTOP_NAVBAR_WIDTH,
@@ -302,7 +308,20 @@ fun DesktopNavbar(
                         .hoverable(rowInteraction)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(interactionSource = rowInteraction, indication = null) {
-                            onSelectRoute(section.route)
+                            if (section.route == AppRoute.Collection) {
+                                val now = currentEpochMillis()
+                                collectionTapCount = if (now - lastCollectionTapMs <= 2_500L) collectionTapCount + 1 else 1
+                                lastCollectionTapMs = now
+                                if (collectionTapCount >= 10) {
+                                    collectionTapCount = 0
+                                    onOpenDevTools()
+                                } else {
+                                    onSelectRoute(section.route)
+                                }
+                            } else {
+                                collectionTapCount = 0
+                                onSelectRoute(section.route)
+                            }
                         }
                         .padding(horizontal = if (collapsed) 0.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -598,6 +617,7 @@ fun MobileNavbar(
     onOpenSettings: () -> Unit = {},
     onOpenShortcuts: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onOpenDevTools: () -> Unit = {},
     lightIconsOnTransparent: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -606,6 +626,8 @@ fun MobileNavbar(
     val isDark = YaWaveTheme.isDark
     val lightMode = LocalLightMode.current
     val isWave = currentRoute is AppRoute.Wave
+    var collectionTapCount by remember { mutableIntStateOf(0) }
+    var lastCollectionTapMs by remember { mutableLongStateOf(0L) }
     val bgFactor by animateFloatAsState(
         targetValue = if (isWave) 0f else 1f,
         animationSpec = tween(durationMillis = 180),
@@ -692,7 +714,22 @@ fun MobileNavbar(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { onSelectRoute(section.route) }
+                        ) {
+                            if (section.route == AppRoute.Collection) {
+                                val now = currentEpochMillis()
+                                collectionTapCount = if (now - lastCollectionTapMs <= 2_500L) collectionTapCount + 1 else 1
+                                lastCollectionTapMs = now
+                                if (collectionTapCount >= 10) {
+                                    collectionTapCount = 0
+                                    onOpenDevTools()
+                                } else {
+                                    onSelectRoute(section.route)
+                                }
+                            } else {
+                                collectionTapCount = 0
+                                onSelectRoute(section.route)
+                            }
+                        }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {

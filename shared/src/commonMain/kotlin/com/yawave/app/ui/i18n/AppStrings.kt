@@ -465,6 +465,8 @@ interface AppStrings {
     val settingsPlayerPulseSharpness: String
     val settingsMixTransitionAnimation: String
     val settingsMixTransitionAnimationDesc: String
+    val settingsPlayerVideoClips: String
+    val settingsPlayerVideoClipsDesc: String
     val settingsMyWaveScreenGroup: String
     val settingsWaveLiveAura: String
     val settingsWaveLiveAuraDesc: String
@@ -852,6 +854,11 @@ interface AppStrings {
     fun ynisonPlayingOnDevice(name: String): String
     val ynisonThisDevice: String
     val ynisonSwitchHere: String
+    val ynisonSimultaneousTitle: String
+    val ynisonSimultaneousDesc: String
+    val ynisonSimultaneousKeepOnTransferTitle: String
+    val ynisonSimultaneousKeepOnTransferDesc: String
+    val ynisonSimultaneousBadge: String
     val ynisonTransferPlaybackHere: String
     val ynisonOtherDevices: String
     val ynisonNoOtherDevices: String
@@ -923,6 +930,33 @@ interface AppStrings {
     val settingsNotificationsTestBody: String
     val settingsNotificationsTestSent: String
     val settingsNotificationsTestFailed: String
+    val settingsDevTools: String
+    val settingsDevToolsNotifGroup: String
+    val settingsDevToolsResetSeen: String
+    val settingsDevToolsResetSeenDesc: String
+    val settingsDevToolsResetSeenDone: String
+    val settingsDevToolsOverridesGroup: String
+    val settingsDevToolsForceNewYear: String
+    val settingsDevToolsForceNewYearDesc: String
+    val settingsDevToolsForceNewYearAuto: String
+    val settingsDevToolsForceNewYearOn: String
+    val settingsDevToolsForceNewYearOff: String
+    val settingsDevToolsPerfOverlay: String
+    val settingsDevToolsPerfOverlayDesc: String
+    val settingsDevToolsDisableBlur: String
+    val settingsDevToolsDisableBlurDesc: String
+    val settingsDevToolsReopenOnboarding: String
+    val settingsDevToolsReopenOnboardingDesc: String
+    val settingsDevToolsDiagnosticsGroup: String
+    val settingsDevToolsResetCooldown: String
+    val settingsDevToolsResetCooldownDesc: String
+    val settingsDevToolsResetCooldownDone: String
+    val settingsDevToolsReconnectYnison: String
+    val settingsDevToolsReconnectYnisonDesc: String
+    val settingsDevToolsClearCaches: String
+    val settingsDevToolsClearCachesDesc: String
+    val settingsDevToolsForceRefresh: String
+    val settingsDevToolsForceRefreshDesc: String
     val notifTitleNewRelease: String
     val notifTitleConcert: String
     val notifTitlePodcast: String

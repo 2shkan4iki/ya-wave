@@ -486,6 +486,12 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setPlayerVideoClips(enabled: Boolean) {
+        if (store._state.value.playerVideoClips == enabled) return
+        store._state.update { it.copy(playerVideoClips = enabled) }
+        store.persistSettingsNow()
+    }
+
     fun setWaveTrackCover(enabled: Boolean) {
         store._state.update {
             it.copy(
@@ -1193,6 +1199,44 @@ internal class SettingsController(
             store._state.update { it.copy(notificationsLastCheckResult = msg) }
             store.showToast(msg)
         }
+    }
+
+    fun resetNotificationSeenState() {
+        store.scope.launch {
+            val uid = store._state.value.uid
+            runCatching { store.notificationSeenStore.clear(uid) }
+            val msg = store.strings.settingsDevToolsResetSeenDone
+            store._state.update {
+                it.copy(
+                    notificationsLastCheckResult = msg,
+                    devLastActionMessage = msg,
+                )
+            }
+            store.showToast(msg)
+        }
+    }
+
+    fun setDevForceNewYearTheme(value: Boolean?) {
+        store._state.update { it.copy(devForceNewYearTheme = value) }
+    }
+
+    fun setDevShowPerfOverlay(enabled: Boolean) {
+        store._state.update { it.copy(devShowPerfOverlay = enabled) }
+    }
+
+    fun setDevDisableProgressiveBlur(enabled: Boolean) {
+        store._state.update { it.copy(devDisableProgressiveBlur = enabled) }
+    }
+
+    fun reopenOnboarding() {
+        store._state.update { it.copy(showOnboarding = true) }
+    }
+
+    fun devResetApiProtectionGuard() {
+        store.api.protectionGuard.clearCooldownManually()
+        val msg = store.strings.settingsDevToolsResetCooldownDone
+        store._state.update { it.copy(devLastActionMessage = msg) }
+        store.showToast(msg)
     }
 
 }

@@ -103,6 +103,7 @@ data class CloudSyncUiState(
     val v1IncompatibleActiveDevice: Boolean = false,
     val lastErrorMessage: String? = null,
     val protectionRetryAtMs: Long? = null,
+    val simultaneousPlaybackEnabled: Boolean = false,
 ) {
     val isRemoteControlling: Boolean
         get() = enabled &&
@@ -389,6 +390,7 @@ data class AppUiState(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
     val activeMixVisual: ActiveMixVisual? = null,
     val waveLiveAura: Boolean = false,
@@ -484,7 +486,7 @@ data class AppUiState(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
-    val notificationsEnabled: Boolean = false,
+    val notificationsEnabled: Boolean = defaultNotificationsEnabled(),
     val notifyNewReleases: Boolean = true,
     val notifyReleasesFavoriteArtistsOnly: Boolean = true,
     val notifyConcerts: Boolean = true,
@@ -494,12 +496,16 @@ data class AppUiState(
     val notificationPermissionState: NotificationPermissionState = NotificationPermissionState.NotDetermined,
     val notificationsChecking: Boolean = false,
     val notificationsLastCheckResult: String? = null,
+    val devForceNewYearTheme: Boolean? = null,
+    val devShowPerfOverlay: Boolean = false,
+    val devDisableProgressiveBlur: Boolean = false,
+    val devLastActionMessage: String? = null,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
 
     val isNewYearThemeActive: Boolean
-        get() = isNewYearSeason && newYearThemeEnabled
+        get() = devForceNewYearTheme ?: (isNewYearSeason && newYearThemeEnabled)
 
     val effectiveLightMode: Boolean
         get() = resolveEffectiveLightMode(

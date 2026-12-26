@@ -18,7 +18,7 @@ enum class NotificationPermissionState {
     Unsupported,
 }
 
-const val DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES = 180
+const val DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES = 360
 val NOTIFICATION_CHECK_INTERVAL_OPTIONS = listOf(60, 180, 360, 720, 1440)
 
 fun normalizeNotificationCheckIntervalMinutes(minutes: Int): Int =

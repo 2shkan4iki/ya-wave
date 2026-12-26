@@ -368,6 +368,7 @@ fun DesktopPlayerBar(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -486,6 +487,8 @@ fun DesktopPlayerBar(
                 activeDevice = remoteActiveDevice,
                 onOpenDevices = { showDevicesPopup = true },
                 onSwitchHere = onTakeOverHere,
+                simultaneousPlaybackEnabled = cloudSync.simultaneousPlaybackEnabled,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -947,6 +950,7 @@ fun DesktopPlayerBar(
                         onTogglePrivateGroup = onTogglePrivateGroup,
                         onReconnect = onReconnectSync,
                         onOpenSettings = onOpenSyncSettings,
+                        onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                         preferAbove = true,
                     )
                 }
@@ -1307,6 +1311,7 @@ fun MiniPlayer(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1385,6 +1390,8 @@ fun MiniPlayer(
                 activeDevice = remoteActiveDevice,
                 onOpenDevices = { showDevicesSheet = true },
                 onSwitchHere = onTakeOverHere,
+                simultaneousPlaybackEnabled = cloudSync.simultaneousPlaybackEnabled,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1771,6 +1778,7 @@ fun MiniPlayer(
             onTogglePrivateGroup = onTogglePrivateGroup,
             onReconnect = onReconnectSync,
             onOpenSettings = onOpenSyncSettings,
+            onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
         )
     }
 }

@@ -176,6 +176,11 @@ class YnisonSessionEngine(
         val timeoutJob: Job?,
     )
 
+    private data class PendingRemoteVolume(
+        val volume: Double,
+        val sentAtMs: Long,
+    )
+
     private val _snapshot = MutableStateFlow(YnisonEngineSnapshot())
     val snapshot: StateFlow<YnisonEngineSnapshot> = _snapshot.asStateFlow()
 
@@ -204,6 +209,7 @@ class YnisonSessionEngine(
     private var lastSentPlayingStatus: YnisonPlayingStatus? = null
     private var lastSentPlayingStatusAtMs: Long = 0L
     private var lastKnownDeviceVolume: Double? = null
+    private val pendingRemoteVolumes = mutableMapOf<String, PendingRemoteVolume>()
 
     fun start(
         tokenProvider: suspend () -> String?,
@@ -226,6 +232,7 @@ class YnisonSessionEngine(
             val c = activeConnection
             val j = sessionJob
             clearPendingGoalLocked()
+            pendingRemoteVolumes.clear()
             sessionJob = null
             activeConnection = null
             hasConnectedOnce = false
@@ -534,12 +541,24 @@ class YnisonSessionEngine(
         val conn = stateLock.withLock { activeConnection } ?: return
         if (_snapshot.value.connectionState != YnisonConnectionState.Connected) return
 
+        val clamped = volume.coerceIn(0.0, 1.0)
+        val now = clockMs()
+        stateLock.withLock {
+            pendingRemoteVolumes[deviceId] = PendingRemoteVolume(volume = clamped, sentAtMs = now)
+        }
+        _snapshot.update { current ->
+            val updatedDevices = current.devices.map { dev ->
+                if (dev.info.deviceId == deviceId) dev.copy(volume = clamped) else dev
+            }
+            current.copy(devices = updatedDevices)
+        }
+
         runCatching {
             conn.send(
                 YnisonV2Request.Volume(
                     rid = nextRid(),
                     deviceId = deviceId,
-                    volume = volume.coerceIn(0.0, 1.0),
+                    volume = clamped,
                 ),
             )
         }
@@ -961,6 +980,10 @@ class YnisonSessionEngine(
             )
         }
 
+        val mergedDevices = full.devices.map { dev ->
+            applyPendingRemoteVolume(dev, effectiveProfile.deviceId, now)
+        }
+
         _snapshot.update { current ->
             current.copy(
                 connectionState = YnisonConnectionState.Connected,
@@ -968,7 +991,7 @@ class YnisonSessionEngine(
                 myDeviceId = effectiveProfile.deviceId,
                 activeDeviceId = newActiveDeviceId,
                 isActive = nowActive,
-                devices = full.devices,
+                devices = mergedDevices,
                 remoteState = if (!nowActive) full.playerState.state else current.remoteState,
                 remoteVersion = if (!nowActive) full.playerState.version else current.remoteVersion,
                 remoteStateReceivedAtMs = if (!nowActive) now else current.remoteStateReceivedAtMs,
@@ -1207,7 +1230,8 @@ class YnisonSessionEngine(
 
         _snapshot.update { current ->
             val merged = current.devices.toMutableList()
-            for (incoming in event.devices) {
+            for (rawIncoming in event.devices) {
+                val incoming = applyPendingRemoteVolume(rawIncoming, myId, now)
                 val idx = merged.indexOfFirst { it.info.deviceId == incoming.info.deviceId }
                 if (idx >= 0) {
                     merged[idx] = incoming
@@ -1395,6 +1419,28 @@ class YnisonSessionEngine(
         return job
     }
 
+    private fun applyPendingRemoteVolume(
+        device: YnisonDevice,
+        myDeviceId: String,
+        nowMs: Long,
+    ): YnisonDevice {
+        val deviceId = device.info.deviceId
+        if (deviceId == myDeviceId) return device
+        val resolvedVol = stateLock.withLock {
+            val pending = pendingRemoteVolumes[deviceId] ?: return@withLock null
+            if (nowMs - pending.sentAtMs > REMOTE_VOLUME_HOLD_MS) {
+                pendingRemoteVolumes.remove(deviceId)
+                null
+            } else if (abs(device.volume - pending.volume) <= REMOTE_VOLUME_CONFIRM_TOLERANCE) {
+                pendingRemoteVolumes.remove(deviceId)
+                null
+            } else {
+                pending.volume
+            }
+        }
+        return if (resolvedVol != null) device.copy(volume = resolvedVol) else device
+    }
+
     private fun computeIsActive(profile: YnisonDeviceProfile, activeDeviceId: String?): Boolean =
         profile.canBePlayer && (
             profile.connectionType == YnisonConnectionType.PRIVATE_GROUP ||
@@ -1426,6 +1472,8 @@ class YnisonSessionEngine(
         const val NORMAL_PROGRESS_DRIFT_MS = 2_000L
         const val SAFE_MODE_PROGRESS_DRIFT_MS = 4_000L
         const val VOLUME_SEND_THRESHOLD = 0.01
+        const val REMOTE_VOLUME_HOLD_MS = 2_000L
+        const val REMOTE_VOLUME_CONFIRM_TOLERANCE = 0.025
         private const val MIN_PROTECTION_POLL_MS = 1_000L
     }
 }
