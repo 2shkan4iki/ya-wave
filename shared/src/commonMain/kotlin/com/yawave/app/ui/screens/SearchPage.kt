@@ -3,6 +3,8 @@ package com.yawave.app.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,11 +32,20 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Card
@@ -59,6 +70,7 @@ import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
@@ -68,6 +80,7 @@ import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -95,108 +108,95 @@ fun SearchPage(
         ),
     )
 
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!narrow) {
-            // Sticky header with NavArrows + 42dp search pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                NavArrows(
-                    canBack = state.canBack || search.query.isNotEmpty(),
-                    onBack = store::back,
-                )
-                YaTextField(
-                    value = search.query,
-                    onValueChange = store::updateSearchQuery,
-                    placeholder = strings.searchPlaceholder,
-                    searchGlow = true,
-                    modifier = Modifier.weight(1f),
+    val hasSuggestions = search.suggestions.isNotEmpty() && search.query.isNotBlank()
+    val homeListState = rememberRestorableLazyListState("search")
+    val resultsListState = rememberRestorableLazyListState("search:results:${search.query.trim()}")
+    val activeListState = if (search.query.isBlank()) homeListState else resultsListState
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(activeListState, topBlurFadePx) {
+        derivedStateOf {
+            if (activeListState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (activeListState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val canScrollForward by remember(activeListState) {
+        derivedStateOf { activeListState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "searchBottomBlurFactor",
+    )
+    val desktopHeaderHeight by animateDpAsState(
+        targetValue = if (hasSuggestions) 118.dp else 74.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "searchDesktopHeaderHeight",
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (narrow) {
+                Spacer(Modifier.height(topOverlay + 8.dp))
+                SearchSuggestionsBar(
+                    visible = hasSuggestions,
+                    suggestions = search.suggestions,
+                    onSelect = store::updateSearchQuery,
                 )
             }
-        } else {
-            Spacer(Modifier.height(topOverlay + 8.dp))
-        }
 
-        AnimatedVisibility(
-            visible = search.suggestions.isNotEmpty() && search.query.isNotBlank(),
-            enter = expandVertically(tween(180)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(140)),
-        ) {
-            Column {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(
-                        items = search.suggestions,
-                        key = { idx, suggestion -> "${suggestion}_$idx" },
-                        contentType = { _, _ -> "suggestion" },
-                    ) { _, suggestion ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(100.dp))
-                                .background(colors.controlsColorSecondaryDefaultEnabled)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { store.updateSearchQuery(suggestion) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = suggestion,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeLabelS,
+            AnimatedContent(
+                targetState = search.query.isBlank(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    if (targetState) {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
+                            .togetherWith(
+                                fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
                             )
-                        }
+                    } else {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
+                            .togetherWith(
+                                fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
+                            )
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-
-        AnimatedContent(
-            targetState = search.query.isBlank(),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = {
-                if (targetState) {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
-                        .togetherWith(
-                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
-                        )
-                } else {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
-                        .togetherWith(
-                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
-                        )
-                }
-            },
-            label = "searchModeTransition",
-        ) { isSearchHome ->
-        val listState = if (isSearchHome) {
-            rememberRestorableLazyListState("search")
-        } else {
-            rememberRestorableLazyListState("search:results:${search.query.trim()}")
-        }
-        val landing = search.landing
-        val histTracks = rememberSloplessFilteredTracks(search.historyTracks)
-        val histCards = rememberSloplessFilteredCards(search.historyCards.ifEmpty { landing?.history.orEmpty() })
-        val visibleMixes = rememberSloplessFilteredCards(landing?.mixes.orEmpty())
-        val visibleChart = rememberSloplessFilteredChartTracks(landing?.chart.orEmpty())
-        val visibleNewPlaylists = rememberSloplessFilteredCards(landing?.newPlaylists.orEmpty())
-        val visibleTracks = rememberSloplessFilteredTracks(search.result?.tracks.orEmpty())
-        val visibleArtists = rememberSloplessFilteredArtists(search.result?.artists.orEmpty())
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
+                },
+                label = "searchModeTransition",
+            ) { isSearchHome ->
+            val listState = if (isSearchHome) homeListState else resultsListState
+            val landing = search.landing
+            val histTracks = rememberSloplessFilteredTracks(search.historyTracks)
+            val histCards = rememberSloplessFilteredCards(search.historyCards.ifEmpty { landing?.history.orEmpty() })
+            val visibleMixes = rememberSloplessFilteredCards(landing?.mixes.orEmpty())
+            val visibleChart = rememberSloplessFilteredChartTracks(landing?.chart.orEmpty())
+            val visibleNewPlaylists = rememberSloplessFilteredCards(landing?.newPlaylists.orEmpty())
+            val visibleTracks = rememberSloplessFilteredTracks(search.result?.tracks.orEmpty())
+            val visibleArtists = rememberSloplessFilteredArtists(search.result?.artists.orEmpty())
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .progressiveEdgeBlur(
+                        topHeight = desktopHeaderHeight + 20.dp,
+                        bottomHeight = 36.dp,
+                        topMaxRadius = 20.dp * topBlurFactor,
+                        bottomMaxRadius = 18.dp * bottomBlurFactor,
+                        enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    ),
+                contentPadding = PaddingValues(
+                    top = if (narrow) 0.dp else desktopHeaderHeight,
+                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
             if (isSearchHome) {
                 item {
                     PillTabs(
@@ -872,6 +872,155 @@ fun SearchPage(
                 }
             }
         }
+        }
+        }
+
+        if (!narrow) {
+            val baseBg = colors.backgroundColorPrimaryEnabledContent
+            SearchDesktopTopHeader(
+                canBack = state.canBack || search.query.isNotEmpty(),
+                onBack = store::back,
+                query = search.query,
+                onQueryChange = store::updateSearchQuery,
+                placeholder = strings.searchPlaceholder,
+                hasSuggestions = hasSuggestions,
+                suggestions = search.suggestions,
+                topBlurFactor = topBlurFactor,
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+            if (bottomBlurFactor > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                            ),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchDesktopTopHeader(
+    canBack: Boolean,
+    onBack: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    hasSuggestions: Boolean,
+    suggestions: List<String>,
+    topBlurFactor: Float,
+    lightMode: Boolean,
+    baseBg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (topBlurFactor > 0.005f) {
+                    val extraBottomPx = 18.dp.toPx()
+                    val veilHeight = size.height + extraBottomPx
+                    val brush = if (lightMode) {
+                        Brush.verticalGradient(
+                            0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                            0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                            1.00f to Color.Transparent,
+                            startY = 0f,
+                            endY = veilHeight,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                            0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                            1.00f to Color.Transparent,
+                            startY = 0f,
+                            endY = veilHeight,
+                        )
+                    }
+                    drawRect(
+                        brush = brush,
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, veilHeight),
+                    )
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NavArrows(
+                canBack = canBack,
+                onBack = onBack,
+            )
+            YaTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = placeholder,
+                searchGlow = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        SearchSuggestionsBar(
+            visible = hasSuggestions,
+            suggestions = suggestions,
+            onSelect = onQueryChange,
+        )
+    }
+}
+
+@Composable
+private fun SearchSuggestionsBar(
+    visible: Boolean,
+    suggestions: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(140)) + fadeOut(tween(140)),
+    ) {
+        Column {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(
+                    items = suggestions,
+                    key = { idx, suggestion -> "${suggestion}_$idx" },
+                    contentType = { _, _ -> "suggestion" },
+                ) { _, suggestion ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { onSelect(suggestion) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = suggestion,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelS,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

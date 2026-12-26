@@ -1,5 +1,7 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -22,15 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,12 +69,14 @@ import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.OfflineSection
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -92,22 +101,43 @@ fun CollectionPage(
     val col = state.collection
     val data = col.data
     val listState = rememberRestorableLazyListState("collection")
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "collectionBottomBlurFactor",
+    )
+    val desktopHeaderHeight = 64.dp
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
 
-    Column(modifier = modifier.fillMaxSize()) {
-        NavArrows(
-            canBack = state.canBack,
-            onBack = store::back,
-            title = strings.navCollection,
-            showBack = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
-        )
+    Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp * topBlurFactor,
+                    bottomMaxRadius = 18.dp * bottomBlurFactor,
+                    enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                ),
             contentPadding = PaddingValues(
-                top = 8.dp,
+                top = desktopHeaderHeight + 8.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(32.dp),
@@ -753,6 +783,59 @@ fun CollectionPage(
                 }
             }
         }
+        }
+
+        NavArrows(
+            canBack = state.canBack,
+            onBack = store::back,
+            title = strings.navCollection,
+            showBack = true,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .drawBehind {
+                    if (topBlurFactor > 0.005f) {
+                        val extraBottomPx = 18.dp.toPx()
+                        val veilHeight = size.height + extraBottomPx
+                        val brush = if (lightMode) {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        }
+                        drawRect(
+                            brush = brush,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, veilHeight),
+                        )
+                    }
+                }
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+        )
+        if (bottomBlurFactor > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                        ),
+                    ),
+            )
         }
     }
 }

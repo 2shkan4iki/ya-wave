@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -86,6 +90,7 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
@@ -93,6 +98,7 @@ import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
 
@@ -242,44 +248,41 @@ fun ArtistPage(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!narrow) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                NavArrows(
-                    canBack = state.canBack,
-                    onBack = store::back,
-                )
-                AnimatedVisibility(
-                    visible = scrolledPastHeader && artist != null,
-                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = artist?.name.orEmpty(),
-                        fontFamily = typo.headlineFontFamily,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = typo.fontSizeHeadlineM,
-                        lineHeight = typo.fontLineHeightHeadlineM,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
             }
         }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "artistBottomBlurFactor",
+    )
+    val desktopHeaderHeight = 64.dp
 
+    Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp * topBlurFactor,
+                    bottomMaxRadius = 18.dp * bottomBlurFactor,
+                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                ),
             contentPadding = PaddingValues(
-                top = if (narrow) 0.dp else 4.dp,
+                top = if (narrow) 0.dp else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
@@ -1046,6 +1049,82 @@ fun ArtistPage(
                 }
             }
         }
+        }
+
+        if (!narrow) {
+            val baseBg = colors.backgroundColorPrimaryEnabledContent
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (topBlurFactor > 0.005f) {
+                            val extraBottomPx = 18.dp.toPx()
+                            val veilHeight = size.height + extraBottomPx
+                            val brush = if (lightMode) {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                    0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                    0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            }
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, veilHeight),
+                            )
+                        }
+                    }
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                NavArrows(
+                    canBack = state.canBack,
+                    onBack = store::back,
+                )
+                AnimatedVisibility(
+                    visible = scrolledPastHeader && artist != null,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = artist?.name.orEmpty(),
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeHeadlineM,
+                        lineHeight = typo.fontLineHeightHeadlineM,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (bottomBlurFactor > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                            ),
+                        ),
+                )
+            }
         }
     }
 }

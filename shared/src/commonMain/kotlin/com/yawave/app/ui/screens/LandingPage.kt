@@ -1,6 +1,9 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -37,10 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,6 +76,7 @@ import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
@@ -124,30 +132,51 @@ fun LandingPage(
             hasMultipleTabs && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12)
         }
     }
-
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!narrow) {
-            NavArrows(
-                canBack = state.canBack,
-                onBack = store::back,
-                title = sectionTitle,
-                showBack = state.canBack,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
-            )
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
         }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "landingBottomBlurFactor",
+    )
+    val desktopHeaderBaseHeight = 64.dp
+    val desktopBlurTopHeight by animateDpAsState(
+        targetValue = desktopHeaderBaseHeight + 20.dp + if (skeleton != null && showStickyTabs) 44.dp else 0.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "landingDesktopBlurTopHeight",
+    )
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = if (narrow) topOverlay + 12.dp else 8.dp,
-                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopBlurTopHeight,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp * topBlurFactor,
+                    bottomMaxRadius = 18.dp * bottomBlurFactor,
+                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
                 ),
-                verticalArrangement = Arrangement.spacedBy(28.dp),
-            ) {
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 12.dp else desktopHeaderBaseHeight + 8.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
 
             if (page == null || (page.loading && skeleton == null)) {
                 item(key = "${skeletonId}_loading", contentType = "loading") {
@@ -283,7 +312,83 @@ fun LandingPage(
             }
         }
 
-        if (skeleton != null && hasMultipleTabs) {
+        if (!narrow) {
+            val baseBg = colors.backgroundColorPrimaryEnabledContent
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (topBlurFactor > 0.005f) {
+                            val extraBottomPx = 18.dp.toPx()
+                            val veilHeight = size.height + extraBottomPx
+                            val brush = if (lightMode) {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                    0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                    0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            }
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, veilHeight),
+                            )
+                        }
+                    },
+            ) {
+                NavArrows(
+                    canBack = state.canBack,
+                    onBack = store::back,
+                    title = sectionTitle,
+                    showBack = state.canBack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+                )
+                if (skeleton != null && hasMultipleTabs) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showStickyTabs,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.padding(start = 24.dp, bottom = 8.dp),
+                    ) {
+                        StickyCompactTabs(
+                            tabs = skeleton.tabs.map { it.title },
+                            selectedIndex = selectedTabIndex,
+                            onSelect = { idx ->
+                                store.selectLandingTab(skeletonId, idx)
+                                scope.launch { listState.animateScrollToItem(0) }
+                            },
+                        )
+                    }
+                }
+            }
+            if (bottomBlurFactor > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                            ),
+                        ),
+                )
+            }
+        } else if (skeleton != null && hasMultipleTabs) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showTopScrollScrim,
                 enter = fadeIn(),
@@ -293,11 +398,10 @@ fun LandingPage(
                     .fillMaxWidth(),
             ) {
                 val scrimBase = colors.backgroundColorPrimaryEnabledContent
-                val lightMode = LocalLightMode.current
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (narrow) topOverlay + 64.dp else 60.dp)
+                        .height(topOverlay + 64.dp)
                         .background(
                             if (lightMode) {
                                 Brush.verticalGradient(
@@ -322,8 +426,8 @@ fun LandingPage(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(
-                        start = if (narrow) 16.dp else 24.dp,
-                        top = if (narrow) topOverlay + 6.dp else 8.dp,
+                        start = 16.dp,
+                        top = topOverlay + 6.dp,
                     ),
             ) {
                 StickyCompactTabs(
@@ -335,7 +439,6 @@ fun LandingPage(
                     },
                 )
             }
-        }
         }
     }
 }
