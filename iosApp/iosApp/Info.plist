@@ -30,6 +30,7 @@
 	<array>
 		<string>com.yawave.app.ya-wave.offline-download</string>
 		<string>com.yawave.app.ya-wave.manual-download</string>
+		<string>com.yawave.app.ya-wave.notifications-refresh</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

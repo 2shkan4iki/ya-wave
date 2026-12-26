@@ -312,6 +312,45 @@ class LinuxNotificationsClient(
         }
     }
 
+    /** Sends a general non-transient desktop notification without replacing track alerts. */
+    fun notifyGeneral(title: String, body: String): Boolean {
+        if (closed.get()) return false
+        if (connection == null && !start()) return false
+        val ch = connection ?: return false
+
+        synchronized(notifyLock) {
+            if (closed.get()) return false
+            return runCatching {
+                ch.call(
+                    destination = NOTIFICATIONS_SERVICE,
+                    path = NOTIFICATIONS_PATH,
+                    iface = NOTIFICATIONS_IFACE,
+                    member = "Notify",
+                    signature = "susssasa{sv}i",
+                ) {
+                    writeString("YaWave")
+                    writeUint32(0)
+                    writeString(desktopEntry)
+                    writeString(title)
+                    writeString(body)
+                    writeArray(elementAlign = 4) {}
+                    writeArray(elementAlign = 8) {
+                        writeDictEntry {
+                            writeString("desktop-entry")
+                            writeVariant("s") { writeString(desktopEntry) }
+                        }
+                        writeDictEntry {
+                            writeString("transient")
+                            writeVariant("b") { writeBoolean(false) }
+                        }
+                    }
+                    writeUint32(6000)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+
     private fun readLoop(ch: DbusConnection) {
         try {
             while (!closed.get()) {

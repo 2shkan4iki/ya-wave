@@ -6,6 +6,8 @@ import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.notifications.DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES
+import com.yawave.app.notifications.NotificationPermissionState
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
@@ -482,6 +484,16 @@ data class AppUiState(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
+    val notificationsEnabled: Boolean = false,
+    val notifyNewReleases: Boolean = true,
+    val notifyReleasesFavoriteArtistsOnly: Boolean = true,
+    val notifyConcerts: Boolean = true,
+    val notifyPodcasts: Boolean = true,
+    val notifyRecommendations: Boolean = false,
+    val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
+    val notificationPermissionState: NotificationPermissionState = NotificationPermissionState.NotDetermined,
+    val notificationsChecking: Boolean = false,
+    val notificationsLastCheckResult: String? = null,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed

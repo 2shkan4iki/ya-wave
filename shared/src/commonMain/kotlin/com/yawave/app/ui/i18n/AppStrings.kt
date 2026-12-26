@@ -884,6 +884,51 @@ interface AppStrings {
     val cloudSyncActiveDeviceLabel: String
     val cloudSyncDeviceIdLabel: String
     val cloudSyncOpenSettings: String
+
+    // Notifications
+    val settingsNotifications: String
+    val settingsNotificationsSummaryDisabled: String
+    fun settingsNotificationsSummaryEnabled(categoriesCount: Int): String
+    val settingsNotificationsMainGroup: String
+    val settingsNotificationsMasterTitle: String
+    val settingsNotificationsMasterDesc: String
+    val settingsNotificationsPermissionDeniedTitle: String
+    val settingsNotificationsPermissionDeniedDesc: String
+    val settingsNotificationsIosSideloadTitle: String
+    val settingsNotificationsIosSideloadDesc: String
+    val settingsNotificationsCategoriesGroup: String
+    val settingsNotifNewReleases: String
+    val settingsNotifNewReleasesDesc: String
+    val settingsNotifFavoriteArtistsOnly: String
+    val settingsNotifFavoriteArtistsOnlyDesc: String
+    val settingsNotifConcerts: String
+    val settingsNotifConcertsDesc: String
+    val settingsNotifPodcasts: String
+    val settingsNotifPodcastsDesc: String
+    val settingsNotifRecommendations: String
+    val settingsNotifRecommendationsDesc: String
+    val settingsNotificationsScheduleGroup: String
+    val settingsNotificationsIntervalTitle: String
+    val settingsNotificationsIntervalDesc: String
+    fun settingsNotificationsIntervalOption(hours: Int): String
+    val settingsNotificationsCheckNow: String
+    val settingsNotificationsChecking: String
+    val settingsNotificationsCheckNoEvents: String
+    fun settingsNotificationsCheckFound(count: Int): String
+    val settingsNotificationsCheckSeeded: String
+    val settingsNotificationsCheckOffline: String
+    val settingsNotificationsSendTest: String
+    val settingsNotificationsSendTestDesc: String
+    val settingsNotificationsTestTitle: String
+    val settingsNotificationsTestBody: String
+    val settingsNotificationsTestSent: String
+    val settingsNotificationsTestFailed: String
+    val notifTitleNewRelease: String
+    val notifTitleConcert: String
+    val notifTitlePodcast: String
+    val notifTitleRecommendation: String
+    val notifTitleSummary: String
+    fun notifMoreItemsBody(count: Int): String
 }
 
 fun stringsForLang(lang: String): AppStrings =

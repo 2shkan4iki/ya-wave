@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import com.yawave.app.applyPlatformTheme
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.notifications.PlatformLocalNotifications
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.assets.trimAndroidMemoryCaches
 import com.yawave.app.offline.OfflineReserveBackgroundScheduler
@@ -16,7 +17,8 @@ class YaWaveApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         PlatformAssetStorage.init(this)
-        applyPlatformTheme(createAppSettingsStorage().load().parsedThemeMode())
+        val initialSettings = createAppSettingsStorage().load()
+        applyPlatformTheme(initialSettings.parsedThemeMode())
         val appCtx = applicationContext
         MediaPlaybackBridge.registerWidgetListener { snapshot ->
             WidgetUpdater.onPlaybackUpdated(appCtx, snapshot)
@@ -33,6 +35,7 @@ class YaWaveApplication : Application() {
             },
         )
         OfflineReserveBackgroundScheduler.refresh()
+        PlatformLocalNotifications.refreshBackgroundSchedule(initialSettings)
     }
 
     @Suppress("DEPRECATION")

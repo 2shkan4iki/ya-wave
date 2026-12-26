@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import BackgroundTasks
+import UserNotifications
 import Shared
 
 private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHandler {
@@ -157,12 +158,122 @@ private final class OfflineReserveBackgroundManager: NSObject, IosOfflineReserve
     }
 }
 
-private final class AppDelegate: NSObject, UIApplicationDelegate {
+private final class NotificationRefreshBackgroundRun: NSObject, IosNotificationRefreshCompletionHandler {
+    private let task: BGAppRefreshTask
+    private let onCompletion: () -> Void
+    private var run: IosNotificationRefreshRun?
+    private var cancellationRequested = false
+    private var finished = false
+
+    init(task: BGAppRefreshTask, onCompletion: @escaping () -> Void) {
+        self.task = task
+        self.onCompletion = onCompletion
+        super.init()
+    }
+
+    func start() {
+        guard !finished else { return }
+        task.expirationHandler = { [weak self] in
+            DispatchQueue.main.async { self?.cancel() }
+        }
+        let started = IosNotificationRefreshBridge.shared.start(completion: self)
+        if finished {
+            started.cancel()
+        } else {
+            run = started
+        }
+    }
+
+    func completed(success: Bool) {
+        finish(success: success && !cancellationRequested)
+    }
+
+    func cancel() {
+        guard !finished else { return }
+        cancellationRequested = true
+        if let run = run {
+            run.cancel()
+        } else {
+            finish(success: false)
+        }
+    }
+
+    private func finish(success: Bool) {
+        guard !finished else { return }
+        finished = true
+        run = nil
+        task.expirationHandler = nil
+        task.setTaskCompleted(success: success)
+        onCompletion()
+    }
+}
+
+private final class NotificationRefreshBackgroundManager: NSObject, IosNotificationRefreshHandler {
+    static let shared = NotificationRefreshBackgroundManager()
+    private let taskIdentifier = "com.yawave.app.ya-wave.notifications-refresh"
+    private var registered = false
+    private var activeRun: NotificationRefreshBackgroundRun?
+    private var runGeneration = 0
+
+    func register() {
+        guard !registered else { return }
+        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: .main) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.start(task: refreshTask)
+        }
+        if registered {
+            IosNotificationRefreshBridge.shared.register(handler: self)
+        } else {
+            NSLog("Notification refresh background task registration failed")
+        }
+    }
+
+    func schedule(earliestBeginEpochSeconds: Double) {
+        guard registered else { return }
+        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSince1970: earliestBeginEpochSeconds)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            NSLog("Notification refresh background task scheduling failed: %@", error.localizedDescription)
+        }
+    }
+
+    func cancel() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
+        runGeneration += 1
+        let previous = activeRun
+        activeRun = nil
+        previous?.cancel()
+    }
+
+    private func start(task: BGAppRefreshTask) {
+        runGeneration += 1
+        let generation = runGeneration
+        let previous = activeRun
+        activeRun = nil
+        previous?.cancel()
+        let current = NotificationRefreshBackgroundRun(task: task) { [weak self] in
+            guard let self = self, self.runGeneration == generation else { return }
+            self.activeRun = nil
+            IosNotificationRefreshBridge.shared.refresh()
+        }
+        activeRun = current
+        current.start()
+    }
+}
+
+private final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         OfflineReserveBackgroundManager.shared.register()
+        NotificationRefreshBackgroundManager.shared.register()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -171,6 +282,25 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
             MainViewControllerKt.onIosMemoryWarning()
         }
         return true
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if let deepLink = response.notification.request.content.userInfo["deepLink"] as? String {
+            DeepLinkBus.shared.emit(url: deepLink)
+        }
+        completionHandler()
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
@@ -203,6 +333,7 @@ struct iOSApp: App {
             BassMeterBus.shared.uiVisible = (phase == .active)
             if phase == .background {
                 IosOfflineReserveBackgroundBridge.shared.refresh()
+                IosNotificationRefreshBridge.shared.refresh()
             }
         }
     }

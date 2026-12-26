@@ -340,6 +340,13 @@ class AppStore(
             cloudSyncPrivateGroup = initialSettings.cloudSyncPrivateGroup,
             cloudSyncDeviceName = initialSettings.cloudSyncDeviceName,
             cloudSyncReportPlays = initialSettings.cloudSyncReportPlays,
+            notificationsEnabled = initialSettings.notificationsEnabled,
+            notifyNewReleases = initialSettings.notifyNewReleases,
+            notifyReleasesFavoriteArtistsOnly = initialSettings.notifyReleasesFavoriteArtistsOnly,
+            notifyConcerts = initialSettings.notifyConcerts,
+            notifyPodcasts = initialSettings.notifyPodcasts,
+            notifyRecommendations = initialSettings.notifyRecommendations,
+            notificationsCheckIntervalMinutes = initialSettings.notificationsCheckIntervalMinutes,
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
                 ?: initialAccount?.account?.login.orEmpty(),
@@ -463,6 +470,9 @@ class AppStore(
     internal var waveSettingsJob: Job? = null
     private var queueExpandJob: Job? = null
     private var settingsSaveJob: Job? = null
+    internal val notificationSeenStore: com.yawave.app.notifications.NotificationSeenStore =
+        com.yawave.app.notifications.createNotificationSeenStore()
+    private var notificationPollJob: Job? = null
 
     private var playbackGeneration: Long = 0L
     internal var playbackPauseGeneration: Long = 0L
@@ -557,6 +567,9 @@ class AppStore(
         }
         if (initialSettings.uncensoredTracks && !_state.value.offlineMode) {
             preloadFckCensorCatalog()
+        }
+        if (settingsStorage != null) {
+            refreshNotificationSchedule()
         }
         val initialUid = _state.value.uid
         if (initialUid.isNotBlank()) {
@@ -877,6 +890,8 @@ class AppStore(
         nextTrackAnalysisJob?.cancel()
         nextTrackAnalysisJob = null
         settingsSaveJob?.cancel()
+        notificationPollJob?.cancel()
+        notificationPollJob = null
         pendingPersistGeneration++
         pendingQueuePersistJob?.cancel()
         pendingQueuePersistJob = null
@@ -916,7 +931,7 @@ class AppStore(
         scope.cancel()
     }
 
-    private fun currentPersistedSettings(): PersistedSettings {
+    internal fun currentPersistedSettings(): PersistedSettings {
         val st = _state.value
         val p = st.player
         val queueWindowStart = (p.index - 10).coerceAtLeast(0)
@@ -1009,6 +1024,13 @@ class AppStore(
             cloudSyncPrivateGroup = st.cloudSyncPrivateGroup,
             cloudSyncDeviceName = st.cloudSyncDeviceName,
             cloudSyncReportPlays = st.cloudSyncReportPlays,
+            notificationsEnabled = st.notificationsEnabled,
+            notifyNewReleases = st.notifyNewReleases,
+            notifyReleasesFavoriteArtistsOnly = st.notifyReleasesFavoriteArtistsOnly,
+            notifyConcerts = st.notifyConcerts,
+            notifyPodcasts = st.notifyPodcasts,
+            notifyRecommendations = st.notifyRecommendations,
+            notificationsCheckIntervalMinutes = st.notificationsCheckIntervalMinutes,
         )
     }
 
@@ -2041,6 +2063,39 @@ class AppStore(
     fun setCloudSyncPrivateGroup(enabled: Boolean) = settingsController.setCloudSyncPrivateGroup(enabled)
     fun setCloudSyncDeviceName(name: String) = settingsController.setCloudSyncDeviceName(name)
     fun setCloudSyncReportPlays(enabled: Boolean) = settingsController.setCloudSyncReportPlays(enabled)
+    fun refreshNotificationPermission() = settingsController.refreshNotificationPermission()
+    fun openNotificationSystemSettings() = settingsController.openNotificationSystemSettings()
+    fun setNotificationsEnabled(enabled: Boolean) = settingsController.setNotificationsEnabled(enabled)
+    fun setNotifyNewReleases(enabled: Boolean) = settingsController.setNotifyNewReleases(enabled)
+    fun setNotifyReleasesFavoriteArtistsOnly(enabled: Boolean) =
+        settingsController.setNotifyReleasesFavoriteArtistsOnly(enabled)
+    fun setNotifyConcerts(enabled: Boolean) = settingsController.setNotifyConcerts(enabled)
+    fun setNotifyPodcasts(enabled: Boolean) = settingsController.setNotifyPodcasts(enabled)
+    fun setNotifyRecommendations(enabled: Boolean) = settingsController.setNotifyRecommendations(enabled)
+    fun setNotificationsCheckIntervalMinutes(minutes: Int) =
+        settingsController.setNotificationsCheckIntervalMinutes(minutes)
+    fun checkNotificationsNow(silent: Boolean = false) = settingsController.checkNotificationsNow(silent)
+    fun sendTestNotification() = settingsController.sendTestNotification()
+
+    internal fun refreshNotificationSchedule() {
+        val snap = currentPersistedSettings()
+        com.yawave.app.notifications.PlatformLocalNotifications.refreshBackgroundSchedule(snap)
+        notificationPollJob?.cancel()
+        notificationPollJob = null
+        if (released || !snap.notificationsEnabled || _state.value.uid.isBlank()) return
+        val intervalMs = snap.notificationsCheckIntervalMinutes.toLong().coerceAtLeast(15L) * 60_000L
+        notificationPollJob = scope.launch {
+            while (!released && _state.value.notificationsEnabled) {
+                delay(intervalMs)
+                if (released) break
+                val latest = _state.value
+                if (!latest.notificationsEnabled || latest.offlineMode || !latest.networkAvailable || latest.uid.isBlank()) {
+                    continue
+                }
+                settingsController.checkNotificationsNow(silent = true)
+            }
+        }
+    }
 
     fun handleSyncInviteLink(uri: String) {
         val trimmed = uri.trim()

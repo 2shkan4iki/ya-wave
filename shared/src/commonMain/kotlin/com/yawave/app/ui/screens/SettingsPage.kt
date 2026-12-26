@@ -104,6 +104,8 @@ import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncMode
 import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.notifications.NOTIFICATION_CHECK_INTERVAL_OPTIONS
+import com.yawave.app.notifications.NotificationPermissionState
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.WAVE_FPS_OPTIONS
@@ -188,6 +190,21 @@ fun SettingsPage(
             onClick = { openSection(SettingsSection.SidebarSections) },
         )
 
+        val enabledNotifCategories = (if (state.notifyNewReleases) 1 else 0) +
+            (if (state.notifyConcerts) 1 else 0) +
+            (if (state.notifyPodcasts) 1 else 0) +
+            (if (state.notifyRecommendations) 1 else 0)
+        val notificationsSummary = if (state.notificationsEnabled) {
+            strings.settingsNotificationsSummaryEnabled(enabledNotifCategories)
+        } else {
+            strings.settingsNotificationsSummaryDisabled
+        }
+        SettingItemRow(
+            title = strings.settingsNotifications,
+            description = notificationsSummary,
+            onClick = { openSection(SettingsSection.Notifications) },
+        )
+
         SettingItemRow(
             title = strings.settingsSystem,
             onClick = { openSection(SettingsSection.System) },
@@ -257,6 +274,7 @@ fun SettingsDetailPage(
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections
+        SettingsSection.Notifications -> strings.settingsNotifications
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.Storage -> strings.settingsStorage
@@ -284,6 +302,7 @@ fun SettingsDetailPage(
             SettingsSection.Slopless -> SloplessSettingsContent(state, store)
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
+            SettingsSection.Notifications -> NotificationsSettingsContent(state, store)
             SettingsSection.System -> SystemSettingsContent(state, store)
             SettingsSection.Network -> NetworkSettingsContent(state, store)
             SettingsSection.Storage -> StorageSettingsContent(state, store)
@@ -2140,6 +2159,137 @@ private fun SettingsPageScaffold(
             ) {
                 content()
             }
+        }
+    }
+}
+
+@Composable
+internal fun NotificationsSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val isIos = remember { getPlatform().isIos }
+
+    LaunchedEffect(Unit) {
+        store.refreshNotificationPermission()
+    }
+
+    SettingSectionGroup(title = strings.settingsNotificationsMainGroup) {
+        SettingItemRow(
+            title = strings.settingsNotificationsMasterTitle,
+            description = strings.settingsNotificationsMasterDesc,
+            toggle = true,
+            checked = state.notificationsEnabled,
+            onClick = { store.setNotificationsEnabled(!state.notificationsEnabled) },
+        )
+
+        if (state.notificationPermissionState == NotificationPermissionState.Denied) {
+            SettingItemRow(
+                title = strings.settingsNotificationsPermissionDeniedTitle,
+                description = strings.settingsNotificationsPermissionDeniedDesc,
+                onClick = store::openNotificationSystemSettings,
+            )
+        }
+
+        if (isIos) {
+            SettingItemRow(
+                title = strings.settingsNotificationsIosSideloadTitle,
+                description = strings.settingsNotificationsIosSideloadDesc,
+                enabled = false,
+                onClick = {},
+            )
+        }
+    }
+
+    SettingSectionGroup(title = strings.settingsNotificationsCategoriesGroup) {
+        SettingItemRow(
+            title = strings.settingsNotifNewReleases,
+            description = strings.settingsNotifNewReleasesDesc,
+            toggle = true,
+            checked = state.notifyNewReleases,
+            enabled = state.notificationsEnabled,
+            onClick = { store.setNotifyNewReleases(!state.notifyNewReleases) },
+        )
+
+        Box(modifier = Modifier.padding(start = 16.dp)) {
+            SettingItemRow(
+                title = strings.settingsNotifFavoriteArtistsOnly,
+                description = strings.settingsNotifFavoriteArtistsOnlyDesc,
+                toggle = true,
+                checked = state.notifyReleasesFavoriteArtistsOnly,
+                enabled = state.notificationsEnabled && state.notifyNewReleases,
+                onClick = { store.setNotifyReleasesFavoriteArtistsOnly(!state.notifyReleasesFavoriteArtistsOnly) },
+            )
+        }
+
+        SettingItemRow(
+            title = strings.settingsNotifConcerts,
+            description = strings.settingsNotifConcertsDesc,
+            toggle = true,
+            checked = state.notifyConcerts,
+            enabled = state.notificationsEnabled,
+            onClick = { store.setNotifyConcerts(!state.notifyConcerts) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsNotifPodcasts,
+            description = strings.settingsNotifPodcastsDesc,
+            toggle = true,
+            checked = state.notifyPodcasts,
+            enabled = state.notificationsEnabled,
+            onClick = { store.setNotifyPodcasts(!state.notifyPodcasts) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsNotifRecommendations,
+            description = strings.settingsNotifRecommendationsDesc,
+            toggle = true,
+            checked = state.notifyRecommendations,
+            enabled = state.notificationsEnabled,
+            onClick = { store.setNotifyRecommendations(!state.notifyRecommendations) },
+        )
+    }
+
+    if (state.notificationsEnabled) {
+        SettingSectionGroup(title = strings.settingsNotificationsScheduleGroup) {
+            val intervalOptions = remember(strings) {
+                NOTIFICATION_CHECK_INTERVAL_OPTIONS.map { mins ->
+                    strings.settingsNotificationsIntervalOption(mins / 60)
+                }
+            }
+            val selectedIntervalIndex = NOTIFICATION_CHECK_INTERVAL_OPTIONS
+                .indexOf(state.notificationsCheckIntervalMinutes)
+                .coerceAtLeast(0)
+
+            SettingChipRow(
+                title = strings.settingsNotificationsIntervalTitle,
+                description = strings.settingsNotificationsIntervalDesc,
+                options = intervalOptions,
+                selectedIndex = selectedIntervalIndex,
+                onSelect = { idx ->
+                    NOTIFICATION_CHECK_INTERVAL_OPTIONS.getOrNull(idx)?.let { mins ->
+                        store.setNotificationsCheckIntervalMinutes(mins)
+                    }
+                },
+            )
+
+            SettingItemRow(
+                title = strings.settingsNotificationsCheckNow,
+                description = if (state.notificationsChecking) {
+                    strings.settingsNotificationsChecking
+                } else {
+                    state.notificationsLastCheckResult.orEmpty()
+                },
+                enabled = !state.notificationsChecking,
+                onClick = { store.checkNotificationsNow(silent = false) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsNotificationsSendTest,
+                description = strings.settingsNotificationsSendTestDesc,
+                onClick = store::sendTestNotification,
+            )
         }
     }
 }

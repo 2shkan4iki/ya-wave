@@ -2,6 +2,8 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.notifications.DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES
+import com.yawave.app.notifications.normalizeNotificationCheckIntervalMinutes
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
@@ -163,6 +165,13 @@ data class PersistedSettings(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
+    val notificationsEnabled: Boolean = false,
+    val notifyNewReleases: Boolean = true,
+    val notifyReleasesFavoriteArtistsOnly: Boolean = true,
+    val notifyConcerts: Boolean = true,
+    val notifyPodcasts: Boolean = true,
+    val notifyRecommendations: Boolean = false,
+    val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -200,6 +209,7 @@ data class PersistedSettings(
         offlineRoomTransportMode = parsedOfflineRoomTransportMode().name,
         offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
+        notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
     )
 
     fun parsedRepeatMode(): RepeatMode =

@@ -18,6 +18,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.notifications.AndroidNotificationPermissionBridge
 import com.yawave.app.sync.discovery.AndroidSyncPermissions
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
 import com.yawave.app.sync.lifecycle.SyncLifecycleEvent
@@ -47,6 +48,15 @@ class MainActivity : AppCompatActivity() {
 
     private var localNetworkRequesterHandle: (() -> Unit)? = null
     private var multiplePermissionsRequesterHandle: ((Array<String>) -> Unit)? = null
+    private var settingsNotificationPermissionHandle: (((Boolean) -> Unit) -> Boolean)? = null
+    private var pendingSettingsNotificationCallback: ((Boolean) -> Unit)? = null
+
+    private val requestSettingsNotificationsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val callback = pendingSettingsNotificationCallback
+            pendingSettingsNotificationCallback = null
+            callback?.invoke(granted)
+        }
 
     private val requestNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -78,6 +88,27 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val settingsNotifHandler: ((Boolean) -> Unit) -> Boolean = { callback ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                callback(true)
+                true
+            } else if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                callback(true)
+                true
+            } else {
+                pendingSettingsNotificationCallback?.invoke(false)
+                pendingSettingsNotificationCallback = callback
+                runCatching {
+                    requestSettingsNotificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    true
+                }.getOrElse {
+                    pendingSettingsNotificationCallback = null
+                    false
+                }
+            }
+        }
+        settingsNotificationPermissionHandle = settingsNotifHandler
+        AndroidNotificationPermissionBridge.register(settingsNotifHandler)
         MediaPlaybackBridge.registerServiceHooks(
             onUpdate = { snapshot ->
                 if (snapshot?.isPlaying == true) {
@@ -214,6 +245,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         notificationPermissionRequester = null
+        settingsNotificationPermissionHandle?.let {
+            AndroidNotificationPermissionBridge.unregister(it)
+        }
+        settingsNotificationPermissionHandle = null
+        pendingSettingsNotificationCallback?.invoke(false)
+        pendingSettingsNotificationCallback = null
         val cancelPending = !isChangingConfigurations
         localNetworkRequesterHandle?.let {
             AndroidSyncPermissions.unregisterLocalNetworkRequester(it, cancelPending = cancelPending)

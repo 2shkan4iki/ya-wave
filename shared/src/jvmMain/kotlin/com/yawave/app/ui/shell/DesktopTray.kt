@@ -157,6 +157,9 @@ class DesktopTray(
             }.onFailure { installAwt(image) }
         }
         observePlayer()
+        if (isAvailable) {
+            activeTrayInstance = this
+        }
         return isAvailable
     }
 
@@ -251,6 +254,9 @@ class DesktopTray(
     }
 
     fun dispose() {
+        if (activeTrayInstance === this) {
+            activeTrayInstance = null
+        }
         updates?.cancel()
         updates = null
         store = null
@@ -347,5 +353,29 @@ class DesktopTray(
         fun updateIcon(image: Image) {
             icon.image = image
         }
+
+        fun displayNotification(title: String, body: String): Boolean = runCatching {
+            icon.displayMessage(title, body, TrayIcon.MessageType.INFO)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun showTrayNotification(title: String, body: String): Boolean {
+        val currentMenu = menu ?: return false
+        if (EventQueue.isDispatchThread()) {
+            return currentMenu.displayNotification(title, body)
+        }
+        EventQueue.invokeLater {
+            menu?.displayNotification(title, body)
+        }
+        return true
+    }
+
+    companion object {
+        @Volatile
+        private var activeTrayInstance: DesktopTray? = null
+
+        fun displayNotification(title: String, body: String): Boolean =
+            activeTrayInstance?.showTrayNotification(title, body) ?: false
     }
 }
