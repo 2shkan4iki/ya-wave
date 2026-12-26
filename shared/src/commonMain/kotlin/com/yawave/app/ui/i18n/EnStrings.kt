@@ -1005,4 +1005,50 @@ object EnStrings : AppStrings {
     override val qualityLosslessRequiresPlusHint: String = "Requires Yandex Plus"
     override val autoDownloadsFreeAccountWarning: String =
         "Without Yandex Plus, automatic background downloads increase captcha/limit risk — safe pacing (up to 2 parallel downloads) is active"
+
+    override val ynisonDevicesTitle: String = "Devices"
+    override val ynisonDevicesButtonDesc: String = "Playback devices"
+    override fun ynisonPlayingOnDevice(name: String): String = "Playing on $name"
+    override val ynisonThisDevice: String = "This device"
+    override val ynisonSwitchHere: String = "Switch here"
+    override val ynisonTransferPlaybackHere: String = "Play on this device"
+    override val ynisonOtherDevices: String = "Other devices"
+    override val ynisonNoOtherDevices: String = "No other online devices"
+    override val ynisonPrivateGroupHint: String = "Independent mode is on — other devices are hidden"
+    override val ynisonStatusConnected: String = "Connected"
+    override val ynisonStatusConnecting: String = "Connecting…"
+    override val ynisonStatusReconnecting: String = "Reconnecting…"
+    override val ynisonStatusDisconnected: String = "Disconnected"
+    override val ynisonStatusDisplaced: String = "Displaced by another session"
+    override val ynisonStatusV1Incompatible: String = "Device uses legacy v1 protocol"
+    override val ynisonStatusPausedByProtection: String = "Paused by protection"
+    override val ynisonStatusUnauthorized: String = "Sign-in required"
+    override val ynisonV1IncompatibleNotice: String =
+        "The active device uses the legacy Ynison v1 protocol — remote control is unavailable. You can transfer playback here."
+    override val ynisonDisplacedNotice: String =
+        "Sync session was displaced by another connection."
+    override val ynisonPausedByProtectionNotice: String =
+        "Cloud sync is temporarily paused to protect your account."
+    override val ynisonUnauthorizedNotice: String =
+        "Sign in to your Yandex account to sync playback."
+    override val ynisonDisabledNotice: String =
+        "Cloud sync is disabled in settings."
+    override val ynisonReconnect: String = "Reconnect"
+    override val ynisonRemoteVolume: String = "Device volume"
+    override val cloudSyncSectionTitle: String = "Cloud Sync (Yandex Music)"
+    override val cloudSyncEnabledTitle: String = "Cloud sync"
+    override val cloudSyncEnabledSubtitle: String =
+        "Sync playback, queue, and volume with other Yandex Music devices"
+    override val cloudSyncPrivateGroupTitle: String = "Independent mode (Private Group)"
+    override val cloudSyncPrivateGroupSubtitle: String =
+        "Do not pause or mirror playback from other devices"
+    override val cloudSyncDeviceNameTitle: String = "This device name"
+    override val cloudSyncDeviceNamePlaceholder: String = "e.g. My Laptop"
+    override val cloudSyncReportPlaysTitle: String = "Listening history & podcast progress"
+    override val cloudSyncReportPlaysSubtitle: String =
+        "Report plays and keep podcast/audiobook position across devices"
+    override val cloudSyncStatusLabel: String = "Status"
+    override val cloudSyncActiveDeviceLabel: String = "Active device"
+    override val cloudSyncDeviceIdLabel: String = "Device ID"
+    override val cloudSyncOpenSettings: String = "Sync settings"
 }

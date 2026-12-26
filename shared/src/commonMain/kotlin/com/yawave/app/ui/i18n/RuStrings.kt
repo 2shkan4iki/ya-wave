@@ -1016,4 +1016,50 @@ object RuStrings : AppStrings {
     override val qualityLosslessRequiresPlusHint: String = "Нужен Яндекс Плюс"
     override val autoDownloadsFreeAccountWarning: String =
         "Без Яндекс Плюса фоновые автозагрузки повышают риск капчи и ограничений — используется бережный режим (до 2 потоков с паузами)"
+
+    override val ynisonDevicesTitle: String = "Устройства"
+    override val ynisonDevicesButtonDesc: String = "Устройства воспроизведения"
+    override fun ynisonPlayingOnDevice(name: String): String = "Играет на $name"
+    override val ynisonThisDevice: String = "Это устройство"
+    override val ynisonSwitchHere: String = "Сюда"
+    override val ynisonTransferPlaybackHere: String = "Переключить на это устройство"
+    override val ynisonOtherDevices: String = "Другие устройства"
+    override val ynisonNoOtherDevices: String = "Нет других устройств онлайн"
+    override val ynisonPrivateGroupHint: String = "Независимый режим включён — другие устройства скрыты"
+    override val ynisonStatusConnected: String = "Подключено"
+    override val ynisonStatusConnecting: String = "Подключение…"
+    override val ynisonStatusReconnecting: String = "Переподключение…"
+    override val ynisonStatusDisconnected: String = "Отключено"
+    override val ynisonStatusDisplaced: String = "Вытеснено другой сессией"
+    override val ynisonStatusV1Incompatible: String = "Устройство на старом протоколе v1"
+    override val ynisonStatusPausedByProtection: String = "Защитная пауза"
+    override val ynisonStatusUnauthorized: String = "Требуется вход"
+    override val ynisonV1IncompatibleNotice: String =
+        "Активное устройство использует устаревший протокол Ynison v1 — удалённое управление недоступно. Вы можете переключить воспроизведение сюда."
+    override val ynisonDisplacedNotice: String =
+        "Сессия синхронизации вытеснена другим подключением."
+    override val ynisonPausedByProtectionNotice: String =
+        "Облачная синхронизация временно на паузе для защиты аккаунта."
+    override val ynisonUnauthorizedNotice: String =
+        "Войдите в аккаунт Яндекс, чтобы синхронизировать воспроизведение."
+    override val ynisonDisabledNotice: String =
+        "Облачная синхронизация отключена в настройках."
+    override val ynisonReconnect: String = "Переподключиться"
+    override val ynisonRemoteVolume: String = "Громкость устройства"
+    override val cloudSyncSectionTitle: String = "Облачная синхронизация (Яндекс Музыка)"
+    override val cloudSyncEnabledTitle: String = "Облачная синхронизация"
+    override val cloudSyncEnabledSubtitle: String =
+        "Синхронизировать воспроизведение, очередь и громкость с другими устройствами Яндекс Музыки"
+    override val cloudSyncPrivateGroupTitle: String = "Независимый режим (Private Group)"
+    override val cloudSyncPrivateGroupSubtitle: String =
+        "Не ставить на паузу и не зеркалировать воспроизведение других устройств"
+    override val cloudSyncDeviceNameTitle: String = "Имя этого устройства"
+    override val cloudSyncDeviceNamePlaceholder: String = "Например: Мой ноутбук"
+    override val cloudSyncReportPlaysTitle: String = "История прослушиваний и прогресс подкастов"
+    override val cloudSyncReportPlaysSubtitle: String =
+        "Отправлять прослушивания и сохранять позицию подкастов/аудиокниг между устройствами"
+    override val cloudSyncStatusLabel: String = "Статус"
+    override val cloudSyncActiveDeviceLabel: String = "Активное устройство"
+    override val cloudSyncDeviceIdLabel: String = "ID устройства"
+    override val cloudSyncOpenSettings: String = "Настройки синхронизации"
 }

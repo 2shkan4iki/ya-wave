@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -103,10 +104,13 @@ import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.ActiveMixVisual
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -357,6 +361,13 @@ fun DesktopPlayerBar(
     mixTransitionAnimation: Boolean = true,
     positionSecFlow: StateFlow<Float>? = null,
     isAnimationActive: Boolean = true,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -365,6 +376,7 @@ fun DesktopPlayerBar(
     val typo = YaWaveTheme.typography
     val track = player.currentTrack
     var showVolumePopup by remember { mutableStateOf(false) }
+    var showDevicesPopup by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
     var volumePopupHovered by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
@@ -461,8 +473,21 @@ fun DesktopPlayerBar(
         }
     }
 
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val remoteActiveDevice = cloudSync.activeDevice
+        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+            RemoteDeviceBannerStrip(
+                activeDevice = remoteActiveDevice,
+                onOpenDevices = { showDevicesPopup = true },
+                onSwitchHere = onTakeOverHere,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     BoxWithConstraints(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(80.dp)
             .hoverable(barInteraction),
@@ -860,6 +885,68 @@ fun DesktopPlayerBar(
                     hoverBackground = barIconHoverBg,
                     contentDescription = strings.soundSettings,
                 )
+                Box {
+                    val devicesAccent = cloudSync.isRemoteControlling ||
+                        cloudSync.v1IncompatibleActiveDevice ||
+                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                    val devicesConnected = cloudSync.enabled &&
+                        cloudSync.connectionState == CloudSyncConnectionState.Connected
+                    val devicesInteraction = remember { MutableInteractionSource() }
+                    val devicesHovered by devicesInteraction.collectIsHoveredAsState()
+                    val devicesTint = when {
+                        devicesAccent -> colors.controlsColorPrimaryDefaultEnabled
+                        showDevicesPopup -> Color.White
+                        devicesHovered -> barIconHoverTint
+                        devicesConnected -> Color.White.copy(alpha = 0.82f)
+                        else -> barIconTint
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(rightBtnSize)
+                            .clip(CircleShape)
+                            .background(
+                                if (devicesHovered || showDevicesPopup) barIconHoverBg else Color.Transparent,
+                                CircleShape,
+                            )
+                            .hoverable(devicesInteraction)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = devicesInteraction,
+                                indication = null,
+                                onClick = { showDevicesPopup = !showDevicesPopup },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = YnisonIcons.Devices,
+                            contentDescription = strings.ynisonDevicesButtonDesc,
+                            tint = devicesTint,
+                            modifier = Modifier.size(playerIconSize),
+                        )
+                        if (devicesAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 5.dp, end = 5.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
+                    }
+                    YnisonDevicesPopup(
+                        expanded = showDevicesPopup,
+                        cloudSync = cloudSync,
+                        onDismissRequest = { showDevicesPopup = false },
+                        onTakeOverHere = onTakeOverHere,
+                        onTransferTo = onTransferTo,
+                        onDeviceVolumeChange = onDeviceVolumeChange,
+                        onTogglePrivateGroup = onTogglePrivateGroup,
+                        onReconnect = onReconnectSync,
+                        onOpenSettings = onOpenSyncSettings,
+                        preferAbove = true,
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .pointerInput(Unit) {
@@ -1144,6 +1231,7 @@ fun DesktopPlayerBar(
             }
         }
     }
+    }
 }
 
 internal fun miniPlayerTintColor(
@@ -1209,6 +1297,13 @@ fun MiniPlayer(
     mixTransitionAnimation: Boolean = true,
     positionSecFlow: StateFlow<Float>? = null,
     isAnimationActive: Boolean = true,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1219,6 +1314,7 @@ fun MiniPlayer(
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val track = player.currentTrack
+    var showDevicesSheet by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     val trackRgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
     val targetBgColor = remember(trackRgb, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
@@ -1273,12 +1369,22 @@ fun MiniPlayer(
         label = "miniScrubBarHeight",
     )
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val remoteActiveDevice = cloudSync.activeDevice
+        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+            RemoteDeviceBannerStrip(
+                activeDevice = remoteActiveDevice,
+                onOpenDevices = { showDevicesSheet = true },
+                onSwitchHere = onTakeOverHere,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1544,6 +1650,40 @@ fun MiniPlayer(
                             }
                         }
                     }
+            if (cloudSync.enabled) {
+                val devicesAccent = cloudSync.isRemoteControlling ||
+                    cloudSync.v1IncompatibleActiveDevice ||
+                    cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { showDevicesSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = YnisonIcons.Devices,
+                        contentDescription = strings.ynisonDevicesButtonDesc,
+                        tint = if (devicesAccent) {
+                            colors.controlsColorPrimaryDefaultEnabled
+                        } else {
+                            colors.controlsColorPrimaryTextEnabled
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                    if (devicesAccent) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                        )
+                    }
+                }
+            }
             if (track != null) {
                 YaIconButton(
                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
@@ -1616,5 +1756,18 @@ fun MiniPlayer(
                 }
             }
         }
+    }
+
+    if (showDevicesSheet) {
+        YnisonDevicesBottomSheet(
+            cloudSync = cloudSync,
+            onDismissRequest = { showDevicesSheet = false },
+            onTakeOverHere = onTakeOverHere,
+            onTransferTo = onTransferTo,
+            onDeviceVolumeChange = onDeviceVolumeChange,
+            onTogglePrivateGroup = onTogglePrivateGroup,
+            onReconnect = onReconnectSync,
+            onOpenSettings = onOpenSyncSettings,
+        )
     }
 }

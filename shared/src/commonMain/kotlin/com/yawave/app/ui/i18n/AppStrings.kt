@@ -845,6 +845,45 @@ interface AppStrings {
     val qualityLosslessRequiresPlus: String
     val qualityLosslessRequiresPlusHint: String
     val autoDownloadsFreeAccountWarning: String
+
+    // Cloud Sync (Ynison v2)
+    val ynisonDevicesTitle: String
+    val ynisonDevicesButtonDesc: String
+    fun ynisonPlayingOnDevice(name: String): String
+    val ynisonThisDevice: String
+    val ynisonSwitchHere: String
+    val ynisonTransferPlaybackHere: String
+    val ynisonOtherDevices: String
+    val ynisonNoOtherDevices: String
+    val ynisonPrivateGroupHint: String
+    val ynisonStatusConnected: String
+    val ynisonStatusConnecting: String
+    val ynisonStatusReconnecting: String
+    val ynisonStatusDisconnected: String
+    val ynisonStatusDisplaced: String
+    val ynisonStatusV1Incompatible: String
+    val ynisonStatusPausedByProtection: String
+    val ynisonStatusUnauthorized: String
+    val ynisonV1IncompatibleNotice: String
+    val ynisonDisplacedNotice: String
+    val ynisonPausedByProtectionNotice: String
+    val ynisonUnauthorizedNotice: String
+    val ynisonDisabledNotice: String
+    val ynisonReconnect: String
+    val ynisonRemoteVolume: String
+    val cloudSyncSectionTitle: String
+    val cloudSyncEnabledTitle: String
+    val cloudSyncEnabledSubtitle: String
+    val cloudSyncPrivateGroupTitle: String
+    val cloudSyncPrivateGroupSubtitle: String
+    val cloudSyncDeviceNameTitle: String
+    val cloudSyncDeviceNamePlaceholder: String
+    val cloudSyncReportPlaysTitle: String
+    val cloudSyncReportPlaysSubtitle: String
+    val cloudSyncStatusLabel: String
+    val cloudSyncActiveDeviceLabel: String
+    val cloudSyncDeviceIdLabel: String
+    val cloudSyncOpenSettings: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

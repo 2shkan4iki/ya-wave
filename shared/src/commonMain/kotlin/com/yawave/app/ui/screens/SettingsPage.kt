@@ -90,6 +90,8 @@ import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.LocalSplashVisible
+import com.yawave.app.ui.shell.cloudSyncStatusDotColor
+import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
@@ -349,6 +351,177 @@ internal fun GeneralPlaybackSettingsContent(
         title = strings.settingsCensorship,
         onClick = { openSection(SettingsSection.Censorship) },
     )
+
+    CloudSyncSettingsCard(state = state, store = store)
+}
+
+@Composable
+private fun CloudSyncSettingsCard(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val cloudSync = state.cloudSync
+    val cardShape = RoundedCornerShape(16.dp)
+    var deviceNameInput by remember(state.cloudSyncDeviceName) {
+        mutableStateOf(state.cloudSyncDeviceName)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = strings.cloudSyncSectionTitle,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
+
+        SettingItemRow(
+            title = strings.cloudSyncEnabledTitle,
+            description = strings.cloudSyncEnabledSubtitle,
+            toggle = true,
+            checked = state.cloudSyncEnabled,
+            onClick = { store.setCloudSyncEnabled(!state.cloudSyncEnabled) },
+        )
+
+        SettingItemRow(
+            title = strings.cloudSyncPrivateGroupTitle,
+            description = strings.cloudSyncPrivateGroupSubtitle,
+            toggle = true,
+            checked = state.cloudSyncPrivateGroup,
+            enabled = state.cloudSyncEnabled,
+            onClick = { store.setCloudSyncPrivateGroup(!state.cloudSyncPrivateGroup) },
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = strings.cloudSyncDeviceNameTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                YaTextField(
+                    value = deviceNameInput,
+                    onValueChange = { deviceNameInput = it },
+                    placeholder = cloudSync.myDeviceTitle.ifBlank { strings.cloudSyncDeviceNamePlaceholder },
+                    leadingIcon = null,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                val applyInteraction = remember { MutableInteractionSource() }
+                val applyHovered by applyInteraction.collectIsHoveredAsState()
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(
+                            if (applyHovered) colors.controlsColorSecondaryDefaultHovered
+                            else colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                        .hoverable(applyInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = applyInteraction,
+                            indication = null,
+                            onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
+                        )
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.settingsApply,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        SettingItemRow(
+            title = strings.cloudSyncReportPlaysTitle,
+            description = strings.cloudSyncReportPlaysSubtitle,
+            toggle = true,
+            checked = state.cloudSyncReportPlays,
+            onClick = { store.setCloudSyncReportPlays(!state.cloudSyncReportPlays) },
+        )
+
+        // Live status + active device + short ID + Reconnect button
+        val statusColor = cloudSyncStatusDotColor(cloudSync.connectionState, colors)
+        val statusText = cloudSyncStatusLabel(cloudSync.connectionState, strings)
+        val activeDeviceName = cloudSync.activeDevice?.title
+            ?.takeIf { it.isNotBlank() }
+            ?: cloudSync.myDeviceTitle.ifBlank { strings.ynisonThisDevice }
+        val shortDeviceId = cloudSync.myDeviceId.take(8).ifBlank { "—" }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.45f))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusColor),
+                    )
+                    Text(
+                        text = "${strings.cloudSyncStatusLabel}: $statusText",
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "${strings.cloudSyncActiveDeviceLabel}: $activeDeviceName",
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${strings.cloudSyncDeviceIdLabel}: $shortDeviceId",
+                    color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            StorageActionPill(
+                label = strings.ynisonReconnect,
+                enabled = state.cloudSyncEnabled,
+                destructive = false,
+                onClick = store.cloudSyncController::reconnectNow,
+            )
+        }
+    }
 }
 
 @Composable

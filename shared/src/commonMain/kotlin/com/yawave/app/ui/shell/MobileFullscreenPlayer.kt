@@ -46,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,10 +113,13 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaSwitch
+import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.ActiveMixVisual
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -319,6 +323,13 @@ internal fun MobileFullscreenPlayerView(
     lyricsFullscreen: Boolean = false,
     onLyricsFullscreenChange: (Boolean) -> Unit = {},
     topBarDarkContent: Boolean = false,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -328,6 +339,7 @@ internal fun MobileFullscreenPlayerView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
+    var showDevicesSheet by remember { mutableStateOf(false) }
     val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
     val currentPositionProvider by rememberUpdatedState(positionSecProvider)
     val trackRemainingSec by remember(
@@ -508,23 +520,72 @@ internal fun MobileFullscreenPlayerView(
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                     textAlign = TextAlign.Center,
                 )
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (player.sidePanel == PlayerSidePanel.Queue) {
-                                topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
-                            } else {
-                                Color.Transparent
-                            },
-                        )
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                    val devicesAccent = cloudSync.isRemoteControlling ||
+                        cloudSync.v1IncompatibleActiveDevice ||
+                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { showDevicesSheet = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = YnisonIcons.Devices,
+                            contentDescription = strings.ynisonDevicesButtonDesc,
+                            tint = if (devicesAccent) {
+                                colors.controlsColorPrimaryDefaultEnabled
+                            } else {
+                                topBarBaseColor.copy(alpha = 0.88f)
+                            },
+                            modifier = Modifier.size(21.dp),
+                        )
+                        if (devicesAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 7.dp, end = 7.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (player.sidePanel == PlayerSidePanel.Queue) {
+                                    topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                    }
                 }
+            }
+
+            val remoteActiveDevice = cloudSync.activeDevice
+            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+                RemoteDeviceBannerStrip(
+                    activeDevice = remoteActiveDevice,
+                    onOpenDevices = { showDevicesSheet = true },
+                    onSwitchHere = onTakeOverHere,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             // Main Content: Queue / Fullscreen Lyrics / Scrollable Player (with inline lyrics in cover)
@@ -1388,6 +1449,19 @@ internal fun MobileFullscreenPlayerView(
                 }
                 }
             }
+        }
+
+        if (showDevicesSheet) {
+            YnisonDevicesBottomSheet(
+                cloudSync = cloudSync,
+                onDismissRequest = { showDevicesSheet = false },
+                onTakeOverHere = onTakeOverHere,
+                onTransferTo = onTransferTo,
+                onDeviceVolumeChange = onDeviceVolumeChange,
+                onTogglePrivateGroup = onTogglePrivateGroup,
+                onReconnect = onReconnectSync,
+                onOpenSettings = onOpenSyncSettings,
+            )
         }
 
         // Sleep Timer Bottom Sheet Overlay

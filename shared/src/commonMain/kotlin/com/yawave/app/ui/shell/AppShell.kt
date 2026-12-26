@@ -102,6 +102,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.HotkeyKeyCatalog
 import com.yawave.app.ui.state.PlayerSidePanel
+import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SystemMediaAction
 import com.yawave.app.ui.state.WavePlaybackMode
 import com.yawave.app.ui.state.findHotkeyActionForKey
@@ -704,6 +705,15 @@ fun AppShell(
                                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                                 positionSecFlow = store.playbackPositionSec,
                                 isAnimationActive = !state.player.fullscreenOpen,
+                                cloudSync = state.cloudSync,
+                                onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
+                                onTransferTo = store.cloudSyncController::transferPlaybackTo,
+                                onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
+                                onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
+                                onReconnectSync = store.cloudSyncController::reconnectNow,
+                                onOpenSyncSettings = {
+                                    store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
+                                },
                             )
                         }
                         MobileNavbar(
@@ -910,6 +920,15 @@ fun AppShell(
                             mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                             positionSecFlow = store.playbackPositionSec,
                             isAnimationActive = !state.player.fullscreenOpen,
+                            cloudSync = state.cloudSync,
+                            onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
+                            onTransferTo = store.cloudSyncController::transferPlaybackTo,
+                            onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
+                            onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
+                            onReconnectSync = store.cloudSyncController::reconnectNow,
+                            onOpenSyncSettings = {
+                                store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
+                            },
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -1004,6 +1023,16 @@ fun AppShell(
                 onFetchArtistBrief = store::fetchArtistBrief,
                 transitionStartFraction = transitionStartFraction,
                 positionSecFlow = store.playbackPositionSec,
+                cloudSync = state.cloudSync,
+                onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
+                onTransferTo = store.cloudSyncController::transferPlaybackTo,
+                onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
+                onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
+                onReconnectSync = store.cloudSyncController::reconnectNow,
+                onOpenSyncSettings = {
+                    store.setFullscreen(false)
+                    store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
+                },
             )
         }
 

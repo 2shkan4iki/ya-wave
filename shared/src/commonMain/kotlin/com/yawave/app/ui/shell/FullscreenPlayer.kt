@@ -56,6 +56,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -130,6 +131,7 @@ import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.rememberAuraClockState
 import com.yawave.app.ui.components.rememberBeatLevelState
@@ -150,6 +152,8 @@ import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.state.ActiveMixVisual
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.DEFAULT_WAVE_FPS
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
@@ -383,6 +387,13 @@ fun FullscreenPlayer(
     mixTransitionAnimation: Boolean = true,
     positionSecFlow: StateFlow<Float>? = null,
     waveFps: Int = DEFAULT_WAVE_FPS,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
@@ -1016,6 +1027,13 @@ fun FullscreenPlayer(
                     lyricsFullscreen = mobileLyricsFullscreen,
                     onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
                     topBarDarkContent = topBarDarkContent,
+                    cloudSync = cloudSync,
+                    onTakeOverHere = onTakeOverHere,
+                    onTransferTo = onTransferTo,
+                    onDeviceVolumeChange = onDeviceVolumeChange,
+                    onTogglePrivateGroup = onTogglePrivateGroup,
+                    onReconnectSync = onReconnectSync,
+                    onOpenSyncSettings = onOpenSyncSettings,
                 )
             } else {
                 DesktopFullscreenContent(
@@ -1048,6 +1066,13 @@ fun FullscreenPlayer(
                     onSelectQueueIndex = onSelectQueueIndex,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
+                    cloudSync = cloudSync,
+                    onTakeOverHere = onTakeOverHere,
+                    onTransferTo = onTransferTo,
+                    onDeviceVolumeChange = onDeviceVolumeChange,
+                    onTogglePrivateGroup = onTogglePrivateGroup,
+                    onReconnectSync = onReconnectSync,
+                    onOpenSyncSettings = onOpenSyncSettings,
                 )
             }
         }
@@ -1082,7 +1107,17 @@ private fun DesktopFullscreenContent(
     onSelectQueueIndex: (Int) -> Unit,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
+    cloudSync: CloudSyncUiState = CloudSyncUiState(),
+    onTakeOverHere: () -> Unit = {},
+    onTransferTo: (String) -> Unit = {},
+    onDeviceVolumeChange: (String, Float) -> Unit = { _, _ -> },
+    onTogglePrivateGroup: (Boolean) -> Unit = {},
+    onReconnectSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
 ) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    var showDevicesPopup by remember { mutableStateOf(false) }
     val track = player.currentTrack
     val hasSide = player.sidePanel == PlayerSidePanel.Queue || player.sidePanel == PlayerSidePanel.Lyrics
     val posterSize = if (maxWidth < 960.dp) 340.dp else 400.dp
@@ -1199,13 +1234,90 @@ private fun DesktopFullscreenContent(
             }
         }
 
-        // Top-right close button (chevron down)
-        FullscreenCloseButton(
-            onClick = onClose,
+        // Top-center remote device banner when controlling another device
+        val remoteActiveDevice = cloudSync.activeDevice
+        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+            RemoteDeviceBannerStrip(
+                activeDevice = remoteActiveDevice,
+                onOpenDevices = { showDevicesPopup = true },
+                onSwitchHere = onTakeOverHere,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 32.dp),
+            )
+        }
+
+        // Top-right controls: Devices + Close button (chevron down)
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 32.dp, end = 36.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box {
+                val devicesAccent = cloudSync.isRemoteControlling ||
+                    cloudSync.v1IncompatibleActiveDevice ||
+                    cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                val devicesInteraction = remember { MutableInteractionSource() }
+                val devicesHovered by devicesInteraction.collectIsHoveredAsState()
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (devicesHovered || showDevicesPopup) {
+                                Color.White.copy(alpha = 0.22f)
+                            } else {
+                                Color.White.copy(alpha = 0.12f)
+                            },
+                            CircleShape,
+                        )
+                        .hoverable(devicesInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = devicesInteraction,
+                            indication = null,
+                            onClick = { showDevicesPopup = !showDevicesPopup },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = YnisonIcons.Devices,
+                        contentDescription = strings.ynisonDevicesButtonDesc,
+                        tint = if (devicesAccent) {
+                            colors.controlsColorPrimaryDefaultEnabled
+                        } else {
+                            Color.White.copy(alpha = 0.88f)
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                    if (devicesAccent) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                        )
+                    }
+                }
+                YnisonDevicesPopup(
+                    expanded = showDevicesPopup,
+                    cloudSync = cloudSync,
+                    onDismissRequest = { showDevicesPopup = false },
+                    onTakeOverHere = onTakeOverHere,
+                    onTransferTo = onTransferTo,
+                    onDeviceVolumeChange = onDeviceVolumeChange,
+                    onTogglePrivateGroup = onTogglePrivateGroup,
+                    onReconnect = onReconnectSync,
+                    onOpenSettings = onOpenSyncSettings,
+                    preferAbove = false,
+                )
+            }
+            FullscreenCloseButton(onClick = onClose)
+        }
     }
 }
 
