@@ -6,6 +6,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -61,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -142,6 +144,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
+import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
@@ -155,6 +158,8 @@ import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
 import com.yawave.app.ui.components.nextHoverState
+import com.yawave.app.ui.components.rememberAuraClockState
+import com.yawave.app.ui.components.rememberBeatLevelState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
@@ -163,14 +168,17 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.MobileTopBarWaveContextPill
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
 import com.yawave.app.ui.shell.rememberPlaybackPositionProvider
 import com.yawave.app.ui.shell.rememberSmoothPlaybackProgressState
 import com.yawave.app.ui.shell.rememberTrackSwipeController
 import com.yawave.app.ui.shell.rememberTransitionStartFraction
+import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -670,13 +678,12 @@ fun WavePage(
     val lightMode = state.effectiveLightMode || LocalLightMode.current
     val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
     val showCoverBackdrop = !hasClipBackdrop && state.waveTrackCover && resolvedCoverUrl != null
-    val activeCutoutUrls = if (!hasClipBackdrop && !showCoverBackdrop) silhouetteCutoutUrls else emptyList()
-    val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
-        (state.waveTrackCover && resolvedCoverUrl != null)
+    val activeCutoutUrls = if (!hasClipBackdrop) silhouetteCutoutUrls else emptyList()
+    val hasMediaBackdrop = hasClipBackdrop || showCoverBackdrop
     val stagePalette = resolveWaveSurfacePalette(
         isDark = isDark,
         hasMediaBackdrop = hasMediaBackdrop,
-        isWinter = state.isNewYearThemeActive,
+        isWinter = state.isNewYearThemeActive && !hasMediaBackdrop,
     )
     val wheelPalette = resolveWaveSurfacePalette(
         isDark = isDark,
@@ -879,7 +886,7 @@ fun WavePage(
                     ) {
                         val hasCutoutHero = activeCutoutUrls.isNotEmpty()
                         val showMobileStageCover = currentTrack != null &&
-                            (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover) || hasCutoutHero)
+                            (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover) || (hasCutoutHero && !state.waveTrackCover))
 
                         if (hasCutoutHero) {
                             val wheelReserve = if (wave.wheel.isNotEmpty()) stageMetrics.wheelHeight else 0.dp
@@ -1481,6 +1488,61 @@ fun WavePage(
                     else -> 4.dp
                 }
 
+                var pendingDesktopCoverSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+                var desktopLastTrackId by remember { mutableStateOf(currentTrack?.id) }
+                var desktopLastTrackIndex by remember { mutableIntStateOf(state.player.index) }
+                var desktopOutgoingCover by remember { mutableStateOf(currentTrack?.cover) }
+                var desktopIncomingCover by remember { mutableStateOf(currentTrack?.cover) }
+                var desktopSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+                val desktopCoverSpinAnim = remember { Animatable(1f) }
+                val desktopSpinActive = !lightMode &&
+                    !state.player.fullscreenOpen &&
+                    !state.showOnboarding &&
+                    state.activeModal == null &&
+                    !state.trailerSheet.open &&
+                    !LocalSplashVisible.current
+
+                LaunchedEffect(currentTrack?.id) {
+                    val dir = resolveMiniPlayerCoverSpinDirection(
+                        prevTrackId = desktopLastTrackId,
+                        nextTrackId = currentTrack?.id,
+                        prevIndex = desktopLastTrackIndex,
+                        nextIndex = state.player.index,
+                        queueIds = state.player.queue.map { it.id },
+                        explicitSwipeDir = pendingDesktopCoverSpinDir,
+                    )
+                    pendingDesktopCoverSpinDir = null
+                    desktopLastTrackId = currentTrack?.id
+                    desktopLastTrackIndex = state.player.index
+                    if (dir != null && desktopSpinActive) {
+                        val currentShown = if (desktopCoverSpinAnim.value >= 0.5f) desktopIncomingCover else desktopOutgoingCover
+                        desktopOutgoingCover = currentShown
+                        desktopIncomingCover = currentTrack?.cover
+                        desktopSpinDir = dir
+                        desktopCoverSpinAnim.snapTo(0f)
+                        desktopCoverSpinAnim.animateTo(
+                            targetValue = 0.5f,
+                            animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+                        )
+                        desktopCoverSpinAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                        )
+                    } else {
+                        desktopOutgoingCover = currentTrack?.cover
+                        desktopIncomingCover = currentTrack?.cover
+                        desktopCoverSpinAnim.snapTo(1f)
+                    }
+                }
+                LaunchedEffect(currentTrack?.id, currentTrack?.cover) {
+                    if (currentTrack?.id == desktopLastTrackId) {
+                        desktopIncomingCover = currentTrack?.cover
+                        if (desktopCoverSpinAnim.value >= 1f) {
+                            desktopOutgoingCover = currentTrack?.cover
+                        }
+                    }
+                }
+
                 // Top source label / ContextPill (matches yamusic-rs wave.slint ContextPill)
                 if (showContextPill) {
                     WaveContextPill(
@@ -1613,15 +1675,19 @@ fun WavePage(
                         animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                         label = "waveCoverHoverScale",
                     )
-                    CoverImage(
-                        url = currentTrack.cover,
-                        size = layout.coverSize,
-                        cornerRadius = 10.dp,
-                        requestPx = 200,
+                    val showDesktopOutgoing by remember { derivedStateOf { desktopCoverSpinAnim.value < 0.5f } }
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .offset(y = layout.coverY)
-                            .scale(coverScale)
+                            .size(layout.coverSize)
+                            .graphicsLayer {
+                                val spinFrame = evaluateMiniPlayerCoverSpin(desktopCoverSpinAnim.value, desktopSpinDir)
+                                rotationY = spinFrame.rotationYDeg
+                                scaleX = coverScale * spinFrame.scale
+                                scaleY = coverScale * spinFrame.scale
+                                cameraDistance = 8.5f * this.density
+                            }
                             .then(
                                 if (activeCutoutUrls.isNotEmpty()) {
                                     Modifier.shadow(
@@ -1643,7 +1709,25 @@ fun WavePage(
                                     store.setFullscreen(true)
                                 }
                             },
-                    )
+                    ) {
+                        CoverImage(
+                            url = desktopIncomingCover,
+                            size = layout.coverSize,
+                            cornerRadius = 10.dp,
+                            requestPx = 200,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = if (desktopCoverSpinAnim.value >= 0.5f || desktopOutgoingCover == desktopIncomingCover) 1f else 0f
+                            },
+                        )
+                        if (showDesktopOutgoing && desktopOutgoingCover != desktopIncomingCover) {
+                            CoverImage(
+                                url = desktopOutgoingCover,
+                                size = layout.coverSize,
+                                cornerRadius = 10.dp,
+                                requestPx = 200,
+                            )
+                        }
+                    }
 
                     // Translucent pill bar: [Volume] [Dislike] [   Track Title   ] [Like] [More ...]
                     Row(
@@ -1822,7 +1906,10 @@ fun WavePage(
                 ) {
                     YaIconButton(
                         icon = YaIconId.Prev,
-                        onClick = store::prevTrack,
+                        onClick = {
+                            pendingDesktopCoverSpinDir = MiniPlayerCoverSpinDirection.Right
+                            store.prevTrack()
+                        },
                         onHoldRepeat = { store.seekBy(-0.5f) },
                         enabled = state.player.index > 0,
                         size = 40.dp,
@@ -1839,7 +1926,10 @@ fun WavePage(
                     )
                     YaIconButton(
                         icon = YaIconId.Next,
-                        onClick = store::nextTrack,
+                        onClick = {
+                            pendingDesktopCoverSpinDir = MiniPlayerCoverSpinDirection.Left
+                            store.nextTrack()
+                        },
                         onHoldRepeat = { store.seekBy(0.5f) },
                         enabled = currentTrack != null,
                         size = 40.dp,
@@ -2856,6 +2946,17 @@ private fun WaveBackgroundLayers(
             !LocalSplashVisible.current
         val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
         val showCover = !hasClipBackdrop && state.waveTrackCover && coverUrl != null
+        val showMediaBeatAura = !lightMode && state.waveAuraPulse && (hasClipBackdrop || showCover)
+        val beatLevelState = rememberBeatLevelState(
+            active = showMediaBeatAura && waveBackdropActive,
+            isPlaying = state.player.isPlaying,
+            sharpnessPercent = beatSharpnessPercent,
+            targetFps = state.waveFps,
+        )
+        val auraTimeState = rememberAuraClockState(
+            active = showMediaBeatAura && waveBackdropActive && state.player.isPlaying,
+            targetFps = state.waveFps,
+        )
 
         val topScrimBrush = remember {
             Brush.verticalGradient(
@@ -3106,7 +3207,42 @@ private fun WaveBackgroundLayers(
             }
         }
 
-        if (state.isNewYearThemeActive && !lightMode) {
+        if (showMediaBeatAura) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = stageStartDp),
+            ) {
+                BeatAuraCanvas(
+                    baseColor = state.player.currentTrack?.color ?: accentRgb,
+                    bassLevelProvider = { beatLevelState.value },
+                    timeSecProvider = { auraTimeState.value },
+                    intensity = 0.58f,
+                    centerXFraction = if (stageStartFraction > 0f) 0.5f else centerXFraction,
+                    centerYFraction = centerYFraction,
+                    isWinter = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (stageStartFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .width(fadeWidthDp)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.00f to baseBg,
+                                    0.16f to baseBg.copy(alpha = 0.95f),
+                                    0.38f to baseBg.copy(alpha = 0.74f),
+                                    0.66f to baseBg.copy(alpha = 0.40f),
+                                    1.00f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                }
+            }
+        }
+
+        if (state.isNewYearThemeActive && !lightMode && !showMediaBeatAura) {
             WinterSnowOverlay(
                 animate = state.waveMotion,
                 smoothMotion = state.smoothMotion,
@@ -4056,7 +4192,7 @@ private fun MobileHorizontalWaveArcWheel(
         val slideWPx = areaWPx / perView
         lastSlideWPx = slideWPx
 
-        val slotWidth = 124.dp
+        val slotWidth = 130.dp
         val slotWidthPx = with(density) { slotWidth.toPx() }
         val firstOrdinal = floor(scrollOffset).toInt() - (perView / 2) - 2
         val slotCount = perView + 5
@@ -4127,8 +4263,8 @@ private fun MobileHorizontalWaveArcWheel(
                             coverColor = item.color,
                             modifier = Modifier
                                 .padding(top = 24.dp)
-                                .requiredWidth(184.dp)
-                                .height(176.dp)
+                                .requiredWidth(216.dp)
+                                .height(204.dp)
                                 .alpha(blobAlpha),
                         )
                     }
@@ -4137,13 +4273,13 @@ private fun MobileHorizontalWaveArcWheel(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            modifier = Modifier.size(60.dp),
+                            modifier = Modifier.size(64.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
                             if (resolvedCover != null) {
                                 val isPreset = item.isPresetIcon()
-                                val iconSize = if (isPreset) 52.dp else 60.dp
+                                val iconSize = if (isPreset) 54.dp else 64.dp
                                 val platformContext = LocalPlatformContext.current
                                 val decodePx = with(density) { iconSize.roundToPx() }.coerceIn(48, 800)
                                 val iconRequest = remember(platformContext, resolvedCover, decodePx) {
@@ -4174,7 +4310,7 @@ private fun MobileHorizontalWaveArcWheel(
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(60.dp)
+                                        .size(64.dp)
                                         .clip(CircleShape)
                                         .background(palette.wheelFallbackBg)
                                         .then(

@@ -88,6 +88,7 @@ import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.ui.SyncRoomControlsContent
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
@@ -1395,19 +1396,18 @@ internal fun AppearanceSettingsContent(
         )
     }
 
-    val waveMediaActive = state.waveVideoClips || state.waveTrackCover
     SettingSectionGroup(title = strings.settingsMyWaveScreenGroup) {
         SettingItemRow(
             title = strings.settingsWaveAuraPulse,
             description = strings.settingsWaveAuraPulseDesc,
             toggle = true,
             checked = state.waveAuraPulse,
-            enabled = !waveMediaActive,
+            enabled = true,
             onClick = { store.setWaveAuraPulse(!state.waveAuraPulse) },
         )
 
         AnimatedVisibility(
-            visible = state.waveAuraPulse && !waveMediaActive,
+            visible = state.waveAuraPulse,
             enter = expandVertically(tween(220)) + fadeIn(tween(220)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
         ) {
@@ -1480,7 +1480,7 @@ private fun WaveAppearancePreview(
     }
     val showCover = state.waveTrackCover && !state.player.currentTrack?.cover.isNullOrBlank()
     val previewBg = when {
-        state.isNewYearThemeActive -> WinterPalette.DarkBaseBg
+        state.isNewYearThemeActive && !showCover -> WinterPalette.DarkBaseBg
         YaWaveTheme.isDark -> Color(0xFF0A0A0C)
         else -> Color(0xFF141418)
     }
@@ -1507,6 +1507,18 @@ private fun WaveAppearancePreview(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.48f)),
             )
+            if (state.waveAuraPulse && !state.effectiveLightMode) {
+                BeatAuraCanvas(
+                    baseColor = state.player.currentTrack?.color ?: previewRgb,
+                    bassLevelProvider = { 0.45f },
+                    timeSecProvider = { 0f },
+                    centerXFraction = 0.5f,
+                    centerYFraction = 0.52f,
+                    intensity = 0.58f,
+                    isWinter = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else {
             val insideOnboarding = LocalInsideOnboarding.current
             val previewActive = isWaveAppearancePreviewActive(

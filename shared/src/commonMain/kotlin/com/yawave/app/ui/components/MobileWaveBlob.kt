@@ -34,7 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Renders the vertical-leaning 3D volumetric glowing dome/capsule (184x176 dp) underneath mobile
+ * Renders the vertical-leaning 3D volumetric glowing dome/capsule (216x204 dp) underneath mobile
  * wave wheel entity cards, illuminated from top-right (0.84, -0.54) with a razor-thin crisp
  * top-right specular contour, vivid right-side body glow, deeply diffused left/bottom-left
  * shadow, and smoothstep bottom dissolve above the navigation bar.
@@ -44,8 +44,8 @@ import kotlinx.coroutines.withContext
  * synchronous per-color CPU bitmap rendering on the Main thread.
  */
 internal object MobileWaveBlobCache {
-    internal const val WIDTH_DP = 184f
-    internal const val HEIGHT_DP = 176f
+    internal const val WIDTH_DP = 216f
+    internal const val HEIGHT_DP = 204f
     internal const val DENSITY = 2f
 
     internal data class BlobMasks(
@@ -84,12 +84,12 @@ internal object MobileWaveBlobCache {
     internal fun renderMasks(): BlobMasks {
         val w = (WIDTH_DP * DENSITY).toInt()
         val h = (HEIGHT_DP * DENSITY).toInt()
-        val x0 = (WIDTH_DP * 0.50f + 3f) * DENSITY
-        val y0 = 66f * DENSITY
-        val x1 = (WIDTH_DP * 0.50f - 7f) * DENSITY
-        val y1 = 118f * DENSITY
-        val r0 = 64f * DENSITY
-        val r1 = 58f * DENSITY
+        val x0 = (WIDTH_DP * 0.50f + 4f) * DENSITY
+        val y0 = 76f * DENSITY
+        val x1 = (WIDTH_DP * 0.50f - 8f) * DENSITY
+        val y1 = 136f * DENSITY
+        val r0 = 76f * DENSITY
+        val r1 = 68f * DENSITY
         val vx = x1 - x0
         val vy = y1 - y0
         val vLen2 = vx * vx + vy * vy
@@ -102,12 +102,12 @@ internal object MobileWaveBlobCache {
         for (py in 0 until h) {
             val y = py + 0.5f
             val dyDp = y / DENSITY
-            val uy = (dyDp / 158f).coerceIn(0f, 1f)
-            val yFadeRaw = (1f - ((dyDp - 48f) / 116f).coerceIn(0f, 1f))
+            val uy = (dyDp / 184f).coerceIn(0f, 1f)
+            val yFadeRaw = (1f - ((dyDp - 56f) / 136f).coerceIn(0f, 1f))
             val yFade = yFadeRaw * yFadeRaw * (3f - 2f * yFadeRaw)
-            val botSoft = max(0f, (dyDp - 96f) / 56f)
+            val botSoft = max(0f, (dyDp - 112f) / 64f)
             val botSoftTerm = 22f * botSoft.toDouble().pow(1.35).toFloat()
-            val edgeY = minOf(py / (2f * DENSITY), (h - 1 - py) / (14f * DENSITY))
+            val edgeY = minOf(py / (2f * DENSITY), (h - 1 - py) / (16f * DENSITY))
 
             for (px in 0 until w) {
                 val x = px + 0.5f
@@ -140,7 +140,7 @@ internal object MobileWaveBlobCache {
                     val diag = (0.58f * ux + 0.42f * (1f - uy)).coerceIn(0f, 1f)
                     val leftFadeRaw = ((ux - 0.03f) / 0.48f).coerceIn(0f, 1f)
                     val leftFade = leftFadeRaw * leftFadeRaw * (3f - 2f * leftFadeRaw)
-                    val edgeX = minOf(px / (12f * DENSITY), (w - 1 - px) / (4f * DENSITY))
+                    val edgeX = minOf(px / (14f * DENSITY), (w - 1 - px) / (5f * DENSITY))
                     val boxGuard = minOf(edgeX, edgeY).coerceIn(0f, 1f)
                     val a = (cover * yFade * (0.18f + 0.82f * leftFade) * boxGuard).coerceIn(0f, 1f)
                     if (a > 0f) {

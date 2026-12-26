@@ -465,13 +465,7 @@ internal class SettingsController(
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
-        store._state.update {
-            if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
-                it
-            } else {
-                it.copy(waveAuraPulse = enabled)
-            }
-        }
+        store._state.update { it.copy(waveAuraPulse = enabled) }
         syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
@@ -481,7 +475,6 @@ internal class SettingsController(
             it.copy(
                 waveVideoClips = enabled,
                 waveLiveAura = if (enabled) false else it.waveLiveAura,
-                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
             )
         }
         store.persistSettingsNow()
@@ -498,7 +491,6 @@ internal class SettingsController(
             it.copy(
                 waveTrackCover = enabled,
                 waveLiveAura = if (enabled) false else it.waveLiveAura,
-                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
             )
         }
         store.persistSettingsNow()
