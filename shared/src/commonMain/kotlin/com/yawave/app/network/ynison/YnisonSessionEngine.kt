@@ -960,15 +960,22 @@ class YnisonSessionEngine(
                 shouldStopLocal = true
             }
             !wasActive && nowActive -> {
-                val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
-                if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
-                    shouldAdoptHandover = true
+                val pendingLocal = stateLock.withLock { lastPublishedLocalSnapshot }
+                if (versionTracker.hasPendingQueueEdit(now) && pendingLocal != null) {
+                    publishSnapshotAfterTakeover = pendingLocal
+                } else {
+                    val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
+                    if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
+                        shouldAdoptHandover = true
+                    }
                 }
             }
             wasActive && nowActive && event.isHandover -> {
-                val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
-                if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
-                    shouldAdoptHandover = true
+                if (!versionTracker.hasPendingQueueEdit(now)) {
+                    val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
+                    if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
+                        shouldAdoptHandover = true
+                    }
                 }
             }
         }

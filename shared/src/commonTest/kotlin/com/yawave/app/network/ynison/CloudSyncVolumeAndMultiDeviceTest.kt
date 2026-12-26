@@ -1,11 +1,21 @@
 package com.yawave.app.network.ynison
 
+import com.yawave.app.network.SubscriptionTier
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
+import com.yawave.app.network.model.Track
+import com.yawave.app.ui.state.AppSettingsStorage
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SimultaneousDriftAction
 import com.yawave.app.ui.state.computeSimultaneousDriftAction
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -205,5 +215,171 @@ class CloudSyncVolumeAndMultiDeviceTest {
         assertIs<SimultaneousDriftAction.Seek>(seek)
         assertEquals(10.0f, seek.targetSec, 0.001f)
         assertEquals(1.25f, seek.resetSpeed, 0.001f)
+    }
+
+    @Test
+    fun handleFullStateWithHandoverDuringPendingQueueEditDoesNotAdoptHandover() = runTest {
+        var nowMs = 20_000L
+        val connector = FakeConnector()
+        var adoptCount = 0
+        val countingBridge = object : YnisonLocalPlayerBridge by NoopBridge {
+            override suspend fun onAdoptHandoverQueue(
+                adopted: AdoptedRemoteQueue,
+                positionMs: Long,
+                durationMs: Long,
+                paused: Boolean,
+                speed: Double,
+            ) {
+                adoptCount++
+            }
+        }
+        val engine = YnisonSessionEngine(
+            scope = backgroundScope,
+            connector = connector,
+            bridge = countingBridge,
+            clockMs = { nowMs },
+        )
+
+        val myProfile = YnisonDeviceProfile(
+            deviceId = "dev-me",
+            title = "Me",
+            type = YnisonDeviceType.WEB_DESKTOP,
+            connectionType = YnisonConnectionType.STANDARD,
+        )
+        engine.start(
+            tokenProvider = { "tok" },
+            profileProvider = { myProfile },
+            initialLocalProvider = { null },
+            initialVolumeProvider = { 0.8 },
+        )
+        runCurrent()
+
+        val socket = connector.sockets.single()
+        val initialPlayerState = YnisonPlayerState(
+            playingStatus = YnisonPlayingStatus(
+                progressMs = 0L,
+                durationMs = 180_000L,
+                paused = false,
+                playbackSpeed = 1.0,
+            ),
+            queue = YnisonQueue.WaveQueue(
+                currentPlayableIndex = 0,
+                livePlayableIndex = 1,
+                playableList = listOf(YnisonTrackPlayable(YnisonTrackRef("t1", "alb-1"))),
+                trackSources = listOf(
+                    YnisonTrackSourceEntry(
+                        key = 0,
+                        source = YnisonTrackSource.PhonotekaSource(YnisonPhonotekaEntity.Album("alb-1")),
+                    ),
+                ),
+            ),
+        )
+        // Become active initially
+        socket.emit(
+            YnisonV2Event.FullState(
+                rid = "r-init",
+                fullState = YnisonFullState(
+                    activeDeviceId = "dev-me",
+                    devices = listOf(device("dev-me", 0.8)),
+                    playerState = YnisonPlayerStateSnapshot(
+                        state = initialPlayerState,
+                        version = YnisonStateVersion(revision = "rev-init", actionTimestampMs = nowMs),
+                    ),
+                ),
+                isHandover = false,
+            ),
+        )
+        runCurrent()
+        assertTrue(engine.snapshot.value.isActive)
+        val initialAdopts = adoptCount
+
+        // Publish a local manual track change (marks pending queue edit in versionTracker)
+        nowMs += 200L
+        engine.publishLocalState(
+            LocalPlaybackSnapshot(
+                queue = listOf(
+                    Track(id = "t1", title = "T1", artists = "A", albumId = "alb-1", durationMs = 180_000L),
+                    Track(id = "t2", title = "T2", artists = "A", albumId = "alb-1", durationMs = 200_000L),
+                ),
+                index = 1,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 200_000L,
+            ),
+        )
+        runCurrent()
+
+        // Server echoes FullState with isHandover = true and rewritten revision while pending queue edit is active
+        nowMs += 150L
+        socket.emit(
+            YnisonV2Event.FullState(
+                rid = "r-echo",
+                fullState = YnisonFullState(
+                    activeDeviceId = "dev-me",
+                    devices = listOf(device("dev-me", 0.8)),
+                    playerState = YnisonPlayerStateSnapshot(
+                        state = initialPlayerState,
+                        version = YnisonStateVersion(revision = "rev-server-rewritten", actionTimestampMs = nowMs + 10L),
+                    ),
+                ),
+                isHandover = true,
+            ),
+        )
+        runCurrent()
+        assertEquals(initialAdopts, adoptCount)
+
+        engine.stop()
+    }
+
+    @Test
+    fun setDevForceHasPlusOverridesRuntimeTierAndClampsQualityWithoutPersisting() = runTest {
+        var saveCount = 0
+        var stored = PersistedSettings(audioQuality = 0)
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = stored
+            override fun save(settings: PersistedSettings) {
+                saveCount++
+                stored = settings
+            }
+        }
+        val api = YaMusicApi()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(plus = PlusInfo(hasPlus = true)),
+            settingsStorage = storage,
+            initialStatusVerified = true,
+            enableCloudSync = false,
+        )
+
+        assertNull(store.state.value.devForceHasPlus)
+        assertTrue(store.state.value.hasPlus)
+        assertEquals(SubscriptionTier.Plus, store.state.value.subscriptionTier)
+        assertEquals(0, store.state.value.audioQuality)
+
+        val savesBefore = saveCount
+        store.setDevForceHasPlus(false)
+        assertEquals(false, store.state.value.devForceHasPlus)
+        assertFalse(store.state.value.hasPlus)
+        assertEquals(SubscriptionTier.Free, store.state.value.subscriptionTier)
+        assertEquals(1, store.state.value.audioQuality)
+        assertEquals(1, api.quality)
+        assertEquals(savesBefore, saveCount)
+        assertEquals(0, stored.audioQuality)
+
+        // Background account status refresh must not clobber the active DevTools override
+        store.updateAccountStatus(AccountStatusResult(plus = PlusInfo(hasPlus = true)), verified = true)
+        assertEquals(false, store.state.value.devForceHasPlus)
+        assertFalse(store.state.value.hasPlus)
+        assertEquals(SubscriptionTier.Free, store.state.value.subscriptionTier)
+
+        // Clearing override restores realSubscriptionTier
+        store.setDevForceHasPlus(null)
+        assertNull(store.state.value.devForceHasPlus)
+        assertTrue(store.state.value.hasPlus)
+        assertEquals(SubscriptionTier.Plus, store.state.value.subscriptionTier)
+        assertEquals(savesBefore, saveCount)
+
+        store.release()
     }
 }

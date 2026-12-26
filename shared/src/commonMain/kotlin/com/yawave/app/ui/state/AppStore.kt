@@ -242,6 +242,7 @@ class AppStore(
         settingsStorage?.load()?.normalized() ?: PersistedSettings()
     private val initialTier: SubscriptionTier =
         initialAccount.resolveSubscriptionTier(initialStatusVerified)
+    internal var realSubscriptionTier: SubscriptionTier = initialTier
     private val initialUiAudioQuality: Int =
         if (initialTier == SubscriptionTier.Free && initialSettings.audioQuality == 0) {
             1
@@ -499,6 +500,8 @@ class AppStore(
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
     private var crossfadeActiveUntilMs: Long = 0L
+
+    internal fun isCrossfadeActive(): Boolean = currentEpochMillis() < crossfadeActiveUntilMs
     private var bufferingStartedAtMs: Long = 0L
     private var mixVisualGen: Long = 0L
     private var mixVisualClearJob: Job? = null
@@ -763,23 +766,29 @@ class AppStore(
     fun updateAccountStatus(accountStatus: AccountStatusResult, verified: Boolean = true) {
         if (released) return
         val tier = accountStatus.resolveSubscriptionTier(verified)
+        realSubscriptionTier = tier
+        val effectiveTier = when (_state.value.devForceHasPlus) {
+            true -> SubscriptionTier.Plus
+            false -> SubscriptionTier.Free
+            null -> tier
+        }
         val newDisplayName = accountStatus.account?.displayName?.takeIf { it.isNotBlank() }
         val newLogin = accountStatus.account?.login?.takeIf { it.isNotBlank() }
         val resolvedName = newDisplayName ?: newLogin
         _state.update { st ->
-            val clampedQuality = if (tier == SubscriptionTier.Free && st.audioQuality == 0) 1 else st.audioQuality
+            val clampedQuality = if (effectiveTier == SubscriptionTier.Free && st.audioQuality == 0) 1 else st.audioQuality
             st.copy(
-                subscriptionTier = tier,
-                hasPlus = tier == SubscriptionTier.Plus,
+                subscriptionTier = effectiveTier,
+                hasPlus = effectiveTier == SubscriptionTier.Plus,
                 audioQuality = clampedQuality,
                 accountName = resolvedName ?: st.accountName,
                 accountLogin = newLogin ?: st.accountLogin,
             )
         }
-        api.setSubscriptionTier(tier)
+        api.setSubscriptionTier(effectiveTier)
         val curQuality = _state.value.audioQuality
-        api.quality = if (!tier.isConfirmedPlus && curQuality == 0) 1 else curQuality
-        if (tier != SubscriptionTier.Plus) {
+        api.quality = if (!effectiveTier.isConfirmedPlus && curQuality == 0) 1 else curQuality
+        if (effectiveTier != SubscriptionTier.Plus) {
             if (preloadedNext?.isLocal == false || preloadNextJob?.isActive == true) {
                 clearPreloadedNext()
             }
@@ -2035,6 +2044,7 @@ class AppStore(
     fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
     fun setPlayerVideoClips(enabled: Boolean) = settingsController.setPlayerVideoClips(enabled)
     fun setDevForceNewYearTheme(value: Boolean?) = settingsController.setDevForceNewYearTheme(value)
+    fun setDevForceHasPlus(override: Boolean?) = settingsController.setDevForceHasPlus(override)
     fun setDevShowPerfOverlay(enabled: Boolean) = settingsController.setDevShowPerfOverlay(enabled)
     fun setDevDisableProgressiveBlur(enabled: Boolean) = settingsController.setDevDisableProgressiveBlur(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
@@ -2638,6 +2648,15 @@ class AppStore(
                 ),
             )
         }
+        if (!trailerMode) {
+            if (prevTrack != null && prevPlaying && prevTrack.id != current.id) {
+                cloudSyncController.onLocalTrackEnded(
+                    reason = PlayChangeReason.OTHER_TRACK,
+                    positionMs = (prevPosSec * 1000f).toLong().coerceAtLeast(0L),
+                )
+            }
+            cloudSyncController.onLocalPlaybackInitiated()
+        }
         val manualPrevTrack = prevTrack?.takeIf {
             prevPlaying && !trailerMode && audioPlayer != null && it.id != current.id
         }
@@ -2696,13 +2715,6 @@ class AppStore(
             waveController.onNonWaveQueueStarted(sourceTarget = sourceTarget, trackId = current.id)
         }
         if (!trailerMode) {
-            if (prevTrack != null && prevPlaying && prevTrack.id != current.id) {
-                cloudSyncController.onLocalTrackEnded(
-                    reason = PlayChangeReason.OTHER_TRACK,
-                    positionMs = (prevPosSec * 1000f).toLong().coerceAtLeast(0L),
-                )
-            }
-            cloudSyncController.onLocalPlaybackInitiated()
             cloudSyncController.onLocalTrackStarted(
                 track = current,
                 positionMs = 0L,
@@ -3199,7 +3211,7 @@ class AppStore(
                 positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
             )
             selectQueueIndexWithOptionalManualDjMix(nextIdx, recordFeedback = false)
-            cloudSyncController.onLocalStateChanged()
+            notifyCloudSyncAfterLocalQueueSelection(fromCloudSync)
         } else if (p.isWaveQueue) {
             recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
@@ -3228,7 +3240,7 @@ class AppStore(
             positionMs = (_playbackPositionSec.value * 1000f).toLong().coerceAtLeast(0L),
         )
         selectQueueIndexWithOptionalManualDjMix(prevIdx, recordFeedback = true)
-        cloudSyncController.onLocalStateChanged()
+        notifyCloudSyncAfterLocalQueueSelection(fromCloudSync)
     }
 
     fun selectQueueIndex(index: Int, fromCloudSync: Boolean = false) {
@@ -3261,7 +3273,20 @@ class AppStore(
             )
         }
         selectQueueIndexWithOptionalManualDjMix(index, recordFeedback = true)
-        cloudSyncController.onLocalStateChanged()
+        notifyCloudSyncAfterLocalQueueSelection(fromCloudSync)
+    }
+
+    private fun notifyCloudSyncAfterLocalQueueSelection(fromCloudSync: Boolean) {
+        val st = _state.value
+        if (!fromCloudSync &&
+            !cloudSyncController.isRemoteControlling &&
+            st.cloudSyncEnabled &&
+            st.cloudSync.activeDevice?.isSelf != true
+        ) {
+            cloudSyncController.onLocalPlaybackInitiated()
+        } else {
+            cloudSyncController.onLocalStateChanged()
+        }
     }
 
     private fun computeSafeCueInSec(rawCueInSec: Float, track: Track?, fadeSec: Float): Float {
@@ -3322,6 +3347,20 @@ class AppStore(
                 outgoingBpm = liveBpm ?: skipPlan?.outgoingBpm,
                 incomingBpm = skipPlan?.incomingBpm,
                 incomingGainTrim = if (st.normalizeVolume) 1.0f else skipPlan?.incomingGainTrim,
+                restartMixVisual = true,
+            )
+        } else if (index in p.queue.indices &&
+            !st.djMix &&
+            st.crossfade &&
+            p.isPlaying &&
+            !p.trailerMode &&
+            p.currentTrack?.let { cur -> p.queue[index].id != cur.id } == true
+        ) {
+            selectQueueIndexInternal(
+                index = index,
+                recordFeedback = recordFeedback,
+                crossfadeSec = st.crossfadeSecs.toFloat().coerceIn(1f, 3f),
+                djMode = false,
                 restartMixVisual = true,
             )
         } else {
@@ -8673,6 +8712,35 @@ class AppStore(
         } else {
             emptyList()
         }
+        val prevPlayer = _state.value.player
+        val alreadyPlayingSameTrack = !paused &&
+            prevPlayer.isPlaying &&
+            prevPlayer.currentTrack?.id == current.id &&
+            activeAudioGen == playbackGeneration &&
+            (isCrossfadeActive() || kotlin.math.abs(_playbackPositionSec.value - posSec) <= 4.0f)
+        if (alreadyPlayingSameTrack) {
+            audioPlayer?.setPlaybackRate(safeSpeed)
+            _state.update { st ->
+                st.copy(
+                    player = st.player.copy(
+                        queue = tracks,
+                        index = safeIndex,
+                        isPlaying = true,
+                        playbackSpeed = safeSpeed,
+                        repeatMode = adopted.repeatMode,
+                        shuffle = if (adopted.isWaveQueue) false else adopted.shuffleEnabled,
+                        isWaveQueue = adopted.isWaveQueue,
+                        trailerMode = false,
+                        sourceTarget = adopted.sourceTarget,
+                    ),
+                )
+            }
+            observeUpcomingQueueForSlopless(tracks, safeIndex)
+            syncHostQueueToRoom()
+            lastPlayedAtMs = currentEpochMillis()
+            persistSettingsDebounced()
+            return
+        }
         _playbackPositionSec.value = posSec
         audioPlayer?.setPlaybackRate(safeSpeed)
         updateMediaTimeline(positionSec = posSec, playbackRate = safeSpeed, isBuffering = !paused, bumpEpoch = true)
@@ -8815,6 +8883,7 @@ class AppStore(
         startPositionSec: Float,
         autoPlay: Boolean,
         playbackSpeed: Float,
+        crossfadeSec: Float = 0f,
     ) {
         val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
         audioPlayer?.setPlaybackRate(safeSpeed)
@@ -8822,6 +8891,7 @@ class AppStore(
         startTrackPlayback(
             track = track,
             startPositionSec = startPositionSec.coerceAtLeast(0f),
+            crossfadeSec = crossfadeSec,
             preservePlayState = true,
             preserveFeedbackState = true,
         )

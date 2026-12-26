@@ -2471,6 +2471,34 @@ internal fun DevToolsSettingsContent(
             },
         )
 
+        val plusOptions = remember(strings) {
+            listOf(
+                strings.settingsDevToolsForceNewYearAuto,
+                strings.settingsDevToolsPlusOn,
+                strings.settingsDevToolsPlusOff,
+            )
+        }
+        val plusSelected = when (state.devForceHasPlus) {
+            null -> 0
+            true -> 1
+            false -> 2
+        }
+        SettingChipRow(
+            title = strings.settingsDevToolsForcePlus,
+            description = strings.settingsDevToolsForcePlusDesc,
+            options = plusOptions,
+            selectedIndex = plusSelected,
+            onSelect = { idx ->
+                store.setDevForceHasPlus(
+                    when (idx) {
+                        1 -> true
+                        2 -> false
+                        else -> null
+                    },
+                )
+            },
+        )
+
         SettingItemRow(
             title = strings.settingsDevToolsPerfOverlay,
             description = strings.settingsDevToolsPerfOverlayDesc,
@@ -2504,9 +2532,14 @@ internal fun DevToolsSettingsContent(
             onClick = {},
         )
 
+        val tierLabel = if (state.devForceHasPlus != null) {
+            "${state.subscriptionTier} (override)"
+        } else {
+            "${state.subscriptionTier}"
+        }
         SettingItemRow(
             title = "Account & Protection",
-            description = "UID ${state.uid.ifBlank { "—" }}, tier=${state.subscriptionTier}, offline=${state.offlineMode}, guard=${guardState.activeEvent}, rateLimits=${guardState.consecutiveRateLimits}",
+            description = "UID ${state.uid.ifBlank { "—" }}, tier=$tierLabel, offline=${state.offlineMode}, guard=${guardState.activeEvent}, rateLimits=${guardState.consecutiveRateLimits}",
             enabled = false,
             onClick = {},
         )

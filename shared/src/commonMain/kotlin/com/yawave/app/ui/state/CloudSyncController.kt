@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.AppBuildInfo
+import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.PlatformDeviceVolume
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
@@ -201,6 +202,13 @@ class CloudSyncController internal constructor(
 
     fun takeOverPlaybackHere() {
         if (!enabled || released) return
+        if (simultaneousPlaybackEnabled) {
+            simultaneousPlaybackEnabled = false
+            mirroredTrackId = null
+            store._state.update { st ->
+                st.copy(cloudSync = st.cloudSync.copy(simultaneousPlaybackEnabled = false))
+            }
+        }
         val localSnapshot = if (isRemoteControlling) null else buildLocalPlaybackSnapshot()
         store.scope.launch {
             engine?.requestLocalTakeover(localSnapshot)
@@ -737,6 +745,16 @@ class CloudSyncController internal constructor(
                 canBeVolumeControlled = d.capabilities.canBeVolumeControlled,
             )
         }
+        if (snap.isActive) {
+            pendingLocalTakeoverUntilMs = 0L
+            if (simultaneousPlaybackEnabled) {
+                simultaneousPlaybackEnabled = false
+            }
+            if (mirroredTrackId != null) {
+                stopSimultaneousMirroring(pauseLocal = false)
+            }
+        }
+
         val activeDevice = mappedDevices.firstOrNull { it.isActive }
         val nextCloudSync = CloudSyncUiState(
             enabled = st.cloudSyncEnabled,
@@ -755,13 +773,6 @@ class CloudSyncController internal constructor(
             protectionRetryAtMs = snap.protectionRetryAtMs,
             simultaneousPlaybackEnabled = simultaneousPlaybackEnabled,
         )
-
-        if (snap.isActive) {
-            pendingLocalTakeoverUntilMs = 0L
-            if (mirroredTrackId != null) {
-                stopSimultaneousMirroring(pauseLocal = false)
-            }
-        }
 
         store._state.update { it.copy(cloudSync = nextCloudSync) }
         updatePlayReporterSuppression()
@@ -915,17 +926,30 @@ class CloudSyncController internal constructor(
         ) / 1000f
 
         val audioState = audio.state.value
-        val loadInFlight = mirroredTrackId == track.id && store.isMirroredLoadInFlight(track.id)
-        val needsLoad = mirroredTrackId != track.id ||
+        val previousMirrored = mirroredTrackId
+        val loadInFlight = previousMirrored == track.id && store.isMirroredLoadInFlight(track.id)
+        val needsLoad = previousMirrored != track.id ||
             (audioState.status == PlaybackStatus.Idle && !loadInFlight) ||
             audioState.status == PlaybackStatus.Error
         if (needsLoad) {
+            val st = store._state.value
+            val mirrorCrossfadeSec = if (previousMirrored != null && previousMirrored != track.id && !paused) {
+                when {
+                    st.djMix && st.djSettings.engineVersion == DjEngineVersion.V2 && st.djSettings.mixOnManualSkip ->
+                        st.djSettings.sanitized().manualSkipDurationSec
+                    st.crossfade -> st.crossfadeSecs.toFloat().coerceIn(1f, 3f)
+                    else -> 0f
+                }
+            } else {
+                0f
+            }
             mirroredTrackId = track.id
             store.playMirroredCloudTrack(
                 track = track,
                 startPositionSec = expectedSec,
                 autoPlay = !paused,
                 playbackSpeed = speed,
+                crossfadeSec = mirrorCrossfadeSec,
             )
             return
         }
@@ -955,6 +979,7 @@ class CloudSyncController internal constructor(
     ) {
         val audio = store.audioPlayer ?: return
         if (audio.state.value.status != PlaybackStatus.Playing) return
+        if (store.isCrossfadeActive()) return
         when (val action = computeSimultaneousDriftAction(localPosSec, expectedSec, baseSpeed)) {
             is SimultaneousDriftAction.Seek -> {
                 audio.seekTo(action.targetSec)

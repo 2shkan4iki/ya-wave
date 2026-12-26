@@ -943,6 +943,10 @@ interface AppStrings {
     val settingsDevToolsForceNewYearAuto: String
     val settingsDevToolsForceNewYearOn: String
     val settingsDevToolsForceNewYearOff: String
+    val settingsDevToolsForcePlus: String
+    val settingsDevToolsForcePlusDesc: String
+    val settingsDevToolsPlusOn: String
+    val settingsDevToolsPlusOff: String
     val settingsDevToolsPerfOverlay: String
     val settingsDevToolsPerfOverlayDesc: String
     val settingsDevToolsDisableBlur: String

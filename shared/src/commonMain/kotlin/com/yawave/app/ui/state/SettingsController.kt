@@ -7,6 +7,7 @@ import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.getPlatform
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
@@ -1218,6 +1219,34 @@ internal class SettingsController(
 
     fun setDevForceNewYearTheme(value: Boolean?) {
         store._state.update { it.copy(devForceNewYearTheme = value) }
+    }
+
+    fun setDevForceHasPlus(override: Boolean?) {
+        val effectiveTier = when (override) {
+            true -> SubscriptionTier.Plus
+            false -> SubscriptionTier.Free
+            null -> store.realSubscriptionTier
+        }
+        val effectiveHasPlus = effectiveTier == SubscriptionTier.Plus
+        val label = when (override) {
+            true -> store.strings.settingsDevToolsPlusOn
+            false -> store.strings.settingsDevToolsPlusOff
+            null -> store.strings.settingsDevToolsForceNewYearAuto
+        }
+        val msg = "${store.strings.settingsDevToolsForcePlus}: $label ($effectiveTier)"
+        store._state.update { cur ->
+            val clampedQuality = if (!effectiveHasPlus && cur.audioQuality == 0) 1 else cur.audioQuality
+            cur.copy(
+                devForceHasPlus = override,
+                hasPlus = effectiveHasPlus,
+                subscriptionTier = effectiveTier,
+                audioQuality = clampedQuality,
+                devLastActionMessage = msg,
+            )
+        }
+        store.api.setSubscriptionTier(effectiveTier)
+        val st = store._state.value
+        store.api.quality = if (!effectiveHasPlus && st.audioQuality == 0) 1 else st.audioQuality
     }
 
     fun setDevShowPerfOverlay(enabled: Boolean) {

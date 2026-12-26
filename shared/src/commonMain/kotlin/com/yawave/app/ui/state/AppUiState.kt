@@ -497,6 +497,7 @@ data class AppUiState(
     val notificationsChecking: Boolean = false,
     val notificationsLastCheckResult: String? = null,
     val devForceNewYearTheme: Boolean? = null,
+    val devForceHasPlus: Boolean? = null,
     val devShowPerfOverlay: Boolean = false,
     val devDisableProgressiveBlur: Boolean = false,
     val devLastActionMessage: String? = null,
