@@ -89,9 +89,12 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -301,21 +304,21 @@ internal fun resolveWaveSurfacePalette(
             baseBg = baseBg,
             useDarkContent = false,
             titleColor = Color.White,
-            controlBg = Color.White.copy(alpha = 0.12f),
-            controlHoverBg = Color.White.copy(alpha = 0.20f),
-            controlPressedBg = Color.White.copy(alpha = 0.26f),
+            controlBg = Color.White.copy(alpha = 0.12f).compositeOver(Color.Black.copy(alpha = 0.34f)),
+            controlHoverBg = Color.White.copy(alpha = 0.20f).compositeOver(Color.Black.copy(alpha = 0.38f)),
+            controlPressedBg = Color.White.copy(alpha = 0.26f).compositeOver(Color.Black.copy(alpha = 0.42f)),
             controlTint = Color.White.copy(alpha = 0.85f),
             disabledControlTint = Color.White.copy(alpha = 0.25f),
             likeIdleTint = Color.White.copy(alpha = 0.72f),
-            pillBg = Color.White.copy(alpha = 0.12f),
-            pillFill = Color.White.copy(alpha = 0.10f),
+            pillBg = Color.White.copy(alpha = 0.12f).compositeOver(Color.Black.copy(alpha = 0.34f)),
+            pillFill = Color.White.copy(alpha = 0.18f),
             pillSeekFill = Color.White.copy(alpha = 0.16f),
-            pillText = Color.White.copy(alpha = 0.92f),
+            pillText = Color.White,
             mobilePillBg = if (isWinter) Color(0xC20B1B2E) else Color(0xB8141414),
             mobilePillBorder = Color.White.copy(alpha = 0.10f),
             mobilePillPlayBg = Color.White.copy(alpha = 0.14f),
             mobilePillText = Color.White,
-            contextPillBg = Color(0x4D000000),
+            contextPillBg = Color.Black.copy(alpha = 0.46f),
             contextPillHoverBg = Color(0x66000000),
             contextPillText = Color.White,
             contextCloseTint = Color(0x80FFFFFF),
@@ -323,13 +326,13 @@ internal fun resolveWaveSurfacePalette(
             playPauseBg = Color.White.copy(alpha = 0.24f),
             playPauseHoverBg = Color.White.copy(alpha = 0.32f),
             playPauseFg = Color.White,
-            tuneIconTint = Color.White.copy(alpha = 0.90f),
-            tuneTextTint = Color.White.copy(alpha = 0.92f),
+            tuneIconTint = Color.White,
+            tuneTextTint = Color.White,
             wheelFallbackBg = Color.White.copy(alpha = 0.12f),
             wheelFallbackIconTint = Color.White,
-            wheelSubtitle = Color.White.copy(alpha = 0.50f),
+            wheelSubtitle = Color.White.copy(alpha = 0.68f),
             wheelTitleSelected = Color.White,
-            wheelTitleNormal = Color.White.copy(alpha = 0.92f),
+            wheelTitleNormal = Color.White.copy(alpha = 0.94f),
             mobileWheelSubtitle = Color.White.copy(alpha = 0.74f),
             mobileWheelLabelSelected = Color.White,
             mobileWheelLabelNormal = Color.White.copy(alpha = 0.94f),
@@ -983,23 +986,23 @@ fun WavePage(
                             val bubbleBg = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillBg
                             } else {
-                                Color.White.copy(alpha = 0.10f)
+                                Color.White.copy(alpha = 0.13f).compositeOver(Color.Black.copy(alpha = 0.38f))
                             }
                             val bubbleBorder = stagePalette.mobilePillBorder
                             val bubbleFill = if (stagePalette.useDarkContent) {
                                 stagePalette.pillFill
                             } else {
-                                Color.White.copy(alpha = 0.10f)
+                                Color.White.copy(alpha = 0.16f)
                             }
                             val bubbleText = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillText
                             } else {
-                                Color.White.copy(alpha = if (isPlayingWave) 0.85f else 0.76f)
+                                Color.White
                             }
                             val bubbleIconTint = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillText
                             } else {
-                                Color.White.copy(alpha = 0.90f)
+                                Color.White
                             }
                             val likeTint = Color.White
                             val likeInteraction = remember { MutableInteractionSource() }
@@ -1017,7 +1020,7 @@ fun WavePage(
                                 label = "mobileWavePillTextEndPadding",
                             )
                             val pillTextStartPadding by animateDpAsState(
-                                targetValue = if (showInternalLike) 56.dp else 16.dp,
+                                targetValue = if (showInternalLike) 54.dp else 16.dp,
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextStartPadding",
                             )
@@ -1028,8 +1031,8 @@ fun WavePage(
                                 modifier = Modifier
                                     .widthIn(max = 380.dp)
                                     .fillMaxWidth()
-                                    .height(56.dp)
-                                    .padding(horizontal = 4.dp)
+                                    .height(54.dp)
+                                    .padding(horizontal = 12.dp)
                                     .graphicsLayer { translationX = waveSwipeController.offsetX.value }
                                     .onSizeChanged { fullRowWidthPx = it.width },
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1061,11 +1064,17 @@ fun WavePage(
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .size(56.dp)
+                                                .size(54.dp)
                                                 .scale(pillPlayScale)
                                                 .clip(CircleShape)
                                                 .background(bubbleBg, CircleShape)
-                                                .border(1.dp, bubbleBorder, CircleShape)
+                                                .then(
+                                                    if (stagePalette.useDarkContent) {
+                                                        Modifier.border(1.dp, bubbleBorder, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable(
                                                     interactionSource = pillPlayInteraction,
@@ -1080,18 +1089,24 @@ fun WavePage(
                                                 contentDescription = strings.pause,
                                             )
                                         }
-                                        Spacer(Modifier.width(10.dp))
+                                        Spacer(Modifier.width(6.dp))
                                     }
                                 }
 
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(56.dp)
+                                        .height(54.dp)
                                         .onGloballyPositioned { capsuleOffsetXInRow = it.positionInParent().x }
-                                        .clip(RoundedCornerShape(28.dp))
-                                        .background(bubbleBg, RoundedCornerShape(28.dp))
-                                        .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
+                                        .clip(RoundedCornerShape(27.dp))
+                                        .background(bubbleBg, RoundedCornerShape(27.dp))
+                                        .then(
+                                            if (stagePalette.useDarkContent) {
+                                                Modifier.border(1.dp, bubbleBorder, RoundedCornerShape(27.dp))
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .mobileWaveTitleScrub(
                                             trackId = currentTrack.id,
                                             enabled = state.player.durationSec > 0f,
@@ -1201,7 +1216,7 @@ fun WavePage(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(56.dp)
+                                                    .size(54.dp)
                                                     .scale(likeScale)
                                                     .clip(CircleShape)
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -1240,14 +1255,20 @@ fun WavePage(
                                     ),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Spacer(Modifier.width(10.dp))
+                                        Spacer(Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
-                                                .size(56.dp)
+                                                .size(54.dp)
                                                 .scale(likeScale)
                                                 .clip(CircleShape)
                                                 .background(bubbleBg, CircleShape)
-                                                .border(1.dp, bubbleBorder, CircleShape)
+                                                .then(
+                                                    if (stagePalette.useDarkContent) {
+                                                        Modifier.border(1.dp, bubbleBorder, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable(
                                                     interactionSource = likeInteraction,
@@ -1480,6 +1501,17 @@ fun WavePage(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            shadow = if (!stagePalette.useDarkContent) {
+                                Shadow(
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    offset = Offset(0f, 1.5f),
+                                    blurRadius = 10f,
+                                )
+                            } else {
+                                null
+                            },
+                        ),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .offset(y = layout.headerY)
@@ -2186,6 +2218,15 @@ private fun WaveArcWheel(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val wheelStrings = LocalStrings.current
+                        val labelShadow = if (!palette.useDarkContent) {
+                            Shadow(
+                                color = Color.Black.copy(alpha = 0.45f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 10f,
+                            )
+                        } else {
+                            null
+                        }
                         if (item.description.isNotEmpty()) {
                             Text(
                                 text = localizeWaveText(item.description, wheelStrings.langCode),
@@ -2195,6 +2236,7 @@ private fun WaveArcWheel(
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(shadow = labelShadow),
                             )
                         }
                         Text(
@@ -2205,6 +2247,7 @@ private fun WaveArcWheel(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(shadow = labelShadow),
                         )
                     }
                 }
@@ -2272,9 +2315,19 @@ internal fun FitWaveTitle(
     compact: Boolean,
     modifier: Modifier = Modifier,
     color: Color = Color.White,
+    textShadow: Shadow? = null,
 ) {
     val typo = YaWaveTheme.typography
     val textMeasurer = rememberTextMeasurer()
+    val resolvedShadow = textShadow ?: if (color.luminance() > 0.5f) {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.50f),
+            offset = Offset(0f, 2f),
+            blurRadius = 14f,
+        )
+    } else {
+        null
+    }
 
     BoxWithConstraints(
         modifier = modifier,
@@ -2304,6 +2357,7 @@ internal fun FitWaveTitle(
             textAlign = TextAlign.Center,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = resolvedShadow),
         )
     }
 }
@@ -2893,7 +2947,7 @@ private fun WaveBackgroundLayers(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.28f)),
+                            .background(Color.Black.copy(alpha = 0.38f)),
                     )
                     if (stageStartFraction > 0f) {
                         Box(
@@ -2948,7 +3002,7 @@ private fun WaveBackgroundLayers(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.28f)),
+                            .background(Color.Black.copy(alpha = 0.38f)),
                     )
                     if (stageStartFraction > 0f) {
                         Box(
@@ -2970,21 +3024,45 @@ private fun WaveBackgroundLayers(
             }
 
             !nativeClipReady || lightMode -> {
-                OriginalWaveVibeCanvas(
-                    accentRgb = accentRgb,
-                    isPlaying = isPlaying,
-                    likePulseCount = likePulseCount,
-                    beatSharpnessPercent = beatSharpnessPercent,
-                    beatReactive = state.waveAuraPulse && !lightMode,
-                    centerXFraction = centerXFraction,
-                    centerYFraction = centerYFraction,
-                    active = waveBackdropActive,
-                    paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
-                    lightMode = lightMode,
-                    targetFps = state.waveFps,
-                    swipeOffsetXProvider = swipeOffsetXProvider,
-                    modifier = Modifier.fillMaxSize().alpha(auraAlpha),
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    OriginalWaveVibeCanvas(
+                        accentRgb = accentRgb,
+                        isPlaying = isPlaying,
+                        likePulseCount = likePulseCount,
+                        beatSharpnessPercent = beatSharpnessPercent,
+                        beatReactive = state.waveAuraPulse && !lightMode,
+                        centerXFraction = centerXFraction,
+                        centerYFraction = centerYFraction,
+                        active = waveBackdropActive,
+                        paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
+                        lightMode = lightMode,
+                        targetFps = state.waveFps,
+                        swipeOffsetXProvider = swipeOffsetXProvider,
+                        modifier = Modifier.fillMaxSize().alpha(auraAlpha),
+                    )
+                    if (!lightMode && useDarkSnowBackdrop) {
+                        val scrimBrush = if (state.isNewYearThemeActive) {
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.42f),
+                                0.32f to Color.Black.copy(alpha = 0.30f),
+                                0.65f to Color.Black.copy(alpha = 0.32f),
+                                1.0f to Color.Black.copy(alpha = 0.48f),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.28f),
+                                0.32f to Color.Black.copy(alpha = 0.18f),
+                                0.65f to Color.Black.copy(alpha = 0.24f),
+                                1.0f to Color.Black.copy(alpha = 0.40f),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(scrimBrush),
+                        )
+                    }
+                }
             }
         }
 
@@ -3022,7 +3100,7 @@ private fun WaveBackgroundLayers(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.28f)),
+                            .background(Color.Black.copy(alpha = 0.38f)),
                     )
                 }
             }
@@ -4048,9 +4126,9 @@ private fun MobileHorizontalWaveArcWheel(
                         MobileWaveBlobImage(
                             coverColor = item.color,
                             modifier = Modifier
-                                .padding(top = 28.dp)
-                                .requiredWidth(152.dp)
-                                .height(158.dp)
+                                .padding(top = 24.dp)
+                                .requiredWidth(184.dp)
+                                .height(176.dp)
                                 .alpha(blobAlpha),
                         )
                     }
@@ -4059,13 +4137,13 @@ private fun MobileHorizontalWaveArcWheel(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            modifier = Modifier.size(64.dp),
+                            modifier = Modifier.size(60.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
                             if (resolvedCover != null) {
                                 val isPreset = item.isPresetIcon()
-                                val iconSize = if (isPreset) 54.dp else 64.dp
+                                val iconSize = if (isPreset) 52.dp else 60.dp
                                 val platformContext = LocalPlatformContext.current
                                 val decodePx = with(density) { iconSize.roundToPx() }.coerceIn(48, 800)
                                 val iconRequest = remember(platformContext, resolvedCover, decodePx) {
@@ -4113,6 +4191,15 @@ private fun MobileHorizontalWaveArcWheel(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        val labelShadow = if (showBlob || !palette.useDarkContent) {
+                            Shadow(
+                                color = Color.Black.copy(alpha = 0.45f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 10f,
+                            )
+                        } else {
+                            null
+                        }
                         val subtitle = item.description.trim()
                         if (subtitle.isNotEmpty()) {
                             Text(
@@ -4124,6 +4211,7 @@ private fun MobileHorizontalWaveArcWheel(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
+                                style = TextStyle(shadow = labelShadow),
                             )
                             Spacer(Modifier.height(2.dp))
                         }
@@ -4142,6 +4230,7 @@ private fun MobileHorizontalWaveArcWheel(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
+                            style = TextStyle(shadow = labelShadow),
                         )
                     }
                 }

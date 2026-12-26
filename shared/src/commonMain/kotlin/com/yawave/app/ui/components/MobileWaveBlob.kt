@@ -34,18 +34,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Renders the 3D volumetric glowing orb (152x158 dp) underneath mobile wave wheel entity cards,
- * illuminated from top-right (0.82, -0.57) with a softly diffused shadowed left edge, crisp
- * circular outer right edge with a specular crescent rim highlight, rich horizontal shading,
- * and smoothstep bottom dissolve above the navigation bar.
+ * Renders the vertical-leaning 3D volumetric glowing dome/capsule (184x176 dp) underneath mobile
+ * wave wheel entity cards, illuminated from top-right (0.84, -0.54) with a razor-thin crisp
+ * top-right specular contour, vivid right-side body glow, deeply diffused left/bottom-left
+ * shadow, and smoothstep bottom dissolve above the navigation bar.
  *
  * The color-independent body and specular rim masks are rendered once on [Dispatchers.Default]
  * and tinted on the GPU via [ColorFilter.tint] with [BlendMode.Modulate], avoiding any
  * synchronous per-color CPU bitmap rendering on the Main thread.
  */
 internal object MobileWaveBlobCache {
-    internal const val WIDTH_DP = 152f
-    internal const val HEIGHT_DP = 158f
+    internal const val WIDTH_DP = 184f
+    internal const val HEIGHT_DP = 176f
     internal const val DENSITY = 2f
 
     internal data class BlobMasks(
@@ -84,63 +84,87 @@ internal object MobileWaveBlobCache {
     internal fun renderMasks(): BlobMasks {
         val w = (WIDTH_DP * DENSITY).toInt()
         val h = (HEIGHT_DP * DENSITY).toInt()
-        val cx = w * 0.50f
-        val cy = h * 0.47f
-        val rx = w * 0.47f
-        val ry = h * 0.45f
-        val avgR = (rx + ry) * 0.5f
-        val lx = 0.82f
-        val ly = -0.57f
+        val x0 = (WIDTH_DP * 0.50f + 3f) * DENSITY
+        val y0 = 66f * DENSITY
+        val x1 = (WIDTH_DP * 0.50f - 7f) * DENSITY
+        val y1 = 118f * DENSITY
+        val r0 = 64f * DENSITY
+        val r1 = 58f * DENSITY
+        val vx = x1 - x0
+        val vy = y1 - y0
+        val vLen2 = vx * vx + vy * vy
+        val lx = 0.84f
+        val ly = -0.54f
         val bodyBytes = ByteArray(w * h * 4)
         val rimBytes = ByteArray(w * h * 4)
 
         var idx = 0
         for (py in 0 until h) {
             val y = py + 0.5f
-            val yFrac = y / h
-            val fadeRaw = (1f - ((yFrac - 0.56f) / 0.42f).coerceIn(0f, 1f))
-            val fade = fadeRaw * fadeRaw * (3f - 2f * fadeRaw)
+            val dyDp = y / DENSITY
+            val uy = (dyDp / 158f).coerceIn(0f, 1f)
+            val yFadeRaw = (1f - ((dyDp - 48f) / 116f).coerceIn(0f, 1f))
+            val yFade = yFadeRaw * yFadeRaw * (3f - 2f * yFadeRaw)
+            val botSoft = max(0f, (dyDp - 96f) / 56f)
+            val botSoftTerm = 22f * botSoft.toDouble().pow(1.35).toFloat()
+            val edgeY = minOf(py / (2f * DENSITY), (h - 1 - py) / (14f * DENSITY))
 
             for (px in 0 until w) {
                 val x = px + 0.5f
-                val ex = (x - cx) / rx
-                val ey = (y - cy) / ry
-                val eLen = max(hypot(ex, ey), 1e-4f)
-                val dist = (1f - eLen) * avgR
+                val t = (((x - x0) * vx + (y - y0) * vy) / vLen2).coerceIn(0f, 1f)
+                val qx = x0 + t * vx
+                val qy = y0 + t * vy
+                val rad = r0 + t * (r1 - r0)
+                val ddx = x - qx
+                val ddy = y - qy
 
-                val gnx = ex / rx
-                val gny = ey / ry
-                val gLen = max(hypot(gnx, gny), 1e-4f)
-                val nx = gnx / gLen
-                val ny = gny / gLen
+                // Smooth asymmetric left sweep (C1-continuous across ddx = 0)
+                val leftMixRaw = (-ddx / (16f * DENSITY)).coerceIn(0f, 1f)
+                val leftMix = leftMixRaw * leftMixRaw * (3f - 2f * leftMixRaw)
+                val scaleX = 1f + 0.24f * leftMix
+                val sx = ddx / scaleX
+                val dLen = max(hypot(sx, ddy), 1e-4f)
+                val gx = sx / (scaleX * dLen)
+                val gy = ddy / dLen
+                val gLen = max(hypot(gx, gy), 1e-4f)
+                val nx = gx / gLen
+                val ny = gy / gLen
+                val dist = (rad - dLen) / gLen
 
-                // Shadowed left edge softly diffused into darkness, lit right edge razor-crisp
-                val soft = (1.15f + 16f * max(-nx, 0f)) * DENSITY
-                val cover = ((dist + 0.75f) / soft).coerceIn(0f, 1f)
-                if (cover > 0f && fade > 0f) {
-                    val u = ((x - (cx - rx)) / (2f * rx)).coerceIn(0f, 1f)
-                    val sideGlow = u.toDouble().pow(0.85).toFloat()
-                    val lit = max(nx * lx + ny * ly, 0f)
-                    val rimBand = lit * exp(-max(dist, 0f) / (10f * DENSITY))
-                    val specRim = lit * lit * exp(-max(dist, 0f) / (2.2f * DENSITY))
-                    val body = (0.12f + 0.72f * sideGlow + 0.28f * rimBand).coerceIn(0f, 1f)
-                    val a = (cover * fade).coerceIn(0f, 1f)
+                // Razor-crisp lit right/upper-right edge, deeply diffused left/bottom-left shadow
+                val leftShadow = max(0f, -nx * 0.90f + ny * 0.25f)
+                val softPx = (0.95f + 34f * leftShadow.toDouble().pow(1.25).toFloat() + botSoftTerm) * DENSITY
+                val cover = ((dist + 0.6f + 10f * leftShadow * DENSITY) / softPx).coerceIn(0f, 1f)
+                if (cover > 0f) {
+                    val ux = ((x - (x0 - r0 * 1.24f)) / (r0 * 2.24f)).coerceIn(0f, 1f)
+                    val diag = (0.58f * ux + 0.42f * (1f - uy)).coerceIn(0f, 1f)
+                    val leftFadeRaw = ((ux - 0.03f) / 0.48f).coerceIn(0f, 1f)
+                    val leftFade = leftFadeRaw * leftFadeRaw * (3f - 2f * leftFadeRaw)
+                    val edgeX = minOf(px / (12f * DENSITY), (w - 1 - px) / (4f * DENSITY))
+                    val boxGuard = minOf(edgeX, edgeY).coerceIn(0f, 1f)
+                    val a = (cover * yFade * (0.18f + 0.82f * leftFade) * boxGuard).coerceIn(0f, 1f)
+                    if (a > 0f) {
+                        val lit = max(nx * lx + ny * ly, 0f)
+                        val specRim = lit.toDouble().pow(1.25).toFloat() * exp(-max(dist, 0f) / (0.95f * DENSITY))
+                        val edgeGlow = lit * exp(-max(dist, 0f) / (9.5f * DENSITY))
+                        val shade = (0.09f + 0.94f * diag.toDouble().pow(1.32).toFloat() + 0.32f * edgeGlow).coerceIn(0f, 1f)
 
-                    // Premultiplied monochrome body mask (modulated by tint color on GPU)
-                    val alphaInt = (a * 255f).roundToInt().coerceIn(0, 255)
-                    val bodyPremul = (body * a * 255f).roundToInt().coerceIn(0, alphaInt).toByte()
-                    val alphaByte = alphaInt.toByte()
-                    bodyBytes[idx] = bodyPremul
-                    bodyBytes[idx + 1] = bodyPremul
-                    bodyBytes[idx + 2] = bodyPremul
-                    bodyBytes[idx + 3] = alphaByte
+                        // Premultiplied monochrome body mask (modulated by tint color on GPU)
+                        val alphaInt = (a * 255f).roundToInt().coerceIn(0, 255)
+                        val bodyPremul = (shade * a * 255f).roundToInt().coerceIn(0, alphaInt).toByte()
+                        val alphaByte = alphaInt.toByte()
+                        bodyBytes[idx] = bodyPremul
+                        bodyBytes[idx + 1] = bodyPremul
+                        bodyBytes[idx + 2] = bodyPremul
+                        bodyBytes[idx + 3] = alphaByte
 
-                    // Premultiplied white specular rim highlight
-                    val rimPremul = (255f * 0.42f * specRim * a).roundToInt().coerceIn(0, 255).toByte()
-                    rimBytes[idx] = rimPremul
-                    rimBytes[idx + 1] = rimPremul
-                    rimBytes[idx + 2] = rimPremul
-                    rimBytes[idx + 3] = rimPremul
+                        // Premultiplied white specular rim highlight
+                        val rimPremul = (255f * 0.82f * specRim * a).roundToInt().coerceIn(0, 255).toByte()
+                        rimBytes[idx] = rimPremul
+                        rimBytes[idx + 1] = rimPremul
+                        rimBytes[idx + 2] = rimPremul
+                        rimBytes[idx + 3] = rimPremul
+                    }
                 }
                 idx += 4
             }
