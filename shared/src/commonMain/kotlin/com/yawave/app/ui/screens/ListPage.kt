@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.PointerIcon
 import com.yawave.app.ui.components.DesktopDownloadActionButton
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -513,8 +514,8 @@ fun ListPage(
             }
 
         if (!narrow) {
-            val topVeilColor = heroTheme.headerTint
             val baseBg = colors.backgroundColorPrimaryEnabledContent
+            val topVeilColor = heroTheme.headerTint.compositeOver(baseBg)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -826,7 +827,15 @@ private fun rememberListPageHeroTheme(
         } ?: appTheme
     }
     val isWinter = YaWaveTheme.isNewYearTheme
-    val targetHeaderTint = remember(isLikes, entityRgb, isAlbum, isDark, isWinter, colors.controlsColorSecondaryDefaultEnabled) {
+    val targetHeaderTint = remember(
+        isLikes,
+        entityRgb,
+        isAlbum,
+        isDark,
+        isWinter,
+        colors.controlsColorSecondaryDefaultEnabled,
+        colors.backgroundColorPrimaryEnabledContent,
+    ) {
         when {
             isLikes -> Color(0xFF8C1D24)
             entityRgb != null -> Color(
@@ -835,7 +844,7 @@ private fun rememberListPageHeroTheme(
                 blue = (entityRgb.b * 0.55f).toInt().coerceIn(24, 150),
             )
             isAlbum && isDark -> if (isWinter) Color(0xFF12263D) else Color(0xFF2A2A30)
-            else -> colors.controlsColorSecondaryDefaultEnabled
+            else -> colors.controlsColorSecondaryDefaultEnabled.compositeOver(colors.backgroundColorPrimaryEnabledContent)
         }
     }
     val headerTint by animateColorAsState(

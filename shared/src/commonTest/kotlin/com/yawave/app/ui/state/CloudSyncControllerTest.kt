@@ -954,4 +954,39 @@ class CloudSyncControllerTest {
 
         store.release()
     }
+
+    @Test
+    fun onLocalPlaybackInitiatedClearsSimultaneousPlayback() = runTest {
+        val connector = FakeConnector()
+        val api = testApi(testScheduler)
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1"),
+                paused = false,
+            ),
+        )
+        runCurrent()
+        assertTrue(store.cloudSyncController.isRemoteControlling)
+
+        store.cloudSyncController.setSimultaneousPlayback(true)
+        assertTrue(store.state.value.cloudSync.simultaneousPlaybackEnabled)
+
+        store.cloudSyncController.onLocalPlaybackInitiated()
+        assertFalse(store.state.value.cloudSync.simultaneousPlaybackEnabled)
+
+        store.release()
+    }
 }

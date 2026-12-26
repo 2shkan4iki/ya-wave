@@ -4174,6 +4174,12 @@ class AppStore(
         audioPlayer?.clearPreload()
     }
 
+    internal fun clearNonLocalPreloadedNextIfAny() {
+        if (preloadedNext?.isLocal == false || preloadNextJob?.isActive == true) {
+            clearPreloadedNext()
+        }
+    }
+
     private fun consumeMatchingPreload(trackId: String): PreloadedTrackStream? {
         val hit = preloadedNext ?: return null
         val st = _state.value
@@ -8716,7 +8722,7 @@ class AppStore(
         val alreadyPlayingSameTrack = !paused &&
             prevPlayer.isPlaying &&
             prevPlayer.currentTrack?.id == current.id &&
-            activeAudioGen == playbackGeneration &&
+            (activeAudioGen == playbackGeneration || streamLoadJob?.isActive == true) &&
             (isCrossfadeActive() || kotlin.math.abs(_playbackPositionSec.value - posSec) <= 4.0f)
         if (alreadyPlayingSameTrack) {
             audioPlayer?.setPlaybackRate(safeSpeed)

@@ -291,6 +291,13 @@ class CloudSyncController internal constructor(
         cancelBackgroundGraceDisconnect()
         val st = store._state.value
         if (enabled && !released && !st.player.trailerMode) {
+            if (simultaneousPlaybackEnabled) {
+                simultaneousPlaybackEnabled = false
+                mirroredTrackId = null
+                store._state.update { cur ->
+                    cur.copy(cloudSync = cur.cloudSync.copy(simultaneousPlaybackEnabled = false))
+                }
+            }
             pendingLocalTakeoverUntilMs = clockMs() + YnisonSessionEngine.TAKEOVER_TIMEOUT_MS
             stopRemoteInterpolation()
             remoteHydrationJob?.cancel()
@@ -937,7 +944,7 @@ class CloudSyncController internal constructor(
                 when {
                     st.djMix && st.djSettings.engineVersion == DjEngineVersion.V2 && st.djSettings.mixOnManualSkip ->
                         st.djSettings.sanitized().manualSkipDurationSec
-                    st.crossfade -> st.crossfadeSecs.toFloat().coerceIn(1f, 3f)
+                    !st.djMix && st.crossfade -> st.crossfadeSecs.toFloat().coerceIn(1f, 3f)
                     else -> 0f
                 }
             } else {

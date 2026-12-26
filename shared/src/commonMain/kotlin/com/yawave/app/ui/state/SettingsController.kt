@@ -1247,6 +1247,9 @@ internal class SettingsController(
         store.api.setSubscriptionTier(effectiveTier)
         val st = store._state.value
         store.api.quality = if (!effectiveHasPlus && st.audioQuality == 0) 1 else st.audioQuality
+        if (!effectiveHasPlus) {
+            store.clearNonLocalPreloadedNextIfAny()
+        }
     }
 
     fun setDevShowPerfOverlay(enabled: Boolean) {
