@@ -1,8 +1,11 @@
 package com.yawave.app.ui.wave
 
 import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
+import android.os.Build
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -12,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 
 @Composable
@@ -192,10 +196,12 @@ actual fun WaveClipVideoSurface(
     playing: Boolean,
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
+    blurProgress: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
     }
+    val density = LocalDensity.current.density
     val latestOnReady by rememberUpdatedState(onReadyChanged)
     val controller = remember {
         AndroidClipVideoController(onReadyChanged = { ready -> latestOnReady(ready) })
@@ -207,6 +213,20 @@ actual fun WaveClipVideoSurface(
         }
     }
 
+    val clampedBlur = blurProgress.coerceIn(0f, 1f)
+    fun applyBlur(view: TextureView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (clampedBlur > 0.005f) {
+                val radiusPx = (clampedBlur * 28f * density).coerceAtLeast(1f)
+                view.setRenderEffect(
+                    RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP),
+                )
+            } else {
+                view.setRenderEffect(null)
+            }
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -214,10 +234,12 @@ actual fun WaveClipVideoSurface(
                 isOpaque = false
                 controller.attach(this)
                 controller.update(videoUrl, playing)
+                applyBlur(this)
             }
         },
-        update = {
+        update = { view ->
             controller.update(videoUrl, playing)
+            applyBlur(view)
         },
     )
     return true

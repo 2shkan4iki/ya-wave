@@ -6,7 +6,11 @@ import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncDeviceUi
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
+import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.ui.theme.RgbColor
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -389,6 +393,7 @@ class FullscreenLyricsAndTintTest {
 
     @Test
     fun mobileLyricsBlurAndHeroBackdropRetention() {
+        assertEquals(0.90f, MOBILE_HERO_ASPECT_RATIO)
         assertEquals(0f, resolveMobileLyricsCoverBlurDp(lyricsOpen = false))
         assertEquals(MOBILE_LYRICS_COVER_BLUR_DP, resolveMobileLyricsCoverBlurDp(lyricsOpen = true))
 
@@ -398,5 +403,37 @@ class FullscreenLyricsAndTintTest {
         assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.Queue))
         assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = false, sidePanel = PlayerSidePanel.Lyrics))
         assertFalse(shouldKeepMobileHeroBackdrop(narrow = false, hasHeroCover = true, sidePanel = PlayerSidePanel.Lyrics))
+    }
+
+    @Test
+    fun desktopFullscreenSyncButtonVisibilityFollowsRemoteAndPopupState() {
+        val localState = CloudSyncUiState()
+        assertFalse(shouldShowDesktopFullscreenSyncButton(localState, showDevicesPopup = false))
+        assertTrue(shouldShowDesktopFullscreenSyncButton(localState, showDevicesPopup = true))
+
+        val remoteDevice = CloudSyncDeviceUi(
+            id = "phone-1",
+            title = "iPhone",
+            type = YnisonDeviceType.IOS,
+            appName = "YaWave",
+            isActive = true,
+            isSelf = false,
+            isOffline = false,
+            volume = 0.8f,
+            canBePlayer = true,
+            canBeVolumeControlled = true,
+        )
+        val remoteControlling = CloudSyncUiState(
+            enabled = true,
+            connectionState = CloudSyncConnectionState.Connected,
+            activeDevice = remoteDevice,
+        )
+        assertTrue(shouldShowDesktopFullscreenSyncButton(remoteControlling, showDevicesPopup = false))
+
+        val v1Incompatible = CloudSyncUiState(v1IncompatibleActiveDevice = true)
+        assertTrue(shouldShowDesktopFullscreenSyncButton(v1Incompatible, showDevicesPopup = false))
+
+        val simultaneous = CloudSyncUiState(simultaneousPlaybackEnabled = true)
+        assertTrue(shouldShowDesktopFullscreenSyncButton(simultaneous, showDevicesPopup = false))
     }
 }

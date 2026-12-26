@@ -82,12 +82,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -113,7 +116,9 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Playlist
@@ -169,6 +174,8 @@ import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.WaveClipVideoSurface
+import com.yawave.app.ui.wave.rememberWaveClipFrame
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -191,8 +198,17 @@ private data class ProcessedArtwork(
 
 internal const val MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD = 0.56f
 internal val MOBILE_PLAYER_TOP_BAR_HEIGHT = 58.dp
-internal const val MOBILE_HERO_ASPECT_RATIO = 0.95f
+internal const val MOBILE_HERO_ASPECT_RATIO = 0.90f
 internal const val MOBILE_LYRICS_COVER_BLUR_DP = 28f
+
+internal fun shouldShowDesktopFullscreenSyncButton(
+    cloudSync: CloudSyncUiState,
+    showDevicesPopup: Boolean,
+): Boolean =
+    cloudSync.isRemoteControlling ||
+        cloudSync.v1IncompatibleActiveDevice ||
+        cloudSync.simultaneousPlaybackEnabled ||
+        showDevicesPopup
 
 internal fun resolveMobileLyricsCoverBlurDp(lyricsOpen: Boolean): Float =
     if (lyricsOpen) MOBILE_LYRICS_COVER_BLUR_DP else 0f
@@ -416,6 +432,10 @@ fun FullscreenPlayer(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    playerVideoClips: Boolean = false,
+    api: YaMusicApi? = null,
+    offlineMode: Boolean = false,
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
@@ -435,6 +455,27 @@ fun FullscreenPlayer(
     val latestLightMode by rememberUpdatedState(lightMode)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+
+    val clipsApi = remember(api) { api?.let { ClipsApi(it.client) } }
+    var resolvedClipUrl by remember(track?.id, playerVideoClips) { mutableStateOf<String?>(null) }
+    var nativeClipReady by remember(track?.id, playerVideoClips) { mutableStateOf(false) }
+    LaunchedEffect(track?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
+        if (playerVideoClips && !offlineMode && !lightMode && track != null && clipsApi != null && api != null) {
+            resolvedClipUrl = clipsApi.resolveVideoUrl(api, track)
+        } else {
+            resolvedClipUrl = null
+        }
+    }
+    val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
+    LaunchedEffect(activeClipUrl) {
+        if (activeClipUrl == null) {
+            nativeClipReady = false
+        }
+    }
+    val clipFrame = rememberWaveClipFrame(
+        videoUrl = activeClipUrl,
+        playing = player.isPlaying && player.fullscreenOpen && !lightMode,
+    )
 
     var currentBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
     var previousBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
@@ -637,7 +678,7 @@ fun FullscreenPlayer(
     ) {
         val windowTop = LocalWindowControlsHeight.current
         val topSafeInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-        val heroTopOffsetDp = (topSafeInset + windowTop + MOBILE_PLAYER_TOP_BAR_HEIGHT - 4.dp).coerceAtLeast(0.dp)
+        val heroTopOffsetDp = (topSafeInset + windowTop + 40.dp).coerceAtLeast(0.dp)
         val heroTopOffsetPx = with(LocalDensity.current) { heroTopOffsetDp.toPx() }
         val mobileLyricsOpen = narrow && player.sidePanel == PlayerSidePanel.Lyrics
         val mobileHeroAlphaState = animateFloatAsState(
@@ -663,6 +704,98 @@ fun FullscreenPlayer(
 
         if (narrow) {
             if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
+                val fade = backdropCrossfade.value.coerceIn(0f, 1f)
+                val prevSlot = previousBackdrop
+                val currSlot = currentBackdrop
+
+                // Layer 0: Full-screen creamy blurred artwork ambient bleed (iOS Lock Screen feel)
+                if (!lightMode) {
+                    val ambientAlpha = 0.72f * mobileHeroAlphaState.value
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.14f
+                                scaleY = 1.14f
+                            },
+                    ) {
+                        if (prevSlot != null && fade < 1f) {
+                            val prevAmbientAlpha = ambientAlpha * (1f - fade)
+                            if (cpuBlurFallback) {
+                                prevSlot.blurredFull?.let { prevBlurred ->
+                                    Image(
+                                        bitmap = prevBlurred,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = prevAmbientAlpha,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            } else {
+                                prevSlot.rawBitmap?.let { prevRaw ->
+                                    Image(
+                                        bitmap = prevRaw,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = prevAmbientAlpha,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .blur(56.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (cpuBlurFallback) {
+                            currSlot?.blurredFull?.let { currBlurred ->
+                                Image(
+                                    bitmap = currBlurred,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = ambientAlpha * fade,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        } else {
+                            val currRaw = currSlot?.rawBitmap
+                            if (currRaw != null) {
+                                Image(
+                                    bitmap = currRaw,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = ambientAlpha * fade,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(56.dp),
+                                )
+                            } else {
+                                Image(
+                                    painter = heroPainter,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = ambientAlpha,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(56.dp),
+                                )
+                            }
+                        }
+                    }
+                    // Subtle atmospheric tint veil for crisp top-bar legibility & deep lower ambient tone
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.24f),
+                                    0.18f to bgColor.copy(alpha = 0.18f),
+                                    0.56f to bgColor.copy(alpha = 0.60f),
+                                    1.00f to bgColor.copy(alpha = 0.76f),
+                                ),
+                            ),
+                    )
+                }
+
+                // Layer 1: Raised crisp hero cover / video clip with compact edge blur & seamless feather mask
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -688,20 +821,36 @@ fun FullscreenPlayer(
                         Modifier
                             .fillMaxSize()
                             .progressiveEdgeBlur(
-                                topHeightPx = heroHeightPx * 0.16f,
-                                bottomHeightPx = heroHeightPx * 0.45f,
-                                topMaxRadiusPx = 28f,
-                                bottomMaxRadiusPx = 76f,
+                                topHeightPx = heroHeightPx * 0.08f,
+                                bottomHeightPx = heroHeightPx * 0.30f,
+                                topMaxRadiusPx = 14f,
+                                bottomMaxRadiusPx = 44f,
                             )
                     } else {
                         Modifier
                             .fillMaxSize()
-                            .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
+                            .progressiveBottomBlur(startYFraction = 0.68f, maxRadiusPx = 44f)
                     }
-                    val fade = backdropCrossfade.value.coerceIn(0f, 1f)
-                    val prevSlot = previousBackdrop
-                    val currSlot = currentBackdrop
-                    Box(modifier = Modifier.fillMaxSize().then(artworkBlurModifier)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.00f to Color.Transparent,
+                                        0.03f to Color.White.copy(alpha = 0.45f),
+                                        0.09f to Color.White,
+                                        0.68f to Color.White,
+                                        0.85f to Color.White.copy(alpha = 0.40f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                            .then(artworkBlurModifier),
+                    ) {
                         if (prevSlot != null && prevSlot.rawBitmap != null && fade < 1f) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
                                 Image(
@@ -734,6 +883,16 @@ fun FullscreenPlayer(
                                 )
                             }
                         }
+                        if (clipFrame != null) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
+                                Image(
+                                    bitmap = clipFrame,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = heroImageModifier,
+                                )
+                            }
+                        }
                         if (cpuBlurFallback && lyricsBlurProgress > 0.005f) {
                             val prevBlurred = prevSlot?.blurredFull
                             if (prevBlurred != null && fade < 1f) {
@@ -757,30 +916,35 @@ fun FullscreenPlayer(
                             }
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.00f to bgColor,
-                                    0.06f to bgColor.copy(alpha = 0.88f),
-                                    0.13f to bgColor.copy(alpha = 0.42f),
-                                    0.22f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = createEaseInOutScrimStops(
-                                        backgroundColor = bgColor,
-                                        startYFraction = 0.50f,
+                    if (
+                        clipFrame == null &&
+                        !activeClipUrl.isNullOrBlank() &&
+                        player.sidePanel != PlayerSidePanel.Queue
+                    ) {
+                        WaveClipVideoSurface(
+                            videoUrl = activeClipUrl,
+                            playing = player.isPlaying && player.fullscreenOpen && !mobileLyricsFullscreen,
+                            modifier = Modifier.fillMaxSize(),
+                            onReadyChanged = { nativeClipReady = it },
+                            blurProgress = lyricsBlurProgress,
+                        )
+                        if (nativeClipReady) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.00f to bgColor,
+                                            0.04f to bgColor.copy(alpha = 0.65f),
+                                            0.11f to Color.Transparent,
+                                            0.68f to Color.Transparent,
+                                            0.86f to bgColor.copy(alpha = 0.72f),
+                                            1.00f to bgColor,
+                                        ),
                                     ),
-                                ),
-                            ),
-                    )
+                            )
+                        }
+                    }
                     if (lyricsBlurProgress > 0.005f) {
                         Box(
                             modifier = Modifier
@@ -1079,6 +1243,7 @@ fun FullscreenPlayer(
                 onTogglePrivateGroup = onTogglePrivateGroup,
                 onReconnectSync = onReconnectSync,
                 onOpenSyncSettings = onOpenSyncSettings,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
             )
         } else {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
@@ -1094,6 +1259,7 @@ fun FullscreenPlayer(
                     likedTrackIds = likedTrackIds,
                     lyricsUpperVisible = lyricsUpperVisible,
                     transitionStartFraction = transitionStartFraction,
+                    clipFrame = clipFrame,
                     onDragProgress = { dragProgress = it },
                     onCommitSeek = {
                         dragProgress?.let(onSeek)
@@ -1119,6 +1285,7 @@ fun FullscreenPlayer(
                     onTogglePrivateGroup = onTogglePrivateGroup,
                     onReconnectSync = onReconnectSync,
                     onOpenSyncSettings = onOpenSyncSettings,
+                    onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 )
             }
         }
@@ -1138,6 +1305,7 @@ private fun DesktopFullscreenContent(
     likedTrackIds: Set<String>,
     lyricsUpperVisible: Boolean,
     transitionStartFraction: Float? = null,
+    clipFrame: ImageBitmap? = null,
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     onClose: () -> Unit,
@@ -1160,6 +1328,7 @@ private fun DesktopFullscreenContent(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1183,6 +1352,7 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
+            clipFrame = clipFrame,
             coverScaleProvider = coverScaleProvider,
             displayProgressProvider = displayProgressProvider,
             displayPositionSecProvider = displayPositionSecProvider,
@@ -1248,6 +1418,7 @@ private fun DesktopFullscreenContent(
                             onTogglePlay = onTogglePlay,
                             onToggleLike = onToggleLike,
                             onSelectQueueIndex = onSelectQueueIndex,
+                            edgeBlur = true,
                             modifier = Modifier
                                 .offset(y = posterY)
                                 .fillMaxWidth()
@@ -1271,6 +1442,7 @@ private fun DesktopFullscreenContent(
                                     onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
                                 }
                             },
+                            edgeBlur = true,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1287,13 +1459,18 @@ private fun DesktopFullscreenContent(
                 activeDevice = remoteActiveDevice,
                 onOpenDevices = { showDevicesPopup = true },
                 onSwitchHere = onTakeOverHere,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 32.dp),
             )
         }
 
-        // Top-right controls: Devices + Close button (chevron down)
+        // Top-right controls: Devices (when remote/sync active) + Close button (chevron down)
+        val showDesktopSyncButton = shouldShowDesktopFullscreenSyncButton(
+            cloudSync = cloudSync,
+            showDevicesPopup = showDevicesPopup,
+        )
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1301,66 +1478,71 @@ private fun DesktopFullscreenContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box {
-                val devicesAccent = cloudSync.isRemoteControlling ||
-                    cloudSync.v1IncompatibleActiveDevice ||
-                    cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                val devicesInteraction = remember { MutableInteractionSource() }
-                val devicesHovered by devicesInteraction.collectIsHoveredAsState()
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (devicesHovered || showDevicesPopup) {
-                                Color.White.copy(alpha = 0.22f)
-                            } else {
-                                Color.White.copy(alpha = 0.12f)
-                            },
-                            CircleShape,
-                        )
-                        .hoverable(devicesInteraction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = devicesInteraction,
-                            indication = null,
-                            onClick = { showDevicesPopup = !showDevicesPopup },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = YnisonIcons.Devices,
-                        contentDescription = strings.ynisonDevicesButtonDesc,
-                        tint = if (devicesAccent) {
-                            colors.controlsColorPrimaryDefaultEnabled
+            if (showDesktopSyncButton) {
+                Box {
+                    val devicesAccent = cloudSync.isRemoteControlling ||
+                        cloudSync.v1IncompatibleActiveDevice ||
+                        cloudSync.simultaneousPlaybackEnabled ||
+                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                    val devicesInteraction = remember { MutableInteractionSource() }
+                    val devicesHovered by devicesInteraction.collectIsHoveredAsState()
+                    val devicesBg by animateColorAsState(
+                        targetValue = if (devicesHovered || showDevicesPopup) {
+                            Color.White.copy(alpha = 0.18f)
                         } else {
-                            Color.White.copy(alpha = 0.88f)
+                            Color.White.copy(alpha = 0.08f)
                         },
-                        modifier = Modifier.size(20.dp),
+                        animationSpec = tween(durationMillis = 140),
                     )
-                    if (devicesAccent) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 7.dp, end = 7.dp)
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(devicesBg, CircleShape)
+                            .hoverable(devicesInteraction)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = devicesInteraction,
+                                indication = null,
+                                onClick = { showDevicesPopup = !showDevicesPopup },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = YnisonIcons.Devices,
+                            contentDescription = strings.ynisonDevicesButtonDesc,
+                            tint = if (devicesAccent) {
+                                colors.controlsColorPrimaryDefaultEnabled
+                            } else {
+                                Color.White
+                            },
+                            modifier = Modifier.size(24.dp),
                         )
+                        if (devicesAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 9.dp, end = 9.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
                     }
+                    YnisonDevicesPopup(
+                        expanded = showDevicesPopup,
+                        cloudSync = cloudSync,
+                        onDismissRequest = { showDevicesPopup = false },
+                        onTakeOverHere = onTakeOverHere,
+                        onTransferTo = onTransferTo,
+                        onDeviceVolumeChange = onDeviceVolumeChange,
+                        onTogglePrivateGroup = onTogglePrivateGroup,
+                        onReconnect = onReconnectSync,
+                        onOpenSettings = onOpenSyncSettings,
+                        onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                        preferAbove = false,
+                    )
                 }
-                YnisonDevicesPopup(
-                    expanded = showDevicesPopup,
-                    cloudSync = cloudSync,
-                    onDismissRequest = { showDevicesPopup = false },
-                    onTakeOverHere = onTakeOverHere,
-                    onTransferTo = onTransferTo,
-                    onDeviceVolumeChange = onDeviceVolumeChange,
-                    onTogglePrivateGroup = onTogglePrivateGroup,
-                    onReconnect = onReconnectSync,
-                    onOpenSettings = onOpenSyncSettings,
-                    preferAbove = false,
-                )
             }
             FullscreenCloseButton(onClick = onClose)
         }
@@ -1372,6 +1554,7 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
+    clipFrame: ImageBitmap? = null,
     coverScaleProvider: () -> Float = { 1f },
     displayProgressProvider: () -> Float,
     displayPositionSecProvider: () -> Float,
@@ -1429,12 +1612,21 @@ private fun DesktopPoster(
                 .clip(RoundedCornerShape(12.dp))
                 .hoverable(coverInteraction),
         ) {
-            CoverImage(
-                url = track?.cover,
-                size = posterSize,
-                cornerRadius = 12.dp,
-                requestPx = 600,
-            )
+            if (clipFrame != null) {
+                Image(
+                    bitmap = clipFrame,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                CoverImage(
+                    url = track?.cover,
+                    size = posterSize,
+                    cornerRadius = 12.dp,
+                    requestPx = 600,
+                )
+            }
 
             if (overlayAlpha > 0.01f) {
                 Box(
@@ -1712,6 +1904,7 @@ internal fun FullscreenSeekBar(
     onCommitSeek: () -> Unit,
     showTimesAlways: Boolean,
     transitionStartFraction: Float? = null,
+    enhancedMobile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val typo = YaWaveTheme.typography
@@ -1725,8 +1918,33 @@ internal fun FullscreenSeekBar(
     val active = hovered || dragging
 
     val fillColorState = animateColorAsState(
-        targetValue = if (active) accentColor else Color.White.copy(alpha = 0.85f),
+        targetValue = when {
+            enhancedMobile && dragging -> Color.White
+            enhancedMobile -> Color.White.copy(alpha = 0.94f)
+            active -> accentColor
+            else -> Color.White.copy(alpha = 0.85f)
+        },
         animationSpec = tween(durationMillis = 140),
+    )
+
+    val trackHeightDp by animateDpAsState(
+        targetValue = if (enhancedMobile) {
+            if (dragging) 9.dp else 5.dp
+        } else {
+            4.dp
+        },
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "seekTrackHeight",
+    )
+
+    val thumbSizeDp by animateDpAsState(
+        targetValue = if (enhancedMobile) {
+            if (dragging) 14.dp else 10.dp
+        } else {
+            10.dp
+        },
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "seekThumbSize",
     )
 
     val timesAlpha by animateFloatAsState(
@@ -1734,11 +1952,16 @@ internal fun FullscreenSeekBar(
         animationSpec = tween(durationMillis = 140),
     )
 
+    val timeTextAlpha by animateFloatAsState(
+        targetValue = if (enhancedMobile && dragging) 0.95f else 0.65f,
+        animationSpec = tween(durationMillis = 140),
+    )
+
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
+                .height(if (enhancedMobile) 24.dp else 16.dp)
                 .hoverable(interaction)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
@@ -1774,8 +1997,8 @@ internal fun FullscreenSeekBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .height(trackHeightDp)
+                    .clip(if (enhancedMobile) CircleShape else RoundedCornerShape(2.dp))
                     .background(Color.White.copy(alpha = 0.22f)),
             ) {
                 if (transitionStartFraction != null) {
@@ -1838,9 +2061,9 @@ internal fun FullscreenSeekBar(
                     )
                 }
             }
-            if (active && barWidthPx > 1f) {
-                val thumbDp = 10.dp
-                val thumbHalfPx = with(density) { (thumbDp / 2).toPx() }
+            val showThumb = if (enhancedMobile) dragging else active
+            if (showThumb && barWidthPx > 1f) {
+                val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
                 Box(
                     modifier = Modifier
                         .offset {
@@ -1848,13 +2071,15 @@ internal fun FullscreenSeekBar(
                                 .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
                             IntOffset(thumbX.roundToInt(), 0)
                         }
-                        .size(thumbDp)
+                        .size(thumbSizeDp)
                         .clip(CircleShape)
                         .background(fillColorState.value),
                 )
             }
         }
 
+        val timeFontSize = if (enhancedMobile) 12.sp else typo.fontSizeLabelXs
+        val timeColor = Color.White.copy(alpha = timeTextAlpha)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1863,13 +2088,13 @@ internal fun FullscreenSeekBar(
         ) {
             SeekBarPositionText(
                 positionSecProvider = positionSecProvider,
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = typo.fontSizeLabelXs,
+                color = timeColor,
+                fontSize = timeFontSize,
             )
             Text(
                 text = Fmt.mmss(durationSec),
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = typo.fontSizeLabelXs,
+                color = timeColor,
+                fontSize = timeFontSize,
                 fontWeight = FontWeight.Medium,
             )
         }
@@ -1901,6 +2126,7 @@ internal fun FullscreenQueuePanel(
     onTogglePlay: () -> Unit,
     onToggleLike: (Track) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
+    edgeBlur: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1970,7 +2196,16 @@ internal fun FullscreenQueuePanel(
             )
             Spacer(Modifier.height(8.dp))
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .progressiveEdgeBlur(
+                        topHeight = 28.dp,
+                        bottomHeight = 32.dp,
+                        topMaxRadius = 16.dp,
+                        bottomMaxRadius = 16.dp,
+                        enabled = edgeBlur && !LocalLightMode.current,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 itemsIndexed(upcoming, key = { _, (idx, t) -> "$idx:${t.id}" }) { _, (queueIdx, t) ->
@@ -2114,6 +2349,7 @@ internal fun SyncedLyricsPanel(
     onSeekSec: (Float) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    edgeBlur: Boolean = false,
     positionSecProvider: (() -> Float)? = null,
 ) {
     val strings = LocalStrings.current
@@ -2155,6 +2391,13 @@ internal fun SyncedLyricsPanel(
 
     BoxWithConstraints(
         modifier = modifier
+            .progressiveEdgeBlur(
+                topHeight = 28.dp,
+                bottomHeight = 32.dp,
+                topMaxRadius = 16.dp,
+                bottomMaxRadius = 16.dp,
+                enabled = edgeBlur && !LocalLightMode.current,
+            )
             .pointerInput(trackId, hasSynced) {
                 if (hasSynced) {
                     awaitPointerEventScope {

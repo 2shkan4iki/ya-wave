@@ -340,6 +340,7 @@ internal fun MobileFullscreenPlayerView(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -520,9 +521,9 @@ internal fun MobileFullscreenPlayerView(
                 .fillMaxSize()
                 .progressiveEdgeBlur(
                     topHeight = headerReservedHeight + 16.dp,
-                    bottomHeight = bottomInset + 40.dp,
+                    bottomHeight = bottomInset + 14.dp,
                     topMaxRadius = 22.dp * topScrollBlurFraction,
-                    bottomMaxRadius = 18.dp * bottomScrollBlurFraction,
+                    bottomMaxRadius = 14.dp * bottomScrollBlurFraction,
                     enabled = !LocalLightMode.current,
                 ),
             label = "mobileFullscreenSidePanel",
@@ -648,7 +649,7 @@ internal fun MobileFullscreenPlayerView(
                                 Spacer(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1.18f),
+                                        .aspectRatio(1.10f),
                                 )
                             } else {
                                 Box(
@@ -756,9 +757,38 @@ internal fun MobileFullscreenPlayerView(
                                     }
                                 }
                             }
+                        }
 
-                            Spacer(Modifier.height(22.dp))
+                        Spacer(Modifier.height(16.dp))
 
+                        // 2, 3 & 4. Frosted Glass Playback Deck (Track Info + Seek Bar + Transport Controls)
+                        val deckShape = RoundedCornerShape(26.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(deckShape)
+                                .background(Color.Black.copy(alpha = 0.24f), deckShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.11f),
+                                            Color.White.copy(alpha = 0.04f),
+                                        ),
+                                    ),
+                                    deckShape,
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.24f),
+                                            Color.White.copy(alpha = 0.06f),
+                                        ),
+                                    ),
+                                    shape = deckShape,
+                                )
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                        ) {
                             // 2. Overlapping artist avatars + Title/Artist + Share + More
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -814,7 +844,7 @@ internal fun MobileFullscreenPlayerView(
                                     Box {
                                         Text(
                                             text = track?.artists ?: "",
-                                            color = Color.White.copy(alpha = 0.62f),
+                                            color = Color.White.copy(alpha = 0.68f),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
@@ -846,21 +876,23 @@ internal fun MobileFullscreenPlayerView(
                                     }
                                 }
 
-                                PosterRoundButton(
-                                    showBackground = false,
+                                Spacer(Modifier.width(6.dp))
+                                MobileDeckIconButton(
                                     icon = YaIconId.Share,
-                                    size = 38.dp,
-                                    iconSize = 20.dp,
-                                    tint = Color.White.copy(alpha = 0.8f),
+                                    size = 36.dp,
+                                    iconSize = 19.dp,
+                                    tint = Color.White.copy(alpha = 0.86f),
+                                    showSubtleFill = true,
                                     onClick = { track?.let(onShareTrack) },
                                 )
+                                Spacer(Modifier.width(6.dp))
                                 Box {
-                                    PosterRoundButton(
-                                        showBackground = false,
+                                    MobileDeckIconButton(
                                         icon = YaIconId.More,
-                                        size = 38.dp,
-                                        iconSize = 20.dp,
-                                        tint = Color.White.copy(alpha = 0.8f),
+                                        size = 36.dp,
+                                        iconSize = 19.dp,
+                                        tint = Color.White.copy(alpha = 0.86f),
+                                        showSubtleFill = true,
                                         onClick = { if (track != null) trackMenuOpen = true },
                                     )
                                     if (track != null && trackMenuCallbacks != null) {
@@ -875,11 +907,10 @@ internal fun MobileFullscreenPlayerView(
                                     }
                                 }
                             }
-                            }
 
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
 
-                            // 3. Seek bar with timestamps
+                            // 3. Upgraded mobile seek bar with timestamps
                             FullscreenSeekBar(
                                 progressProvider = displayProgressProvider,
                                 positionSecProvider = displayPositionSecProvider,
@@ -889,6 +920,7 @@ internal fun MobileFullscreenPlayerView(
                                 onCommitSeek = onCommitSeek,
                                 showTimesAlways = true,
                                 transitionStartFraction = transitionStartFraction,
+                                enhancedMobile = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
@@ -900,34 +932,41 @@ internal fun MobileFullscreenPlayerView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                PosterRoundButton(
-                                    showBackground = false,
+                                MobileDeckIconButton(
                                     icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
                                     size = 44.dp,
                                     iconSize = 22.dp,
-                                    tint = if (isDisliked) Color.White else Color.White.copy(alpha = 0.72f),
+                                    tint = if (isDisliked) Color.White else Color.White.copy(alpha = 0.74f),
                                     onClick = { track?.let(onToggleDislike) },
                                 )
-                                PosterRoundButton(
-                                    showBackground = false,
+                                MobileDeckIconButton(
                                     icon = YaIconId.PrevSmall,
-                                    size = 46.dp,
-                                    iconSize = 24.dp,
+                                    size = 48.dp,
+                                    iconSize = 26.dp,
                                     tint = Color.White,
                                     onClick = onPrev,
                                 )
                                 val mobilePlayInteraction = remember { MutableInteractionSource() }
                                 val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
                                 val mobilePlayScale by animateFloatAsState(
-                                    targetValue = if (mobilePlayPressed) 0.92f else 1f,
-                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                    targetValue = if (mobilePlayPressed) 0.90f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.55f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                    label = "mobilePlayPressScale",
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(68.dp)
+                                        .size(64.dp)
                                         .scale(mobilePlayScale)
                                         .clip(CircleShape)
                                         .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
+                                        .border(
+                                            width = 1.dp,
+                                            color = Color.White.copy(alpha = 0.22f),
+                                            shape = CircleShape,
+                                        )
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable(
                                             interactionSource = mobilePlayInteraction,
@@ -948,77 +987,101 @@ internal fun MobileFullscreenPlayerView(
                                     ) { playing ->
                                         YaIcon(
                                             icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                            size = 30.dp,
+                                            size = 28.dp,
                                             tint = colors.controlsColorPrimaryOnDefaultEnabled,
                                         )
                                     }
                                 }
-                                PosterRoundButton(
-                                    showBackground = false,
+                                MobileDeckIconButton(
                                     icon = YaIconId.NextSmall,
-                                    size = 46.dp,
-                                    iconSize = 24.dp,
+                                    size = 48.dp,
+                                    iconSize = 26.dp,
                                     tint = Color.White,
                                     onClick = onNext,
                                 )
-                                PosterRoundButton(
-                                    showBackground = false,
+                                val likePopScale = remember(track?.id) { Animatable(1f) }
+                                var prevLiked by remember(track?.id) { mutableStateOf(isLiked) }
+                                LaunchedEffect(isLiked) {
+                                    if (isLiked && !prevLiked) {
+                                        likePopScale.snapTo(1.24f)
+                                        likePopScale.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.45f,
+                                                stiffness = Spring.StiffnessMedium,
+                                            ),
+                                        )
+                                    }
+                                    prevLiked = isLiked
+                                }
+                                MobileDeckIconButton(
                                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                                     size = 44.dp,
                                     iconSize = 22.dp,
-                                    tint = if (isLiked) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.85f),
+                                    tint = if (isLiked) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.86f),
                                     onClick = { track?.let(onToggleLike) },
+                                    modifier = Modifier.scale(likePopScale.value),
                                 )
                             }
+                        }
 
-                            Spacer(Modifier.height(22.dp))
+                        Spacer(Modifier.height(14.dp))
 
-                            // 5. Secondary pill buttons: Repeat | Lyrics | Shuffle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                        // 5. Secondary glass pill buttons: Repeat | Lyrics | Shuffle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MobilePlayerPillButton(
+                                active = player.repeatMode != RepeatMode.Off,
+                                height = 44.dp,
+                                glassStyle = true,
+                                onClick = onCycleRepeat,
+                                modifier = Modifier.weight(1f),
                             ) {
-                                MobilePlayerPillButton(
-                                    active = player.repeatMode != RepeatMode.Off,
-                                    onClick = onCycleRepeat,
-                                ) {
-                                    YaIcon(
-                                        icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
-                                        size = 20.dp,
-                                        tint = if (player.repeatMode != RepeatMode.Off) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.75f),
-                                    )
-                                }
-                                MobilePlayerPillButton(
-                                    active = player.sidePanel == PlayerSidePanel.Lyrics,
-                                    onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
-                                ) {
-                                    YaIcon(
-                                        icon = YaIconId.Lyrics,
-                                        size = 22.dp,
-                                        tint = if (player.sidePanel == PlayerSidePanel.Lyrics) {
-                                            colors.controlsColorPrimaryDefaultEnabled
-                                        } else {
-                                            Color.White.copy(alpha = 0.85f)
-                                        },
-                                    )
-                                }
-                                MobilePlayerPillButton(
-                                    active = player.shuffle && !player.isWaveQueue,
-                                    enabled = !player.isWaveQueue,
-                                    onClick = onToggleShuffle,
-                                ) {
-                                    YaIcon(
-                                        icon = YaIconId.ShuffleSmall,
-                                        size = 20.dp,
-                                        tint = when {
-                                            player.isWaveQueue -> Color.White.copy(alpha = 0.30f)
-                                            player.shuffle -> colors.controlsColorPrimaryDefaultEnabled
-                                            else -> Color.White.copy(alpha = 0.75f)
-                                        },
-                                    )
-                                }
+                                YaIcon(
+                                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
+                                    size = 20.dp,
+                                    tint = if (player.repeatMode != RepeatMode.Off) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.82f),
+                                )
                             }
+                            MobilePlayerPillButton(
+                                active = player.sidePanel == PlayerSidePanel.Lyrics,
+                                height = 44.dp,
+                                glassStyle = true,
+                                onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.Lyrics,
+                                    size = 22.dp,
+                                    tint = if (player.sidePanel == PlayerSidePanel.Lyrics) {
+                                        colors.controlsColorPrimaryDefaultEnabled
+                                    } else {
+                                        Color.White.copy(alpha = 0.88f)
+                                    },
+                                )
+                            }
+                            MobilePlayerPillButton(
+                                active = player.shuffle && !player.isWaveQueue,
+                                enabled = !player.isWaveQueue,
+                                height = 44.dp,
+                                glassStyle = true,
+                                onClick = onToggleShuffle,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.ShuffleSmall,
+                                    size = 20.dp,
+                                    tint = when {
+                                        player.isWaveQueue -> Color.White.copy(alpha = 0.30f)
+                                        player.shuffle -> colors.controlsColorPrimaryDefaultEnabled
+                                        else -> Color.White.copy(alpha = 0.82f)
+                                    },
+                                )
+                            }
+                        }
 
                             // 6. "Моя волна по треку" Banner
                             if (track != null) {
@@ -1366,6 +1429,7 @@ internal fun MobileFullscreenPlayerView(
                     ) {
                         val devicesAccent = cloudSync.isRemoteControlling ||
                             cloudSync.v1IncompatibleActiveDevice ||
+                            cloudSync.simultaneousPlaybackEnabled ||
                             cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
                         Box(
                             modifier = Modifier
@@ -1421,6 +1485,7 @@ internal fun MobileFullscreenPlayerView(
                     activeDevice = remoteActiveDevice,
                     onOpenDevices = { showDevicesSheet = true },
                     onSwitchHere = onTakeOverHere,
+                    onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1433,7 +1498,7 @@ internal fun MobileFullscreenPlayerView(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(bottomInset + 36.dp)
+                    .height(bottomInset + 14.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -1568,6 +1633,7 @@ internal fun MobileFullscreenPlayerView(
                 onTogglePrivateGroup = onTogglePrivateGroup,
                 onReconnect = onReconnectSync,
                 onOpenSettings = onOpenSyncSettings,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
             )
         }
 
@@ -1602,7 +1668,7 @@ private fun OverlappingArtistAvatars(
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onArtistClick: (String) -> Unit,
 ) {
-    val avatarSize = 40.dp
+    val avatarSize = 42.dp
     val overlap = 12.dp
     val totalWidth = avatarSize + (avatarSize - overlap) * (artists.size - 1).coerceAtLeast(0)
     Box(
@@ -1620,6 +1686,7 @@ private fun OverlappingArtistAvatars(
                     .size(avatarSize)
                     .clip(CircleShape)
                     .background(if (YaWaveTheme.isNewYearTheme) Color(0xFF162C44) else Color(0xFF2C2C2E))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onArtistClick(artist.id) },
                 contentAlignment = Alignment.Center,
@@ -1657,21 +1724,87 @@ private fun OverlappingArtistAvatars(
 }
 
 @Composable
+private fun MobileDeckIconButton(
+    icon: YaIconId,
+    size: Dp,
+    iconSize: Dp,
+    tint: Color,
+    onClick: () -> Unit,
+    showSubtleFill: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.6f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "mobileDeckIconPress",
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .scale(scale)
+            .clip(CircleShape)
+            .then(
+                if (showSubtleFill) {
+                    Modifier.background(
+                        Color.White.copy(alpha = if (pressed) 0.16f else 0.08f),
+                        CircleShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        YaIcon(
+            icon = icon,
+            size = iconSize,
+            tint = tint,
+        )
+    }
+}
+
+@Composable
 private fun MobilePlayerPillButton(
     active: Boolean,
     enabled: Boolean = true,
     width: Dp = 76.dp,
     height: Dp = 42.dp,
+    glassStyle: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(height / 2)
+    val fillAlpha = when {
+        glassStyle && active -> 0.24f
+        glassStyle -> 0.10f
+        active -> 0.18f
+        else -> 0.08f
+    }
     Box(
-        modifier = Modifier
-            .width(width)
+        modifier = modifier
+            .then(if (glassStyle) Modifier else Modifier.width(width))
             .height(height)
             .clip(shape)
-            .background(Color.White.copy(alpha = if (active) 0.18f else 0.08f), shape)
+            .background(Color.White.copy(alpha = fillAlpha), shape)
+            .then(
+                if (glassStyle) {
+                    Modifier.border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (enabled) {
                     Modifier

@@ -42,8 +42,11 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBlurEffect
+import platform.UIKit.UIBlurEffectStyle
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
+import platform.UIKit.UIVisualEffectView
 import platform.darwin.NSObjectProtocol
 
 @Composable
@@ -54,6 +57,9 @@ actual fun rememberWaveClipFrame(
 
 private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
     val playerLayer: AVPlayerLayer = AVPlayerLayer()
+    private val blurView: UIVisualEffectView = UIVisualEffectView(
+        effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleDark),
+    )
 
     init {
         userInteractionEnabled = false
@@ -61,6 +67,16 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
         playerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill
         setReadyForDisplay(false)
         layer.addSublayer(playerLayer)
+        blurView.userInteractionEnabled = false
+        blurView.alpha = 0.0
+        blurView.hidden = true
+        addSubview(blurView)
+    }
+
+    fun setBlurProgress(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f).toDouble()
+        blurView.alpha = clamped
+        blurView.hidden = clamped <= 0.005
     }
 
     fun setReadyForDisplay(ready: Boolean) {
@@ -84,6 +100,7 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
         CATransaction.commit()
+        blurView.setFrame(bounds)
     }
 }
 
@@ -294,6 +311,7 @@ actual fun WaveClipVideoSurface(
     playing: Boolean,
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
+    blurProgress: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
@@ -336,11 +354,13 @@ actual fun WaveClipVideoSurface(
             WaveClipPlayerView().also { view ->
                 controller.attach(view)
                 controller.update(videoUrl, playing)
+                view.setBlurProgress(blurProgress)
             }
         },
         modifier = modifier,
-        update = {
+        update = { view ->
             controller.update(videoUrl, playing)
+            view.setBlurProgress(blurProgress)
         },
         onRelease = { view ->
             controller.detach(view)
