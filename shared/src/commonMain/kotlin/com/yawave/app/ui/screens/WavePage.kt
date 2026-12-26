@@ -79,13 +79,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -661,6 +661,10 @@ fun WavePage(
     ) {
         resolveWaveArtistCutoutUrls(currentTrack, resolvedArtistCutouts)
     }
+    val lightMode = state.effectiveLightMode || LocalLightMode.current
+    val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
+    val showCoverBackdrop = !hasClipBackdrop && state.waveTrackCover && resolvedCoverUrl != null
+    val activeCutoutUrls = if (!hasClipBackdrop && !showCoverBackdrop) silhouetteCutoutUrls else emptyList()
     val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
     val stagePalette = resolveWaveSurfacePalette(
@@ -766,7 +770,6 @@ fun WavePage(
                     nativeClipReady = nativeClipReady,
                     onNativeClipReadyChanged = { nativeClipReady = it },
                     coverUrl = resolvedCoverUrl,
-                    cutoutUrls = silhouetteCutoutUrls,
                     beatSharpnessPercent = state.playerPulseSharpness,
                     stageStartFraction = 0f,
                     centerXFraction = 0.5f,
@@ -868,121 +871,94 @@ fun WavePage(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(stageMetrics.titleAreaHeight)
-                                .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.85f },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            FitWaveTitle(
-                                text = stageTitle,
-                                maxLines = 2,
-                                compact = stageMetrics.compactTitle,
-                                color = stagePalette.titleColor,
+                        val hasCutoutHero = activeCutoutUrls.isNotEmpty()
+                        val showMobileStageCover = currentTrack != null &&
+                            (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover) || hasCutoutHero)
+
+                        if (hasCutoutHero) {
+                            val wheelReserve = if (wave.wheel.isNotEmpty()) stageMetrics.wheelHeight else 0.dp
+                            val stageHeroMaxH = (stageAvailableHeight - wheelReserve - 124.dp)
+                                .coerceAtLeast(stageMetrics.titleAreaHeight + stageMetrics.coverSize)
+                            val titleOverlap = stageMetrics.titleAreaHeight * 0.22f
+                            val cutoutHeight = (stageHeroMaxH - stageMetrics.titleAreaHeight + titleOverlap)
+                                .coerceIn(140.dp, 290.dp)
+                            val heroBoxHeight = stageMetrics.titleAreaHeight - titleOverlap + cutoutHeight
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(
-                                        if (stageArtistAction != ArtistClickAction.None) {
-                                            Modifier
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                ) {
-                                                    when (stageArtistAction) {
-                                                        is ArtistClickAction.OpenDirect ->
-                                                            store.navigate(AppRoute.Artist(stageArtistAction.artistId))
-                                                        is ArtistClickAction.ShowPicker ->
-                                                            stageArtistPickerOpen = true
-                                                        ArtistClickAction.None -> Unit
-                                                    }
-                                                }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            )
-                            if (stageArtistAction is ArtistClickAction.ShowPicker) {
-                                ArtistPickerMenu(
-                                    artists = stageArtistAction.artists,
-                                    expanded = stageArtistPickerOpen,
-                                    onDismiss = { stageArtistPickerOpen = false },
-                                    onSelectArtist = { artistId ->
-                                        store.navigate(AppRoute.Artist(artistId))
+                                    .height(heroBoxHeight),
+                            ) {
+                                WaveMobileTitleBlock(
+                                    stageTitle = stageTitle,
+                                    stageMetrics = stageMetrics,
+                                    stagePalette = stagePalette,
+                                    stageArtistAction = stageArtistAction,
+                                    stageArtistPickerOpen = stageArtistPickerOpen,
+                                    onStageArtistPickerOpenChange = { stageArtistPickerOpen = it },
+                                    onNavigateArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                                    swipeOffsetXProvider = { waveSwipeController.offsetX.value },
+                                    modifier = Modifier.align(Alignment.TopCenter),
+                                )
+                                WaveArtistSilhouettesLayer(
+                                    cutoutUrls = activeCutoutUrls,
+                                    isPlaying = isPlayingWave,
+                                    lightMode = lightMode,
+                                    swipeOffsetXProvider = { waveSwipeController.offsetX.value },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(cutoutHeight),
+                                )
+                                WaveMobileHeroMorph(
+                                    isPlayingWave = isPlayingWave,
+                                    currentTrack = currentTrack,
+                                    showMobileStageCover = showMobileStageCover,
+                                    hasCutoutHero = true,
+                                    stageMetrics = stageMetrics,
+                                    playContentDescription = strings.play,
+                                    onPlayClick = {
+                                        if (currentTrack != null) store.togglePlayPause() else store.playWave()
                                     },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    onOpenFullscreen = { store.setFullscreen(true) },
+                                    swipeOffsetXProvider = { waveSwipeController.offsetX.value },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 10.dp),
                                 )
                             }
-                        }
-                        Spacer(Modifier.height(stageMetrics.titleToPlayGap))
-                        AnimatedContent(
-                            targetState = isPlayingWave,
-                            modifier = Modifier.graphicsLayer { translationX = waveSwipeController.offsetX.value },
-                            transitionSpec = {
-                                (fadeIn(tween(240)) + scaleIn(
-                                    initialScale = 0.72f,
-                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                                )).togetherWith(
-                                    fadeOut(tween(180)) + scaleOut(
-                                        targetScale = 0.72f,
-                                        animationSpec = tween(200),
-                                    ),
-                                ).using(SizeTransform(clip = false))
-                            },
-                            contentAlignment = Alignment.Center,
-                            label = "mobileWaveHeroMorph",
-                        ) { playing ->
-                            if (!playing) {
-                                val mobilePlayInteraction = remember { MutableInteractionSource() }
-                                val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
-                                val mobilePlayScale by animateFloatAsState(
-                                    targetValue = if (mobilePlayPressed) 0.92f else 1f,
-                                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                                    label = "mobileWavePlayScale",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(stageMetrics.playButtonSize)
-                                        .scale(mobilePlayScale)
-                                        .clip(CircleShape)
-                                        .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(
-                                            interactionSource = mobilePlayInteraction,
-                                            indication = null,
-                                        ) {
-                                            if (currentTrack != null) store.togglePlayPause() else store.playWave()
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    YaIcon(
-                                        icon = YaIconId.PlayBig,
-                                        size = stageMetrics.playIconSize,
-                                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                        contentDescription = strings.play,
-                                    )
-                                }
-                            } else if (currentTrack != null && shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
-                                CoverImage(
-                                    url = currentTrack.cover,
-                                    size = stageMetrics.coverSize,
-                                    cornerRadius = 16.dp,
-                                    requestPx = 400,
-                                    modifier = Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable { store.setFullscreen(true) },
-                                )
-                            } else {
-                                Spacer(Modifier.size(0.dp))
-                            }
+                        } else {
+                            WaveMobileTitleBlock(
+                                stageTitle = stageTitle,
+                                stageMetrics = stageMetrics,
+                                stagePalette = stagePalette,
+                                stageArtistAction = stageArtistAction,
+                                stageArtistPickerOpen = stageArtistPickerOpen,
+                                onStageArtistPickerOpenChange = { stageArtistPickerOpen = it },
+                                onNavigateArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                                swipeOffsetXProvider = { waveSwipeController.offsetX.value },
+                            )
+                            Spacer(Modifier.height(stageMetrics.titleToPlayGap))
+                            WaveMobileHeroMorph(
+                                isPlayingWave = isPlayingWave,
+                                currentTrack = currentTrack,
+                                showMobileStageCover = showMobileStageCover,
+                                hasCutoutHero = false,
+                                stageMetrics = stageMetrics,
+                                playContentDescription = strings.play,
+                                onPlayClick = {
+                                    if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                                },
+                                onOpenFullscreen = { store.setFullscreen(true) },
+                                swipeOffsetXProvider = { waveSwipeController.offsetX.value },
+                            )
                         }
                         if (currentTrack != null) {
                             val playToPillGap by animateDpAsState(
-                                targetValue = if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
-                                    stageMetrics.playToPillGap
-                                } else {
-                                    0.dp
+                                targetValue = when {
+                                    hasCutoutHero -> 0.dp
+                                    !isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover) ->
+                                        stageMetrics.playToPillGap
+                                    else -> 0.dp
                                 },
                                 animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                                 label = "mobileWavePlayToPillGap",
@@ -1414,7 +1390,6 @@ fun WavePage(
                 nativeClipReady = nativeClipReady,
                 onNativeClipReadyChanged = { nativeClipReady = it },
                 coverUrl = resolvedCoverUrl,
-                cutoutUrls = silhouetteCutoutUrls,
                 beatSharpnessPercent = state.playerPulseSharpness,
                 stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
@@ -1576,6 +1551,23 @@ fun WavePage(
                     }
                 }
 
+                // Artist cutouts: in front of the lower edge of the title, behind cover and pill
+                if (activeCutoutUrls.isNotEmpty()) {
+                    val cutoutTop = (layout.titleTop + layout.titleAreaH * 0.48f)
+                        .coerceAtMost((layout.coverY - 40.dp).coerceAtLeast(layout.titleTop))
+                    val cutoutHeight = (layout.pillY - cutoutTop).coerceAtLeast(120.dp)
+                    WaveArtistSilhouettesLayer(
+                        cutoutUrls = activeCutoutUrls,
+                        isPlaying = isPlayingWave,
+                        lightMode = lightMode,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = cutoutTop)
+                            .fillMaxWidth()
+                            .height(cutoutHeight),
+                    )
+                }
+
                 // Track cover
                 if (currentTrack != null) {
                     val coverInteraction = remember { MutableInteractionSource() }
@@ -1595,6 +1587,18 @@ fun WavePage(
                             .align(Alignment.TopCenter)
                             .offset(y = layout.coverY)
                             .scale(coverScale)
+                            .then(
+                                if (activeCutoutUrls.isNotEmpty()) {
+                                    Modifier.shadow(
+                                        elevation = 10.dp,
+                                        shape = RoundedCornerShape(10.dp),
+                                        ambientColor = Color.Black.copy(alpha = 0.45f),
+                                        spotColor = Color.Black.copy(alpha = 0.55f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .hoverable(coverInteraction)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(interactionSource = coverInteraction, indication = null) {
@@ -2427,17 +2431,17 @@ internal fun computeWaveSilhouetteSlots(count: Int): List<WaveSilhouetteSlot> = 
     )
     2 -> listOf(
         WaveSilhouetteSlot(
-            offsetXFraction = -0.21f,
-            offsetYFraction = 0.01f,
+            offsetXFraction = -0.20f,
+            offsetYFraction = 0.02f,
             scale = 0.88f,
-            alpha = 0.94f,
+            alpha = 1.0f,
             zIndex = 1f,
         ),
         WaveSilhouetteSlot(
-            offsetXFraction = 0.21f,
-            offsetYFraction = 0.01f,
+            offsetXFraction = 0.20f,
+            offsetYFraction = 0.02f,
             scale = 0.88f,
-            alpha = 0.94f,
+            alpha = 1.0f,
             zIndex = 1f,
         ),
     )
@@ -2450,17 +2454,17 @@ internal fun computeWaveSilhouetteSlots(count: Int): List<WaveSilhouetteSlot> = 
             zIndex = 2f,
         ),
         WaveSilhouetteSlot(
-            offsetXFraction = -0.29f,
-            offsetYFraction = 0.04f,
-            scale = 0.80f,
-            alpha = 0.82f,
+            offsetXFraction = -0.28f,
+            offsetYFraction = 0.05f,
+            scale = 0.78f,
+            alpha = 0.94f,
             zIndex = 1f,
         ),
         WaveSilhouetteSlot(
-            offsetXFraction = 0.29f,
-            offsetYFraction = 0.04f,
-            scale = 0.80f,
-            alpha = 0.82f,
+            offsetXFraction = 0.28f,
+            offsetYFraction = 0.05f,
+            scale = 0.78f,
+            alpha = 0.94f,
             zIndex = 1f,
         ),
     )
@@ -2507,59 +2511,185 @@ internal fun resolveWaveArtistCutoutUrls(
 }
 
 @Composable
+private fun WaveMobileTitleBlock(
+    stageTitle: String,
+    stageMetrics: WaveMobileStageMetrics,
+    stagePalette: WaveSurfacePalette,
+    stageArtistAction: ArtistClickAction,
+    stageArtistPickerOpen: Boolean,
+    onStageArtistPickerOpenChange: (Boolean) -> Unit,
+    onNavigateArtist: (String) -> Unit,
+    swipeOffsetXProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(stageMetrics.titleAreaHeight)
+            .graphicsLayer { translationX = swipeOffsetXProvider() * 0.85f },
+        contentAlignment = Alignment.Center,
+    ) {
+        FitWaveTitle(
+            text = stageTitle,
+            maxLines = 2,
+            compact = stageMetrics.compactTitle,
+            color = stagePalette.titleColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (stageArtistAction != ArtistClickAction.None) {
+                        Modifier
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                when (stageArtistAction) {
+                                    is ArtistClickAction.OpenDirect ->
+                                        onNavigateArtist(stageArtistAction.artistId)
+                                    is ArtistClickAction.ShowPicker ->
+                                        onStageArtistPickerOpenChange(true)
+                                    ArtistClickAction.None -> Unit
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+        if (stageArtistAction is ArtistClickAction.ShowPicker) {
+            ArtistPickerMenu(
+                artists = stageArtistAction.artists,
+                expanded = stageArtistPickerOpen,
+                onDismiss = { onStageArtistPickerOpenChange(false) },
+                onSelectArtist = onNavigateArtist,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaveMobileHeroMorph(
+    isPlayingWave: Boolean,
+    currentTrack: Track?,
+    showMobileStageCover: Boolean,
+    hasCutoutHero: Boolean,
+    stageMetrics: WaveMobileStageMetrics,
+    playContentDescription: String,
+    onPlayClick: () -> Unit,
+    onOpenFullscreen: () -> Unit,
+    swipeOffsetXProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    AnimatedContent(
+        targetState = isPlayingWave,
+        modifier = modifier.graphicsLayer { translationX = swipeOffsetXProvider() },
+        transitionSpec = {
+            (fadeIn(tween(240)) + scaleIn(
+                initialScale = 0.72f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+            )).togetherWith(
+                fadeOut(tween(180)) + scaleOut(
+                    targetScale = 0.72f,
+                    animationSpec = tween(200),
+                ),
+            ).using(SizeTransform(clip = false))
+        },
+        contentAlignment = Alignment.Center,
+        label = "mobileWaveHeroMorph",
+    ) { playing ->
+        if (!playing) {
+            val mobilePlayInteraction = remember { MutableInteractionSource() }
+            val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
+            val mobilePlayScale by animateFloatAsState(
+                targetValue = if (mobilePlayPressed) 0.92f else 1f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                label = "mobileWavePlayScale",
+            )
+            Box(
+                modifier = Modifier
+                    .size(stageMetrics.playButtonSize)
+                    .scale(mobilePlayScale)
+                    .clip(CircleShape)
+                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(
+                        interactionSource = mobilePlayInteraction,
+                        indication = null,
+                        onClick = onPlayClick,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaIcon(
+                    icon = YaIconId.PlayBig,
+                    size = stageMetrics.playIconSize,
+                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                    contentDescription = playContentDescription,
+                )
+            }
+        } else if (showMobileStageCover && currentTrack != null) {
+            val coverCorner = if (hasCutoutHero) 14.dp else 16.dp
+            val coverDim = if (hasCutoutHero) {
+                stageMetrics.coverSize.coerceAtMost(112.dp)
+            } else {
+                stageMetrics.coverSize
+            }
+            CoverImage(
+                url = currentTrack.cover,
+                size = coverDim,
+                cornerRadius = coverCorner,
+                requestPx = 400,
+                modifier = Modifier
+                    .then(
+                        if (hasCutoutHero) {
+                            Modifier.shadow(
+                                elevation = 10.dp,
+                                shape = RoundedCornerShape(coverCorner),
+                                ambientColor = Color.Black.copy(alpha = 0.45f),
+                                spotColor = Color.Black.copy(alpha = 0.55f),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(onClick = onOpenFullscreen),
+            )
+        } else {
+            Spacer(Modifier.size(0.dp))
+        }
+    }
+}
+
+@Composable
 private fun WaveArtistSilhouettesLayer(
     cutoutUrls: List<String>,
-    accentRgb: ApiRgbColor?,
     isPlaying: Boolean,
-    useDarkTheme: Boolean,
     lightMode: Boolean,
-    stageStartDp: Dp,
-    bottomInsetDp: Dp,
     swipeOffsetXProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val targetAlpha = when {
-        lightMode -> if (isPlaying) 0.34f else 0.24f
-        useDarkTheme -> if (isPlaying) 0.54f else 0.40f
-        else -> if (isPlaying) 0.36f else 0.26f
-    }
+    val targetAlpha = if (isPlaying) 1f else 0.90f
     val layerAlpha by animateFloatAsState(
         targetValue = targetAlpha,
-        animationSpec = tween(durationMillis = if (lightMode) 0 else 320),
+        animationSpec = tween(durationMillis = if (lightMode) 0 else 280),
         label = "waveSilhouettesAlpha",
     )
-    val silhouetteFilter = remember(accentRgb, useDarkTheme) {
-        val matrix = ColorMatrix().apply { setToSaturation(0.18f) }
-        val rBias = if (useDarkTheme) ((accentRgb?.r ?: 90) / 255f) * 0.22f + 0.06f else ((accentRgb?.r ?: 120) / 255f) * 0.16f + 0.14f
-        val gBias = if (useDarkTheme) ((accentRgb?.g ?: 90) / 255f) * 0.22f + 0.06f else ((accentRgb?.g ?: 120) / 255f) * 0.16f + 0.14f
-        val bBias = if (useDarkTheme) ((accentRgb?.b ?: 110) / 255f) * 0.22f + 0.08f else ((accentRgb?.b ?: 130) / 255f) * 0.16f + 0.16f
-        val scale = if (useDarkTheme) 0.52f else 0.46f
-        val tint = ColorMatrix(
-            floatArrayOf(
-                scale, 0f, 0f, 0f, rBias * 88f,
-                0f, scale, 0f, 0f, gBias * 88f,
-                0f, 0f, scale, 0f, bBias * 88f,
-                0f, 0f, 0f, 1f, 0f,
-            ),
-        )
-        matrix.timesAssign(tint)
-        ColorFilter.colorMatrix(matrix)
-    }
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(start = stageStartDp, bottom = bottomInsetDp)
             .graphicsLayer {
                 alpha = layerAlpha
                 compositingStrategy = CompositingStrategy.Offscreen
-                translationX = (swipeOffsetXProvider?.invoke() ?: 0f) * 0.6f
+                translationX = (swipeOffsetXProvider?.invoke() ?: 0f) * 0.9f
             }
             .drawWithCache {
                 val maskBrush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.08f to Color.White,
-                    0.64f to Color.White,
-                    0.86f to Color.White.copy(alpha = 0.28f),
+                    0.00f to Color.White,
+                    0.76f to Color.White,
+                    0.90f to Color.White.copy(alpha = 0.42f),
                     1.00f to Color.Transparent,
                 )
                 onDrawWithContent {
@@ -2574,8 +2704,8 @@ private fun WaveArtistSilhouettesLayer(
     ) {
         val stageW = maxWidth
         val stageH = maxHeight
-        val slotW = (stageW * 0.78f).coerceIn(200.dp, 520.dp)
-        val slotH = (stageH * 0.74f).coerceIn(220.dp, 560.dp)
+        val slotW = (stageW * 0.88f).coerceIn(160.dp, 460.dp)
+        val slotH = stageH.coerceIn(140.dp, 480.dp)
         val platformContext = LocalPlatformContext.current
         val density = LocalDensity.current
         val decodeW = with(density) { slotW.roundToPx() }.coerceIn(200, 900)
@@ -2587,7 +2717,7 @@ private fun WaveArtistSilhouettesLayer(
                 if (lightMode) {
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                 } else {
-                    fadeIn(tween(420)) togetherWith fadeOut(tween(320))
+                    fadeIn(tween(360)) togetherWith fadeOut(tween(260))
                 }
             },
             contentAlignment = Alignment.BottomCenter,
@@ -2612,7 +2742,6 @@ private fun WaveArtistSilhouettesLayer(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomCenter,
-                        colorFilter = silhouetteFilter,
                         modifier = Modifier
                             .zIndex(slot.zIndex)
                             .size(width = slotW, height = slotH)
@@ -2641,7 +2770,6 @@ private fun WaveBackgroundLayers(
     nativeClipReady: Boolean = false,
     onNativeClipReadyChanged: (Boolean) -> Unit = {},
     coverUrl: String?,
-    cutoutUrls: List<String> = emptyList(),
     beatSharpnessPercent: Int,
     stageStartFraction: Float,
     centerXFraction: Float,
@@ -2854,19 +2982,6 @@ private fun WaveBackgroundLayers(
                     swipeOffsetXProvider = swipeOffsetXProvider,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
-                if (cutoutUrls.isNotEmpty() && !hasClipBackdrop && !showCover) {
-                    WaveArtistSilhouettesLayer(
-                        cutoutUrls = cutoutUrls,
-                        accentRgb = accentRgb,
-                        isPlaying = isPlaying,
-                        useDarkTheme = useDarkSnowBackdrop,
-                        lightMode = lightMode,
-                        stageStartDp = stageStartDp,
-                        bottomInsetDp = (mobileBottomFadeHeight - 40.dp).coerceAtLeast(0.dp),
-                        swipeOffsetXProvider = swipeOffsetXProvider,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
             }
         }
 

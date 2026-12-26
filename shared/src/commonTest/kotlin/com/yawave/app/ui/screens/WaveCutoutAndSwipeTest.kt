@@ -132,22 +132,33 @@ class WaveCutoutAndSwipeTest {
 
         val duo = computeWaveSilhouetteSlots(2)
         assertEquals(2, duo.size)
-        assertEquals(-duo[0].offsetXFraction, duo[1].offsetXFraction)
-        assertTrue(duo[0].offsetXFraction < 0f && duo[1].offsetXFraction > 0f)
+        assertEquals(-0.20f, duo[0].offsetXFraction)
+        assertEquals(0.20f, duo[1].offsetXFraction)
+        assertEquals(0.02f, duo[0].offsetYFraction)
+        assertEquals(0.02f, duo[1].offsetYFraction)
+        assertEquals(0.88f, duo[0].scale)
         assertEquals(duo[0].scale, duo[1].scale)
+        assertEquals(1.0f, duo[0].alpha)
+        assertEquals(1.0f, duo[1].alpha)
 
         val trio = computeWaveSilhouetteSlots(3)
         assertEquals(3, trio.size)
         // Center primary artist is in front
         assertEquals(0f, trio[0].offsetXFraction)
+        assertEquals(1.0f, trio[0].alpha)
         assertTrue(trio[0].zIndex > trio[1].zIndex)
         assertTrue(trio[0].zIndex > trio[2].zIndex)
         assertTrue(trio[0].scale > trio[1].scale)
         // Flanking artists are symmetric
-        assertEquals(-trio[1].offsetXFraction, trio[2].offsetXFraction)
-        assertTrue(trio[1].offsetXFraction < 0f && trio[2].offsetXFraction > 0f)
+        assertEquals(-0.28f, trio[1].offsetXFraction)
+        assertEquals(0.28f, trio[2].offsetXFraction)
+        assertEquals(0.05f, trio[1].offsetYFraction)
         assertEquals(trio[1].offsetYFraction, trio[2].offsetYFraction)
         assertTrue(trio[1].offsetYFraction > trio[0].offsetYFraction)
+        assertEquals(0.78f, trio[1].scale)
+        assertEquals(0.78f, trio[2].scale)
+        assertEquals(0.94f, trio[1].alpha)
+        assertEquals(0.94f, trio[2].alpha)
 
         // Clamped to max 3
         assertEquals(trio, computeWaveSilhouetteSlots(5))
