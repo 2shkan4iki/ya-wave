@@ -343,6 +343,7 @@ object JsonParsers {
             color = hexColor(obj.pointer("/derivedColors/average")),
             tracks = obj.pointer("/counts/tracks").asLong() ?: 0L,
             genres = obj["genres"].asArr().orEmpty().mapNotNull { it.asStr() },
+            cutout = obj.pointer("/cutoutCover/uri").asStr(),
         )
     }
 

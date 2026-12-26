@@ -40,6 +40,9 @@ fun picWide(uri: String): String =
         pic(uri, 1000)
     }
 
+fun formatCutoutUrl(uri: String): String =
+    "https://${uri.removePrefix("https://").replace("%%", "orig")}"
+
 @Immutable
 data class Named(
     val id: String,
@@ -130,21 +133,20 @@ data class Track(
         return out
     }
 
-    fun cutoutUrls(): List<String> {
-        val all = allArtists()
-        if (all.isEmpty()) return emptyList()
-        fun fmt(uri: String): String = "https://${uri.removePrefix("https://").replace("%%", "orig")}"
-        if (cutout != null) return listOf(fmt(cutout))
+    fun cutoutUrls(maxCount: Int = 3): List<String> {
+        if (maxCount <= 0) return emptyList()
         val out = mutableListOf<String>()
-        for (a in all) {
-            val uri = a.cutout ?: continue
-            val url = fmt(uri)
+        for (a in allArtists()) {
+            val uri = a.cutout?.takeIf { it.isNotBlank() } ?: continue
+            val url = formatCutoutUrl(uri)
             if (url !in out) {
                 out.add(url)
-                if (out.size == 2) break
+                if (out.size == maxCount) break
             }
         }
-        return out
+        if (out.isNotEmpty()) return out
+        val trackCutout = cutout?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return listOf(formatCutoutUrl(trackCutout))
     }
 
     fun cutoutUrl(): String? = cutoutUrls().firstOrNull()
@@ -158,7 +160,10 @@ data class Artist(
     val color: RgbColor? = null,
     val tracks: Long = 0L,
     val genres: List<String> = emptyList(),
-)
+    val cutout: String? = null,
+) {
+    fun cutoutUrl(): String? = cutout?.takeIf { it.isNotBlank() }?.let(::formatCutoutUrl)
+}
 
 data class AlbumAbout(
     val description: String = "",

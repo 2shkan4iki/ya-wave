@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -118,6 +119,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -128,9 +130,11 @@ import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.artistBrief
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WheelItem
+import com.yawave.app.network.model.formatCutoutUrl
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
@@ -622,6 +626,40 @@ fun WavePage(
     )
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
+    var resolvedArtistCutouts by remember(currentTrack?.id) {
+        mutableStateOf(
+            currentTrack?.allArtists().orEmpty().take(3)
+                .filter { it.id.isNotBlank() && WaveArtistCutoutCache.contains(it.id) }
+                .associate { it.id to WaveArtistCutoutCache.get(it.id) },
+        )
+    }
+    LaunchedEffect(currentTrack?.id, offlineWave, state.networkAvailable) {
+        val track = currentTrack ?: return@LaunchedEffect
+        if (offlineWave || !state.networkAvailable) return@LaunchedEffect
+        val missingArtists = track.allArtists()
+            .take(3)
+            .filter { it.cutout.isNullOrBlank() && it.id.isNotBlank() && !WaveArtistCutoutCache.contains(it.id) }
+        if (missingArtists.isEmpty()) return@LaunchedEffect
+        val fetched = LinkedHashMap<String, String?>()
+        for (artist in missingArtists) {
+            val cutoutUrl = runCatching {
+                store.api.artistBrief(artist.id).getOrNull()?.first?.cutoutUrl()
+            }.getOrNull()
+            WaveArtistCutoutCache.put(artist.id, cutoutUrl)
+            fetched[artist.id] = cutoutUrl
+        }
+        if (fetched.isNotEmpty()) {
+            resolvedArtistCutouts = resolvedArtistCutouts + fetched
+        }
+    }
+    val silhouetteCutoutUrls = remember(
+        currentTrack?.id,
+        currentTrack?.cutout,
+        currentTrack?.artistList,
+        resolvedArtistCutouts,
+    ) {
+        resolveWaveArtistCutoutUrls(currentTrack, resolvedArtistCutouts)
+    }
     val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
     val stagePalette = resolveWaveSurfacePalette(
@@ -727,6 +765,7 @@ fun WavePage(
                     nativeClipReady = nativeClipReady,
                     onNativeClipReadyChanged = { nativeClipReady = it },
                     coverUrl = resolvedCoverUrl,
+                    cutoutUrls = silhouetteCutoutUrls,
                     beatSharpnessPercent = state.playerPulseSharpness,
                     stageStartFraction = 0f,
                     centerXFraction = 0.5f,
@@ -736,6 +775,7 @@ fun WavePage(
                     useDarkSnowBackdrop = !stagePalette.useDarkContent,
                     mobileTopFadeHeight = topOverlayPadding + 44.dp,
                     mobileBottomFadeHeight = stageMetrics.wheelHeight + bottomOverlayPadding + 52.dp,
+                    swipeOffsetXProvider = { waveSwipeController.offsetX.value },
                     modifier = Modifier.fillMaxSize(),
                 )
                 val currentBurst = activeBurst
@@ -831,7 +871,7 @@ fun WavePage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(stageMetrics.titleAreaHeight)
-                                .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
+                                .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.85f },
                             contentAlignment = Alignment.Center,
                         ) {
                             FitWaveTitle(
@@ -877,6 +917,7 @@ fun WavePage(
                         Spacer(Modifier.height(stageMetrics.titleToPlayGap))
                         AnimatedContent(
                             targetState = isPlayingWave,
+                            modifier = Modifier.graphicsLayer { translationX = waveSwipeController.offsetX.value },
                             transitionSpec = {
                                 (fadeIn(tween(240)) + scaleIn(
                                     initialScale = 0.72f,
@@ -928,7 +969,6 @@ fun WavePage(
                                     cornerRadius = 16.dp,
                                     requestPx = 400,
                                     modifier = Modifier
-                                        .graphicsLayer { translationX = waveSwipeController.offsetX.value }
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.setFullscreen(true) },
                                 )
@@ -1010,6 +1050,7 @@ fun WavePage(
                                     .fillMaxWidth()
                                     .height(56.dp)
                                     .padding(horizontal = 4.dp)
+                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value }
                                     .onSizeChanged { fullRowWidthPx = it.width },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1120,8 +1161,7 @@ fun WavePage(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .padding(start = pillTextStartPadding, end = pillTextEndPadding)
-                                                .graphicsLayer { translationX = waveSwipeController.offsetX.value },
+                                                .padding(start = pillTextStartPadding, end = pillTextEndPadding),
                                             label = "mobileWavePillTextMorph",
                                         ) { (playing, scrubbing) ->
                                             val pillDisplayTitle = if (scrubbing) {
@@ -1373,6 +1413,7 @@ fun WavePage(
                 nativeClipReady = nativeClipReady,
                 onNativeClipReadyChanged = { nativeClipReady = it },
                 coverUrl = resolvedCoverUrl,
+                cutoutUrls = silhouetteCutoutUrls,
                 beatSharpnessPercent = state.playerPulseSharpness,
                 stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
@@ -2365,6 +2406,229 @@ internal fun WaveContextPill(
     }
 }
 
+internal data class WaveSilhouetteSlot(
+    val offsetXFraction: Float,
+    val offsetYFraction: Float,
+    val scale: Float,
+    val alpha: Float,
+    val zIndex: Float,
+)
+
+internal fun computeWaveSilhouetteSlots(count: Int): List<WaveSilhouetteSlot> = when (count.coerceAtMost(3)) {
+    1 -> listOf(
+        WaveSilhouetteSlot(
+            offsetXFraction = 0f,
+            offsetYFraction = 0f,
+            scale = 1.0f,
+            alpha = 1.0f,
+            zIndex = 1f,
+        ),
+    )
+    2 -> listOf(
+        WaveSilhouetteSlot(
+            offsetXFraction = -0.21f,
+            offsetYFraction = 0.01f,
+            scale = 0.88f,
+            alpha = 0.94f,
+            zIndex = 1f,
+        ),
+        WaveSilhouetteSlot(
+            offsetXFraction = 0.21f,
+            offsetYFraction = 0.01f,
+            scale = 0.88f,
+            alpha = 0.94f,
+            zIndex = 1f,
+        ),
+    )
+    3 -> listOf(
+        WaveSilhouetteSlot(
+            offsetXFraction = 0f,
+            offsetYFraction = 0f,
+            scale = 0.94f,
+            alpha = 1.0f,
+            zIndex = 2f,
+        ),
+        WaveSilhouetteSlot(
+            offsetXFraction = -0.29f,
+            offsetYFraction = 0.04f,
+            scale = 0.80f,
+            alpha = 0.82f,
+            zIndex = 1f,
+        ),
+        WaveSilhouetteSlot(
+            offsetXFraction = 0.29f,
+            offsetYFraction = 0.04f,
+            scale = 0.80f,
+            alpha = 0.82f,
+            zIndex = 1f,
+        ),
+    )
+    else -> emptyList()
+}
+
+private object WaveArtistCutoutCache {
+    private const val MAX_ENTRIES = 64
+    private val entries = LinkedHashMap<String, String?>()
+
+    fun contains(artistId: String): Boolean = entries.containsKey(artistId)
+
+    fun get(artistId: String): String? = entries[artistId]
+
+    fun put(artistId: String, cutoutUrl: String?) {
+        entries.remove(artistId)
+        while (entries.size >= MAX_ENTRIES) {
+            val oldest = entries.keys.firstOrNull() ?: break
+            entries.remove(oldest)
+        }
+        entries[artistId] = cutoutUrl
+    }
+}
+
+internal fun resolveWaveArtistCutoutUrls(
+    track: Track?,
+    resolvedByArtistId: Map<String, String?>,
+    maxCount: Int = 3,
+): List<String> {
+    if (track == null || maxCount <= 0) return emptyList()
+    val out = mutableListOf<String>()
+    for (artist in track.allArtists()) {
+        val url = artist.cutout?.takeIf { it.isNotBlank() }?.let(::formatCutoutUrl)
+            ?: resolvedByArtistId[artist.id]?.takeIf { it.isNotBlank() }
+            ?: continue
+        if (url !in out) {
+            out.add(url)
+            if (out.size == maxCount) break
+        }
+    }
+    if (out.isNotEmpty()) return out
+    val trackCutout = track.cutout?.takeIf { it.isNotBlank() } ?: return emptyList()
+    return listOf(formatCutoutUrl(trackCutout))
+}
+
+@Composable
+private fun WaveArtistSilhouettesLayer(
+    cutoutUrls: List<String>,
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    useDarkTheme: Boolean,
+    lightMode: Boolean,
+    stageStartDp: Dp,
+    bottomInsetDp: Dp,
+    swipeOffsetXProvider: (() -> Float)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val targetAlpha = when {
+        lightMode -> if (isPlaying) 0.34f else 0.24f
+        useDarkTheme -> if (isPlaying) 0.54f else 0.40f
+        else -> if (isPlaying) 0.36f else 0.26f
+    }
+    val layerAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = if (lightMode) 0 else 320),
+        label = "waveSilhouettesAlpha",
+    )
+    val silhouetteFilter = remember(accentRgb, useDarkTheme) {
+        val matrix = ColorMatrix().apply { setToSaturation(0.18f) }
+        val rBias = if (useDarkTheme) ((accentRgb?.r ?: 90) / 255f) * 0.22f + 0.06f else ((accentRgb?.r ?: 120) / 255f) * 0.16f + 0.14f
+        val gBias = if (useDarkTheme) ((accentRgb?.g ?: 90) / 255f) * 0.22f + 0.06f else ((accentRgb?.g ?: 120) / 255f) * 0.16f + 0.14f
+        val bBias = if (useDarkTheme) ((accentRgb?.b ?: 110) / 255f) * 0.22f + 0.08f else ((accentRgb?.b ?: 130) / 255f) * 0.16f + 0.16f
+        val scale = if (useDarkTheme) 0.52f else 0.46f
+        val tint = ColorMatrix(
+            floatArrayOf(
+                scale, 0f, 0f, 0f, rBias * 88f,
+                0f, scale, 0f, 0f, gBias * 88f,
+                0f, 0f, scale, 0f, bBias * 88f,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
+        matrix.timesAssign(tint)
+        ColorFilter.colorMatrix(matrix)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .padding(start = stageStartDp, bottom = bottomInsetDp)
+            .graphicsLayer {
+                alpha = layerAlpha
+                compositingStrategy = CompositingStrategy.Offscreen
+                translationX = (swipeOffsetXProvider?.invoke() ?: 0f) * 0.6f
+            }
+            .drawWithCache {
+                val maskBrush = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.08f to Color.White,
+                    0.64f to Color.White,
+                    0.86f to Color.White.copy(alpha = 0.28f),
+                    1.00f to Color.Transparent,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = maskBrush,
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        val stageW = maxWidth
+        val stageH = maxHeight
+        val slotW = (stageW * 0.78f).coerceIn(200.dp, 520.dp)
+        val slotH = (stageH * 0.74f).coerceIn(220.dp, 560.dp)
+        val platformContext = LocalPlatformContext.current
+        val density = LocalDensity.current
+        val decodeW = with(density) { slotW.roundToPx() }.coerceIn(200, 900)
+        val decodeH = with(density) { slotH.roundToPx() }.coerceIn(200, 900)
+
+        AnimatedContent(
+            targetState = cutoutUrls,
+            transitionSpec = {
+                if (lightMode) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    fadeIn(tween(420)) togetherWith fadeOut(tween(320))
+                }
+            },
+            contentAlignment = Alignment.BottomCenter,
+            label = "waveArtistSilhouettes",
+        ) { urls ->
+            val limited = urls.take(3)
+            val slots = remember(limited.size) { computeWaveSilhouetteSlots(limited.size) }
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                limited.zip(slots).forEach { (url, slot) ->
+                    val request = remember(platformContext, url, decodeW, decodeH) {
+                        ImageRequest.Builder(platformContext)
+                            .data(url)
+                            .size(decodeW, decodeH)
+                            .precision(Precision.INEXACT)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomCenter,
+                        colorFilter = silhouetteFilter,
+                        modifier = Modifier
+                            .zIndex(slot.zIndex)
+                            .size(width = slotW, height = slotH)
+                            .graphicsLayer {
+                                translationX = stageW.toPx() * slot.offsetXFraction
+                                translationY = stageH.toPx() * slot.offsetYFraction
+                                scaleX = slot.scale
+                                scaleY = slot.scale
+                                alpha = slot.alpha
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun WaveBackgroundLayers(
     state: AppUiState,
@@ -2376,6 +2640,7 @@ private fun WaveBackgroundLayers(
     nativeClipReady: Boolean = false,
     onNativeClipReadyChanged: (Boolean) -> Unit = {},
     coverUrl: String?,
+    cutoutUrls: List<String> = emptyList(),
     beatSharpnessPercent: Int,
     stageStartFraction: Float,
     centerXFraction: Float,
@@ -2385,6 +2650,7 @@ private fun WaveBackgroundLayers(
     useDarkSnowBackdrop: Boolean = true,
     mobileTopFadeHeight: Dp = 0.dp,
     mobileBottomFadeHeight: Dp = 0.dp,
+    swipeOffsetXProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -2584,8 +2850,22 @@ private fun WaveBackgroundLayers(
                     paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
                     lightMode = lightMode,
                     targetFps = state.waveFps,
+                    swipeOffsetXProvider = swipeOffsetXProvider,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
+                if (cutoutUrls.isNotEmpty() && !hasClipBackdrop && !showCover) {
+                    WaveArtistSilhouettesLayer(
+                        cutoutUrls = cutoutUrls,
+                        accentRgb = accentRgb,
+                        isPlaying = isPlaying,
+                        useDarkTheme = useDarkSnowBackdrop,
+                        lightMode = lightMode,
+                        stageStartDp = stageStartDp,
+                        bottomInsetDp = (mobileBottomFadeHeight - 40.dp).coerceAtLeast(0.dp),
+                        swipeOffsetXProvider = swipeOffsetXProvider,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
@@ -2646,6 +2926,7 @@ internal fun StaticAdaptiveWaveBackdrop(
     palette: VibePalette,
     centerXFraction: Float,
     centerYFraction: Float,
+    swipeOffsetXProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val cached = StaticWaveBitmapCache.get(palette)
@@ -2668,7 +2949,7 @@ internal fun StaticAdaptiveWaveBackdrop(
     Canvas(modifier = modifier) {
         val bmp = activeBitmap ?: return@Canvas
         if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val cx = size.width * centerXFraction
+        val cx = size.width * centerXFraction + (swipeOffsetXProvider?.invoke() ?: 0f) * 0.22f
         val cy = size.height * centerYFraction
         val side = maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f).roundToInt().coerceAtLeast(1)
         val dstLeft = (cx - side / 2f).roundToInt()
@@ -2707,6 +2988,7 @@ internal fun OriginalWaveVibeCanvas(
     paletteOverride: VibePalette? = null,
     lightMode: Boolean = LocalLightMode.current,
     targetFps: Int = DEFAULT_WAVE_FPS,
+    swipeOffsetXProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(accentRgb, paletteOverride) {
@@ -2717,6 +2999,7 @@ internal fun OriginalWaveVibeCanvas(
             palette = palette,
             centerXFraction = centerXFraction,
             centerYFraction = centerYFraction,
+            swipeOffsetXProvider = swipeOffsetXProvider,
             modifier = modifier,
         )
         return
@@ -2794,7 +3077,7 @@ internal fun OriginalWaveVibeCanvas(
         Canvas(modifier = modifier) {
             // Read frame tick inside draw scope so only the draw phase invalidates each vsync.
             if (gpuFrameTick == 0) return@Canvas
-            val cx = size.width * centerXFraction
+            val cx = size.width * centerXFraction + (swipeOffsetXProvider?.invoke() ?: 0f) * 0.22f
             val cy = size.height * centerYFraction
             val beatScale = if (currentBeatReactive && currentPlaying) 1f + easeBeat(latestBeatLevel) * 0.14f else 1f
             val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).coerceAtLeast(1f)
@@ -2856,7 +3139,7 @@ internal fun OriginalWaveVibeCanvas(
 
         Canvas(modifier = modifier) {
             val bmp = frameBitmap ?: return@Canvas
-            val cx = size.width * centerXFraction
+            val cx = size.width * centerXFraction + (swipeOffsetXProvider?.invoke() ?: 0f) * 0.22f
             val cy = size.height * centerYFraction
             val beatScale = if (currentBeatReactive && currentPlaying) 1f + easeBeat(latestBeatLevel) * 0.14f else 1f
             val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).roundToInt().coerceAtLeast(1)
