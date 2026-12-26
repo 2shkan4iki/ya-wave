@@ -252,61 +252,65 @@ fun TrackRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
-                val titleInteraction = remember { MutableInteractionSource() }
-                val titleHovered by titleInteraction.collectIsHoveredAsState()
+            val versionText = track.version.takeIf { it.isNotEmpty() }
+            val isAiTrack = track.id in LocalSloplessAiTrackIds.current
+            val showBest = showBestMark && track.best
+            val hasTrailing = track.explicit || isAiTrack || showBest
+            TrackTitleVersionRow(
+                spacing = 6.dp,
+                title = {
+                    val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
+                    val titleInteraction = remember { MutableInteractionSource() }
+                    val titleHovered by titleInteraction.collectIsHoveredAsState()
 
-                Text(
-                    text = track.title,
-                    color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
-                    lineHeight = typo.fontLineHeightLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .then(
-                            if (resolvedTitleClick != null) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(interactionSource = titleInteraction, indication = null) {
-                                        resolvedTitleClick(track)
-                                    }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
-
-                if (track.version.isNotEmpty()) {
                     Text(
-                        text = track.version,
-                        color = colors.controlsColorPrimaryTextEnabled,
+                        text = track.title,
+                        color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = typo.fontSizeLabelM,
                         lineHeight = typo.fontLineHeightLabelM,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                        modifier = if (resolvedTitleClick != null) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(interactionSource = titleInteraction, indication = null) {
+                                    resolvedTitleClick(track)
+                                }
+                        } else {
+                            Modifier
+                        },
                     )
-                }
-
-                if (track.explicit) {
-                    ExplicitMark()
-                }
-
-                if (track.id in LocalSloplessAiTrackIds.current) {
-                    AiBadge()
-                }
-
-                if (showBestMark && track.best) {
-                    BestMark()
-                }
-            }
+                },
+                version = versionText?.let { text ->
+                    {
+                        Text(
+                            text = text,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            lineHeight = typo.fontLineHeightLabelM,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                trailing = if (hasTrailing) {
+                    {
+                        if (track.explicit) {
+                            ExplicitMark()
+                        }
+                        if (isAiTrack) {
+                            AiBadge()
+                        }
+                        if (showBest) {
+                            BestMark()
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
 
             if (track.artists.isNotEmpty()) {
                 val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }

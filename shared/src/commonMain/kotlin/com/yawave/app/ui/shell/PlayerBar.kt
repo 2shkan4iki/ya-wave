@@ -113,6 +113,7 @@ import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.TrackTitleVersionRow
 import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
@@ -390,7 +391,61 @@ fun DesktopPlayerBar(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val lightMode = LocalLightMode.current
     val track = player.currentTrack
+    var pendingDesktopBarSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingDesktopBarSpinDir) {
+        if (pendingDesktopBarSpinDir != null) {
+            delay(1200L)
+            pendingDesktopBarSpinDir = null
+        }
+    }
+    var desktopBarLastTrackId by remember { mutableStateOf(track?.id) }
+    var desktopBarLastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var desktopBarOutgoingCover by remember { mutableStateOf(track?.cover) }
+    var desktopBarIncomingCover by remember { mutableStateOf(track?.cover) }
+    var desktopBarSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val desktopBarCoverSpinAnim = remember { Animatable(1f) }
+    LaunchedEffect(track?.id) {
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = desktopBarLastTrackId,
+            nextTrackId = track?.id,
+            prevIndex = desktopBarLastTrackIndex,
+            nextIndex = player.index,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = pendingDesktopBarSpinDir,
+        )
+        pendingDesktopBarSpinDir = null
+        desktopBarLastTrackId = track?.id
+        desktopBarLastTrackIndex = player.index
+        if (dir != null && !lightMode && isAnimationActive) {
+            val currentShown = if (desktopBarCoverSpinAnim.value >= 0.5f) desktopBarIncomingCover else desktopBarOutgoingCover
+            desktopBarOutgoingCover = currentShown
+            desktopBarIncomingCover = track?.cover
+            desktopBarSpinDir = dir
+            desktopBarCoverSpinAnim.snapTo(0f)
+            desktopBarCoverSpinAnim.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+            )
+            desktopBarCoverSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+            )
+        } else {
+            desktopBarOutgoingCover = track?.cover
+            desktopBarIncomingCover = track?.cover
+            desktopBarCoverSpinAnim.snapTo(1f)
+        }
+    }
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == desktopBarLastTrackId) {
+            desktopBarIncomingCover = track?.cover
+            if (desktopBarCoverSpinAnim.value >= 1f) {
+                desktopBarOutgoingCover = track?.cover
+            }
+        }
+    }
     var showVolumePopup by remember { mutableStateOf(false) }
     var showDevicesPopup by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -602,93 +657,117 @@ fun DesktopPlayerBar(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverImage(
-                    url = track?.cover,
-                    size = coverSize,
-                    cornerRadius = sizes.radiusSizeS,
-                    requestPx = 200,
+                val showDesktopBarOutgoing by remember { derivedStateOf { desktopBarCoverSpinAnim.value < 0.5f } }
+                Box(
                     modifier = Modifier
+                        .size(coverSize)
+                        .graphicsLayer {
+                            val spinFrame = evaluateMiniPlayerCoverSpin(desktopBarCoverSpinAnim.value, desktopBarSpinDir)
+                            rotationY = spinFrame.rotationYDeg
+                            scaleX = spinFrame.scale
+                            scaleY = spinFrame.scale
+                            cameraDistance = 8.5f * this.density
+                        }
                         .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                         .clickable(enabled = track != null, onClick = onOpenFullscreen),
-                )
+                ) {
+                    CoverImage(
+                        url = desktopBarIncomingCover,
+                        size = coverSize,
+                        cornerRadius = sizes.radiusSizeS,
+                        requestPx = 200,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (desktopBarCoverSpinAnim.value >= 0.5f || desktopBarOutgoingCover == desktopBarIncomingCover) 1f else 0f
+                        },
+                    )
+                    if (showDesktopBarOutgoing && desktopBarOutgoingCover != desktopBarIncomingCover) {
+                        CoverImage(
+                            url = desktopBarOutgoingCover,
+                            size = coverSize,
+                            cornerRadius = sizes.radiusSizeS,
+                            requestPx = 200,
+                        )
+                    }
+                }
                 Spacer(Modifier.width(if (tightBar) 6.dp else if (compactBar) 8.dp else 12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (tightBar) 4.dp else 6.dp),
-                    ) {
-                        val titleInteraction = remember { MutableInteractionSource() }
-                        val titleHovered by titleInteraction.collectIsHoveredAsState()
-                        Text(
-                            text = track?.title ?: strings.nothingPlaying,
-                            color = Color.White,
-                            fontSize = typo.fontSizeLabelM,
-                            lineHeight = typo.fontLineHeightLabelM,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textDecoration = if (track != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .then(
-                                    if (track != null) {
-                                        Modifier
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(interactionSource = titleInteraction, indication = null) {
-                                                onTrackTitleClick(track)
-                                            }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
-                        if (!track?.version.isNullOrEmpty()) {
+                    val versionText = track?.version?.takeIf { it.isNotEmpty() }
+                    TrackTitleVersionRow(
+                        spacing = if (tightBar) 4.dp else 6.dp,
+                        title = {
+                            val titleInteraction = remember { MutableInteractionSource() }
+                            val titleHovered by titleInteraction.collectIsHoveredAsState()
                             Text(
-                                text = track.version,
-                                color = Color.White.copy(alpha = 0.55f),
+                                text = track?.title ?: strings.nothingPlaying,
+                                color = Color.White,
                                 fontSize = typo.fontSizeLabelM,
                                 lineHeight = typo.fontLineHeightLabelM,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (track?.explicit == true) {
-                            ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
-                        }
-                        if (track != null && track.id in LocalSloplessAiTrackIds.current) {
-                            AiBadge()
-                        }
-                        if (track != null) {
-                            Box {
-                                YaIconButton(
-                                    icon = YaIconId.MoreSmall,
-                                    onClick = {
-                                        if (trackMenuCallbacks != null) {
-                                            showTrackMenu = !showTrackMenu
-                                        } else {
-                                            onOpenTrackMenu(track)
+                                textDecoration = if (track != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                                modifier = if (track != null) {
+                                    Modifier
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(interactionSource = titleInteraction, indication = null) {
+                                            onTrackTitleClick(track)
                                         }
-                                    },
-                                    size = if (tightBar) 24.dp else 28.dp,
-                                    iconSize = if (tightBar) 16.dp else 20.dp,
-                                    tint = barIconTint,
-                                    hoverTint = barIconHoverTint,
-                                    hoverBackground = barIconHoverBg,
-                                    contentDescription = strings.trackMenu,
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        },
+                        version = versionText?.let { text ->
+                            {
+                                Text(
+                                    text = text,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = typo.fontSizeLabelM,
+                                    lineHeight = typo.fontLineHeightLabelM,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                if (trackMenuCallbacks != null) {
-                                    TrackDropdownMenu(
-                                        track = track,
-                                        expanded = showTrackMenu,
-                                        onDismiss = { showTrackMenu = false },
-                                        callbacks = trackMenuCallbacks,
-                                        preferAbove = true,
-                                        horizontalAlignment = Alignment.Start,
+                            }
+                        },
+                        trailing = track?.let { currentTrack ->
+                            {
+                                if (currentTrack.explicit) {
+                                    ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                                }
+                                if (currentTrack.id in LocalSloplessAiTrackIds.current) {
+                                    AiBadge()
+                                }
+                                Box {
+                                    YaIconButton(
+                                        icon = YaIconId.MoreSmall,
+                                        onClick = {
+                                            if (trackMenuCallbacks != null) {
+                                                showTrackMenu = !showTrackMenu
+                                            } else {
+                                                onOpenTrackMenu(currentTrack)
+                                            }
+                                        },
+                                        size = if (tightBar) 24.dp else 28.dp,
+                                        iconSize = if (tightBar) 16.dp else 20.dp,
+                                        tint = barIconTint,
+                                        hoverTint = barIconHoverTint,
+                                        hoverBackground = barIconHoverBg,
+                                        contentDescription = strings.trackMenu,
                                     )
+                                    if (trackMenuCallbacks != null) {
+                                        TrackDropdownMenu(
+                                            track = currentTrack,
+                                            expanded = showTrackMenu,
+                                            onDismiss = { showTrackMenu = false },
+                                            callbacks = trackMenuCallbacks,
+                                            preferAbove = true,
+                                            horizontalAlignment = Alignment.Start,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
+                        },
+                    )
                     if (!track?.artists.isNullOrEmpty()) {
                         val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
                         var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
@@ -773,7 +852,10 @@ fun DesktopPlayerBar(
                 ) {
                     YaIconButton(
                         icon = YaIconId.Prev,
-                        onClick = onPrev,
+                        onClick = {
+                            pendingDesktopBarSpinDir = MiniPlayerCoverSpinDirection.Right
+                            onPrev()
+                        },
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(-0.5f) },
                         size = actionBtnSize,
@@ -816,7 +898,10 @@ fun DesktopPlayerBar(
                     }
                     YaIconButton(
                         icon = YaIconId.Next,
-                        onClick = onNext,
+                        onClick = {
+                            pendingDesktopBarSpinDir = MiniPlayerCoverSpinDirection.Left
+                            onNext()
+                        },
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(0.5f) },
                         size = actionBtnSize,
@@ -1501,6 +1586,12 @@ fun MiniPlayer(
         label = "miniScrubBarHeight",
     )
     var pendingSwipeSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingSwipeSpinDir) {
+        if (pendingSwipeSpinDir != null) {
+            delay(1200L)
+            pendingSwipeSpinDir = null
+        }
+    }
     var lastTrackId by remember { mutableStateOf(track?.id) }
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
