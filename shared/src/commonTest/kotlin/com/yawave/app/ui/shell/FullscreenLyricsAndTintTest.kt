@@ -433,7 +433,85 @@ class FullscreenLyricsAndTintTest {
         val v1Incompatible = CloudSyncUiState(v1IncompatibleActiveDevice = true)
         assertTrue(shouldShowDesktopFullscreenSyncButton(v1Incompatible, showDevicesPopup = false))
 
-        val simultaneous = CloudSyncUiState(simultaneousPlaybackEnabled = true)
-        assertTrue(shouldShowDesktopFullscreenSyncButton(simultaneous, showDevicesPopup = false))
+        val selfDevice = CloudSyncDeviceUi(
+            id = "desktop-self",
+            title = "Linux Desktop",
+            type = YnisonDeviceType.WEB,
+            appName = "YaWave",
+            isActive = true,
+            isSelf = true,
+            isOffline = false,
+            volume = 1f,
+            canBePlayer = true,
+            canBeVolumeControlled = true,
+        )
+        val simultaneousOnSelf = CloudSyncUiState(
+            enabled = true,
+            connectionState = CloudSyncConnectionState.Connected,
+            activeDevice = selfDevice,
+            simultaneousPlaybackEnabled = true,
+        )
+        assertFalse(shouldShowDesktopFullscreenSyncButton(simultaneousOnSelf, showDevicesPopup = false))
+        assertTrue(shouldShowDesktopFullscreenSyncButton(simultaneousOnSelf, showDevicesPopup = true))
+    }
+
+    @Test
+    fun mobileFullscreenHeroMetricsFitWaveBannerAcrossViewportHeights() {
+        data class ViewportCase(
+            val label: String,
+            val widthDp: Float,
+            val heightDp: Float,
+            val topInsetDp: Float,
+            val bottomInsetDp: Float,
+        )
+
+        val cases = listOf(
+            ViewportCase("short-667", widthDp = 375f, heightDp = 667f, topInsetDp = 20f, bottomInsetDp = 0f),
+            ViewportCase("medium-844", widthDp = 390f, heightDp = 844f, topInsetDp = 47f, bottomInsetDp = 34f),
+            ViewportCase("tall-932", widthDp = 430f, heightDp = 932f, topInsetDp = 59f, bottomInsetDp = 34f),
+        )
+
+        val topBarDp = MOBILE_PLAYER_TOP_BAR_HEIGHT.value
+        val results = cases.map { c ->
+            val headerReservedDp = c.topInsetDp + topBarDp
+            val heroTopOffsetDp = c.topInsetDp + 40f
+            val metrics = computeMobileFullscreenHeroMetrics(
+                viewportWidthDp = c.widthDp,
+                viewportHeightDp = c.heightDp,
+                headerReservedDp = headerReservedDp,
+                bottomInsetDp = c.bottomInsetDp,
+                heroTopOffsetDp = heroTopOffsetDp,
+            )
+            // Hero spacer stays within sensible bounds
+            assertTrue(
+                metrics.heroSpacerDp in MOBILE_HERO_MIN_SPACER_DP..(c.widthDp * MOBILE_HERO_MAX_WIDTH_RATIO),
+                "${c.label}: unexpected heroSpacerDp=${metrics.heroSpacerDp}",
+            )
+            // First screen ends cleanly after TrackWaveBannerCard + 14dp breathing gap above bottomInset
+            val firstScreenBottomDp = headerReservedDp + metrics.heroSpacerDp + MOBILE_FIXED_BELOW_HERO_DP
+            val visibleFoldDp = c.heightDp - c.bottomInsetDp
+            assertEquals(visibleFoldDp, firstScreenBottomDp, 0.5f, "${c.label}: first screen should fit wave banner")
+            // Artist card starts 22dp after TrackWaveBannerCard (i.e. +8dp past visibleFoldDp -> below the fold)
+            val artistCardTopDp = firstScreenBottomDp - 14f + 22f
+            assertTrue(
+                artistCardTopDp > visibleFoldDp,
+                "${c.label}: artist card ($artistCardTopDp) must stay below fold ($visibleFoldDp)",
+            )
+            assertTrue(
+                metrics.heroBackdropHeightDp >= MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP,
+                "${c.label}: heroBackdropHeightDp too small",
+            )
+            assertTrue(
+                metrics.inlineLyricsHeightDp >= 220f,
+                "${c.label}: inlineLyricsHeightDp too small",
+            )
+            metrics
+        }
+
+        // Larger viewports allocate more hero space and backdrop height
+        assertTrue(results[1].heroSpacerDp > results[0].heroSpacerDp)
+        assertTrue(results[2].heroSpacerDp > results[1].heroSpacerDp)
+        assertTrue(results[1].heroBackdropHeightDp > results[0].heroBackdropHeightDp)
+        assertTrue(results[2].heroBackdropHeightDp > results[1].heroBackdropHeightDp)
     }
 }

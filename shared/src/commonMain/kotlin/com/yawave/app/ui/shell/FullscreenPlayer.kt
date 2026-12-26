@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -200,6 +199,40 @@ internal const val MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD = 0.56f
 internal val MOBILE_PLAYER_TOP_BAR_HEIGHT = 58.dp
 internal const val MOBILE_HERO_ASPECT_RATIO = 0.90f
 internal const val MOBILE_LYRICS_COVER_BLUR_DP = 28f
+internal const val MOBILE_FIXED_BELOW_HERO_DP = 386f
+internal const val MOBILE_HERO_MIN_SPACER_DP = 136f
+internal const val MOBILE_HERO_MAX_WIDTH_RATIO = 1.15f
+internal const val MOBILE_HERO_BACKDROP_OVERHANG_DP = 64f
+internal const val MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP = 220f
+
+internal data class MobileFullscreenHeroMetrics(
+    val heroSpacerDp: Float,
+    val heroBackdropHeightDp: Float,
+    val inlineLyricsHeightDp: Float,
+)
+
+internal fun computeMobileFullscreenHeroMetrics(
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    headerReservedDp: Float,
+    bottomInsetDp: Float,
+    heroTopOffsetDp: Float,
+): MobileFullscreenHeroMetrics {
+    val maxHeroSpacerDp = (viewportWidthDp * MOBILE_HERO_MAX_WIDTH_RATIO)
+        .coerceAtLeast(MOBILE_HERO_MIN_SPACER_DP)
+    val availableHeroSpacerDp =
+        viewportHeightDp - headerReservedDp - bottomInsetDp - MOBILE_FIXED_BELOW_HERO_DP
+    val heroSpacerDp = availableHeroSpacerDp.coerceIn(MOBILE_HERO_MIN_SPACER_DP, maxHeroSpacerDp)
+    val heroBackdropHeightDp =
+        (heroSpacerDp + (headerReservedDp + 6f - heroTopOffsetDp) + MOBILE_HERO_BACKDROP_OVERHANG_DP)
+            .coerceAtLeast(MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP)
+    val inlineLyricsHeightDp = heroSpacerDp.coerceAtLeast(220f)
+    return MobileFullscreenHeroMetrics(
+        heroSpacerDp = heroSpacerDp,
+        heroBackdropHeightDp = heroBackdropHeightDp,
+        inlineLyricsHeightDp = inlineLyricsHeightDp,
+    )
+}
 
 internal fun shouldShowDesktopFullscreenSyncButton(
     cloudSync: CloudSyncUiState,
@@ -207,7 +240,6 @@ internal fun shouldShowDesktopFullscreenSyncButton(
 ): Boolean =
     cloudSync.isRemoteControlling ||
         cloudSync.v1IncompatibleActiveDevice ||
-        cloudSync.simultaneousPlaybackEnabled ||
         showDevicesPopup
 
 internal fun resolveMobileLyricsCoverBlurDp(lyricsOpen: Boolean): Float =
@@ -677,9 +709,23 @@ fun FullscreenPlayer(
             },
     ) {
         val windowTop = LocalWindowControlsHeight.current
-        val topSafeInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+        val topSafeInset = safePadding.calculateTopPadding()
+        val bottomSafeInset = safePadding.calculateBottomPadding()
+        val showRemoteBanner = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
+        val headerReservedDp = topSafeInset + windowTop + MOBILE_PLAYER_TOP_BAR_HEIGHT +
+            if (showRemoteBanner) 48.dp else 0.dp
         val heroTopOffsetDp = (topSafeInset + windowTop + 40.dp).coerceAtLeast(0.dp)
-        val heroTopOffsetPx = with(LocalDensity.current) { heroTopOffsetDp.toPx() }
+        val density = LocalDensity.current
+        val heroTopOffsetPx = with(density) { heroTopOffsetDp.toPx() }
+        val mobileHeroMetrics = computeMobileFullscreenHeroMetrics(
+            viewportWidthDp = maxWidth.value,
+            viewportHeightDp = maxHeight.value,
+            headerReservedDp = headerReservedDp.value,
+            bottomInsetDp = bottomSafeInset.value,
+            heroTopOffsetDp = heroTopOffsetDp.value,
+        )
+        val heroBackdropHeightDp = mobileHeroMetrics.heroBackdropHeightDp.dp
         val mobileLyricsOpen = narrow && player.sidePanel == PlayerSidePanel.Lyrics
         val mobileHeroAlphaState = animateFloatAsState(
             targetValue = if (
@@ -693,12 +739,17 @@ fun FullscreenPlayer(
             label = "mobileHeroBackdropAlpha",
         )
         val mobileHeroAlpha = mobileHeroAlphaState.value
+        val heroLayer1LyricsAlpha by animateFloatAsState(
+            targetValue = if (mobileLyricsFullscreen) 0f else 1f,
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+            label = "mobileHeroLayer1LyricsAlpha",
+        )
         val lyricsBlurProgress by animateFloatAsState(
             targetValue = if (mobileLyricsOpen) 1f else 0f,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "mobileLyricsCoverBlur",
         )
-        val heroHeightPx = constraints.maxWidth / MOBILE_HERO_ASPECT_RATIO
+        val heroHeightPx = with(density) { heroBackdropHeightDp.toPx() }
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val cpuBlurFallback = needsCpuBlurFallback()
 
@@ -800,14 +851,14 @@ fun FullscreenPlayer(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .aspectRatio(MOBILE_HERO_ASPECT_RATIO)
+                        .height(heroBackdropHeightDp)
                         .graphicsLayer {
                             val effectiveScrollY = if (mobileLyricsFullscreen) 0f else mobileScrollState.value.toFloat()
                             translationY = heroTopOffsetPx - effectiveScrollY
                             alpha = if (effectiveScrollY >= heroTopOffsetPx + heroHeightPx) {
                                 0f
                             } else {
-                                mobileHeroAlphaState.value
+                                mobileHeroAlphaState.value * heroLayer1LyricsAlpha
                             }
                             clip = true
                         },
@@ -945,14 +996,14 @@ fun FullscreenPlayer(
                             )
                         }
                     }
-                    if (lyricsBlurProgress > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.24f * lyricsBlurProgress)),
-                        )
-                    }
                 }
+            }
+            if (lyricsBlurProgress > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.24f * lyricsBlurProgress)),
+                )
             }
             if (beatPulse) {
                 BeatAuraCanvas(
@@ -995,6 +1046,7 @@ fun FullscreenPlayer(
                 )
             }
         } else {
+            val showDesktopClipBg = !lightMode && playerVideoClips && clipFrame != null
             if (blurredBg && heroCoverUrl != null) {
                 val driftScaleState: State<Float>
                 val driftXState: State<Float>
@@ -1112,6 +1164,21 @@ fun FullscreenPlayer(
                         }
                     }
                 }
+            }
+            if (showDesktopClipBg) {
+                Image(
+                    bitmap = clipFrame,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.34f)),
+                )
+            }
+            if ((blurredBg && heroCoverUrl != null) || showDesktopClipBg) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1155,7 +1222,7 @@ fun FullscreenPlayer(
                     timeSecProvider = { auraTimeState.value },
                     centerXFraction = 0.5f,
                     centerYFraction = 0.46f,
-                    intensity = if (blurredBg && heroCoverUrl != null) 0.58f else 0.86f,
+                    intensity = if ((blurredBg && heroCoverUrl != null) || showDesktopClipBg) 0.58f else 0.86f,
                     fallbackColor = extractedColor,
                     coverColors = extractedAuraColors,
                     modifier = Modifier.fillMaxSize(),
@@ -1231,6 +1298,8 @@ fun FullscreenPlayer(
                 activeMixVisual = activeMixVisual,
                 mixTransitionAnimation = mixTransitionAnimation,
                 hasHeroBackdrop = heroCoverUrl != null,
+                heroSpacerDp = mobileHeroMetrics.heroSpacerDp.dp,
+                inlineLyricsHeightDp = mobileHeroMetrics.inlineLyricsHeightDp.dp,
                 scrollState = mobileScrollState,
                 lyricsFullscreen = mobileLyricsFullscreen,
                 onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
@@ -1259,7 +1328,6 @@ fun FullscreenPlayer(
                     likedTrackIds = likedTrackIds,
                     lyricsUpperVisible = lyricsUpperVisible,
                     transitionStartFraction = transitionStartFraction,
-                    clipFrame = clipFrame,
                     onDragProgress = { dragProgress = it },
                     onCommitSeek = {
                         dragProgress?.let(onSeek)
@@ -1305,7 +1373,6 @@ private fun DesktopFullscreenContent(
     likedTrackIds: Set<String>,
     lyricsUpperVisible: Boolean,
     transitionStartFraction: Float? = null,
-    clipFrame: ImageBitmap? = null,
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     onClose: () -> Unit,
@@ -1352,7 +1419,6 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
-            clipFrame = clipFrame,
             coverScaleProvider = coverScaleProvider,
             displayProgressProvider = displayProgressProvider,
             displayPositionSecProvider = displayPositionSecProvider,
@@ -1482,7 +1548,6 @@ private fun DesktopFullscreenContent(
                 Box {
                     val devicesAccent = cloudSync.isRemoteControlling ||
                         cloudSync.v1IncompatibleActiveDevice ||
-                        cloudSync.simultaneousPlaybackEnabled ||
                         cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
                     val devicesInteraction = remember { MutableInteractionSource() }
                     val devicesHovered by devicesInteraction.collectIsHoveredAsState()
@@ -1554,7 +1619,6 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
-    clipFrame: ImageBitmap? = null,
     coverScaleProvider: () -> Float = { 1f },
     displayProgressProvider: () -> Float,
     displayPositionSecProvider: () -> Float,
@@ -1612,21 +1676,12 @@ private fun DesktopPoster(
                 .clip(RoundedCornerShape(12.dp))
                 .hoverable(coverInteraction),
         ) {
-            if (clipFrame != null) {
-                Image(
-                    bitmap = clipFrame,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                CoverImage(
-                    url = track?.cover,
-                    size = posterSize,
-                    cornerRadius = 12.dp,
-                    requestPx = 600,
-                )
-            }
+            CoverImage(
+                url = track?.cover,
+                size = posterSize,
+                cornerRadius = 12.dp,
+                requestPx = 600,
+            )
 
             if (overlayAlpha > 0.01f) {
                 Box(
@@ -1904,7 +1959,6 @@ internal fun FullscreenSeekBar(
     onCommitSeek: () -> Unit,
     showTimesAlways: Boolean,
     transitionStartFraction: Float? = null,
-    enhancedMobile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val typo = YaWaveTheme.typography
@@ -1918,33 +1972,8 @@ internal fun FullscreenSeekBar(
     val active = hovered || dragging
 
     val fillColorState = animateColorAsState(
-        targetValue = when {
-            enhancedMobile && dragging -> Color.White
-            enhancedMobile -> Color.White.copy(alpha = 0.94f)
-            active -> accentColor
-            else -> Color.White.copy(alpha = 0.85f)
-        },
+        targetValue = if (active) accentColor else Color.White.copy(alpha = 0.85f),
         animationSpec = tween(durationMillis = 140),
-    )
-
-    val trackHeightDp by animateDpAsState(
-        targetValue = if (enhancedMobile) {
-            if (dragging) 9.dp else 5.dp
-        } else {
-            4.dp
-        },
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "seekTrackHeight",
-    )
-
-    val thumbSizeDp by animateDpAsState(
-        targetValue = if (enhancedMobile) {
-            if (dragging) 14.dp else 10.dp
-        } else {
-            10.dp
-        },
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "seekThumbSize",
     )
 
     val timesAlpha by animateFloatAsState(
@@ -1952,16 +1981,11 @@ internal fun FullscreenSeekBar(
         animationSpec = tween(durationMillis = 140),
     )
 
-    val timeTextAlpha by animateFloatAsState(
-        targetValue = if (enhancedMobile && dragging) 0.95f else 0.65f,
-        animationSpec = tween(durationMillis = 140),
-    )
-
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (enhancedMobile) 24.dp else 16.dp)
+                .height(16.dp)
                 .hoverable(interaction)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
@@ -1997,8 +2021,8 @@ internal fun FullscreenSeekBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(trackHeightDp)
-                    .clip(if (enhancedMobile) CircleShape else RoundedCornerShape(2.dp))
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
                     .background(Color.White.copy(alpha = 0.22f)),
             ) {
                 if (transitionStartFraction != null) {
@@ -2061,9 +2085,8 @@ internal fun FullscreenSeekBar(
                     )
                 }
             }
-            val showThumb = if (enhancedMobile) dragging else active
-            if (showThumb && barWidthPx > 1f) {
-                val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
+            if (active && barWidthPx > 1f) {
+                val thumbHalfPx = with(density) { 5.dp.toPx() }
                 Box(
                     modifier = Modifier
                         .offset {
@@ -2071,15 +2094,15 @@ internal fun FullscreenSeekBar(
                                 .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
                             IntOffset(thumbX.roundToInt(), 0)
                         }
-                        .size(thumbSizeDp)
+                        .size(10.dp)
                         .clip(CircleShape)
                         .background(fillColorState.value),
                 )
             }
         }
 
-        val timeFontSize = if (enhancedMobile) 12.sp else typo.fontSizeLabelXs
-        val timeColor = Color.White.copy(alpha = timeTextAlpha)
+        val timeFontSize = typo.fontSizeLabelXs
+        val timeColor = Color.White.copy(alpha = 0.65f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
