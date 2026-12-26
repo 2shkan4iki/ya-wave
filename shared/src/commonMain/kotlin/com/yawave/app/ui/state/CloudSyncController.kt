@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.AppBuildInfo
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.getPlatform
 import com.yawave.app.network.ApiTarget
@@ -525,6 +526,7 @@ class CloudSyncController internal constructor(
         deviceId = myDeviceId,
         title = effectiveDeviceTitle(),
         type = deviceTypeProvider(),
+        appVersion = AppBuildInfo.VERSION_NAME,
         connectionType = currentConnectionType(),
     )
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.3]
 
+### Cloud Sync & Multi-Device Playback (Ynison v2)
+
+- **Real-Time Ynison v2 Sync**: Replaced one-shot shadow reads with a persistent **Ynison v2 WebSocket** session (`Redirector` → `ynison_state.v2.YnisonStateService/PutYnisonState`) synchronizing current track, playback position, play/pause, repeat, shuffle, playback speed, volume, and 150-track windowed queues across Android, Desktop, and iOS.
+- **Device Picker, Remote Control & Handover**: Added a cross-platform device picker (`YnisonDevicesSheet` popover on Desktop and bottom sheet on Mobile) and remote-device banners in `PlayerBar`, `MiniPlayer`, `FullscreenPlayer`, and `MobileFullscreenPlayer`. YaWave now appears as a playable device in official Yandex Music apps, supports transferring playback between devices, controlling remote playback and volume, and switching to **Independent Mode (`Private Group`)** or setting a custom device name in Settings.
+- **My Wave Session Continuity**: Preserves `wave_queue` / `wave_entity` (`session_id`, seeds, `live_playable_index`, and next recommended track) during handover and extends handed-over sessions seamlessly via `/rotor/session/{id}/tracks`.
+- **Listening History & Podcast Progress Sync**: Added `POST /plays` listening telemetry and `POST /streams/progress/save-current` progress syncing for tracks with `rememberPosition`, backed by a retry/dedup delivery outbox, smart passive background disconnect, Safe Mode throttling, and LAN `SyncRoom` coexistence guards.
+
+### Account Protection, Auth & Safe Mode
+
+- **ApiProtectionGuard & Safe Mode**: Added adaptive rate-limit, captcha, and Wave shadowban protection with `AccountProtectionBanner`, Safe Mode UI, opt-in background pacing, session schema v2 (preserving sessions across HTTP 403/429 responses), Plus-gated automatic offline reserves, and a 2-download concurrency cap for non-Plus accounts; removed `PlusUnlocker`.
+- **Authentication & Request Signing**: Added `user_code` prefill in device authorization URLs, Desktop login QR code, randomized per-install `device_id`, unified `X-Yandex-Music-Client` headers, and HMAC signing keys matched to the selected client header.
+
 ### Unified Native Audio Engine (Cross-Platform)
 
 - **Shared C++20 FFmpeg Dual-Deck Engine**: Replaced legacy platform players with a unified, real-time dual-deck audio engine (`native-audio-core`) powered by reproducible LGPL audio-only **FFmpeg 7.1.1**:
@@ -49,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Startup & Splash**: Preloaded `AppStore` and bootstrap data during splash, removed white flash/post-splash black screen, eliminated splash micro-stutter, and prompted the 451 bypass only on actual HTTP 451 responses.
 - **UI & Rendering**: Eliminated high-frequency player recompositions, paused covered bars/idle animations/video clips offscreen and in background, downscaled GPU aura shaders, cached progressive blur, deferred `TrackRow` animations to `graphicsLayer`, added `LazyColumn` keys/content types, and flattened `HistoryPage`.
 - **I/O, State & Power**: Split high-frequency playback/download flows, streamed offline downloads, added streaming network sink APIs, offloaded disk/JSON/playback I/O off the main thread, eliminated idle native audio thread wakeups and iOS 20s HEAD polling, gated background `BassTap`, and trimmed Android wake locks.
+- **Architecture & Cleanup**: Introduced shared `skikoMain` and `jvmAndAndroidMain` KMP source sets, hoisted `OfflineMusicStore` business logic into `commonMain`, deduplicated shaders, sliders, download buttons, card grids, and Win32 interop, and removed legacy desktop audio fallbacks, dead Kotlin DSP, and obsolete player prototypes.
 - **Build & CI**: Added FFmpeg prebuilt caching, 16KB ELF alignment checks, C++ ASan/UBSan tests in CI, ProGuard/R8 fixes for Ktor/JmDNS/enums, and made unsigned iOS IPA builds optional in GitHub Releases.
 
 ## [1.0.0-beta.2.1]
