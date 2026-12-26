@@ -993,7 +993,7 @@ class MobileLayoutLogicTest {
         val leftOutMid = evaluateMiniPlayerCoverSpin(0.25f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(-45f, leftOutMid.rotationYDeg, 0.001f)
         assertFalse(leftOutMid.showIncoming)
-        assertEquals(0.95f, leftOutMid.scale, 0.001f)
+        assertEquals(0.925f, leftOutMid.scale, 0.001f)
 
         val leftOutEnd = evaluateMiniPlayerCoverSpin(0.499f, MiniPlayerCoverSpinDirection.Left)
         assertTrue(leftOutEnd.rotationYDeg < -89f)
@@ -1002,39 +1002,39 @@ class MobileLayoutLogicTest {
         val leftMid = evaluateMiniPlayerCoverSpin(0.5f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(90f, leftMid.rotationYDeg, 0.001f)
         assertTrue(leftMid.showIncoming)
-        assertEquals(0.90f, leftMid.scale, 0.001f)
+        assertEquals(0.85f, leftMid.scale, 0.001f)
 
         val leftInMid = evaluateMiniPlayerCoverSpin(0.75f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(45f, leftInMid.rotationYDeg, 0.001f)
         assertTrue(leftInMid.showIncoming)
-        assertEquals(0.95f, leftInMid.scale, 0.001f)
+        assertEquals(0.925f, leftInMid.scale, 0.001f)
 
         val leftEnd = evaluateMiniPlayerCoverSpin(1f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(0f, leftEnd.rotationYDeg, 0.001f)
         assertTrue(leftEnd.showIncoming)
         assertEquals(1f, leftEnd.scale, 0.001f)
 
-        // Slight spring overshoot > 1f settles past 0 and clamps scale at 1.004f max
+        // Slight spring overshoot > 1f settles past 0 and pops scale above 1f (clamped at 1.018f max)
         val leftOvershoot = evaluateMiniPlayerCoverSpin(1.02f, MiniPlayerCoverSpinDirection.Left)
         assertTrue(leftOvershoot.rotationYDeg < 0f)
         assertTrue(leftOvershoot.showIncoming)
-        assertEquals(1.004f, leftOvershoot.scale, 0.001f)
+        assertEquals(1.006f, leftOvershoot.scale, 0.001f)
 
         // Right (prev): 0 -> +90 outgoing, -90 -> 0 incoming
         val rightOutMid = evaluateMiniPlayerCoverSpin(0.25f, MiniPlayerCoverSpinDirection.Right)
         assertEquals(45f, rightOutMid.rotationYDeg, 0.001f)
         assertFalse(rightOutMid.showIncoming)
-        assertEquals(0.95f, rightOutMid.scale, 0.001f)
+        assertEquals(0.925f, rightOutMid.scale, 0.001f)
 
         val rightMid = evaluateMiniPlayerCoverSpin(0.5f, MiniPlayerCoverSpinDirection.Right)
         assertEquals(-90f, rightMid.rotationYDeg, 0.001f)
         assertTrue(rightMid.showIncoming)
-        assertEquals(0.90f, rightMid.scale, 0.001f)
+        assertEquals(0.85f, rightMid.scale, 0.001f)
 
         val rightInMid = evaluateMiniPlayerCoverSpin(0.75f, MiniPlayerCoverSpinDirection.Right)
         assertEquals(-45f, rightInMid.rotationYDeg, 0.001f)
         assertTrue(rightInMid.showIncoming)
-        assertEquals(0.95f, rightInMid.scale, 0.001f)
+        assertEquals(0.925f, rightInMid.scale, 0.001f)
 
         val rightEnd = evaluateMiniPlayerCoverSpin(1f, MiniPlayerCoverSpinDirection.Right)
         assertEquals(0f, rightEnd.rotationYDeg, 0.001f)

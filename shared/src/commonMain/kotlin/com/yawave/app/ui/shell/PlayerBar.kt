@@ -1356,14 +1356,14 @@ internal fun evaluateMiniPlayerCoverSpin(
         MiniPlayerCoverSpinFrame(
             rotationYDeg = sign * 90f * halfT,
             showIncoming = false,
-            scale = 1f - 0.10f * halfT,
+            scale = 1f - 0.15f * halfT,
         )
     } else {
         val halfT = (progress - 0.5f) / 0.5f
         MiniPlayerCoverSpinFrame(
             rotationYDeg = -sign * 90f * (1f - halfT),
             showIncoming = true,
-            scale = 0.90f + 0.10f * halfT.coerceIn(0f, 1.04f),
+            scale = 0.85f + 0.15f * halfT.coerceIn(0f, 1.12f),
         )
     }
 }
@@ -1528,11 +1528,11 @@ fun MiniPlayer(
             coverSpinAnim.snapTo(0f)
             coverSpinAnim.animateTo(
                 targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 155, easing = FastOutLinearInEasing),
+                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
             )
             coverSpinAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
             )
         } else {
             outgoingCover = track?.cover
@@ -1849,7 +1849,7 @@ fun MiniPlayer(
                             rotationY = spinFrame.rotationYDeg
                             scaleX = spinFrame.scale
                             scaleY = spinFrame.scale
-                            cameraDistance = 10f * this.density
+                            cameraDistance = 8.5f * this.density
                         }
                         .shadow(4.dp, coverShape, clip = true)
                         .border(
@@ -1864,7 +1864,7 @@ fun MiniPlayer(
                         cornerRadius = 10.dp,
                         requestPx = 128,
                         modifier = Modifier.graphicsLayer {
-                            alpha = if (coverSpinAnim.value >= 0.5f) 1f else 0f
+                            alpha = if (coverSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
                         },
                     )
                     if (showOutgoingCover && outgoingCover != incomingCover) {
