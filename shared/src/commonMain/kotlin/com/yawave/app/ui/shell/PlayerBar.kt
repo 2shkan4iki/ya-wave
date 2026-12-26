@@ -2,6 +2,8 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -58,6 +60,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1307,6 +1310,64 @@ internal fun miniPlayerSwipeHintAlpha(
     return ((abs(offsetXPx) - thresholdPx * 0.25f) / (thresholdPx * 0.75f)).coerceIn(0f, 0.85f)
 }
 
+internal enum class MiniPlayerCoverSpinDirection { Left, Right }
+
+internal fun resolveMiniPlayerCoverSpinDirection(
+    prevTrackId: String?,
+    nextTrackId: String?,
+    prevIndex: Int,
+    nextIndex: Int,
+    queueIds: List<String>,
+    explicitSwipeDir: MiniPlayerCoverSpinDirection? = null,
+): MiniPlayerCoverSpinDirection? {
+    if (prevTrackId == null || nextTrackId == null || prevTrackId == nextTrackId) return null
+    if (explicitSwipeDir != null) return explicitSwipeDir
+    val prevIdxInQueue = queueIds.indexOf(prevTrackId)
+    val nextIdxInQueue = queueIds.indexOf(nextTrackId)
+    val (effPrev, effNext) = if (prevIdxInQueue >= 0 && nextIdxInQueue >= 0) {
+        prevIdxInQueue to nextIdxInQueue
+    } else if (prevIndex >= 0 && nextIndex >= 0 && prevIndex != nextIndex) {
+        prevIndex to nextIndex
+    } else {
+        return MiniPlayerCoverSpinDirection.Left
+    }
+    if (queueIds.size > 2 && effPrev == queueIds.lastIndex && effNext == 0) {
+        return MiniPlayerCoverSpinDirection.Left
+    }
+    if (queueIds.size > 2 && effPrev == 0 && effNext == queueIds.lastIndex) {
+        return MiniPlayerCoverSpinDirection.Right
+    }
+    return if (effNext < effPrev) MiniPlayerCoverSpinDirection.Right else MiniPlayerCoverSpinDirection.Left
+}
+
+internal data class MiniPlayerCoverSpinFrame(
+    val rotationYDeg: Float,
+    val showIncoming: Boolean,
+    val scale: Float,
+)
+
+internal fun evaluateMiniPlayerCoverSpin(
+    progress: Float,
+    direction: MiniPlayerCoverSpinDirection,
+): MiniPlayerCoverSpinFrame {
+    val sign = if (direction == MiniPlayerCoverSpinDirection.Left) -1f else 1f
+    return if (progress < 0.5f) {
+        val halfT = (progress / 0.5f).coerceIn(0f, 1f)
+        MiniPlayerCoverSpinFrame(
+            rotationYDeg = sign * 90f * halfT,
+            showIncoming = false,
+            scale = 1f - 0.10f * halfT,
+        )
+    } else {
+        val halfT = (progress - 0.5f) / 0.5f
+        MiniPlayerCoverSpinFrame(
+            rotationYDeg = -sign * 90f * (1f - halfT),
+            showIncoming = true,
+            scale = 0.90f + 0.10f * halfT.coerceIn(0f, 1.04f),
+        )
+    }
+}
+
 internal const val MINI_PLAYER_HOLD_SCRUB_MS = 260L
 
 internal enum class MiniPlayerGestureMode {
@@ -1439,11 +1500,54 @@ fun MiniPlayer(
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "miniScrubBarHeight",
     )
-    val coverScale by animateFloatAsState(
-        targetValue = if (player.isPlaying || track == null) 1f else 0.94f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "miniCoverScale",
-    )
+    var pendingSwipeSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    var lastTrackId by remember { mutableStateOf(track?.id) }
+    var lastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var outgoingCover by remember { mutableStateOf(track?.cover) }
+    var incomingCover by remember { mutableStateOf(track?.cover) }
+    var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val coverSpinAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(track?.id) {
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = lastTrackId,
+            nextTrackId = track?.id,
+            prevIndex = lastTrackIndex,
+            nextIndex = player.index,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = pendingSwipeSpinDir,
+        )
+        pendingSwipeSpinDir = null
+        lastTrackId = track?.id
+        lastTrackIndex = player.index
+        if (dir != null && !lightMode && isAnimationActive) {
+            val currentShown = if (coverSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+            outgoingCover = currentShown
+            incomingCover = track?.cover
+            activeSpinDir = dir
+            coverSpinAnim.snapTo(0f)
+            coverSpinAnim.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = 155, easing = FastOutLinearInEasing),
+            )
+            coverSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f),
+            )
+        } else {
+            outgoingCover = track?.cover
+            incomingCover = track?.cover
+            coverSpinAnim.snapTo(1f)
+        }
+    }
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == lastTrackId) {
+            incomingCover = track?.cover
+            if (coverSpinAnim.value >= 1f) {
+                outgoingCover = track?.cover
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -1685,8 +1789,14 @@ fun MiniPlayer(
                                         velocityThresholdPxPerSec = velThresholdPx,
                                     )
                                 ) {
-                                    TrackSwipeDirection.Next -> currentOnNext.value()
-                                    TrackSwipeDirection.Prev -> currentOnPrev.value()
+                                    TrackSwipeDirection.Next -> {
+                                        pendingSwipeSpinDir = MiniPlayerCoverSpinDirection.Left
+                                        currentOnNext.value()
+                                    }
+                                    TrackSwipeDirection.Prev -> {
+                                        pendingSwipeSpinDir = MiniPlayerCoverSpinDirection.Right
+                                        currentOnPrev.value()
+                                    }
                                     TrackSwipeDirection.None -> Unit
                                 }
                             }
@@ -1729,12 +1839,50 @@ fun MiniPlayer(
                     .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val coverShape = RoundedCornerShape(10.dp)
+                val showOutgoingCover by remember { derivedStateOf { coverSpinAnim.value < 0.5f } }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            val spinFrame = evaluateMiniPlayerCoverSpin(coverSpinAnim.value, activeSpinDir)
+                            rotationY = spinFrame.rotationYDeg
+                            scaleX = spinFrame.scale
+                            scaleY = spinFrame.scale
+                            cameraDistance = 10f * this.density
+                        }
+                        .shadow(4.dp, coverShape, clip = true)
+                        .border(
+                            width = 0.5.dp,
+                            color = Color.White.copy(alpha = if (isDark) 0.14f else 0.06f),
+                            shape = coverShape,
+                        ),
+                ) {
+                    CoverImage(
+                        url = incomingCover,
+                        size = 44.dp,
+                        cornerRadius = 10.dp,
+                        requestPx = 128,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (coverSpinAnim.value >= 0.5f) 1f else 0f
+                        },
+                    )
+                    if (showOutgoingCover && outgoingCover != incomingCover) {
+                        CoverImage(
+                            url = outgoingCover,
+                            size = 44.dp,
+                            cornerRadius = 10.dp,
+                            requestPx = 128,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .drawWithContent {
                             clipRect(
-                                left = -10.dp.toPx(),
+                                left = 0f,
                                 top = -8.dp.toPx(),
                                 right = size.width,
                                 bottom = size.height + 8.dp.toPx(),
@@ -1774,28 +1922,11 @@ fun MiniPlayer(
                             tint = colors.controlsColorPrimaryTextEnabledVariant,
                         )
                     }
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer { translationX = swipeController.offsetX.value },
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val coverShape = RoundedCornerShape(10.dp)
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .scale(coverScale)
-                                .shadow(4.dp, coverShape, clip = true)
-                                .border(
-                                    width = 0.5.dp,
-                                    color = Color.White.copy(alpha = if (isDark) 0.14f else 0.06f),
-                                    shape = coverShape,
-                                ),
-                        ) {
-                            CoverImage(url = track?.cover, size = 44.dp, cornerRadius = 10.dp, requestPx = 128)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
                             if (scrubActive && player.durationSec > 0f) {
                                 PlaybackTimeLabel(
                                     progressProvider = shownProgressProvider,
@@ -1861,7 +1992,6 @@ fun MiniPlayer(
                                     )
                                 }
                             }
-                        }
                     }
                 }
                 Spacer(Modifier.width(6.dp))
@@ -1870,41 +2000,6 @@ fun MiniPlayer(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (cloudSync.enabled) {
-                        val devicesAccent = cloudSync.isRemoteControlling ||
-                            cloudSync.v1IncompatibleActiveDevice ||
-                            cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                        val showDot = devicesAccent || cloudSync.simultaneousPlaybackEnabled
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { showDevicesSheet = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = YnisonIcons.Devices,
-                                contentDescription = strings.ynisonDevicesButtonDesc,
-                                tint = if (devicesAccent) {
-                                    colors.controlsColorPrimaryDefaultEnabled
-                                } else {
-                                    colors.controlsColorPrimaryTextEnabled
-                                },
-                                modifier = Modifier.size(19.dp),
-                            )
-                            if (showDot) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 5.dp, end = 5.dp)
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                                )
-                            }
-                        }
-                    }
                     if (track != null) {
                         val miniLikeInteraction = remember { MutableInteractionSource() }
                         val miniLikePressed by miniLikeInteraction.collectIsPressedAsState()
