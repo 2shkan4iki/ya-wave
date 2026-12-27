@@ -1021,9 +1021,16 @@ internal fun V2BackdropLayer(
             }
         }
 
-        // 4. Lyrics dim is now scoped strictly to the lyrics block inside V2LyricsCanvas
-        @Suppress("UNUSED_VARIABLE")
-        val unusedLyricsDim = lyricsDimProgress
+        // 4. Subtle ambient lyrics dim scrim
+        val clampedLyricsDim = lyricsDimProgress.coerceIn(0f, 1f)
+        if (clampedLyricsDim > 0.005f) {
+            val dimColor = if (artworkState.isDarkBackdrop) {
+                Color.Black.copy(alpha = 0.26f * clampedLyricsDim)
+            } else {
+                Color.White.copy(alpha = 0.20f * clampedLyricsDim)
+            }
+            Box(modifier = Modifier.fillMaxSize().background(dimColor))
+        }
 
         // 5. Dual-color DJ / Crossfade MixTransitionOverlay
         if (activeMixVisual != null && mixTransitionAnimation && !lightMode) {
