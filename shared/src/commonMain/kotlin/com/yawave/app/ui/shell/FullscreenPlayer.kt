@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -662,7 +663,7 @@ fun FullscreenPlayer(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     playerVideoClips: Boolean = false,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     api: YaMusicApi? = null,
@@ -784,6 +785,7 @@ fun FullscreenPlayer(
     val latestLightMode by rememberUpdatedState(lightMode)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
     val mixSyncProgressState = rememberMixSyncedTransitionProgress(
         activeMix = activeMixVisual,
         currentTrackId = track?.id,
@@ -939,8 +941,15 @@ fun FullscreenPlayer(
             }
             if (prev != null && !latestLightMode) {
                 val mix = latestActiveMixVisual
+                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
-                    (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                    if (isDepthDissolve) {
+                        (mix.durationMs * 0.85).toInt().coerceIn(1400, 2600)
+                    } else {
+                        (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                    }
+                } else if (isDepthDissolve) {
+                    2200
                 } else {
                     750
                 }
@@ -977,7 +986,11 @@ fun FullscreenPlayer(
                     targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = backdropCrossfadeDurationMs,
-                        easing = FastOutSlowInEasing,
+                        easing = if (latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                            CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+                        } else {
+                            FastOutSlowInEasing
+                        },
                     ),
                 )
                 previousBackdrop = null
@@ -1007,12 +1020,19 @@ fun FullscreenPlayer(
         } else if (backdropMixSynced) {
             backdropMixSynced = false
             if (backdropCrossfade.value < 0.999f) {
+                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 val remainingFraction = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
                 backdropCrossfade.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = (backdropCrossfadeDurationMs * remainingFraction).toInt().coerceIn(120, 750),
-                        easing = FastOutSlowInEasing,
+                        durationMillis = (backdropCrossfadeDurationMs * remainingFraction)
+                            .toInt()
+                            .coerceIn(120, if (isDepthDissolve) 2200 else 750),
+                        easing = if (isDepthDissolve) {
+                            CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+                        } else {
+                            FastOutSlowInEasing
+                        },
                     ),
                 )
             }
@@ -1032,8 +1052,18 @@ fun FullscreenPlayer(
     val bgColor by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(
-            durationMillis = if (activeMixVisual != null && mixTransitionAnimation) 1100 else 700,
-            easing = FastOutSlowInEasing,
+            durationMillis = if (coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                2200
+            } else if (activeMixVisual != null && mixTransitionAnimation) {
+                1100
+            } else {
+                700
+            },
+            easing = if (coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+            } else {
+                FastOutSlowInEasing
+            },
         ),
         label = "fullscreenBgColor",
     )
@@ -1931,6 +1961,7 @@ fun FullscreenPlayer(
                     player = player,
                     bgColor = if (blurredBg) Color.Transparent else bgColor,
                     coverScaleProvider = coverScaleProvider,
+                    beatLevelProvider = { if (beatPulse && !latestLightMode) beatLevelState.value else 0f },
                     displayProgressProvider = displayProgressProvider,
                     displayPositionSecProvider = displayPositionSecProvider,
                     positionSecProvider = positionSecProvider,
@@ -1988,6 +2019,7 @@ private fun DesktopFullscreenContent(
     player: PlayerUiState,
     bgColor: Color,
     coverScaleProvider: () -> Float = { 1f },
+    beatLevelProvider: () -> Float = { 0f },
     displayProgressProvider: () -> Float,
     displayPositionSecProvider: () -> Float,
     positionSecProvider: () -> Float,
@@ -2020,7 +2052,7 @@ private fun DesktopFullscreenContent(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2075,6 +2107,7 @@ private fun DesktopFullscreenContent(
             muted = effectiveMuted,
             lightMode = LocalLightMode.current,
             coverScaleProvider = coverScaleProvider,
+            beatLevelProvider = beatLevelProvider,
             displayProgressProvider = displayProgressProvider,
             displayPositionSecProvider = displayPositionSecProvider,
             isLiked = track != null && track.id in likedTrackIds,
@@ -2331,7 +2364,7 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2341,6 +2374,7 @@ private fun DesktopPoster(
     muted: Boolean = player.muted,
     lightMode: Boolean = false,
     coverScaleProvider: () -> Float = { 1f },
+    beatLevelProvider: () -> Float = { 0f },
     displayProgressProvider: () -> Float,
     displayPositionSecProvider: () -> Float,
     isLiked: Boolean,
@@ -2641,6 +2675,7 @@ private fun DesktopPoster(
                 cornerRadius = 12.dp,
                 requestPx = 600,
                 baseScaleProvider = coverScaleProvider,
+                beatLevelProvider = beatLevelProvider,
                 shadowElevation = 24.dp,
                 compact = false,
                 modifier = Modifier.fillMaxSize(),

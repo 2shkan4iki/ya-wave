@@ -686,7 +686,7 @@ fun V2StudioCustomizationPopover(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     isDarkStage: Boolean = true,
     showAutoHideToggle: Boolean = true,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1239,69 +1239,108 @@ private fun V2CoverTransitionStyleRow(
                 .padding(3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            CoverTransitionStyle.entries.chunked(2).forEach { rowEntries ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    rowEntries.forEach { style ->
-                        val isSelected = style == selected
-                        val chipTitle = when (style) {
-                            CoverTransitionStyle.Prism -> strings.coverTransitionPrism
-                            CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
-                            CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
-                            CoverTransitionStyle.Aperture -> strings.coverTransitionAperture
-                            CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
-                            CoverTransitionStyle.Spin -> strings.coverTransitionSpin
-                        }
-                        val bgColor by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                accentColor.copy(alpha = if (isDarkStage) 0.24f else 0.18f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = tween(durationMillis = 160),
-                            label = "v2CoverTransitionBg",
-                        )
-                        val borderColor by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                accentColor.copy(alpha = if (isDarkStage) 0.55f else 0.45f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = tween(durationMillis = 160),
-                            label = "v2CoverTransitionBorder",
-                        )
-                        val textColor by animateColorAsState(
-                            targetValue = if (isSelected) inkPrimary else inkMuted,
-                            animationSpec = tween(durationMillis = 160),
-                            label = "v2CoverTransitionText",
-                        )
-                        val chipShape = RoundedCornerShape(8.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(chipShape)
-                                .background(bgColor)
-                                .border(width = 1.dp, color = borderColor, shape = chipShape)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { onSelect(style) }
-                                .padding(horizontal = 6.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = chipTitle,
-                                color = textColor,
-                                fontSize = typo.fontSizeLabelXs,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+            V2CoverTransitionChip(
+                style = CoverTransitionStyle.DepthDissolve,
+                title = strings.coverTransitionDepthDissolve,
+                selected = selected == CoverTransitionStyle.DepthDissolve,
+                onClick = { onSelect(CoverTransitionStyle.DepthDissolve) },
+                accentColor = accentColor,
+                inkPrimary = inkPrimary,
+                inkMuted = inkMuted,
+                isDarkStage = isDarkStage,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            CoverTransitionStyle.entries
+                .filter { it != CoverTransitionStyle.DepthDissolve }
+                .chunked(2)
+                .forEach { rowEntries ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        rowEntries.forEach { style ->
+                            val chipTitle = when (style) {
+                                CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
+                                CoverTransitionStyle.Prism -> strings.coverTransitionPrism
+                                CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
+                                CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
+                                CoverTransitionStyle.Aperture -> strings.coverTransitionAperture
+                                CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
+                                CoverTransitionStyle.Spin -> strings.coverTransitionSpin
+                            }
+                            V2CoverTransitionChip(
+                                style = style,
+                                title = chipTitle,
+                                selected = style == selected,
+                                onClick = { onSelect(style) },
+                                accentColor = accentColor,
+                                inkPrimary = inkPrimary,
+                                inkMuted = inkMuted,
+                                isDarkStage = isDarkStage,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
                 }
-            }
         }
+    }
+}
+
+@Composable
+private fun V2CoverTransitionChip(
+    style: CoverTransitionStyle,
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    accentColor: Color,
+    inkPrimary: Color,
+    inkMuted: Color,
+    isDarkStage: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val typo = YaWaveTheme.typography
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
+            accentColor.copy(alpha = if (isDarkStage) 0.24f else 0.18f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "v2CoverTransitionBg_${style.storageKey}",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            accentColor.copy(alpha = if (isDarkStage) 0.55f else 0.45f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "v2CoverTransitionBorder_${style.storageKey}",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) inkPrimary else inkMuted,
+        animationSpec = tween(durationMillis = 160),
+        label = "v2CoverTransitionText_${style.storageKey}",
+    )
+    val chipShape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .clip(chipShape)
+            .background(bgColor)
+            .border(width = 1.dp, color = borderColor, shape = chipShape)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = title,
+            color = textColor,
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

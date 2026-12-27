@@ -429,8 +429,8 @@ class FullscreenPlayerV2LogicTest {
     @Test
     fun persistedSettingsNormalizesAndRoundTripsCoverTransitionStyle() {
         val defaultDecoded = PersistedSettings.decodeOrDefault("{}")
-        assertEquals(CoverTransitionStyle.Prism.storageKey, defaultDecoded.coverTransitionStyle)
-        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(defaultDecoded.coverTransitionStyle))
+        assertEquals(CoverTransitionStyle.DepthDissolve.storageKey, defaultDecoded.coverTransitionStyle)
+        assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(defaultDecoded.coverTransitionStyle))
 
         for (style in CoverTransitionStyle.entries) {
             val settings = PersistedSettings(coverTransitionStyle = style.storageKey)
@@ -440,11 +440,11 @@ class FullscreenPlayerV2LogicTest {
             assertEquals(style, CoverTransitionStyle.fromStorageKey(roundTripped.coverTransitionStyle))
         }
 
-        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(null))
-        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(""))
-        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey("unknown_style"))
+        assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(null))
+        assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(""))
+        assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey("unknown_style"))
         assertEquals(
-            CoverTransitionStyle.Prism.storageKey,
+            CoverTransitionStyle.DepthDissolve.storageKey,
             PersistedSettings(coverTransitionStyle = "unknown_style").normalized().coverTransitionStyle,
         )
     }

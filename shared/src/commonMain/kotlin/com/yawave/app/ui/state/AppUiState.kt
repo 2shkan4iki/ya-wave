@@ -397,7 +397,7 @@ data class AppUiState(
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
-    val coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    val coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     val activeMixVisual: ActiveMixVisual? = null,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,

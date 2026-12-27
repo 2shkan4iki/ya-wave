@@ -4,6 +4,7 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,25 +23,37 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.player.depthDissolveHighlightBloomLayer
+import com.yawave.app.ui.player.depthDissolveIncomingLayer
+import com.yawave.app.ui.player.depthDissolveOutgoingLayer
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.sin
 
 internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): AnimationSpec<Float> =
     when (style) {
+        CoverTransitionStyle.DepthDissolve -> tween(
+            durationMillis = 2200,
+            easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
+        )
         CoverTransitionStyle.Spin -> spring(dampingRatio = 0.52f, stiffness = 480f)
         CoverTransitionStyle.Prism -> spring(dampingRatio = 0.84f, stiffness = 210f)
         CoverTransitionStyle.DeckPeel -> spring(dampingRatio = 0.82f, stiffness = 220f)
@@ -54,6 +67,66 @@ internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): Anim
         )
         CoverTransitionStyle.CoverFlow -> spring(dampingRatio = 0.82f, stiffness = 200f)
     }
+
+private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
+internal data class DepthDissolveCoverFrame(
+    val outgoingScale: Float,
+    val outgoingAlpha: Float,
+    val outgoingBlurDp: Float,
+    val outgoingDissolve: Float,
+    val incomingScale: Float,
+    val incomingAlpha: Float,
+    val incomingBlurDp: Float,
+    val highlightBloomIntensity: Float,
+    val highlightBloomBlurDp: Float,
+    val highlightBloomProgress: Float,
+)
+
+internal fun evaluateDepthDissolveCoverTransition(
+    progress: Float,
+    direction: MiniPlayerCoverSpinDirection = MiniPlayerCoverSpinDirection.Left,
+    compact: Boolean = false,
+    beatLevel: Float = 0f,
+): DepthDissolveCoverFrame {
+    val t = progress.coerceIn(0f, 1f)
+    val s = t * t * (3f - 2f * t)
+    val midArc = sin(t * PI).toFloat().coerceAtLeast(0f)
+    val beatBoost = beatLevel.coerceIn(0f, 1f) * midArc
+
+    val maxOutExpand = if (compact) 0.045f else 0.06f
+    val outgoingScale = (1f + maxOutExpand * s - 0.012f * beatBoost).coerceAtLeast(0.95f)
+    val maxOutBlur = if (compact) 5.5f else 14f
+    val outgoingBlurDp = maxOutBlur * s.pow(1.05f)
+    val outgoingAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0.06f, 1.0f, t)).pow(1.12f)
+    val outgoingDissolve = s
+
+    val minInScale = if (compact) 0.955f else 0.94f
+    val incomingScale = minInScale + (1f - minInScale) * s + 0.022f * beatBoost
+    val maxInBlur = if (compact) 4.5f else 12f
+    val incomingBlurDp = maxInBlur * (1f - s).pow(1.15f)
+    val incomingAlpha = if (t <= 0.002f) 0f else smoothstep(0f, 0.72f, t)
+
+    val highlightBloomIntensity = if (compact) 0f else (0.42f * midArc + 0.16f * beatBoost).coerceIn(0f, 0.62f)
+    val highlightBloomBlurDp = if (compact) 0f else 6f * (1f - s * 0.65f)
+    val highlightBloomProgress = t
+
+    return DepthDissolveCoverFrame(
+        outgoingScale = outgoingScale,
+        outgoingAlpha = outgoingAlpha,
+        outgoingBlurDp = outgoingBlurDp,
+        outgoingDissolve = outgoingDissolve,
+        incomingScale = incomingScale,
+        incomingAlpha = incomingAlpha,
+        incomingBlurDp = incomingBlurDp,
+        highlightBloomIntensity = highlightBloomIntensity,
+        highlightBloomBlurDp = highlightBloomBlurDp,
+        highlightBloomProgress = highlightBloomProgress,
+    )
+}
 
 internal data class PrismCoverFrame(
     val outgoingPivotX: Float,
@@ -329,6 +402,7 @@ internal fun AnimatedCoverStage(
     requestPx: Int,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     baseScaleProvider: () -> Float = { 1f },
+    beatLevelProvider: () -> Float = { 0f },
     shadowElevation: Dp = 0.dp,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -367,6 +441,25 @@ internal fun AnimatedCoverStage(
     }
 
     when (style) {
+        CoverTransitionStyle.DepthDissolve -> {
+            DepthDissolveCoverStage(
+                progressProvider = progressProvider,
+                directionProvider = directionProvider,
+                beatLevelProvider = beatLevelProvider,
+                outgoingCoverUrl = outgoingCoverUrl,
+                incomingCoverUrl = incomingCoverUrl,
+                size = size,
+                requestPx = requestPx,
+                shape = shape,
+                density = density,
+                shadowPx = shadowPx,
+                compact = compact,
+                baseScaleProvider = baseScaleProvider,
+                modifier = modifier,
+                overlayContent = overlayContent,
+            )
+        }
+
         CoverTransitionStyle.Spin -> {
             SpinCoverStage(
                 progressProvider = progressProvider,
@@ -472,6 +565,366 @@ internal fun AnimatedCoverStage(
                 modifier = modifier,
                 overlayContent = overlayContent,
             )
+        }
+    }
+}
+
+@Composable
+internal fun DepthDissolveBitmapStage(
+    progressProvider: () -> Float,
+    outgoingBitmap: ImageBitmap?,
+    incomingBitmap: ImageBitmap?,
+    fallbackIncomingUrl: String?,
+    beatLevelProvider: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+) {
+    if (outgoingBitmap == null) {
+        if (incomingBitmap != null) {
+            Image(
+                bitmap = incomingBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                modifier = modifier,
+            )
+        } else {
+            Box(modifier = modifier) {
+                CoverImage(
+                    url = fallbackIncomingUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp,
+                    requestPx = 1000,
+                )
+            }
+        }
+        return
+    }
+
+    val lightMode = LocalLightMode.current
+    val density = LocalDensity.current.density
+    val fxEnabled = !lightMode
+
+    Box(modifier = modifier) {
+        val incomingModifier = Modifier
+            .fillMaxSize()
+            .zIndex(0f)
+            .depthDissolveIncomingLayer(
+                blurRadiusPxProvider = {
+                    evaluateDepthDissolveCoverTransition(
+                        progress = progressProvider(),
+                        compact = false,
+                        beatLevel = beatLevelProvider(),
+                    ).incomingBlurDp * density
+                },
+                alphaProvider = {
+                    evaluateDepthDissolveCoverTransition(
+                        progress = progressProvider(),
+                        compact = false,
+                        beatLevel = beatLevelProvider(),
+                    ).incomingAlpha
+                },
+                scaleProvider = {
+                    evaluateDepthDissolveCoverTransition(
+                        progress = progressProvider(),
+                        compact = false,
+                        beatLevel = beatLevelProvider(),
+                    ).incomingScale
+                },
+                enabled = fxEnabled,
+            )
+
+        if (incomingBitmap != null) {
+            Image(
+                bitmap = incomingBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                modifier = incomingModifier,
+            )
+        } else {
+            CoverImage(
+                url = fallbackIncomingUrl,
+                modifier = incomingModifier,
+                cornerRadius = 0.dp,
+                requestPx = 1000,
+            )
+        }
+
+        Image(
+            bitmap = outgoingBitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            filterQuality = FilterQuality.High,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .depthDissolveOutgoingLayer(
+                    blurRadiusPxProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingBlurDp * density
+                    },
+                    dissolveProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingDissolve
+                    },
+                    overallAlphaProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingAlpha
+                    },
+                    scaleProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingScale
+                    },
+                    enabled = fxEnabled,
+                ),
+        )
+
+        if (fxEnabled) {
+            val bloomModifier = Modifier
+                .fillMaxSize()
+                .zIndex(1.5f)
+                .depthDissolveHighlightBloomLayer(
+                    blurRadiusPxProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).highlightBloomBlurDp * density
+                    },
+                    progressProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).highlightBloomProgress
+                    },
+                    intensityProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).highlightBloomIntensity
+                    },
+                    scaleProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            compact = false,
+                            beatLevel = beatLevelProvider(),
+                        ).incomingScale
+                    },
+                    enabled = true,
+                )
+
+            if (incomingBitmap != null) {
+                Image(
+                    bitmap = incomingBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    modifier = bloomModifier,
+                )
+            } else {
+                CoverImage(
+                    url = fallbackIncomingUrl,
+                    modifier = bloomModifier,
+                    cornerRadius = 0.dp,
+                    requestPx = 1000,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DepthDissolveCoverStage(
+    progressProvider: () -> Float,
+    directionProvider: () -> MiniPlayerCoverSpinDirection,
+    beatLevelProvider: () -> Float,
+    outgoingCoverUrl: String?,
+    incomingCoverUrl: String?,
+    size: Dp,
+    requestPx: Int,
+    shape: RoundedCornerShape,
+    density: Float,
+    shadowPx: Float,
+    compact: Boolean,
+    baseScaleProvider: () -> Float,
+    modifier: Modifier,
+    overlayContent: (@Composable BoxScope.() -> Unit)?,
+) {
+    val lightMode = LocalLightMode.current
+    val fxEnabled = !lightMode
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                val s = baseScaleProvider()
+                scaleX = s
+                scaleY = s
+                if (shadowPx > 0f) {
+                    this.shadowElevation = shadowPx
+                    this.shape = shape
+                    clip = true
+                }
+            }
+            .clip(shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(0f)
+                .depthDissolveIncomingLayer(
+                    blurRadiusPxProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).incomingBlurDp * density
+                    },
+                    alphaProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).incomingAlpha
+                    },
+                    scaleProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).incomingScale
+                    },
+                    enabled = fxEnabled,
+                ),
+        ) {
+            CoverImage(
+                url = incomingCoverUrl,
+                size = size,
+                cornerRadius = 0.dp,
+                requestPx = requestPx,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .depthDissolveOutgoingLayer(
+                    blurRadiusPxProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingBlurDp * density
+                    },
+                    dissolveProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingDissolve
+                    },
+                    overallAlphaProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingAlpha
+                    },
+                    scaleProvider = {
+                        evaluateDepthDissolveCoverTransition(
+                            progress = progressProvider(),
+                            direction = directionProvider(),
+                            compact = compact,
+                            beatLevel = beatLevelProvider(),
+                        ).outgoingScale
+                    },
+                    enabled = fxEnabled,
+                ),
+        ) {
+            CoverImage(
+                url = outgoingCoverUrl,
+                size = size,
+                cornerRadius = 0.dp,
+                requestPx = requestPx,
+            )
+        }
+
+        if (!compact && fxEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1.5f)
+                    .depthDissolveHighlightBloomLayer(
+                        blurRadiusPxProvider = {
+                            evaluateDepthDissolveCoverTransition(
+                                progress = progressProvider(),
+                                direction = directionProvider(),
+                                compact = false,
+                                beatLevel = beatLevelProvider(),
+                            ).highlightBloomBlurDp * density
+                        },
+                        progressProvider = {
+                            evaluateDepthDissolveCoverTransition(
+                                progress = progressProvider(),
+                                direction = directionProvider(),
+                                compact = false,
+                                beatLevel = beatLevelProvider(),
+                            ).highlightBloomProgress
+                        },
+                        intensityProvider = {
+                            evaluateDepthDissolveCoverTransition(
+                                progress = progressProvider(),
+                                direction = directionProvider(),
+                                compact = false,
+                                beatLevel = beatLevelProvider(),
+                            ).highlightBloomIntensity
+                        },
+                        scaleProvider = {
+                            evaluateDepthDissolveCoverTransition(
+                                progress = progressProvider(),
+                                direction = directionProvider(),
+                                compact = false,
+                                beatLevel = beatLevelProvider(),
+                            ).incomingScale
+                        },
+                        enabled = true,
+                    ),
+            ) {
+                CoverImage(
+                    url = incomingCoverUrl,
+                    size = size,
+                    cornerRadius = 0.dp,
+                    requestPx = requestPx,
+                )
+            }
+        }
+
+        if (overlayContent != null) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(2f).clip(shape)) {
+                overlayContent()
+            }
         }
     }
 }

@@ -5,6 +5,9 @@ package com.yawave.app.ui.shell
  * and interactive drag/flick on Desktop).
  */
 enum class CoverTransitionStyle(val storageKey: String) {
+    /** Apple Music AutoMix-style volumetric depth dissolve with Gaussian lens blur and luminance light-bleed. */
+    DepthDissolve("depth_dissolve"),
+
     /** 3D glass cube/prism: two adjacent 90° faces visible simultaneously across a lit seam. */
     Prism("prism"),
 
@@ -26,6 +29,6 @@ enum class CoverTransitionStyle(val storageKey: String) {
 
     companion object {
         fun fromStorageKey(key: String?): CoverTransitionStyle =
-            entries.firstOrNull { it.storageKey == key } ?: Prism
+            entries.firstOrNull { it.storageKey == key } ?: DepthDissolve
     }
 }

@@ -104,6 +104,8 @@ import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.player.progressiveEdgeBlur
+import com.yawave.app.ui.shell.CoverTransitionStyle
+import com.yawave.app.ui.shell.DepthDissolveBitmapStage
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.TrackSwipeDirection
@@ -135,6 +137,8 @@ internal fun FullscreenV2MobileView(
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
     beatPulseEnabled: Boolean = true,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     beatLevelProvider: () -> Float,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
@@ -740,6 +744,8 @@ internal fun FullscreenV2MobileView(
                         stageWidthPx = stageWidthPx,
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
+                        coverTransitionStyle = coverTransitionStyle,
+                        beatLevelProvider = effectiveBeatLevelProvider,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.FluidGlass
@@ -897,6 +903,8 @@ internal fun FullscreenV2MobileView(
                             accentColor = accentColor,
                             isDarkStage = isDarkStage,
                             showAutoHideToggle = false,
+                            coverTransitionStyle = coverTransitionStyle,
+                            onCoverTransitionStyleChange = onCoverTransitionStyleChange,
                         )
                     }
                 }
@@ -999,6 +1007,8 @@ private fun V2MobileHeroStage(
     swipeModifier: Modifier,
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    beatLevelProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
@@ -1080,12 +1090,23 @@ private fun V2MobileHeroStage(
         ) {
             val previousRawBitmap = artworkState.previousRawBitmap
             val mixSyncProgress = mixSyncProgressState.value
-            val showMixCrossfade = mixSyncProgress != null &&
+            val canCrossfade = !coverSwipeController.isDragging &&
+                !coverSwipeController.isCommitting &&
                 previousRawBitmap != null &&
-                !coverSwipeController.isDragging &&
-                !coverSwipeController.isCommitting
-            if (showMixCrossfade) {
-                val p = mixSyncProgress!!.coerceIn(0f, 1f)
+                !artworkState.skipHeroCrossfade
+            if (canCrossfade && coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                DepthDissolveBitmapStage(
+                    progressProvider = {
+                        mixSyncProgressState.value ?: artworkState.backdropCrossfadeProgressProvider()
+                    },
+                    outgoingBitmap = previousRawBitmap,
+                    incomingBitmap = heroBitmap,
+                    fallbackIncomingUrl = track?.cover,
+                    beatLevelProvider = beatLevelProvider,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (canCrossfade && mixSyncProgress != null) {
+                val p = mixSyncProgress.coerceIn(0f, 1f)
                 V2HeroCoverCard(
                     bitmap = previousRawBitmap,
                     fallbackUrl = null,

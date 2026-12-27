@@ -2,6 +2,7 @@ package com.yawave.app.ui.shell.v2
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -67,6 +68,7 @@ import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
 import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
 import com.yawave.app.ui.shell.MixTransitionOverlay
 import com.yawave.app.ui.shell.MixVisualSurface
@@ -85,6 +87,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 private const val V2_COVER_CACHE_LIMIT = 12
+private val DepthDissolveBackdropEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 private data class V2LyricsZoneMetrics(
     val luminance: Float = 0f,
@@ -224,6 +227,7 @@ fun rememberV2ArtworkState(
     onConsumeSwipeCommittedCoverUrl: () -> Unit = {},
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     trackId: String? = null,
     isPlaying: Boolean = true,
 ): V2ArtworkState {
@@ -233,6 +237,7 @@ fun rememberV2ArtworkState(
     val latestBlurredBg by rememberUpdatedState(blurredBg)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
     val latestSwipeCommittedUrl by rememberUpdatedState(swipeCommittedCoverUrl)
     val latestOnConsumeSwipeUrl by rememberUpdatedState(onConsumeSwipeCommittedCoverUrl)
     val mixSyncProgressState = rememberMixSyncedTransitionProgress(
@@ -411,8 +416,15 @@ fun rememberV2ArtworkState(
 
             if (prev != null && prev.coverUrl != coverUrl && !latestLightMode && !wasCommittedSwipe) {
                 val mix = latestActiveMixVisual
+                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 crossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
-                    (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                    if (isDepthDissolve) {
+                        (mix.durationMs * 0.85).toInt().coerceIn(1400, 2600)
+                    } else {
+                        (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                    }
+                } else if (isDepthDissolve) {
+                    2200
                 } else {
                     720
                 }
@@ -463,7 +475,11 @@ fun rememberV2ArtworkState(
                         targetValue = 1f,
                         animationSpec = tween(
                             durationMillis = duration,
-                            easing = FastOutSlowInEasing,
+                            easing = if (latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                                DepthDissolveBackdropEasing
+                            } else {
+                                FastOutSlowInEasing
+                            },
                         ),
                     )
                 }
@@ -564,6 +580,7 @@ internal fun V2BackdropLayer(
     lyricsDimProgress: Float = 0f,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     coverSwipeController: InteractiveTrackSwipeController? = null,
     currentTrackId: String? = null,
     prevTrackCoverUrl: String? = null,
@@ -596,14 +613,25 @@ internal fun V2BackdropLayer(
             else -> artworkState.dominantColor
         }
     }
+    val isDepthDissolve = coverTransitionStyle == CoverTransitionStyle.DepthDissolve
     val animatedBaseWashColor by animateColorAsState(
         targetValue = baseWashTarget,
         animationSpec = if (lightMode) {
             snap()
         } else {
             tween(
-                durationMillis = if (activeMixVisual != null && mixTransitionAnimation) 1100 else 700,
-                easing = FastOutSlowInEasing,
+                durationMillis = if (isDepthDissolve) {
+                    2200
+                } else if (activeMixVisual != null && mixTransitionAnimation) {
+                    1100
+                } else {
+                    700
+                },
+                easing = if (isDepthDissolve) {
+                    DepthDissolveBackdropEasing
+                } else {
+                    FastOutSlowInEasing
+                },
             )
         },
         label = "v2BaseWashColor",

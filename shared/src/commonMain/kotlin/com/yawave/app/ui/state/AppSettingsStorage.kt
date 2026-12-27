@@ -131,7 +131,7 @@ data class PersistedSettings(
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
-    val coverTransitionStyle: String = CoverTransitionStyle.Prism.storageKey,
+    val coverTransitionStyle: String = CoverTransitionStyle.DepthDissolve.storageKey,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,

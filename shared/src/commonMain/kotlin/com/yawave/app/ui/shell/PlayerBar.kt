@@ -376,7 +376,7 @@ fun DesktopPlayerBar(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     positionSecFlow: StateFlow<Float>? = null,
     isAnimationActive: Boolean = true,
     cloudSync: CloudSyncUiState = CloudSyncUiState(),
