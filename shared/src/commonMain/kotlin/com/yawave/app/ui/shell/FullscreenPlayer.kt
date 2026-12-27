@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -663,6 +662,7 @@ fun FullscreenPlayer(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     playerVideoClips: Boolean = false,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     api: YaMusicApi? = null,
@@ -1966,6 +1966,7 @@ fun FullscreenPlayer(
                     onReconnectSync = onReconnectSync,
                     onOpenSyncSettings = onOpenSyncSettings,
                     onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                    coverTransitionStyle = coverTransitionStyle,
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
                     controlsBelowCover = controlsBelowCover,
@@ -2019,6 +2020,7 @@ private fun DesktopFullscreenContent(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2063,6 +2065,7 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
+            coverTransitionStyle = coverTransitionStyle,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
             controlsBelowCover = controlsBelowCover,
@@ -2328,6 +2331,7 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2454,6 +2458,7 @@ private fun DesktopPoster(
         enabled = mixTransitionAnimation && spinEnabled,
     )
     var isMixDrivenSpin by remember { mutableStateOf(false) }
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -2500,12 +2505,8 @@ private fun DesktopPoster(
                 isMixDrivenSpin = false
                 posterSpinAnim.snapTo(0f)
                 posterSpinAnim.animateTo(
-                    targetValue = 0.5f,
-                    animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
-                )
-                posterSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
             }
         } else {
@@ -2530,7 +2531,7 @@ private fun DesktopPoster(
             if (posterSpinAnim.value < 0.999f) {
                 posterSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
             } else {
                 posterSpinAnim.snapTo(1f)
@@ -2573,7 +2574,6 @@ private fun DesktopPoster(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Cover square with hover controls overlay (unclipped outer container so lifted buttons can float cleanly)
-        val isInteractiveSpin = coverSpinController.isInteracting
         Box(
             modifier = Modifier
                 .size(posterSize)
@@ -2603,105 +2603,59 @@ private fun DesktopPoster(
                     dragSpanPx = with(density) { (posterSize * 0.68f).coerceAtLeast(160.dp).toPx() },
                     onPrev = onPrevForce,
                     onNext = onNext,
+                    allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
                 ),
         ) {
-            // Layer A — Spinning Cover + Hover Scrim
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = coverScaleProvider()
-                        val spinFrame = if (coverSpinController.isInteracting) {
-                            evaluateInteractiveCoverSpin(
-                                coverSpinController.dragProgress,
-                                coverSpinController.dragDirection,
-                            )
-                        } else {
-                            val mixP = mixSyncProgressState.value
-                            val progress = if (isMixDrivenSpin && mixP != null) {
-                                mixP
-                            } else {
-                                posterSpinAnim.value
-                            }
-                            evaluateMiniPlayerCoverSpin(progress, activeSpinDir)
-                        }
-                        rotationY = spinFrame.rotationYDeg
-                        scaleX = s * spinFrame.scale
-                        scaleY = s * spinFrame.scale
-                        cameraDistance = 8.5f * this.density
+            // Layer A — Animated Cover Stage + Hover Scrim
+            AnimatedCoverStage(
+                style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
+                progressProvider = {
+                    val mixP = mixSyncProgressState.value
+                    when {
+                        coverSpinController.isInteracting -> coverSpinController.dragProgress
+                        isMixDrivenSpin && mixP != null -> mixP
+                        else -> posterSpinAnim.value
                     }
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        clip = true,
-                        ambientColor = Color.Black.copy(alpha = 0.4f),
-                        spotColor = Color.Black.copy(alpha = 0.45f),
-                    ),
-            ) {
-                val showPosterOutgoing by remember {
-                    derivedStateOf {
-                        val mixP = mixSyncProgressState.value
-                        val p = if (isMixDrivenSpin && mixP != null) mixP else posterSpinAnim.value
-                        p < 0.5f
+                },
+                directionProvider = {
+                    if (coverSpinController.isInteracting) {
+                        coverSpinController.dragDirection
+                    } else {
+                        activeSpinDir
                     }
-                }
-                if (isInteractiveSpin) {
-                    val frontUrl = coverSpinController.lockedOutgoingCoverUrl ?: track?.cover ?: incomingCover
-                    CoverImage(
-                        url = coverSpinController.previewCoverUrl,
-                        size = posterSize,
-                        cornerRadius = 12.dp,
-                        requestPx = 600,
-                        modifier = Modifier.graphicsLayer {
-                            val showIncoming = evaluateInteractiveCoverSpin(
-                                coverSpinController.dragProgress,
-                                coverSpinController.dragDirection,
-                            ).showIncoming
-                            alpha = if (showIncoming) 1f else 0f
-                        },
-                    )
-                    CoverImage(
-                        url = frontUrl,
-                        size = posterSize,
-                        cornerRadius = 12.dp,
-                        requestPx = 600,
-                        modifier = Modifier.graphicsLayer {
-                            val showIncoming = evaluateInteractiveCoverSpin(
-                                coverSpinController.dragProgress,
-                                coverSpinController.dragDirection,
-                            ).showIncoming
-                            alpha = if (showIncoming) 0f else 1f
-                        },
-                    )
+                },
+                isInteractive = coverSpinController.isInteracting,
+                outgoingCoverUrl = if (coverSpinController.isInteracting) {
+                    coverSpinController.lockedOutgoingCoverUrl ?: track?.cover ?: incomingCover
                 } else {
-                    CoverImage(
-                        url = incomingCover,
-                        size = posterSize,
-                        cornerRadius = 12.dp,
-                        requestPx = 600,
-                        modifier = Modifier.graphicsLayer {
-                            val mixP = mixSyncProgressState.value
-                            val p = if (isMixDrivenSpin && mixP != null) mixP else posterSpinAnim.value
-                            alpha = if (p >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                        },
-                    )
-                    if (showPosterOutgoing && outgoingCover != incomingCover) {
-                        CoverImage(
-                            url = outgoingCover,
-                            size = posterSize,
-                            cornerRadius = 12.dp,
-                            requestPx = 600,
+                    outgoingCover
+                },
+                incomingCoverUrl = if (coverSpinController.isInteracting) {
+                    coverSpinController.previewCoverUrl
+                } else {
+                    incomingCover
+                },
+                prevNeighborCoverUrl = prevTrack?.cover,
+                nextNeighborCoverUrl = nextTrack?.cover,
+                size = posterSize,
+                cornerRadius = 12.dp,
+                requestPx = 600,
+                baseScaleProvider = coverScaleProvider,
+                shadowElevation = 24.dp,
+                compact = false,
+                modifier = Modifier.fillMaxSize(),
+                overlayContent = if (!controlsBelowCover && overlayAlpha > 0.01f) {
+                    {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.48f * overlayAlpha)),
                         )
                     }
-                }
-                if (!controlsBelowCover && overlayAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.48f * overlayAlpha)),
-                    )
-                }
-            }
+                } else {
+                    null
+                },
+            )
 
             // Layer B — Floating or Cover-Attached Overlay Buttons
             if (!controlsBelowCover && overlayAlpha > 0.01f) {
@@ -2709,7 +2663,20 @@ private fun DesktopPoster(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            if (coverSpinController.isInteracting) {
+                            if (coverTransitionStyle != CoverTransitionStyle.Spin) {
+                                val mixP = mixSyncProgressState.value
+                                val progress = when {
+                                    coverSpinController.isInteracting -> coverSpinController.dragProgress
+                                    isMixDrivenSpin && mixP != null -> mixP
+                                    else -> posterSpinAnim.value
+                                }
+                                val lift = computeInteractiveSpinButtonLift(progress)
+                                val sc = 1f + 0.04f * lift
+                                rotationY = 0f
+                                scaleX = sc
+                                scaleY = sc
+                                translationY = (-8f * lift).dp.toPx()
+                            } else if (coverSpinController.isInteracting) {
                                 if (fullscreenCoverSpinAttachedControls) {
                                     val spinFrame = evaluateInteractiveCoverSpin(
                                         coverSpinController.dragProgress,

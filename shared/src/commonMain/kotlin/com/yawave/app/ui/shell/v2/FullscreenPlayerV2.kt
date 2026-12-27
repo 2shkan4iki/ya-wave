@@ -57,6 +57,7 @@ import com.yawave.app.ui.components.rememberAuraClockState
 import com.yawave.app.ui.components.rememberBeatLevelState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.player.progressiveEdgeBlur
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.rememberInteractiveTrackSwipeController
@@ -96,6 +97,8 @@ fun FullscreenPlayerV2(
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     playerVideoClips: Boolean = false,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     fullscreenCoverSpinEnabled: Boolean = false,
     api: YaMusicApi? = null,
     offlineMode: Boolean = false,
@@ -440,6 +443,8 @@ fun FullscreenPlayerV2(
                 mixTransitionAnimation = mixTransitionAnimation && !lightMode,
                 coverShake = coverShake,
                 beatPulseEnabled = beatActive,
+                coverTransitionStyle = coverTransitionStyle,
+                onCoverTransitionStyleChange = onCoverTransitionStyleChange,
                 fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                 pulseSharpness = pulseSharpness,
                 beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },

@@ -274,6 +274,7 @@ internal fun Modifier.interactiveCoverSpin(
     dragSpanPx: Float,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    allowMultiTurn: Boolean = true,
 ): Modifier {
     if (!enabled) return this
 
@@ -286,6 +287,7 @@ internal fun Modifier.interactiveCoverSpin(
     val dragSpanPxState = rememberUpdatedState(dragSpanPx)
     val onPrevState = rememberUpdatedState(onPrev)
     val onNextState = rememberUpdatedState(onNext)
+    val allowMultiTurnState = rememberUpdatedState(allowMultiTurn)
 
     return this.pointerInput(enabled, controller) {
         awaitEachGesture {
@@ -317,10 +319,12 @@ internal fun Modifier.interactiveCoverSpin(
                 activeDir = dir
                 activeCanSpin = canSpin
                 controller.setPreferredDirection(dir)
+                val maxHalfTurns = if (allowMultiTurnState.value) MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS else 1f
                 val magnitude = computeInteractiveCoverSpinProgress(
                     dragDxPx = dx,
                     dragSpanPx = dragSpanPxState.value,
                     canSpinInDirection = canSpin,
+                    maxHalfTurns = maxHalfTurns,
                 )
                 return if (dir == MiniPlayerCoverSpinDirection.Left) -magnitude else magnitude
             }
@@ -400,9 +404,16 @@ internal fun Modifier.interactiveCoverSpin(
                     val velocityX = velocityTracker.calculateVelocity().x
                     val dir = activeDir
                     val canSpin = activeCanSpin
+                    val allowMultiTurn = allowMultiTurnState.value
+                    val maxHalfTurns = if (allowMultiTurn) MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS else 1f
                     val progress = maxOf(
                         controller.dragProgress,
-                        computeInteractiveCoverSpinProgress(effectiveDx, dragSpanPxState.value, canSpin),
+                        computeInteractiveCoverSpinProgress(
+                            dragDxPx = effectiveDx,
+                            dragSpanPx = dragSpanPxState.value,
+                            canSpinInDirection = canSpin,
+                            maxHalfTurns = maxHalfTurns,
+                        ),
                     )
                     val commit = completed && shouldCommitInteractiveCoverSpin(
                         progress = progress,
@@ -423,19 +434,25 @@ internal fun Modifier.interactiveCoverSpin(
                         val smoothVel = controller.lastSmoothVelocity.coerceIn(-14f, 14f)
                         val blendedVel = (smoothVel * 0.55f + trackerVel * 0.45f).coerceIn(-14f, 14f)
                         val directionalVel = if (dir == MiniPlayerCoverSpinDirection.Left) -blendedVel else blendedVel
-                        val targetTurns = computeMultiTurnCommitTarget(
-                            currentProgress = progress,
-                            directionalVelocity = directionalVel,
-                        )
+                        val targetTurns = if (allowMultiTurn) {
+                            computeMultiTurnCommitTarget(
+                                currentProgress = progress,
+                                directionalVelocity = directionalVel,
+                            )
+                        } else {
+                            1f
+                        }
                         val targetSigned = if (dir == MiniPlayerCoverSpinDirection.Left) -targetTurns else targetTurns
                         val remainingTurns = abs(targetSigned - controller.signedProgressAnim.value)
-                        val minKick = if (targetTurns >= 3f) 3.2f else 1.35f
+                        val minKick = if (allowMultiTurn && targetTurns >= 3f) 3.2f else 1.35f
                         val initialVel = if (targetSigned < 0f) {
                             minOf(blendedVel, -minKick)
                         } else {
                             maxOf(blendedVel, minKick)
                         }
-                        val settleSpec = when {
+                        val settleSpec = if (!allowMultiTurn) {
+                            spring<Float>(dampingRatio = 0.84f, stiffness = 210f)
+                        } else when {
                             remainingTurns <= 1.2f -> spring<Float>(dampingRatio = 0.80f, stiffness = 240f)
                             remainingTurns <= 3.2f -> spring<Float>(dampingRatio = 0.86f, stiffness = 95f)
                             remainingTurns <= 5.2f -> spring<Float>(dampingRatio = 0.88f, stiffness = 62f)

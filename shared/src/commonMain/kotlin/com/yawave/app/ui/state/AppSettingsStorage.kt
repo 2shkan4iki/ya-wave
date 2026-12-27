@@ -10,6 +10,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_DEFAULT_PERCENT
 import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
@@ -130,6 +131,7 @@ data class PersistedSettings(
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
+    val coverTransitionStyle: String = CoverTransitionStyle.Prism.storageKey,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
@@ -233,6 +235,7 @@ data class PersistedSettings(
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
+        coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle).storageKey,
         fullscreenV2PlayerScalePercent = normalizeV2PlayerScalePercent(fullscreenV2PlayerScalePercent),
     )
 

@@ -97,6 +97,7 @@ import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.cloudSyncStatusDotColor
@@ -1397,6 +1398,23 @@ internal fun AppearanceSettingsContent(
             toggle = true,
             checked = state.mixTransitionAnimation,
             onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
+        )
+
+        SettingChipRow(
+            title = strings.settingsCoverTransitionStyle,
+            description = strings.settingsCoverTransitionStyleDesc,
+            options = CoverTransitionStyle.entries.map { style ->
+                when (style) {
+                    CoverTransitionStyle.Prism -> strings.coverTransitionPrism
+                    CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
+                    CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
+                    CoverTransitionStyle.Aperture -> strings.coverTransitionAperture
+                    CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
+                    CoverTransitionStyle.Spin -> strings.coverTransitionSpin
+                }
+            },
+            selectedIndex = CoverTransitionStyle.entries.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
+            onSelect = { idx -> CoverTransitionStyle.entries.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
         )
 
         SettingItemRow(

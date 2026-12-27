@@ -112,6 +112,7 @@ import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.LyricsPhase
 import com.yawave.app.ui.shell.computeLyricsSyncState
 import com.yawave.app.ui.shell.computeWordSafeLyricFontSizeSp
@@ -685,6 +686,8 @@ fun V2StudioCustomizationPopover(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     isDarkStage: Boolean = true,
     showAutoHideToggle: Boolean = true,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -746,6 +749,16 @@ fun V2StudioCustomizationPopover(
                     onSelect = { onSettingsChange(settings.copy(stageStyle = it)) },
                     isDarkStage = isDarkStage,
                 )
+
+                if (onCoverTransitionStyleChange != null) {
+                    V2CoverTransitionStyleRow(
+                        label = strings.settingsCoverTransitionStyle,
+                        selected = coverTransitionStyle,
+                        onSelect = onCoverTransitionStyleChange,
+                        accentColor = accentColor,
+                        isDarkStage = isDarkStage,
+                    )
+                }
 
                 V2ScaleSliderSettingRow(
                     label = strings.fsV2PlayerScale,
@@ -1189,6 +1202,103 @@ private fun <T> V2SegmentedSettingRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun V2CoverTransitionStyleRow(
+    label: String,
+    selected: CoverTransitionStyle,
+    onSelect: (CoverTransitionStyle) -> Unit,
+    accentColor: Color,
+    isDarkStage: Boolean,
+) {
+    val strings = LocalStrings.current
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
+    val cardBg = if (isDarkStage) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = inkMuted,
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(cardBg)
+                .padding(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            CoverTransitionStyle.entries.chunked(2).forEach { rowEntries ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    rowEntries.forEach { style ->
+                        val isSelected = style == selected
+                        val chipTitle = when (style) {
+                            CoverTransitionStyle.Prism -> strings.coverTransitionPrism
+                            CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
+                            CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
+                            CoverTransitionStyle.Aperture -> strings.coverTransitionAperture
+                            CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
+                            CoverTransitionStyle.Spin -> strings.coverTransitionSpin
+                        }
+                        val bgColor by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                accentColor.copy(alpha = if (isDarkStage) 0.24f else 0.18f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(durationMillis = 160),
+                            label = "v2CoverTransitionBg",
+                        )
+                        val borderColor by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                accentColor.copy(alpha = if (isDarkStage) 0.55f else 0.45f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(durationMillis = 160),
+                            label = "v2CoverTransitionBorder",
+                        )
+                        val textColor by animateColorAsState(
+                            targetValue = if (isSelected) inkPrimary else inkMuted,
+                            animationSpec = tween(durationMillis = 160),
+                            label = "v2CoverTransitionText",
+                        )
+                        val chipShape = RoundedCornerShape(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(chipShape)
+                                .background(bgColor)
+                                .border(width = 1.dp, color = borderColor, shape = chipShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onSelect(style) }
+                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = chipTitle,
+                                color = textColor,
+                                fontSize = typo.fontSizeLabelXs,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

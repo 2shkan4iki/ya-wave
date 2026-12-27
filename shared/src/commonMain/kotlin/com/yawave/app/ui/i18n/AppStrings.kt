@@ -467,6 +467,14 @@ interface AppStrings {
     val settingsPlayerPulseSharpness: String
     val settingsMixTransitionAnimation: String
     val settingsMixTransitionAnimationDesc: String
+    val settingsCoverTransitionStyle: String
+    val settingsCoverTransitionStyleDesc: String
+    val coverTransitionPrism: String
+    val coverTransitionDeckPeel: String
+    val coverTransitionCinemaWipe: String
+    val coverTransitionAperture: String
+    val coverTransitionCoverFlow: String
+    val coverTransitionSpin: String
     val settingsPlayerVideoClips: String
     val settingsPlayerVideoClipsDesc: String
     val settingsMyWaveScreenGroup: String

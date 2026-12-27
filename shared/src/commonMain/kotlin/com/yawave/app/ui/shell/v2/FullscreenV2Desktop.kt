@@ -8,7 +8,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -114,11 +113,12 @@ import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.player.progressiveEdgeBlur
+import com.yawave.app.ui.shell.AnimatedCoverStage
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
-import com.yawave.app.ui.shell.evaluateInteractiveCoverSpin
-import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
+import com.yawave.app.ui.shell.coverTransitionAutoAnimationSpec
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
 import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
@@ -152,6 +152,8 @@ internal fun FullscreenV2DesktopView(
     audioProfile: TrackAudioProfile?,
     coverShake: Boolean = false,
     beatPulseEnabled: Boolean = true,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
+    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     fullscreenCoverSpinEnabled: Boolean = false,
     pulseSharpness: Int = 55,
     beatLevelProvider: () -> Float,
@@ -534,6 +536,7 @@ internal fun FullscreenV2DesktopView(
                 artworkState = artworkState,
                 coverShake = coverShake,
                 beatPulseEnabled = beatPulseEnabled,
+                coverTransitionStyle = coverTransitionStyle,
                 fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                 pulseSharpness = pulseSharpness,
                 beatLevelProvider = beatLevelProvider,
@@ -1055,6 +1058,7 @@ internal fun FullscreenV2DesktopView(
             positionSecFlow = positionSecFlow,
             likedTrackIds = likedTrackIds,
             dislikedTrackIds = dislikedTrackIds,
+            coverTransitionStyle = coverTransitionStyle,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             pendingSpinDir = pendingPosterSpinDir,
             activeMixVisual = activeMixVisual,
@@ -1122,6 +1126,8 @@ internal fun FullscreenV2DesktopView(
                         accentColor = accent,
                         isDarkStage = isDarkStage,
                         showAutoHideToggle = true,
+                        coverTransitionStyle = coverTransitionStyle,
+                        onCoverTransitionStyleChange = onCoverTransitionStyleChange,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 68.dp, end = 24.dp)
@@ -1150,6 +1156,7 @@ private fun V2DesktopCoverHero(
     artworkState: V2ArtworkState,
     coverShake: Boolean,
     beatPulseEnabled: Boolean,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     fullscreenCoverSpinEnabled: Boolean,
     pulseSharpness: Int,
     beatLevelProvider: () -> Float,
@@ -1189,6 +1196,7 @@ private fun V2DesktopCoverHero(
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -1231,12 +1239,8 @@ private fun V2DesktopCoverHero(
             activeSpinDir = dir
             posterSpinAnim.snapTo(0f)
             posterSpinAnim.animateTo(
-                targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
-            )
-            posterSpinAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
         } else {
             isMixDrivenSpin = false
@@ -1272,7 +1276,7 @@ private fun V2DesktopCoverHero(
             if (posterSpinAnim.value < 0.999f) {
                 posterSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
             }
             outgoingCover = incomingCover
@@ -1297,7 +1301,6 @@ private fun V2DesktopCoverHero(
         animationSpec = if (lightMode) snap() else spring(dampingRatio = 0.75f, stiffness = 120f),
         label = "v2CoverPausedScale",
     )
-    val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1326,137 +1329,122 @@ private fun V2DesktopCoverHero(
                     dragSpanPx = dragSpanPx,
                     onPrev = onPrevSpin,
                     onNext = onNextSpin,
-                )
-                .graphicsLayer {
-                    val beatScale = computeBeatCoverScale(
-                        enabled = beatPulseEnabled && coverShake,
-                        isPlaying = player.isPlaying,
-                        bassLevel = beatLevelProvider(),
-                        sharpnessPercent = pulseSharpness,
-                    )
-                    val spinFrame = if (spinActive) {
-                        if (spinController.isInteracting) {
-                            evaluateInteractiveCoverSpin(spinController.dragProgress, spinController.dragDirection)
-                        } else {
-                            evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
-                        }
-                    } else {
-                        null
-                    }
-                    rotationY = spinFrame?.rotationYDeg ?: 0f
-                    val s = pausedScale * beatScale * (spinFrame?.scale ?: 1f)
-                    scaleX = s
-                    scaleY = s
-                    if (spinActive) {
-                        cameraDistance = 8.5f * this.density
-                    }
-                }
-                .shadow(
-                    elevation = 20.dp,
-                    shape = coverShape,
-                    ambientColor = Color.Black.copy(alpha = 0.45f),
-                    spotColor = Color.Black.copy(alpha = 0.55f),
-                )
-                .clip(coverShape)
-                .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover),
+                    allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
+                ),
         ) {
             if (spinActive) {
-                if (spinController.isInteracting) {
-                    CoverImage(
-                        url = spinController.previewCoverUrl,
-                        size = null,
-                        cornerRadius = 0.dp,
-                        requestPx = 1000,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val showIncoming = evaluateInteractiveCoverSpin(
-                                    spinController.dragProgress,
-                                    spinController.dragDirection,
-                                ).showIncoming
-                                alpha = if (showIncoming) 1f else 0f
-                            },
-                    )
-                    CoverImage(
-                        url = spinController.lockedOutgoingCoverUrl ?: incomingCover,
-                        size = null,
-                        cornerRadius = coverCornerRadius,
-                        requestPx = 1000,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val showIncoming = evaluateInteractiveCoverSpin(
-                                    spinController.dragProgress,
-                                    spinController.dragDirection,
-                                ).showIncoming
-                                alpha = if (showIncoming) 0f else 1f
-                            },
-                    )
-                } else {
-                    CoverImage(
-                        url = incomingCover,
-                        size = null,
-                        cornerRadius = coverCornerRadius,
-                        requestPx = 1000,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                            },
-                    )
-                    if (showPosterOutgoing && outgoingCover != incomingCover) {
+                AnimatedCoverStage(
+                    style = coverTransitionStyle,
+                    progressProvider = {
+                        if (spinController.isInteracting) {
+                            spinController.dragProgress
+                        } else {
+                            posterSpinAnim.value
+                        }
+                    },
+                    directionProvider = {
+                        if (spinController.isInteracting) {
+                            spinController.dragDirection
+                        } else {
+                            activeSpinDir
+                        }
+                    },
+                    isInteractive = spinController.isInteracting,
+                    outgoingCoverUrl = if (spinController.isInteracting) {
+                        spinController.lockedOutgoingCoverUrl ?: incomingCover
+                    } else {
+                        outgoingCover
+                    },
+                    incomingCoverUrl = if (spinController.isInteracting) {
+                        spinController.previewCoverUrl
+                    } else {
+                        incomingCover
+                    },
+                    prevNeighborCoverUrl = prevTrack?.cover,
+                    nextNeighborCoverUrl = nextTrack?.cover,
+                    size = coverSize,
+                    cornerRadius = coverCornerRadius,
+                    requestPx = 1000,
+                    accentColor = accent,
+                    baseScaleProvider = {
+                        pausedScale * computeBeatCoverScale(
+                            enabled = beatPulseEnabled && coverShake,
+                            isPlaying = player.isPlaying,
+                            bassLevel = beatLevelProvider(),
+                            sharpnessPercent = pulseSharpness,
+                        )
+                    },
+                    shadowElevation = 20.dp,
+                    compact = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val beatScale = computeBeatCoverScale(
+                                enabled = beatPulseEnabled && coverShake,
+                                isPlaying = player.isPlaying,
+                                bassLevel = beatLevelProvider(),
+                                sharpnessPercent = pulseSharpness,
+                            )
+                            val s = pausedScale * beatScale
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .shadow(
+                            elevation = 20.dp,
+                            shape = coverShape,
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = Color.Black.copy(alpha = 0.55f),
+                        )
+                        .clip(coverShape)
+                        .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover),
+                ) {
+                    val canMixCrossfade = !lightMode &&
+                        mixSyncValue != null &&
+                        outgoingCover != null &&
+                        outgoingCover != incomingCover
+                    if (canMixCrossfade) {
+                        val p = mixSyncValue!!.coerceIn(0f, 1f)
                         CoverImage(
                             url = outgoingCover,
                             size = null,
                             cornerRadius = coverCornerRadius,
                             requestPx = 1000,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = 1f - p },
                         )
-                    }
-                }
-            } else {
-                val canMixCrossfade = !lightMode &&
-                    mixSyncValue != null &&
-                    outgoingCover != null &&
-                    outgoingCover != incomingCover
-                if (canMixCrossfade) {
-                    val p = mixSyncValue!!.coerceIn(0f, 1f)
-                    CoverImage(
-                        url = outgoingCover,
-                        size = null,
-                        cornerRadius = coverCornerRadius,
-                        requestPx = 1000,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = 1f - p },
-                    )
-                    CoverImage(
-                        url = incomingCover,
-                        size = null,
-                        cornerRadius = coverCornerRadius,
-                        requestPx = 1000,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = p
-                                val s = 0.96f + 0.04f * p
-                                scaleX = s
-                                scaleY = s
-                            },
-                    )
-                } else {
-                    Crossfade(
-                        targetState = track?.cover,
-                        animationSpec = if (lightMode) snap() else tween(360, easing = FastOutSlowInEasing),
-                        label = "v2DesktopCoverCrossfade",
-                    ) { targetCover ->
                         CoverImage(
-                            url = targetCover,
+                            url = incomingCover,
                             size = null,
                             cornerRadius = coverCornerRadius,
                             requestPx = 1000,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = p
+                                    val s = 0.96f + 0.04f * p
+                                    scaleX = s
+                                    scaleY = s
+                                },
                         )
+                    } else {
+                        Crossfade(
+                            targetState = track?.cover,
+                            animationSpec = if (lightMode) snap() else tween(360, easing = FastOutSlowInEasing),
+                            label = "v2DesktopCoverCrossfade",
+                        ) { targetCover ->
+                            CoverImage(
+                                url = targetCover,
+                                size = null,
+                                cornerRadius = coverCornerRadius,
+                                requestPx = 1000,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -1748,6 +1736,7 @@ private fun V2DesktopBottomDock(
     positionSecFlow: StateFlow<Float>,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     fullscreenCoverSpinEnabled: Boolean,
     pendingSpinDir: MiniPlayerCoverSpinDirection?,
     activeMixVisual: ActiveMixVisual? = null,
@@ -1797,6 +1786,7 @@ private fun V2DesktopBottomDock(
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -1839,12 +1829,8 @@ private fun V2DesktopBottomDock(
             activeSpinDir = dir
             miniSpinAnim.snapTo(0f)
             miniSpinAnim.animateTo(
-                targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
-            )
-            miniSpinAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
         } else {
             isMixDrivenSpin = false
@@ -1873,7 +1859,7 @@ private fun V2DesktopBottomDock(
             if (miniSpinAnim.value < 0.999f) {
                 miniSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
             }
             outgoingCover = incomingCover
@@ -1891,8 +1877,6 @@ private fun V2DesktopBottomDock(
             }
         }
     }
-
-    val showMiniOutgoing by remember { derivedStateOf { miniSpinAnim.value < 0.5f } }
 
     val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
     val dockMaxWidth = (880.dp * uiScale).coerceIn(680.dp, 1120.dp)
@@ -2008,77 +1992,46 @@ private fun V2DesktopBottomDock(
                                         dragSpanPx = miniDragSpanPx,
                                         onPrev = onPrevSpin,
                                         onNext = onNextSpin,
-                                    )
-                                    .graphicsLayer {
-                                        val spinFrame = if (spinActive) {
-                                            if (miniSpinController.isInteracting) {
-                                                evaluateInteractiveCoverSpin(
-                                                    miniSpinController.dragProgress,
-                                                    miniSpinController.dragDirection,
-                                                )
-                                            } else {
-                                                evaluateMiniPlayerCoverSpin(miniSpinAnim.value, activeSpinDir)
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                        rotationY = spinFrame?.rotationYDeg ?: 0f
-                                        val s = spinFrame?.scale ?: 1f
-                                        scaleX = s
-                                        scaleY = s
-                                        if (spinActive) {
-                                            cameraDistance = 8.5f * this.density
-                                        }
-                                    }
-                                    .clip(RoundedCornerShape(8.dp)),
+                                        allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
+                                    ),
                             ) {
                                 if (spinActive) {
-                                    if (miniSpinController.isInteracting) {
-                                        CoverImage(
-                                            url = miniSpinController.previewCoverUrl,
-                                            size = miniCoverSize,
-                                            cornerRadius = 8.dp,
-                                            requestPx = 120,
-                                            modifier = Modifier.graphicsLayer {
-                                                val showIncoming = evaluateInteractiveCoverSpin(
-                                                    miniSpinController.dragProgress,
-                                                    miniSpinController.dragDirection,
-                                                ).showIncoming
-                                                alpha = if (showIncoming) 1f else 0f
-                                            },
-                                        )
-                                        CoverImage(
-                                            url = miniSpinController.lockedOutgoingCoverUrl ?: incomingCover,
-                                            size = miniCoverSize,
-                                            cornerRadius = 8.dp,
-                                            requestPx = 120,
-                                            modifier = Modifier.graphicsLayer {
-                                                val showIncoming = evaluateInteractiveCoverSpin(
-                                                    miniSpinController.dragProgress,
-                                                    miniSpinController.dragDirection,
-                                                ).showIncoming
-                                                alpha = if (showIncoming) 0f else 1f
-                                            },
-                                        )
-                                    } else {
-                                        CoverImage(
-                                            url = incomingCover,
-                                            size = miniCoverSize,
-                                            cornerRadius = 8.dp,
-                                            requestPx = 120,
-                                            modifier = Modifier.graphicsLayer {
-                                                alpha = if (miniSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                                            },
-                                        )
-                                        if (showMiniOutgoing && outgoingCover != incomingCover) {
-                                            CoverImage(
-                                                url = outgoingCover,
-                                                size = miniCoverSize,
-                                                cornerRadius = 8.dp,
-                                                requestPx = 120,
-                                            )
-                                        }
-                                    }
+                                    AnimatedCoverStage(
+                                        style = coverTransitionStyle,
+                                        progressProvider = {
+                                            if (miniSpinController.isInteracting) {
+                                                miniSpinController.dragProgress
+                                            } else {
+                                                miniSpinAnim.value
+                                            }
+                                        },
+                                        directionProvider = {
+                                            if (miniSpinController.isInteracting) {
+                                                miniSpinController.dragDirection
+                                            } else {
+                                                activeSpinDir
+                                            }
+                                        },
+                                        isInteractive = miniSpinController.isInteracting,
+                                        outgoingCoverUrl = if (miniSpinController.isInteracting) {
+                                            miniSpinController.lockedOutgoingCoverUrl ?: incomingCover
+                                        } else {
+                                            outgoingCover
+                                        },
+                                        incomingCoverUrl = if (miniSpinController.isInteracting) {
+                                            miniSpinController.previewCoverUrl
+                                        } else {
+                                            incomingCover
+                                        },
+                                        prevNeighborCoverUrl = prevTrack?.cover,
+                                        nextNeighborCoverUrl = nextTrack?.cover,
+                                        size = miniCoverSize,
+                                        cornerRadius = 8.dp,
+                                        requestPx = 120,
+                                        accentColor = accent,
+                                        compact = true,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
                                 } else {
                                     CoverImage(
                                         url = track.cover,

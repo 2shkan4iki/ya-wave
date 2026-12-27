@@ -3,6 +3,7 @@ package com.yawave.app.ui.shell.v2
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.PlayerSidePanel
 import kotlin.test.Test
@@ -423,6 +424,29 @@ class FullscreenPlayerV2LogicTest {
             PersistedSettings.encode(PersistedSettings(fullscreenV2PlayerScalePercent = 107)),
         )
         assertEquals(105, outOfRangeDecoded.normalized().fullscreenV2PlayerScalePercent)
+    }
+
+    @Test
+    fun persistedSettingsNormalizesAndRoundTripsCoverTransitionStyle() {
+        val defaultDecoded = PersistedSettings.decodeOrDefault("{}")
+        assertEquals(CoverTransitionStyle.Prism.storageKey, defaultDecoded.coverTransitionStyle)
+        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(defaultDecoded.coverTransitionStyle))
+
+        for (style in CoverTransitionStyle.entries) {
+            val settings = PersistedSettings(coverTransitionStyle = style.storageKey)
+            assertEquals(style.storageKey, settings.normalized().coverTransitionStyle)
+            val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(settings))
+            assertEquals(style.storageKey, roundTripped.coverTransitionStyle)
+            assertEquals(style, CoverTransitionStyle.fromStorageKey(roundTripped.coverTransitionStyle))
+        }
+
+        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(null))
+        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey(""))
+        assertEquals(CoverTransitionStyle.Prism, CoverTransitionStyle.fromStorageKey("unknown_style"))
+        assertEquals(
+            CoverTransitionStyle.Prism.storageKey,
+            PersistedSettings(coverTransitionStyle = "unknown_style").normalized().coverTransitionStyle,
+        )
     }
 
     private fun <T : Enum<T>> assertEnumBehavior(

@@ -24,6 +24,7 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.ColorExtractor
@@ -463,6 +464,12 @@ internal class SettingsController(
         if (!enabled) {
             store.clearMixVisual()
         }
+        store.persistSettingsNow()
+    }
+
+    fun setCoverTransitionStyle(style: CoverTransitionStyle) {
+        if (store._state.value.coverTransitionStyle == style) return
+        store._state.update { it.copy(coverTransitionStyle = style) }
         store.persistSettingsNow()
     }
 

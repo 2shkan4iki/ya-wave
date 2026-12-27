@@ -38,6 +38,7 @@ import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.theme.ColorExtractor
 
@@ -396,6 +397,7 @@ data class AppUiState(
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
+    val coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.Prism,
     val activeMixVisual: ActiveMixVisual? = null,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,

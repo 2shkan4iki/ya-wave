@@ -131,6 +131,7 @@ import com.yawave.app.sync.ui.HostApprovedGuestAction
 import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
+import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
@@ -315,6 +316,7 @@ class AppStore(
             playerPulseSharpness = initialSettings.playerPulseSharpness,
             playerVideoClips = initialSettings.playerVideoClips,
             mixTransitionAnimation = initialSettings.mixTransitionAnimation,
+            coverTransitionStyle = CoverTransitionStyle.fromStorageKey(initialSettings.coverTransitionStyle),
             waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
@@ -1025,6 +1027,7 @@ class AppStore(
             playerPulseSharpness = st.playerPulseSharpness,
             playerVideoClips = st.playerVideoClips,
             mixTransitionAnimation = st.mixTransitionAnimation,
+            coverTransitionStyle = st.coverTransitionStyle.storageKey,
             waveLiveAura = st.waveLiveAura,
             waveAuraPulse = st.waveAuraPulse,
             waveVideoClips = st.waveVideoClips,
@@ -2085,6 +2088,7 @@ class AppStore(
     fun setPlayerControlsBelowCover(enabled: Boolean) = settingsController.setPlayerControlsBelowCover(enabled)
     fun setPlayerPulseSharpness(value: Int) = settingsController.setPlayerPulseSharpness(value)
     fun setMixTransitionAnimation(enabled: Boolean) = settingsController.setMixTransitionAnimation(enabled)
+    fun setCoverTransitionStyle(style: CoverTransitionStyle) = settingsController.setCoverTransitionStyle(style)
     fun setWaveLiveAura(enabled: Boolean) = settingsController.setWaveLiveAura(enabled)
     fun setWaveAuraPulse(enabled: Boolean) = settingsController.setWaveAuraPulse(enabled)
     fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
