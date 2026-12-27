@@ -200,6 +200,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -785,26 +786,64 @@ fun FullscreenPlayer(
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
 
     val clipsApi = remember(api) { api?.let { ClipsApi(it.client) } }
-    var resolvedClipUrl by remember(track?.id, playerVideoClips) { mutableStateOf<String?>(null) }
-    var nativeClipReady by remember(track?.id, playerVideoClips) { mutableStateOf(false) }
+    var resolvedClipUrl by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf<String?>(null) }
+    var isResolvingClip by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
+    var nativeClipReady by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
+    var hadNativeClipVisual by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
+    var displayedClipFrame by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(prevTrack?.id, nextTrack?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
+        if (!playerVideoClips || offlineMode || lightMode || clipsApi == null || api == null) return@LaunchedEffect
+        for (adj in listOfNotNull(nextTrack, prevTrack)) {
+            try {
+                clipsApi.resolveVideoUrl(api, adj)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // best-effort preload
+            }
+        }
+    }
+
     LaunchedEffect(track?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
         if (playerVideoClips && !offlineMode && !lightMode && track != null && clipsApi != null && api != null) {
-            resolvedClipUrl = clipsApi.resolveVideoUrl(api, track)
+            isResolvingClip = true
+            val nextUrl = try {
+                clipsApi.resolveVideoUrl(api, track)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            resolvedClipUrl = nextUrl
+            isResolvingClip = false
         } else {
             resolvedClipUrl = null
+            isResolvingClip = false
         }
     }
     val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
-    LaunchedEffect(activeClipUrl, player.sidePanel) {
-        if (activeClipUrl == null || player.sidePanel == PlayerSidePanel.Queue) {
+    LaunchedEffect(player.sidePanel) {
+        if (player.sidePanel == PlayerSidePanel.Queue) {
             nativeClipReady = false
+            hadNativeClipVisual = false
         }
     }
-    val clipFrame = rememberWaveClipFrame(
+    val liveClipFrame = rememberWaveClipFrame(
         videoUrl = activeClipUrl,
         playing = player.isPlaying && player.fullscreenOpen && !lightMode,
     )
-    val hasClipVisual = !lightMode && playerVideoClips && (clipFrame != null || nativeClipReady)
+    if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
+        displayedClipFrame = liveClipFrame
+    }
+    if (nativeClipReady && !hadNativeClipVisual) {
+        hadNativeClipVisual = true
+    }
+    val clipFrame = displayedClipFrame
+    val clipPendingOrActive = activeClipUrl != null || isResolvingClip
+    val hasClipVisual = !lightMode && playerVideoClips && clipPendingOrActive && (
+        clipFrame != null || nativeClipReady || hadNativeClipVisual
+    )
     val clipVisibleAlpha by animateFloatAsState(
         targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
         animationSpec = if (lightMode) {
@@ -817,6 +856,13 @@ fun FullscreenPlayer(
         },
         label = "fullscreenClipVisibleAlpha",
     )
+    LaunchedEffect(activeClipUrl, isResolvingClip, clipVisibleAlpha) {
+        if (activeClipUrl == null && !isResolvingClip && clipVisibleAlpha <= 0.005f) {
+            displayedClipFrame = null
+            nativeClipReady = false
+            hadNativeClipVisual = false
+        }
+    }
 
     var currentBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
     var previousBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }

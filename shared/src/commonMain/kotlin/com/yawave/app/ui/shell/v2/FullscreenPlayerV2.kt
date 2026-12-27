@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -182,12 +183,36 @@ fun FullscreenPlayerV2(
     )
 
     val clipsApi = remember(api) { api?.let { ClipsApi(it.client) } }
-    var resolvedClipUrl by remember(track?.id, playerVideoClips, offlineMode, lightMode) {
+    var resolvedClipUrl by remember(playerVideoClips, offlineMode, lightMode) {
         mutableStateOf<String?>(null)
     }
-    var nativeReadyClipUrl by remember(track?.id, playerVideoClips, offlineMode, lightMode) {
+    var isResolvingClip by remember(playerVideoClips, offlineMode, lightMode) {
+        mutableStateOf(false)
+    }
+    var nativeReadyClipUrl by remember(playerVideoClips, offlineMode, lightMode) {
         mutableStateOf<String?>(null)
     }
+    var hadNativeClipVisual by remember(playerVideoClips, offlineMode, lightMode) {
+        mutableStateOf(false)
+    }
+    var displayedClipFrame by remember(playerVideoClips, offlineMode, lightMode) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+
+    // Warm ClipsApi URL cache for adjacent tracks so clip transitions resolve in 0ms
+    LaunchedEffect(prevTrack?.id, nextTrack?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
+        if (!playerVideoClips || offlineMode || lightMode || clipsApi == null || api == null) return@LaunchedEffect
+        for (adj in listOfNotNull(nextTrack, prevTrack)) {
+            try {
+                clipsApi.resolveVideoUrl(api, adj)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // best-effort preload
+            }
+        }
+    }
+
     LaunchedEffect(
         track?.id,
         track?.backgroundVideoUri,
@@ -198,32 +223,39 @@ fun FullscreenPlayerV2(
         clipsApi,
         api,
     ) {
-        if (!playerVideoClips || offlineMode || lightMode || track == null) {
+        if (!playerVideoClips || offlineMode || lightMode || track == null || clipsApi == null || api == null) {
             resolvedClipUrl = null
+            isResolvingClip = false
             return@LaunchedEffect
         }
-        if (resolvedClipUrl != null) return@LaunchedEffect
-        if (clipsApi == null || api == null) return@LaunchedEffect
-        resolvedClipUrl = try {
+        isResolvingClip = true
+        val nextUrl = try {
             clipsApi.resolveVideoUrl(api, track)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             null
         }
+        resolvedClipUrl = nextUrl
+        isResolvingClip = false
     }
+
     val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
-    LaunchedEffect(activeClipUrl) {
-        if (activeClipUrl == null) {
-            nativeReadyClipUrl = null
-        }
-    }
-    val nativeClipReady = activeClipUrl != null && nativeReadyClipUrl == activeClipUrl
-    val clipFrame = rememberWaveClipFrame(
+    val liveClipFrame = rememberWaveClipFrame(
         videoUrl = activeClipUrl,
         playing = player.isPlaying && player.fullscreenOpen && !lightMode,
     )
-    val hasClipVisual = !lightMode && playerVideoClips && activeClipUrl != null && (clipFrame != null || nativeClipReady)
+    if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
+        displayedClipFrame = liveClipFrame
+    }
+    val nativeClipReady = activeClipUrl != null && nativeReadyClipUrl == activeClipUrl
+    if (nativeClipReady && !hadNativeClipVisual) {
+        hadNativeClipVisual = true
+    }
+    val clipPendingOrActive = activeClipUrl != null || isResolvingClip
+    val hasClipVisual = !lightMode && playerVideoClips && clipPendingOrActive && (
+        displayedClipFrame != null || nativeClipReady || hadNativeClipVisual
+    )
     val clipVisibleAlpha by animateFloatAsState(
         targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
         animationSpec = if (lightMode) {
@@ -236,6 +268,13 @@ fun FullscreenPlayerV2(
         },
         label = "v2ClipVisibleAlpha",
     )
+    LaunchedEffect(activeClipUrl, isResolvingClip, clipVisibleAlpha) {
+        if (activeClipUrl == null && !isResolvingClip && clipVisibleAlpha <= 0.005f) {
+            displayedClipFrame = null
+            nativeReadyClipUrl = null
+            hadNativeClipVisual = false
+        }
+    }
 
     val beatActive = beatPulse && !lightMode
     val beatLevelState = rememberBeatLevelState(
@@ -308,7 +347,7 @@ fun FullscreenPlayerV2(
             auraClockProvider = { auraTimeState.value },
             trackRgbColor = track?.color,
             videoClipUrl = activeClipUrl,
-            clipFrame = clipFrame,
+            clipFrame = displayedClipFrame,
             clipVisibleAlpha = clipVisibleAlpha,
             onNativeClipReadyChanged = { ready ->
                 nativeReadyClipUrl = when {

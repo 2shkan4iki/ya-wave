@@ -585,7 +585,9 @@ internal fun V2BackdropLayer(
             },
     ) {
         val fluidAlpha = (1f - cinematicWeight).coerceIn(0f, 1f)
-        val videoClipActive = playerVideoClips && !offlineMode && !lightMode && !videoClipUrl.isNullOrBlank()
+        val videoClipActive = playerVideoClips && !offlineMode && !lightMode && (
+            !videoClipUrl.isNullOrBlank() || (clipFrame != null && clipVisibleAlpha > 0.005f)
+        )
         // 1. FluidGlass Layer — exact Player V1 blurred-bg drifting cover (sits behind video clip & V1 scrims/aura)
         if (fluidAlpha > 0.005f) {
             Box(
@@ -1023,7 +1025,7 @@ internal fun V2BackdropLayer(
                         modifier = clipFrameModifier,
                     )
                 }
-            } else {
+            } else if (!videoClipUrl.isNullOrBlank()) {
                 WaveClipVideoSurface(
                     videoUrl = videoClipUrl,
                     playing = isPlaying && !lightMode,
