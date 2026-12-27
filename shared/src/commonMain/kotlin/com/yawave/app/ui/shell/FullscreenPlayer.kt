@@ -344,6 +344,18 @@ internal fun evaluateMobileCoverCarouselSlot(
     }
 }
 
+internal fun computeMobileHeroSwipeCornerRadiusDp(
+    swipeOffsetPx: Float,
+    pageWidthPx: Float,
+    maxCornerRadiusDp: Float = 24f,
+): Float {
+    val absOffset = abs(swipeOffsetPx)
+    if (absOffset <= 0.5f) return 0f
+    val w = pageWidthPx.coerceAtLeast(1f)
+    val p = (absOffset / (w * 0.25f)).coerceIn(0f, 1f)
+    return maxCornerRadiusDp * p
+}
+
 internal fun computeQueueEdgeBlurFactors(
     firstVisibleItemIndex: Int,
     firstVisibleItemScrollOffset: Int,
@@ -703,6 +715,57 @@ fun FullscreenPlayer(
     }
     val prevHeroPainter = rememberAsyncImagePainter(model = prevHeroRequest)
     val nextHeroPainter = rememberAsyncImagePainter(model = nextHeroRequest)
+    val prevHeroState by prevHeroPainter.state.collectAsState()
+    val nextHeroState by nextHeroPainter.state.collectAsState()
+
+    val coverBitmapCache = remember { androidx.compose.runtime.mutableStateMapOf<String, ImageBitmap>() }
+    val coverBitmapCacheOrder = remember { ArrayDeque<String>() }
+    fun cacheCoverBitmap(url: String, bitmap: ImageBitmap) {
+        if (url !in coverBitmapCache) {
+            while (coverBitmapCacheOrder.size >= 12) {
+                val oldest = coverBitmapCacheOrder.removeFirstOrNull() ?: break
+                coverBitmapCache.remove(oldest)
+            }
+            coverBitmapCacheOrder.addLast(url)
+        }
+        coverBitmapCache[url] = bitmap
+    }
+
+    LaunchedEffect(prevHeroState, prevCoverUrl) {
+        val url = prevCoverUrl ?: return@LaunchedEffect
+        val state = prevHeroState
+        if (state is AsyncImagePainter.State.Success && state.result.request.data == url && url !in coverBitmapCache) {
+            val bmp = withContext(Dispatchers.Default) { state.result.image.toReadableImageBitmap() }
+            if (bmp != null) cacheCoverBitmap(url, bmp)
+        }
+    }
+    LaunchedEffect(nextHeroState, nextCoverUrl) {
+        val url = nextCoverUrl ?: return@LaunchedEffect
+        val state = nextHeroState
+        if (state is AsyncImagePainter.State.Success && state.result.request.data == url && url !in coverBitmapCache) {
+            val bmp = withContext(Dispatchers.Default) { state.result.image.toReadableImageBitmap() }
+            if (bmp != null) cacheCoverBitmap(url, bmp)
+        }
+    }
+
+    var swipeCommittedCoverUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(mobileCoverSwipeController.isCommitting, mobileCoverSwipeController.pendingDirection) {
+        if (mobileCoverSwipeController.isCommitting) {
+            val targetUrl = when (mobileCoverSwipeController.pendingDirection) {
+                TrackSwipeDirection.Next -> nextCoverUrl
+                TrackSwipeDirection.Prev -> prevCoverUrl
+                TrackSwipeDirection.None -> null
+            }
+            if (targetUrl != null) {
+                swipeCommittedCoverUrl = targetUrl
+            }
+        }
+    }
+    LaunchedEffect(mobileCoverSwipeController.isCommitting, heroCoverUrl) {
+        if (!mobileCoverSwipeController.isCommitting && heroCoverUrl != swipeCommittedCoverUrl) {
+            swipeCommittedCoverUrl = null
+        }
+    }
 
     val lightMode = LocalLightMode.current
     val latestLightMode by rememberUpdatedState(lightMode)
@@ -746,77 +809,89 @@ fun FullscreenPlayer(
     var currentBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
     var previousBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
     var backdropCrossfadeDurationMs by remember { mutableIntStateOf(750) }
+    var skipLayer1CrossfadeForUrl by remember { mutableStateOf<String?>(null) }
     val backdropCrossfade = remember { Animatable(1f) }
+    val cachedHeroBitmap = heroCoverUrl?.let { coverBitmapCache[it] }
 
-    LaunchedEffect(painterState, heroCoverUrl) {
+    LaunchedEffect(painterState, heroCoverUrl, cachedHeroBitmap) {
         if (heroCoverUrl == null) {
             previousBackdrop = null
             currentBackdrop = null
+            skipLayer1CrossfadeForUrl = null
             backdropCrossfade.snapTo(1f)
             return@LaunchedEffect
         }
-        when (val current = painterState) {
-            is AsyncImagePainter.State.Success -> {
-                if (current.result.request.data != heroCoverUrl) return@LaunchedEffect
-                if (currentBackdrop?.coverUrl == heroCoverUrl) return@LaunchedEffect
-                val processed = withContext(Dispatchers.Default) {
-                    val bitmap = current.result.image.toReadableImageBitmap() ?: return@withContext null
-                    val avgColor = extractBottomAverageColor(bitmap)
-                    val auraColors = extractCoverAuraColors(bitmap)
-                    val topLuminance = extractTopRegionLuminance(bitmap)
-                    val useCpuBlur = needsCpuBlurFallback()
-                    ProcessedArtwork(
-                        coverUrl = heroCoverUrl,
-                        rawBitmap = bitmap,
-                        color = avgColor,
-                        auraColors = auraColors,
-                        blurredBottom = if (useCpuBlur) {
-                            createBlurredBottomBitmap(bitmap, startYFraction = 0.55f)
-                        } else {
-                            null
-                        },
-                        blurredFull = if (useCpuBlur) {
-                            createBlurredFullBitmap(bitmap)
-                        } else {
-                            null
-                        },
-                        topLuminance = topLuminance,
-                    )
-                }
-                if (processed != null) {
-                    val prev = currentBackdrop
-                    if (prev != null && !latestLightMode) {
-                        val mix = latestActiveMixVisual
-                        backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
-                            (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
-                        } else {
-                            750
-                        }
-                        previousBackdrop = prev
-                        backdropCrossfade.snapTo(0f)
-                        currentBackdrop = processed
-                    } else {
-                        previousBackdrop = null
-                        currentBackdrop = processed
-                        backdropCrossfade.snapTo(1f)
-                    }
-                } else {
-                    previousBackdrop = null
-                    currentBackdrop = null
-                    backdropCrossfade.snapTo(1f)
-                }
-            }
+        if (currentBackdrop?.coverUrl == heroCoverUrl) return@LaunchedEffect
 
-            is AsyncImagePainter.State.Empty,
-            is AsyncImagePainter.State.Error -> {
+        val preloadedBitmap = cachedHeroBitmap
+        val currentState = painterState
+        val resolvedBitmap: ImageBitmap? = when {
+            preloadedBitmap != null -> preloadedBitmap
+            currentState is AsyncImagePainter.State.Success && currentState.result.request.data == heroCoverUrl -> {
+                withContext(Dispatchers.Default) {
+                    currentState.result.image.toReadableImageBitmap()
+                }?.also { cacheCoverBitmap(heroCoverUrl, it) }
+            }
+            currentState is AsyncImagePainter.State.Empty || currentState is AsyncImagePainter.State.Error -> {
                 previousBackdrop = null
                 currentBackdrop = null
+                skipLayer1CrossfadeForUrl = null
+                backdropCrossfade.snapTo(1f)
+                return@LaunchedEffect
+            }
+            else -> return@LaunchedEffect
+        }
+
+        if (resolvedBitmap != null) {
+            val wasAlreadyShownDirectly = heroCoverUrl != null && heroCoverUrl == swipeCommittedCoverUrl
+            val processed = withContext(Dispatchers.Default) {
+                val avgColor = extractBottomAverageColor(resolvedBitmap)
+                val auraColors = extractCoverAuraColors(resolvedBitmap)
+                val topLuminance = extractTopRegionLuminance(resolvedBitmap)
+                val useCpuBlur = needsCpuBlurFallback()
+                ProcessedArtwork(
+                    coverUrl = heroCoverUrl,
+                    rawBitmap = resolvedBitmap,
+                    color = avgColor,
+                    auraColors = auraColors,
+                    blurredBottom = if (useCpuBlur) {
+                        createBlurredBottomBitmap(resolvedBitmap, startYFraction = 0.55f)
+                    } else {
+                        null
+                    },
+                    blurredFull = if (useCpuBlur) {
+                        createBlurredFullBitmap(resolvedBitmap)
+                    } else {
+                        null
+                    },
+                    topLuminance = topLuminance,
+                )
+            }
+            val prev = currentBackdrop
+            skipLayer1CrossfadeForUrl = if (wasAlreadyShownDirectly) heroCoverUrl else null
+            if (swipeCommittedCoverUrl == heroCoverUrl) {
+                swipeCommittedCoverUrl = null
+            }
+            if (prev != null && !latestLightMode) {
+                val mix = latestActiveMixVisual
+                backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
+                    (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                } else {
+                    750
+                }
+                previousBackdrop = prev
+                backdropCrossfade.snapTo(0f)
+                currentBackdrop = processed
+            } else {
+                previousBackdrop = null
+                currentBackdrop = processed
                 backdropCrossfade.snapTo(1f)
             }
-
-            is AsyncImagePainter.State.Loading -> {
-                // Keep previous track's artwork visible until the new cover finishes loading.
-            }
+        } else {
+            previousBackdrop = null
+            currentBackdrop = null
+            skipLayer1CrossfadeForUrl = null
+            backdropCrossfade.snapTo(1f)
         }
     }
 
@@ -1180,12 +1255,14 @@ fun FullscreenPlayer(
                         }
                     }
                     if (showPrevHeroSlot) {
+                        val cachedPrevBitmap = prevCoverUrl?.let { coverBitmapCache[it] }
                         Box(
                             modifier = heroContentBoxModifier
                                 .graphicsLayer {
+                                    val swipeOffset = mobileCoverSwipeController.effectiveOffsetX(track?.id)
                                     val slot = evaluateMobileCoverCarouselSlot(
                                         slotDelta = -1,
-                                        swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                        swipeOffsetPx = swipeOffset,
                                         pageWidthPx = containerWidthPx,
                                     )
                                     translationX = slot.translationXPx
@@ -1194,25 +1271,42 @@ fun FullscreenPlayer(
                                     rotationY = slot.rotationYDeg
                                     cameraDistance = 12f * this.density
                                     alpha = if (slot.visible) slot.alpha else 0f
+                                    val cornerDp = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, containerWidthPx)
+                                    if (cornerDp > 0.1f) {
+                                        shape = RoundedCornerShape(cornerDp.dp)
+                                        clip = true
+                                    } else {
+                                        clip = false
+                                    }
                                 }
                                 .then(heroFeatherMaskModifier),
                         ) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
-                                Image(
-                                    painter = prevHeroPainter,
-                                    contentDescription = null,
-                                    contentScale = heroContentScale,
-                                    modifier = heroImageModifier,
-                                )
+                                if (cachedPrevBitmap != null) {
+                                    Image(
+                                        bitmap = cachedPrevBitmap,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        modifier = heroImageModifier,
+                                    )
+                                } else {
+                                    Image(
+                                        painter = prevHeroPainter,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        modifier = heroImageModifier,
+                                    )
+                                }
                             }
                         }
                     }
                     Box(
                         modifier = heroContentBoxModifier
                             .graphicsLayer {
+                                val swipeOffset = mobileCoverSwipeController.effectiveOffsetX(track?.id)
                                 val slot = evaluateMobileCoverCarouselSlot(
                                     slotDelta = 0,
-                                    swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                    swipeOffsetPx = swipeOffset,
                                     pageWidthPx = containerWidthPx,
                                 )
                                 translationX = slot.translationXPx
@@ -1221,10 +1315,16 @@ fun FullscreenPlayer(
                                 rotationY = slot.rotationYDeg
                                 cameraDistance = 12f * this.density
                                 alpha = slot.alpha
+                                val cornerDp = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, containerWidthPx)
+                                if (cornerDp > 0.1f) {
+                                    shape = RoundedCornerShape(cornerDp.dp)
+                                    clip = true
+                                } else {
+                                    clip = false
+                                }
                             }
                             .then(heroFeatherMaskModifier),
                     ) {
-                        val directHeroUrlRef = remember { arrayOfNulls<String>(1) }
                         val currRaw = currSlot?.rawBitmap
                         val currMatchesCurrentTrack = currSlot != null && currSlot.coverUrl == heroCoverUrl
                         val currentPainterState = painterState
@@ -1232,7 +1332,7 @@ fun FullscreenPlayer(
                             currentPainterState is AsyncImagePainter.State.Success &&
                                 currentPainterState.result.request.data == heroCoverUrl
                         if (currMatchesCurrentTrack && currRaw != null) {
-                            val layer1Fade = if (directHeroUrlRef[0] == heroCoverUrl) 1f else fade
+                            val layer1Fade = if (skipLayer1CrossfadeForUrl == heroCoverUrl) 1f else fade
                             if (prevSlot != null && prevSlot.rawBitmap != null && layer1Fade < 1f) {
                                 CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
                                     Image(
@@ -1253,8 +1353,17 @@ fun FullscreenPlayer(
                                     modifier = heroImageModifier,
                                 )
                             }
-                        } else if (heroPainterReadyForCurrent) {
-                            directHeroUrlRef[0] = heroCoverUrl
+                        } else if (cachedHeroBitmap != null) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
+                                Image(
+                                    bitmap = cachedHeroBitmap,
+                                    contentDescription = null,
+                                    contentScale = heroContentScale,
+                                    alpha = 1f,
+                                    modifier = heroImageModifier,
+                                )
+                            }
+                        } else if (heroCoverUrl == swipeCommittedCoverUrl && heroPainterReadyForCurrent) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
                                     painter = heroPainter,
@@ -1299,12 +1408,14 @@ fun FullscreenPlayer(
                         }
                     }
                     if (showNextHeroSlot) {
+                        val cachedNextBitmap = nextCoverUrl?.let { coverBitmapCache[it] }
                         Box(
                             modifier = heroContentBoxModifier
                                 .graphicsLayer {
+                                    val swipeOffset = mobileCoverSwipeController.effectiveOffsetX(track?.id)
                                     val slot = evaluateMobileCoverCarouselSlot(
                                         slotDelta = +1,
-                                        swipeOffsetPx = mobileCoverSwipeController.effectiveOffsetX(track?.id),
+                                        swipeOffsetPx = swipeOffset,
                                         pageWidthPx = containerWidthPx,
                                     )
                                     translationX = slot.translationXPx
@@ -1313,16 +1424,32 @@ fun FullscreenPlayer(
                                     rotationY = slot.rotationYDeg
                                     cameraDistance = 12f * this.density
                                     alpha = if (slot.visible) slot.alpha else 0f
+                                    val cornerDp = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, containerWidthPx)
+                                    if (cornerDp > 0.1f) {
+                                        shape = RoundedCornerShape(cornerDp.dp)
+                                        clip = true
+                                    } else {
+                                        clip = false
+                                    }
                                 }
                                 .then(heroFeatherMaskModifier),
                         ) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
-                                Image(
-                                    painter = nextHeroPainter,
-                                    contentDescription = null,
-                                    contentScale = heroContentScale,
-                                    modifier = heroImageModifier,
-                                )
+                                if (cachedNextBitmap != null) {
+                                    Image(
+                                        bitmap = cachedNextBitmap,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        modifier = heroImageModifier,
+                                    )
+                                } else {
+                                    Image(
+                                        painter = nextHeroPainter,
+                                        contentDescription = null,
+                                        contentScale = heroContentScale,
+                                        modifier = heroImageModifier,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1866,7 +1993,7 @@ private fun DesktopFullscreenContent(
                             onTogglePlay = onTogglePlay,
                             onToggleLike = onToggleLike,
                             onSelectQueueIndex = onSelectQueueIndex,
-                            edgeBlur = true,
+                            edgeBlur = false,
                             modifier = Modifier
                                 .offset(y = posterY)
                                 .fillMaxWidth()

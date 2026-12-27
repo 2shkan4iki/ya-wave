@@ -1,6 +1,7 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -25,7 +26,10 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal enum class TrackSwipeDirection {
@@ -211,6 +215,7 @@ internal class InteractiveTrackSwipeController(
     var committedTrackId: String? by mutableStateOf(null)
         internal set
     internal var activeTrackId: String? = null
+    private var commitGeneration: Long = 0L
 
     fun effectiveOffsetX(currentTrackId: String?): Float {
         if (isCommitting && committedTrackId != currentTrackId) {
@@ -223,20 +228,39 @@ internal class InteractiveTrackSwipeController(
         direction: TrackSwipeDirection,
         pageWidthPx: Float,
         currentTrackId: String? = activeTrackId,
-    ) {
-        if (direction == TrackSwipeDirection.None || isCommitting || pageWidthPx <= 1f) return
+    ): Boolean {
+        if (direction == TrackSwipeDirection.None || isCommitting || pageWidthPx <= 1f) return false
+        val generation = ++commitGeneration
         isDragging = false
         isCommitting = true
         pendingDirection = direction
         committedTrackId = currentTrackId
         val targetX = if (direction == TrackSwipeDirection.Next) -pageWidthPx else pageWidthPx
-        offsetX.animateTo(
-            targetValue = targetX,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        )
+        return try {
+            val result = offsetX.animateTo(
+                targetValue = targetX,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
+            val finished = result.endReason == AnimationEndReason.Finished && commitGeneration == generation
+            if (!finished && commitGeneration == generation) {
+                resetImmediate()
+            }
+            finished
+        } catch (e: CancellationException) {
+            if (commitGeneration == generation) {
+                resetImmediate()
+            }
+            if (!currentCoroutineContext().isActive) throw e
+            false
+        }
+    }
+
+    internal fun interruptCommit() {
+        resetImmediate()
     }
 
     internal fun resetImmediate() {
+        commitGeneration++
         isDragging = false
         isCommitting = false
         pendingDirection = TrackSwipeDirection.None
@@ -327,121 +351,127 @@ internal fun Modifier.interactiveTrackSwipe(
                 else -> 0f
             }
 
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                    if (dragStarted && !change.isConsumed) {
-                        change.consume()
-                        completed = true
-                    }
-                    break
-                }
-                if (change.isConsumed) {
-                    if (dragStarted) {
-                        controller.isDragging = false
-                        scope.launch {
-                            controller.offsetX.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                            )
-                        }
-                    }
-                    return@awaitEachGesture
-                }
-
-                val totalDx = change.position.x - down.position.x
-                val totalDy = change.position.y - down.position.y
-
-                if (!dragStarted) {
-                    if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
-                        if (abs(totalDx) > abs(totalDy) * TRACK_SWIPE_SLOP_RATIO) {
-                            dragStarted = true
-                            controller.isDragging = true
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (dragStarted && !change.isConsumed) {
                             change.consume()
-                            rawDx = totalDx
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val pageWidth = currentPageWidthPx.value().coerceAtLeast(1f)
-                            val visual = mapVisualOffset(rawDx, pageWidth)
-                            scope.launch { controller.offsetX.snapTo(visual) }
-                        } else {
-                            return@awaitEachGesture
+                            completed = true
                         }
+                        break
                     }
-                } else {
-                    val dx = change.positionChange().x
-                    change.consume()
-                    rawDx += dx
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    val pageWidth = currentPageWidthPx.value().coerceAtLeast(1f)
-                    val visual = mapVisualOffset(rawDx, pageWidth)
-                    scope.launch { controller.offsetX.snapTo(visual) }
-                }
-            }
-
-            if (dragStarted) {
-                controller.isDragging = false
-                val pageWidth = currentPageWidthPx.value()
-                val distThreshold = if (pageWidth > 1f) {
-                    minOf(pageWidth * 0.22f, maxDistPx).coerceAtLeast(minDistPx)
-                } else {
-                    minDistPx
-                }
-                val direction = if (completed) {
-                    val velocityX = velocityTracker.calculateVelocity().x
-                    resolveTrackSwipeDirection(
-                        dragOffsetPx = rawDx,
-                        velocityXPxPerSec = velocityX,
-                        distanceThresholdPx = distThreshold,
-                        velocityThresholdPxPerSec = velThresholdPx,
-                        canPrev = currentCanPrev.value,
-                        canNext = currentCanNext.value,
-                    )
-                } else {
-                    TrackSwipeDirection.None
-                }
-
-                when (direction) {
-                    TrackSwipeDirection.Next -> {
-                        if (pageWidth <= 1f) {
-                            currentOnNext.value()
-                        } else {
-                            controller.isCommitting = true
-                            controller.pendingDirection = TrackSwipeDirection.Next
-                            controller.committedTrackId = controller.activeTrackId
+                    if (change.isConsumed) {
+                        if (dragStarted) {
+                            controller.isDragging = false
                             scope.launch {
                                 controller.offsetX.animateTo(
-                                    targetValue = -pageWidth,
-                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
                                 )
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    val totalDx = change.position.x - down.position.x
+                    val totalDy = change.position.y - down.position.y
+
+                    if (!dragStarted) {
+                        if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
+                            if (abs(totalDx) > abs(totalDy) * TRACK_SWIPE_SLOP_RATIO) {
+                                dragStarted = true
+                                controller.isDragging = true
+                                change.consume()
+                                rawDx = totalDx
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val pageWidth = currentPageWidthPx.value().coerceAtLeast(1f)
+                                val visual = mapVisualOffset(rawDx, pageWidth)
+                                scope.launch { controller.offsetX.snapTo(visual) }
+                            } else {
+                                return@awaitEachGesture
+                            }
+                        }
+                    } else {
+                        val dx = change.positionChange().x
+                        change.consume()
+                        rawDx += dx
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val pageWidth = currentPageWidthPx.value().coerceAtLeast(1f)
+                        val visual = mapVisualOffset(rawDx, pageWidth)
+                        scope.launch { controller.offsetX.snapTo(visual) }
+                    }
+                }
+
+                if (dragStarted) {
+                    controller.isDragging = false
+                    val pageWidth = currentPageWidthPx.value()
+                    val distThreshold = if (pageWidth > 1f) {
+                        minOf(pageWidth * 0.22f, maxDistPx).coerceAtLeast(minDistPx)
+                    } else {
+                        minDistPx
+                    }
+                    val direction = if (completed) {
+                        val velocityX = velocityTracker.calculateVelocity().x
+                        resolveTrackSwipeDirection(
+                            dragOffsetPx = rawDx,
+                            velocityXPxPerSec = velocityX,
+                            distanceThresholdPx = distThreshold,
+                            velocityThresholdPxPerSec = velThresholdPx,
+                            canPrev = currentCanPrev.value,
+                            canNext = currentCanNext.value,
+                        )
+                    } else {
+                        TrackSwipeDirection.None
+                    }
+
+                    when (direction) {
+                        TrackSwipeDirection.Next -> {
+                            if (pageWidth <= 1f) {
                                 currentOnNext.value()
+                            } else {
+                                scope.launch {
+                                    if (
+                                        controller.animateProgrammaticSwitch(
+                                            direction = TrackSwipeDirection.Next,
+                                            pageWidthPx = pageWidth,
+                                        )
+                                    ) {
+                                        currentOnNext.value()
+                                    }
+                                }
                             }
                         }
-                    }
-                    TrackSwipeDirection.Prev -> {
-                        if (pageWidth <= 1f) {
-                            currentOnPrev.value()
-                        } else {
-                            controller.isCommitting = true
-                            controller.pendingDirection = TrackSwipeDirection.Prev
-                            controller.committedTrackId = controller.activeTrackId
+                        TrackSwipeDirection.Prev -> {
+                            if (pageWidth <= 1f) {
+                                currentOnPrev.value()
+                            } else {
+                                scope.launch {
+                                    if (
+                                        controller.animateProgrammaticSwitch(
+                                            direction = TrackSwipeDirection.Prev,
+                                            pageWidthPx = pageWidth,
+                                        )
+                                    ) {
+                                        currentOnPrev.value()
+                                    }
+                                }
+                            }
+                        }
+                        TrackSwipeDirection.None -> {
                             scope.launch {
                                 controller.offsetX.animateTo(
-                                    targetValue = pageWidth,
-                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
                                 )
-                                currentOnPrev.value()
                             }
                         }
                     }
-                    TrackSwipeDirection.None -> {
-                        scope.launch {
-                            controller.offsetX.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                            )
-                        }
-                    }
+                }
+            } finally {
+                if (controller.isDragging) {
+                    controller.isDragging = false
                 }
             }
         }

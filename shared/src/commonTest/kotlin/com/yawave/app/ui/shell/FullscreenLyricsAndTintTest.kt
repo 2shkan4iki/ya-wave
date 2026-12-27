@@ -700,4 +700,39 @@ class FullscreenLyricsAndTintTest {
         assertEquals(1f, nearBottom.first, 1e-4f)
         assertEquals(0.5f, nearBottom.second, 1e-4f)
     }
+
+    @Test
+    fun computeMobileHeroSwipeCornerRadiusDpRampsSmoothlyAndRestoresAtRest() {
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(0f, 400f), 1e-4f)
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(0.4f, 400f), 1e-4f)
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(-0.5f, 400f), 1e-4f)
+
+        // Halfway through 25% ramp (50px of 400px -> 12dp)
+        assertEquals(12f, computeMobileHeroSwipeCornerRadiusDp(-50f, 400f), 0.1f)
+        assertEquals(12f, computeMobileHeroSwipeCornerRadiusDp(50f, 400f), 0.1f)
+
+        // At or beyond 25% of page width -> clamped to maxCornerRadiusDp (24dp)
+        assertEquals(24f, computeMobileHeroSwipeCornerRadiusDp(-100f, 400f), 1e-4f)
+        assertEquals(24f, computeMobileHeroSwipeCornerRadiusDp(250f, 400f), 1e-4f)
+    }
+
+    @Test
+    fun ensureReadableMobilePillActiveTintLiftsDarkAccentsAndPreservesBrightAccents() {
+        val brightYellow = Color(0xFFFFDC4E)
+        assertEquals(brightYellow, ensureReadableMobilePillActiveTint(brightYellow))
+
+        val darkMutedSlate = Color(0xFF2C3A4A)
+        val liftedDark = ensureReadableMobilePillActiveTint(darkMutedSlate)
+        assertTrue(liftedDark.red > darkMutedSlate.red)
+        assertTrue(liftedDark.green > darkMutedSlate.green)
+        assertTrue(liftedDark.blue > darkMutedSlate.blue)
+        // Lifted color must be well above the minimum readable luminance
+        val liftedLum = 0.2126f * liftedDark.red + 0.7152f * liftedDark.green + 0.0722f * liftedDark.blue
+        assertTrue(liftedLum >= 0.42f, "Expected lifted luminance >= 0.42, got $liftedLum")
+
+        val mutedPurple = Color(0xFF6B4E80)
+        val liftedPurple = ensureReadableMobilePillActiveTint(mutedPurple)
+        assertTrue(liftedPurple.red > mutedPurple.red)
+        assertTrue(liftedPurple.blue > liftedPurple.green)
+    }
 }
