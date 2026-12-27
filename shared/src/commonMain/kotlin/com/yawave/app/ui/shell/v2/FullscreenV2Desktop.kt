@@ -1343,7 +1343,8 @@ private fun V2DesktopCoverHero(
             )
 
             // Optional quality / BPM telemetry pill
-            val showFormat = player.formatLabel.isNotBlank()
+            val formatBadge = visibleV2FormatLabel(player.formatLabel)
+            val showFormat = formatBadge != null
             val showBpm = fxMode == FullscreenV2FxMode.Stage
             if (showFormat || showBpm) {
                 Spacer(Modifier.height(10.dp))
@@ -1351,9 +1352,9 @@ private fun V2DesktopCoverHero(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (showFormat) {
+                    if (formatBadge != null) {
                         V2FormatBadgePill(
-                            label = player.formatLabel,
+                            label = formatBadge,
                             accentColor = accent,
                             isDarkStage = isDarkStage,
                         )
@@ -1387,14 +1388,15 @@ private fun V2CinematicEditorialInfo(
         modifier = Modifier.widthIn(max = 680.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (player.formatLabel.isNotBlank() || fxMode == FullscreenV2FxMode.Stage) {
+        val formatBadge = visibleV2FormatLabel(player.formatLabel)
+        if (formatBadge != null || fxMode == FullscreenV2FxMode.Stage) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (player.formatLabel.isNotBlank()) {
+                if (formatBadge != null) {
                     V2FormatBadgePill(
-                        label = player.formatLabel,
+                        label = formatBadge,
                         accentColor = accentColor,
                         isDarkStage = true,
                     )
@@ -1680,6 +1682,8 @@ private fun V2DesktopBottomDock(
     val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.66f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
+    val formatBadge = visibleV2FormatLabel(player.formatLabel)
+    val canShuffle = player.queue.size > 1 && !player.isWaveQueue
 
     val dockMaxWidth = if (settings.dockDensity == FullscreenV2DockDensity.Minimal) 560.dp else 880.dp
     val dockShape = RoundedCornerShape(20.dp)
@@ -1759,13 +1763,28 @@ private fun V2DesktopBottomDock(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Spacer(Modifier.weight(1f))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (canShuffle) {
+                                V2GlassIconButton(
+                                    onClick = onToggleShuffle,
+                                    icon = YaIconId.Shuffle,
+                                    contentDescription = strings.shuffle,
+                                    size = 36.dp,
+                                    iconSize = 16.dp,
+                                    active = player.shuffle,
+                                    isDarkStage = isDarkStage,
+                                    accentColor = accent,
+                                    showBackground = false,
+                                )
+                            } else {
+                                Spacer(Modifier.size(36.dp))
+                            }
                             V2GlassIconButton(
                                 onClick = onPrev,
                                 icon = YaIconId.Prev,
@@ -1786,6 +1805,17 @@ private fun V2DesktopBottomDock(
                                 contentDescription = strings.next,
                                 size = 40.dp,
                                 iconSize = 18.dp,
+                                isDarkStage = isDarkStage,
+                                accentColor = accent,
+                                showBackground = false,
+                            )
+                            V2GlassIconButton(
+                                onClick = onCycleRepeat,
+                                icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
+                                contentDescription = strings.repeat,
+                                size = 36.dp,
+                                iconSize = 16.dp,
+                                active = player.repeatMode != RepeatMode.Off,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
                                 showBackground = false,
@@ -1872,35 +1902,21 @@ private fun V2DesktopBottomDock(
                                         }
                                     }
                                 }
-                            } else if (showFormatPillInDock && player.formatLabel.isNotBlank()) {
+                            } else if (showFormatPillInDock && formatBadge != null) {
                                 V2FormatBadgePill(
-                                    label = player.formatLabel,
+                                    label = formatBadge,
                                     accentColor = accent,
                                     isDarkStage = isDarkStage,
                                 )
                             }
                         }
 
-                        // Center zone: Shuffle + Prev + Play/Pause + Next + Repeat + Like (+ Dislike in Rich)
+                        // Center zone: strictly symmetric 2 + 1 + 2 (Shuffle/Spacer + Prev + Play/Pause + Next + Repeat)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            if (isRich) {
-                                V2GlassIconButton(
-                                    onClick = { if (track != null) onToggleDislike(track) },
-                                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                                    contentDescription = strings.dislike,
-                                    size = 36.dp,
-                                    iconSize = 16.dp,
-                                    enabled = track != null,
-                                    active = isDisliked,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                            }
-                            if (player.queue.size > 1 && !player.isWaveQueue) {
+                            if (canShuffle) {
                                 V2GlassIconButton(
                                     onClick = onToggleShuffle,
                                     icon = YaIconId.Shuffle,
@@ -1912,6 +1928,8 @@ private fun V2DesktopBottomDock(
                                     accentColor = accent,
                                     showBackground = false,
                                 )
+                            } else {
+                                Spacer(Modifier.size(36.dp))
                             }
                             V2GlassIconButton(
                                 onClick = onPrev,
@@ -1948,6 +1966,35 @@ private fun V2DesktopBottomDock(
                                 accentColor = accent,
                                 showBackground = false,
                             )
+                        }
+
+                        // Right zone: optional format pill (if left shows mini cover) + Dislike/Like + compact inline Volume
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        ) {
+                            if (showFormatPillInDock && showMiniTrackIdentity && !isRich && formatBadge != null) {
+                                V2FormatBadgePill(
+                                    label = formatBadge,
+                                    accentColor = accent,
+                                    isDarkStage = isDarkStage,
+                                )
+                            }
+                            if (isRich) {
+                                V2GlassIconButton(
+                                    onClick = { if (track != null) onToggleDislike(track) },
+                                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                                    contentDescription = strings.dislike,
+                                    size = 36.dp,
+                                    iconSize = 16.dp,
+                                    enabled = track != null,
+                                    active = isDisliked,
+                                    isDarkStage = isDarkStage,
+                                    accentColor = accent,
+                                    showBackground = false,
+                                )
+                            }
                             V2GlassIconButton(
                                 onClick = { if (track != null) onToggleLike(track) },
                                 icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
@@ -1960,21 +2007,6 @@ private fun V2DesktopBottomDock(
                                 accentColor = accent,
                                 showBackground = false,
                             )
-                        }
-
-                        // Right zone: optional format pill (if left shows mini cover) + compact inline Volume
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        ) {
-                            if (showFormatPillInDock && showMiniTrackIdentity && !isRich && player.formatLabel.isNotBlank()) {
-                                V2FormatBadgePill(
-                                    label = player.formatLabel,
-                                    accentColor = accent,
-                                    isDarkStage = isDarkStage,
-                                )
-                            }
                             V2DesktopVolumeControl(
                                 volume = player.volume,
                                 muted = player.muted,
@@ -2014,9 +2046,9 @@ private fun V2DesktopBottomDock(
                                     fallbackBpm = audioProfile?.bpm,
                                     isDarkStage = isDarkStage,
                                 )
-                                if (showMiniTrackIdentity && player.formatLabel.isNotBlank()) {
+                                if (showMiniTrackIdentity && formatBadge != null) {
                                     V2FormatBadgePill(
-                                        label = player.formatLabel,
+                                        label = formatBadge,
                                         accentColor = accent,
                                         isDarkStage = isDarkStage,
                                     )

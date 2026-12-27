@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FullscreenPlayerV2LogicTest {
@@ -277,6 +278,24 @@ class FullscreenPlayerV2LogicTest {
             lyricScales.last(),
             computeV2StageLyricScale(FullscreenV2FxMode.Stage, 2.5f, isPlaying = true, lightMode = false),
         )
+    }
+
+    @Test
+    fun visibleV2FormatLabelHidesOfflineAndUncensoredAndKeepsCodecs() {
+        assertNull(visibleV2FormatLabel(""))
+        assertNull(visibleV2FormatLabel("   "))
+        assertNull(visibleV2FormatLabel("OFFLINE"))
+        assertNull(visibleV2FormatLabel("offline"))
+        assertNull(visibleV2FormatLabel("  Offline  "))
+        assertNull(visibleV2FormatLabel("UNCENSORED"))
+        assertNull(visibleV2FormatLabel("uncensored"))
+        assertNull(visibleV2FormatLabel("  Uncensored "))
+
+        assertEquals("FLAC", visibleV2FormatLabel("FLAC"))
+        assertEquals("FLAC", visibleV2FormatLabel("  FLAC  "))
+        assertEquals("MP3", visibleV2FormatLabel("MP3"))
+        assertEquals("AAC", visibleV2FormatLabel("AAC"))
+        assertEquals("FLAC 24/96", visibleV2FormatLabel("FLAC 24/96"))
     }
 
     @Test

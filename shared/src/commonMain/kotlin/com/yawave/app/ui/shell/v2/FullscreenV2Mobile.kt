@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -583,6 +584,7 @@ internal fun FullscreenV2MobileView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val formatBadge = visibleV2FormatLabel(player.formatLabel)
                         if (showBpmBadge) {
                             V2BpmTelemetryBadge(
                                 visible = true,
@@ -591,14 +593,14 @@ internal fun FullscreenV2MobileView(
                                 fallbackBpm = audioProfile?.bpm,
                                 isDarkStage = isDarkStage,
                             )
-                        } else if (player.formatLabel.isNotBlank()) {
+                        } else if (formatBadge != null) {
                             V2GlassSurface(
                                 shape = RoundedCornerShape(999.dp),
                                 isDarkStage = isDarkStage,
                                 accentColor = accentColor,
                             ) {
                                 Text(
-                                    text = player.formatLabel,
+                                    text = formatBadge,
                                     color = inkPrimary.copy(alpha = 0.86f),
                                     fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                     fontWeight = FontWeight.SemiBold,
@@ -1565,17 +1567,14 @@ private fun V2MobileFloatingDock(
                 onSeek = onSeek,
             )
 
-            // Main Transport Row
+            // Main Transport Row: strictly symmetric 2 + 1 + 2 across all dock densities
+            val canShuffle = player.queue.size > 1 && !player.isWaveQueue
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (density == FullscreenV2DockDensity.Minimal) {
-                    Arrangement.SpaceEvenly
-                } else {
-                    Arrangement.SpaceBetween
-                },
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (density != FullscreenV2DockDensity.Minimal) {
+                if (canShuffle) {
                     V2GlassIconButton(
                         onClick = onToggleShuffle,
                         icon = YaIconId.Shuffle,
@@ -1587,6 +1586,8 @@ private fun V2MobileFloatingDock(
                         accentColor = accentColor,
                         showBackground = false,
                     )
+                } else {
+                    Spacer(Modifier.size(40.dp))
                 }
 
                 V2GlassIconButton(
@@ -1656,19 +1657,17 @@ private fun V2MobileFloatingDock(
                     showBackground = false,
                 )
 
-                if (density != FullscreenV2DockDensity.Minimal) {
-                    V2GlassIconButton(
-                        onClick = onCycleRepeat,
-                        icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
-                        contentDescription = strings.repeat,
-                        size = 40.dp,
-                        iconSize = 19.dp,
-                        active = player.repeatMode != RepeatMode.Off,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        showBackground = false,
-                    )
-                }
+                V2GlassIconButton(
+                    onClick = onCycleRepeat,
+                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
+                    contentDescription = strings.repeat,
+                    size = 40.dp,
+                    iconSize = 19.dp,
+                    active = player.repeatMode != RepeatMode.Off,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                )
             }
 
             // Balanced & Rich Bottom Compact Bar: Lyrics | Up Next Pill | Info/Sheet

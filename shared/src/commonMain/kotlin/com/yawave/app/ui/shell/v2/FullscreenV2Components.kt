@@ -2037,13 +2037,14 @@ private fun V2TrackInfoTab(
         }
 
         // 2. Metadata Chips (Quality / Format / BPM / Duration)
+        val formatBadge = visibleV2FormatLabel(player.formatLabel)
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (player.formatLabel.isNotBlank()) {
+            if (formatBadge != null) {
                 V2InfoMetaChip(
-                    text = player.formatLabel,
+                    text = formatBadge,
                     accentColor = accentColor,
                     isDarkStage = isDarkStage,
                     highlighted = true,
