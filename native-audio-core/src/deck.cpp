@@ -219,6 +219,44 @@ bool Deck::matches_preload(
     return std::abs(spec_.start_position_sec - req_start) < 0.05f;
 }
 
+bool Deck::can_reuse_preload_with_seek(
+    const std::string& url,
+    const std::string& user_agent
+) const {
+    if (state_.load(std::memory_order_acquire) != DeckState::Ready) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        if (spec_.url.empty() || spec_.url != url || spec_.user_agent != user_agent) {
+            return false;
+        }
+    }
+    std::lock_guard<std::mutex> slock(stream_mutex_);
+    return active_stream_ && active_stream_->is_seekable();
+}
+
+bool Deck::reposition_preload(float target_sec) {
+    const float clamped = std::isfinite(target_sec) ? std::max(0.0f, target_sec) : 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex_);
+        DeckState expected = DeckState::Ready;
+        if (!state_.compare_exchange_strong(
+                expected, DeckState::Opening, std::memory_order_acq_rel)) {
+            return false;
+        }
+        seek_target_sec_.store(clamped, std::memory_order_release);
+        seek_pending_.store(true, std::memory_order_release);
+        rebuffer_on_seek_.store(true, std::memory_order_release);
+    }
+    {
+        std::lock_guard<std::mutex> mlock(meta_mutex_);
+        spec_.start_position_sec = clamped;
+    }
+    wake_cv_.notify_all();
+    return true;
+}
+
 void Deck::flush_ring_and_reset_rt(double new_pos_frames) {
     flush_pending_.store(1, std::memory_order_seq_cst);
     while (rt_busy_.load(std::memory_order_seq_cst) != 0) {
@@ -274,6 +312,7 @@ void Deck::close_and_join() {
     state_.store(DeckState::Idle, std::memory_order_release);
     eof_reached_.store(false, std::memory_order_release);
     seek_pending_.store(false, std::memory_order_release);
+    rebuffer_on_seek_.store(false, std::memory_order_release);
     consuming_.store(true, std::memory_order_release);
     duration_ms_.store(0, std::memory_order_release);
     {
@@ -301,6 +340,7 @@ void Deck::open_async(
     stop_requested_.store(false, std::memory_order_release);
     eof_reached_.store(false, std::memory_order_release);
     seek_pending_.store(false, std::memory_order_release);
+    rebuffer_on_seek_.store(false, std::memory_order_release);
 
     DeckLoadSpec clean_spec = spec;
     clean_spec.start_position_sec = std::isfinite(spec.start_position_sec)
@@ -341,8 +381,13 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
     };
 
     /* 1. Open StreamSource (local file or paged HTTP) */
+    const bool is_local_stream = PosixFileStream::is_local_url(spec.url);
+    const int32_t prebuffer_frames = std::min<int32_t>(
+        is_local_stream ? kLocalPrebufferFrames : kHttpPrebufferFrames,
+        static_cast<int32_t>(ring_.capacity_frames() / 2)
+    );
     std::shared_ptr<StreamSource> stream;
-    if (PosixFileStream::is_local_url(spec.url)) {
+    if (is_local_stream) {
         auto fs = std::make_shared<PosixFileStream>();
         if (!fs->open(spec.url)) {
             set_error(fs->error_message());
@@ -551,9 +596,16 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             );
             written += static_cast<int32_t>(n);
 
-            if (!marked_ready && static_cast<int32_t>(ring_.available_read()) >= kPrebufferFrames) {
-                marked_ready = true;
-                state_.store(DeckState::Ready, std::memory_order_release);
+            if (!marked_ready &&
+                !rebuffer_on_seek_.load(std::memory_order_acquire) &&
+                !seek_pending_.load(std::memory_order_acquire) &&
+                static_cast<int32_t>(ring_.available_read()) >= prebuffer_frames) {
+                std::lock_guard<std::mutex> lock(wake_mutex_);
+                if (!rebuffer_on_seek_.load(std::memory_order_acquire) &&
+                    !seek_pending_.load(std::memory_order_acquire)) {
+                    marked_ready = true;
+                    state_.store(DeckState::Ready, std::memory_order_release);
+                }
             }
 
             if (written < frames) {
@@ -596,14 +648,27 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
         }
 
         /* Handle pending seek */
-        if (seek_pending_.exchange(false, std::memory_order_acq_rel)) {
-            const float target = seek_target_sec_.load(std::memory_order_acquire);
-            if (!perform_seek(static_cast<double>(target))) {
-                break;
+        if (seek_pending_.load(std::memory_order_acquire)) {
+            float target = 0.0f;
+            bool do_seek = false;
+            {
+                std::lock_guard<std::mutex> lock(wake_mutex_);
+                if (seek_pending_.exchange(false, std::memory_order_acq_rel)) {
+                    do_seek = true;
+                    target = seek_target_sec_.load(std::memory_order_acquire);
+                    if (rebuffer_on_seek_.exchange(false, std::memory_order_acq_rel)) {
+                        marked_ready = false;
+                    }
+                }
             }
-            demux_eof = false;
-            have_running_pts = false;
-            continue;
+            if (do_seek) {
+                if (!perform_seek(static_cast<double>(target))) {
+                    break;
+                }
+                demux_eof = false;
+                have_running_pts = false;
+                continue;
+            }
         }
 
         /* If we already hit EOF and decoder drained, wait for seek, rate change, or stop */
@@ -670,9 +735,15 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
                         push_pcm_to_ring(convert_buf.data(), flushed);
                     }
                 }
-                if (!marked_ready) {
-                    marked_ready = true;
-                    state_.store(DeckState::Ready, std::memory_order_release);
+                if (!marked_ready &&
+                    !rebuffer_on_seek_.load(std::memory_order_acquire) &&
+                    !seek_pending_.load(std::memory_order_acquire)) {
+                    std::lock_guard<std::mutex> lock(wake_mutex_);
+                    if (!rebuffer_on_seek_.load(std::memory_order_acquire) &&
+                        !seek_pending_.load(std::memory_order_acquire)) {
+                        marked_ready = true;
+                        state_.store(DeckState::Ready, std::memory_order_release);
+                    }
                 }
                 eof_reached_.store(true, std::memory_order_release);
                 break;

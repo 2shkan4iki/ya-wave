@@ -23,7 +23,7 @@ namespace yw {
 class PagedHttpStream final : public StreamSource {
 public:
     static constexpr int64_t kPageSize = 65536;             /* 64 KB */
-    static constexpr int64_t kInitialFetchSize = 131072;    /* 128 KB */
+    static constexpr int64_t kInitialFetchSize = 262144;    /* 256 KB */
     static constexpr int64_t kCoalescedFetchPages = 4;      /* 256 KB */
     static constexpr int64_t kPrefetchAheadPages = 8;       /* 512 KB */
     static constexpr size_t kNormalMaxPages = 64;           /* 4 MB */

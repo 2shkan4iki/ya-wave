@@ -890,9 +890,14 @@ class NativeAudioPlayer(
         }
 
         if (!snap.hasAudibleOutput && snap.status.isIdleForSleep()) {
+            val sleepDelayMs = if (snap.status == PlaybackStatus.Ended) {
+                ENDED_IDLE_SLEEP_DELAY_MS
+            } else {
+                IDLE_SLEEP_DELAY_MS
+            }
             if (idleSinceMs < 0L) {
                 idleSinceMs = nowMs
-            } else if ((nowMs - idleSinceMs) >= IDLE_SLEEP_DELAY_MS) {
+            } else if ((nowMs - idleSinceMs) >= sleepDelayMs) {
                 if (!outputSleeping) {
                     outputSleeping = true
                     backend.allowOutputIdleSleep()
@@ -1221,6 +1226,7 @@ class NativeAudioPlayer(
         internal const val ACTIVE_POLL_INTERVAL_MS: Long = 50L
         internal const val BACKGROUND_POLL_INTERVAL_MS: Long = 250L
         internal const val IDLE_SLEEP_DELAY_MS: Long = 250L
+        internal const val ENDED_IDLE_SLEEP_DELAY_MS: Long = 1800L
         private const val BACKGROUND_TRACK_END_GUARD_MS: Long = 2000L
         private const val BACKGROUND_DJ_BASS_WINDOW_MS: Long = 15_000L
         private const val BACKGROUND_DJ_BASS_LEAD_MS: Long = 10_000L

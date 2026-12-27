@@ -46,7 +46,9 @@ struct DeckLoadSpec {
  */
 class Deck {
 public:
-    static constexpr int32_t kPrebufferFrames = 2048;
+    static constexpr int32_t kLocalPrebufferFrames = 2048;
+    static constexpr int32_t kHttpPrebufferFrames = 16384;
+    static constexpr int32_t kPrebufferFrames = kLocalPrebufferFrames;
 
     Deck();
     ~Deck();
@@ -72,6 +74,11 @@ public:
         const std::string& user_agent,
         float start_position_sec
     ) const;
+    bool can_reuse_preload_with_seek(
+        const std::string& url,
+        const std::string& user_agent
+    ) const;
+    bool reposition_preload(float target_sec);
 
     /* State & metadata queries (lock-free or short metadata mutex on control thread) */
     DeckState state() const noexcept { return state_.load(std::memory_order_acquire); }
@@ -167,6 +174,7 @@ private:
     /* Pending seek */
     std::atomic<bool> seek_pending_{false};
     std::atomic<float> seek_target_sec_{0.0f};
+    std::atomic<bool> rebuffer_on_seek_{false};
 
     /* Stream cancellation handle */
     mutable std::mutex stream_mutex_;

@@ -2,9 +2,12 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "deck.h"
@@ -38,7 +41,7 @@ struct MasterParams {
  */
 class AudioEngine {
 public:
-    static constexpr int kDeckSlotCount = 4;
+    static constexpr int kDeckSlotCount = 5;
     static constexpr int32_t kMaxBlockFrames = 4096;
 
     explicit AudioEngine(const yw_http_callbacks_t* http_callbacks);
@@ -129,6 +132,9 @@ private:
     ) noexcept;
 
     void wait_rt_idle() noexcept;
+    void enqueue_slot_close_locked(int slot);
+    void wait_all_reaped_locked();
+    void reaper_loop();
     void reap_finished_retiring_slot_locked();
     int allocate_free_slot_locked();
     void retire_or_close_slot_locked(int slot, float fade_ms);
@@ -170,6 +176,15 @@ private:
     TripleBuffer<MasterParams> master_params_tb_;
     TripleBuffer<yw_eq_settings_t> eq_settings_tb_;
 
+    /* Background slot reaper (avoids blocking load() on close_and_join) */
+    std::mutex reaper_mutex_;
+    std::condition_variable reaper_cv_;
+    std::condition_variable reaper_done_cv_;
+    std::array<bool, kDeckSlotCount> slot_closing_{};
+    std::deque<int> reaper_queue_;
+    bool reaper_stop_{false};
+    std::thread reaper_thread_;
+
     /* RT-owned master bus processors & envelopes */
     int32_t rt_sample_rate_{48000};
     EqProcessor eq_processor_;
@@ -178,6 +193,7 @@ private:
     LinearRamp master_gain_ramp_{1.0f};
     LinearRamp transport_ramp_{0.0f};
     LinearRamp buffer_ramp_{1.0f};
+    LinearRamp headroom_ramp_{1.0f};
 
     /* Pre-allocated RT scratch buffers (zero heap allocations during render) */
     std::vector<float> scratch_active_;
@@ -185,6 +201,7 @@ private:
     std::vector<float> scratch_retiring_;
     std::vector<float> mix_buf_;
     std::vector<float> transport_env_scratch_;
+    std::vector<float> headroom_env_scratch_;
 };
 
 }  // namespace yw

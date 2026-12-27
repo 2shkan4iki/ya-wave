@@ -340,6 +340,216 @@ void test_preload_next_does_not_clobber_pending_crossfade(
                 static_cast<long long>(snap.duration_ms));
 }
 
+void test_mid_block_underrun_click_free(const std::string& wav_path) {
+    std::ifstream ifs(wav_path, std::ios::binary);
+    ThrottledHttpSource src;
+    src.data.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    assert(src.data.size() > 786432);
+
+    yw_http_callbacks_t cb{&src, &ThrottledHttpSource::read_cb, &ThrottledHttpSource::cancel_cb};
+    yw_engine_t* eng = yw_engine_create(&cb);
+    yw_engine_set_output_format(eng, 48000, 2);
+    yw_engine_load(eng, "http://mock/click_free.wav", "YaWaveTest", true, false, 0.0f, 0.0f, 21, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+
+    /* Render in 512-frame blocks until underrun -> buffering, tracking max single-sample jump */
+    constexpr int32_t kBlock = 512;
+    std::vector<float> buf(static_cast<size_t>(kBlock) * 2, 0.0f);
+    float prev_l = 0.0f;
+    float prev_r = 0.0f;
+    float max_delta_underrun = 0.0f;
+    bool entered_buffering = false;
+    yw_engine_snapshot_t snap{};
+
+    for (int i = 0; i < 400; ++i) {
+        yw_engine_render_interleaved_f32(eng, buf.data(), kBlock);
+        for (int32_t f = 0; f < kBlock; ++f) {
+            const float l = buf[static_cast<size_t>(f) * 2];
+            const float r = buf[static_cast<size_t>(f) * 2 + 1];
+            assert(std::isfinite(l) && std::isfinite(r));
+            max_delta_underrun = std::max(max_delta_underrun, std::abs(l - prev_l));
+            max_delta_underrun = std::max(max_delta_underrun, std::abs(r - prev_r));
+            prev_l = l;
+            prev_r = r;
+        }
+        yw_engine_get_snapshot(eng, &snap);
+        if (snap.buffering) {
+            entered_buffering = true;
+            break;
+        }
+    }
+    assert(entered_buffering);
+    /* A hard amplitude cliff from a 330Hz 1.0 sine to 0.0 would jump up to ~1.0;
+     * smooth micro-fade + proactive ramp keeps single-sample delta tiny! */
+    assert(max_delta_underrun < 0.15f);
+
+    /* Release stall and verify click-free resume */
+    src.stall_after_initial.store(false, std::memory_order_release);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    float max_delta_resume = 0.0f;
+    for (int i = 0; i < 10; ++i) {
+        yw_engine_render_interleaved_f32(eng, buf.data(), kBlock);
+        for (int32_t f = 0; f < kBlock; ++f) {
+            const float l = buf[static_cast<size_t>(f) * 2];
+            const float r = buf[static_cast<size_t>(f) * 2 + 1];
+            max_delta_resume = std::max(max_delta_resume, std::abs(l - prev_l));
+            max_delta_resume = std::max(max_delta_resume, std::abs(r - prev_r));
+            prev_l = l;
+            prev_r = r;
+        }
+    }
+    assert(max_delta_resume < 0.15f);
+
+    yw_engine_destroy(eng);
+    std::printf("[PASS] test_mid_block_underrun_click_free (max_underrun_delta=%.4f max_resume_delta=%.4f)\n",
+                max_delta_underrun, max_delta_resume);
+}
+
+void test_retiring_overlap_headroom(const std::string& loud_a, const std::string& loud_b) {
+    yw_engine_t* eng = yw_engine_create(nullptr);
+    yw_engine_set_output_format(eng, 48000, 2);
+    yw_engine_load(eng, loud_a.c_str(), "", true, false, 0.0f, 0.0f, 30, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+
+    /* Settle Track A playback */
+    std::vector<float> buf(2048 * 2, 0.0f);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+
+    /* Preload loud Track B and promote with 150ms retiring fade */
+    yw_engine_preload_next(eng, loud_b.c_str(), "", false, 0.0f, 0.0f);
+    assert(wait_preload_ready(eng));
+    yw_engine_load(eng, loud_b.c_str(), "", true, false, 0.0f, 0.0f, 31, 150.0f);
+
+    /* Render 200ms (9600 frames) covering the entire 150ms overlap + headroom recovery */
+    constexpr int32_t kTotal = 9600;
+    std::vector<float> out(static_cast<size_t>(kTotal) * 2, 0.0f);
+    yw_engine_render_interleaved_f32(eng, out.data(), kTotal);
+
+    float peak = 0.0f;
+    float max_step = 0.0f;
+    for (int32_t i = 0; i < kTotal; ++i) {
+        const float l = out[static_cast<size_t>(i) * 2];
+        const float r = out[static_cast<size_t>(i) * 2 + 1];
+        assert(std::isfinite(l) && std::isfinite(r));
+        peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+        if (i > 0) {
+            max_step = std::max(max_step, std::abs(l - out[static_cast<size_t>(i - 1) * 2]));
+            max_step = std::max(max_step, std::abs(r - out[static_cast<size_t>(i - 1) * 2 + 1]));
+        }
+    }
+    /* Both tracks are 0.65 amplitude; without -3dB headroom sum hits 1.30 (clipped >= 0.99).
+     * With smooth -3dB headroom ramp, peak stays cleanly below 0.98 with no step click! */
+    assert(peak > 0.4f);
+    assert(peak < 0.98f);
+    assert(max_step < 0.15f);
+
+    yw_engine_destroy(eng);
+    std::printf("[PASS] test_retiring_overlap_headroom (peak=%.4f max_step=%.4f)\n", peak, max_step);
+}
+
+struct SlowCancelHttpSource {
+    std::vector<uint8_t> data;
+    std::atomic<bool> cancelled{false};
+
+    static yw_http_response_t read_cb(
+        void* ud, uint64_t, const char*, const char*, int64_t offset, int64_t length, uint8_t* dst
+    ) {
+        auto* self = static_cast<SlowCancelHttpSource*>(ud);
+        yw_http_response_t resp{};
+        resp.http_status = 206;
+        resp.accept_ranges = true;
+        resp.total_length = static_cast<int64_t>(self->data.size());
+
+        /* Hold prefetch request at offset >= 512KB and simulate a 120ms teardown delay on cancel */
+        if (offset >= 524288) {
+            while (!self->cancelled.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            resp.error_code = YW_HTTP_CANCELLED;
+            return resp;
+        }
+
+        if (offset >= resp.total_length) {
+            resp.bytes_read = 0;
+            resp.error_code = YW_HTTP_OK;
+            return resp;
+        }
+        const int64_t n = std::min(resp.total_length - offset, length);
+        std::memcpy(dst, self->data.data() + offset, static_cast<size_t>(n));
+        resp.bytes_read = n;
+        resp.error_code = YW_HTTP_OK;
+        return resp;
+    }
+
+    static void cancel_cb(void* ud, uint64_t) {
+        auto* self = static_cast<SlowCancelHttpSource*>(ud);
+        self->cancelled.store(true, std::memory_order_release);
+    }
+};
+
+void test_preload_hit_nonblocking_close(const std::string& wav_long, const std::string& track_b) {
+    std::ifstream ifs(wav_long, std::ios::binary);
+    SlowCancelHttpSource src;
+    src.data.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    assert(src.data.size() > 786432);
+
+    yw_http_callbacks_t cb{&src, &SlowCancelHttpSource::read_cb, &SlowCancelHttpSource::cancel_cb};
+    yw_engine_t* eng = yw_engine_create(&cb);
+    yw_engine_set_output_format(eng, 48000, 2);
+
+    /* Load slow-closing HTTP track A and let its prefetch enter the stalled offset >= 512KB */
+    yw_engine_load(eng, "http://mock/slow_close.wav", "YaWaveTest", true, false, 0.0f, 0.0f, 40, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    /* Preload local Track B */
+    yw_engine_preload_next(eng, track_b.c_str(), "", false, 0.0f, 0.0f);
+    assert(wait_preload_ready(eng));
+
+    /* Switch to Track B with retire_fade_out_ms = 0 (forces immediate close path, NOT retiring fade!).
+     * Because close_and_join() runs asynchronously on the reaper thread, load() MUST NOT block
+     * for the 120ms HTTP teardown! */
+    const auto t0 = std::chrono::steady_clock::now();
+    yw_engine_load(eng, track_b.c_str(), "", true, false, 0.0f, 0.0f, 41, 0.0f);
+    yw_engine_snapshot_t snap{};
+    yw_engine_get_snapshot(eng, &snap);
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0
+    ).count();
+
+    assert(snap.status == YW_STATUS_PLAYING);
+    assert(snap.active_gen_id == 41);
+    assert(elapsed_ms < 40);
+
+    yw_engine_destroy(eng);
+    std::printf("[PASS] test_preload_hit_nonblocking_close (load_ms=%lld ms)\n",
+                static_cast<long long>(elapsed_ms));
+}
+
+void test_seekable_preload_reuse(const std::string& track_a, const std::string& track_b) {
+    yw_engine_t* eng = yw_engine_create(nullptr);
+    yw_engine_set_output_format(eng, 48000, 2);
+
+    yw_engine_load(eng, track_a.c_str(), "", true, false, 0.0f, 0.0f, 50, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+
+    /* Preload Track B at start=0.0s */
+    yw_engine_preload_next(eng, track_b.c_str(), "", false, 0.0f, 0.0f);
+    assert(wait_preload_ready(eng));
+
+    /* Upgrade preload to Crossfade at cueIn=1.5s -> reuses open deck via seek! */
+    yw_engine_prepare_crossfade(eng, track_b.c_str(), "", false, 0.0f, 1.5f);
+    assert(wait_preload_ready(eng));
+    assert(yw_engine_commit_crossfade_if_ready(eng, 51));
+
+    const int64_t pos_ms = yw_engine_exact_position_ms(eng);
+    assert(pos_ms >= 1400 && pos_ms <= 1650);
+
+    yw_engine_destroy(eng);
+    std::printf("[PASS] test_seekable_preload_reuse (pos=%lld ms)\n", static_cast<long long>(pos_ms));
+}
+
 }  // namespace
 
 int main() {
@@ -349,15 +559,25 @@ int main() {
     const std::string track_a = (tmp / "track_a.wav").string();
     const std::string track_b = (tmp / "track_b.wav").string();
     const std::string track_long = (tmp / "track_long.wav").string();
+    const std::string loud_a = (tmp / "loud_a.wav").string();
+    const std::string loud_b = (tmp / "loud_b.wav").string();
+    const std::string loud_long = (tmp / "loud_long.wav").string();
     assert(run_ffmpeg("-f lavfi -i sine=frequency=220:sample_rate=48000:duration=3 -ac 2 " + track_a));
     assert(run_ffmpeg("-f lavfi -i sine=frequency=660:sample_rate=48000:duration=3 -ac 2 " + track_b));
     assert(run_ffmpeg("-f lavfi -i sine=frequency=330:sample_rate=48000:duration=6 -ac 2 " + track_long));
+    assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.65*sin(2*PI*220*t)|0.65*sin(2*PI*220*t):s=48000:d=3\" " + loud_a));
+    assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.65*sin(2*PI*220*t)|0.65*sin(2*PI*220*t):s=48000:d=3\" " + loud_b));
+    assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.80*sin(2*PI*330*t)|0.80*sin(2*PI*330*t):s=48000:d=6\" " + loud_long));
 
     test_preload_promotion_and_retire_fade(track_a, track_b);
     test_crossfade_dj_swap_and_pause_freeze(track_a, track_b);
     test_volume_eq_norm_bass_and_planar(track_a);
     test_buffering_clock_freeze(track_long);
     test_preload_next_does_not_clobber_pending_crossfade(track_a, track_b, track_long);
+    test_mid_block_underrun_click_free(loud_long);
+    test_retiring_overlap_headroom(loud_a, loud_b);
+    test_preload_hit_nonblocking_close(track_long, track_b);
+    test_seekable_preload_reuse(track_a, track_b);
 
     fs::remove_all(tmp);
     return 0;

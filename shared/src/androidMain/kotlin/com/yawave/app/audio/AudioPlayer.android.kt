@@ -209,12 +209,26 @@ private class AndroidAudioLifecycleController(
         handleAudioFocusChange(focusChange)
     }
 
+    private val delayedEndedAbandonRunnable = Runnable {
+        if (released) return@Runnable
+        unregisterBecomingNoisyReceiver()
+        val shouldAbandon = synchronized(lock) { !resumeOnFocusGain }
+        if (shouldAbandon) {
+            abandonAudioFocus()
+        }
+    }
+
+    private fun cancelDelayedEndedAbandon() {
+        mainHandler.removeCallbacks(delayedEndedAbandonRunnable)
+    }
+
     fun attach(nativePlayer: NativeAudioPlayer) {
         player = nativePlayer
     }
 
     override fun onWillStartPlayback(): Boolean {
         if (released) return false
+        cancelDelayedEndedAbandon()
         return when (requestAudioFocus()) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 synchronized(lock) { resumeOnFocusGain = false }
@@ -236,13 +250,18 @@ private class AndroidAudioLifecycleController(
         status: PlaybackStatus,
     ) {
         if (released) return
+        if (status == PlaybackStatus.Ended && !isPlaying && !isAudible) {
+            cancelDelayedEndedAbandon()
+            mainHandler.postDelayed(delayedEndedAbandonRunnable, ENDED_ABANDON_DELAY_MS)
+            return
+        }
+        cancelDelayedEndedAbandon()
         if (isPlaying || isAudible) {
             registerBecomingNoisyReceiver()
         } else {
             unregisterBecomingNoisyReceiver()
         }
         if (status == PlaybackStatus.Idle ||
-            status == PlaybackStatus.Ended ||
             status == PlaybackStatus.Error
         ) {
             val shouldAbandon = synchronized(lock) { !resumeOnFocusGain }
@@ -254,6 +273,7 @@ private class AndroidAudioLifecycleController(
 
     override fun onReleased() {
         released = true
+        cancelDelayedEndedAbandon()
         unregisterBecomingNoisyReceiver()
         abandonAudioFocus()
         player = null
@@ -382,5 +402,6 @@ private class AndroidAudioLifecycleController(
 
     private companion object {
         const val DUCK_GAIN = 0.25f
+        const val ENDED_ABANDON_DELAY_MS = 1800L
     }
 }

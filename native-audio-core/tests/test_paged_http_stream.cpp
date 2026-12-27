@@ -437,7 +437,7 @@ void test_200_at_nonzero_offset_rejected() {
 
     /* 2. Non-seekable 200 OK stream larger than kInitialFetchSize must NOT issue offset > 0 requests or replay byte 0 */
     {
-        auto data = make_pattern(256 * 1024);
+        auto data = make_pattern(static_cast<size_t>(yw::PagedHttpStream::kInitialFetchSize) * 2);
         LoopbackHttpServer server(data, LoopbackHttpServer::Mode::NonSeekable200);
         TcpHttpClient client;
 

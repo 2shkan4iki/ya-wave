@@ -2,6 +2,7 @@
 
 #include <android/log.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -92,7 +93,7 @@ bool AndroidAudioEngine::openStreamLocked() {
 
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setPerformanceMode(oboe::PerformanceMode::None)
         ->setSharingMode(oboe::SharingMode::Shared)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
@@ -116,6 +117,24 @@ bool AndroidAudioEngine::openStreamLocked() {
     stream_ = std::move(new_stream);
     const int32_t sample_rate =
         stream_->getSampleRate() > 0 ? stream_->getSampleRate() : kDefaultSampleRate;
+    const int32_t frames_per_burst = stream_->getFramesPerBurst();
+    const int32_t capacity = stream_->getBufferCapacityInFrames();
+    if (frames_per_burst > 0 && capacity > 0) {
+        const int32_t min_frames = std::min(2 * frames_per_burst, capacity);
+        const int32_t desired_frames = std::max(4 * frames_per_burst, sample_rate * 50 / 1000);
+        const int32_t target_frames = std::clamp(desired_frames, min_frames, capacity);
+        stream_->setBufferSizeInFrames(target_frames);
+    }
+    __android_log_print(
+        ANDROID_LOG_INFO,
+        kLogTag,
+        "Opened Oboe stream: perf=%s burst=%d bufSize=%d bufCap=%d sr=%d",
+        oboe::convertToText(stream_->getPerformanceMode()),
+        frames_per_burst,
+        stream_->getBufferSizeInFrames(),
+        capacity,
+        sample_rate
+    );
     if (engine_) {
         yw_engine_set_output_format(engine_, sample_rate, kOutputChannels);
     }
