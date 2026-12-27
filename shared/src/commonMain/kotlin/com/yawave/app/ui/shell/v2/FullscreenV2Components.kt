@@ -1239,19 +1239,7 @@ private fun V2CoverTransitionStyleRow(
                 .padding(3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            V2CoverTransitionChip(
-                style = CoverTransitionStyle.DepthDissolve,
-                title = strings.coverTransitionDepthDissolve,
-                selected = selected == CoverTransitionStyle.DepthDissolve,
-                onClick = { onSelect(CoverTransitionStyle.DepthDissolve) },
-                accentColor = accentColor,
-                inkPrimary = inkPrimary,
-                inkMuted = inkMuted,
-                isDarkStage = isDarkStage,
-                modifier = Modifier.fillMaxWidth(),
-            )
             CoverTransitionStyle.entries
-                .filter { it != CoverTransitionStyle.DepthDissolve }
                 .chunked(2)
                 .forEach { rowEntries ->
                     Row(
@@ -1261,7 +1249,6 @@ private fun V2CoverTransitionStyleRow(
                         rowEntries.forEach { style ->
                             val chipTitle = when (style) {
                                 CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
-                                CoverTransitionStyle.Prism -> strings.coverTransitionPrism
                                 CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
                                 CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
                                 CoverTransitionStyle.Aperture -> strings.coverTransitionAperture

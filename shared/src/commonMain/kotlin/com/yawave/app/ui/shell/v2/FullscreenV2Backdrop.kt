@@ -419,12 +419,12 @@ fun rememberV2ArtworkState(
                 val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 crossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
                     if (isDepthDissolve) {
-                        (mix.durationMs * 0.85).toInt().coerceIn(1400, 2600)
+                        (mix.durationMs * 0.70).toInt().coerceIn(950, 1800)
                     } else {
                         (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
                     }
                 } else if (isDepthDissolve) {
-                    2200
+                    950
                 } else {
                     720
                 }
@@ -621,7 +621,7 @@ internal fun V2BackdropLayer(
         } else {
             tween(
                 durationMillis = if (isDepthDissolve) {
-                    2200
+                    950
                 } else if (activeMixVisual != null && mixTransitionAnimation) {
                     1100
                 } else {

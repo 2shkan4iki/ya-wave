@@ -8,9 +8,6 @@ enum class CoverTransitionStyle(val storageKey: String) {
     /** Apple Music AutoMix-style volumetric depth dissolve with Gaussian lens blur and luminance light-bleed. */
     DepthDissolve("depth_dissolve"),
 
-    /** 3D glass cube/prism: two adjacent 90° faces visible simultaneously across a lit seam. */
-    Prism("prism"),
-
     /** Physical card stack peel: outgoing cover peels away on a 3D arc as incoming rises into focus. */
     DeckPeel("deck_peel"),
 

@@ -944,12 +944,12 @@ fun FullscreenPlayer(
                 val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
                     if (isDepthDissolve) {
-                        (mix.durationMs * 0.85).toInt().coerceIn(1400, 2600)
+                        (mix.durationMs * 0.70).toInt().coerceIn(950, 1800)
                     } else {
                         (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
                     }
                 } else if (isDepthDissolve) {
-                    2200
+                    950
                 } else {
                     750
                 }
@@ -1027,7 +1027,7 @@ fun FullscreenPlayer(
                     animationSpec = tween(
                         durationMillis = (backdropCrossfadeDurationMs * remainingFraction)
                             .toInt()
-                            .coerceIn(120, if (isDepthDissolve) 2200 else 750),
+                            .coerceIn(120, if (isDepthDissolve) 950 else 750),
                         easing = if (isDepthDissolve) {
                             CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
                         } else {
@@ -1053,7 +1053,7 @@ fun FullscreenPlayer(
         targetValue = targetBg,
         animationSpec = tween(
             durationMillis = if (coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
-                2200
+                950
             } else if (activeMixVisual != null && mixTransitionAnimation) {
                 1100
             } else {

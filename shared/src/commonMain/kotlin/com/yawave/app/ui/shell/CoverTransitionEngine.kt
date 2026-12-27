@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -50,11 +49,10 @@ import kotlin.math.sin
 internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): AnimationSpec<Float> =
     when (style) {
         CoverTransitionStyle.DepthDissolve -> tween(
-            durationMillis = 2200,
+            durationMillis = 950,
             easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
         )
         CoverTransitionStyle.Spin -> spring(dampingRatio = 0.52f, stiffness = 480f)
-        CoverTransitionStyle.Prism -> spring(dampingRatio = 0.84f, stiffness = 210f)
         CoverTransitionStyle.DeckPeel -> spring(dampingRatio = 0.82f, stiffness = 220f)
         CoverTransitionStyle.CinemaWipe -> tween(
             durationMillis = 460,
@@ -112,64 +110,6 @@ internal fun evaluateDepthDissolveCoverTransition(
         incomingAlpha = incomingAlpha,
         incomingBlurDp = incomingBlurDp,
     )
-}
-
-internal data class PrismCoverFrame(
-    val outgoingPivotX: Float,
-    val outgoingTxFraction: Float,
-    val outgoingRotationYDeg: Float,
-    val outgoingScrimAlpha: Float,
-    val outgoingAlpha: Float,
-    val incomingPivotX: Float,
-    val incomingTxFraction: Float,
-    val incomingRotationYDeg: Float,
-    val incomingScrimAlpha: Float,
-    val incomingSheenAlpha: Float,
-    val incomingAlpha: Float,
-    val depthScale: Float,
-)
-
-internal fun evaluatePrismCoverTransition(
-    progress: Float,
-    direction: MiniPlayerCoverSpinDirection,
-): PrismCoverFrame {
-    val t = progress.coerceIn(0f, 1f)
-    val midArc = sin(t * PI).toFloat()
-    val depthScale = 1f - 0.08f * midArc
-    val sheenAlpha = 0.22f * midArc
-    val outAlpha = if (t >= 0.995f) 0f else 1f
-    val inAlpha = if (t <= 0.005f) 0f else 1f
-    return if (direction == MiniPlayerCoverSpinDirection.Left) {
-        PrismCoverFrame(
-            outgoingPivotX = 1f,
-            outgoingTxFraction = -t,
-            outgoingRotationYDeg = -90f * t,
-            outgoingScrimAlpha = 0.55f * t,
-            outgoingAlpha = outAlpha,
-            incomingPivotX = 0f,
-            incomingTxFraction = 1f - t,
-            incomingRotationYDeg = 90f * (1f - t),
-            incomingScrimAlpha = 0.50f * (1f - t),
-            incomingSheenAlpha = sheenAlpha,
-            incomingAlpha = inAlpha,
-            depthScale = depthScale,
-        )
-    } else {
-        PrismCoverFrame(
-            outgoingPivotX = 0f,
-            outgoingTxFraction = t,
-            outgoingRotationYDeg = 90f * t,
-            outgoingScrimAlpha = 0.55f * t,
-            outgoingAlpha = outAlpha,
-            incomingPivotX = 1f,
-            incomingTxFraction = -(1f - t),
-            incomingRotationYDeg = -90f * (1f - t),
-            incomingScrimAlpha = 0.50f * (1f - t),
-            incomingSheenAlpha = sheenAlpha,
-            incomingAlpha = inAlpha,
-            depthScale = depthScale,
-        )
-    }
 }
 
 internal data class DeckPeelCoverFrame(
@@ -453,23 +393,6 @@ internal fun AnimatedCoverStage(
                 incomingCoverUrl = incomingCoverUrl,
                 size = size,
                 cornerRadius = cornerRadius,
-                requestPx = requestPx,
-                shape = shape,
-                density = density,
-                shadowPx = shadowPx,
-                baseScaleProvider = baseScaleProvider,
-                modifier = modifier,
-                overlayContent = overlayContent,
-            )
-        }
-
-        CoverTransitionStyle.Prism -> {
-            PrismCoverStage(
-                progressProvider = progressProvider,
-                directionProvider = directionProvider,
-                outgoingCoverUrl = outgoingCoverUrl,
-                incomingCoverUrl = incomingCoverUrl,
-                size = size,
                 requestPx = requestPx,
                 shape = shape,
                 density = density,
@@ -862,121 +785,6 @@ private fun SpinCoverStage(
             },
         )
         overlayContent?.invoke(this)
-    }
-}
-
-@Composable
-private fun PrismCoverStage(
-    progressProvider: () -> Float,
-    directionProvider: () -> MiniPlayerCoverSpinDirection,
-    outgoingCoverUrl: String?,
-    incomingCoverUrl: String?,
-    size: Dp,
-    requestPx: Int,
-    shape: RoundedCornerShape,
-    density: Float,
-    shadowPx: Float,
-    baseScaleProvider: () -> Float,
-    modifier: Modifier,
-    overlayContent: (@Composable BoxScope.() -> Unit)?,
-) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                val frame = evaluatePrismCoverTransition(progressProvider(), directionProvider())
-                val s = baseScaleProvider() * frame.depthScale
-                scaleX = s
-                scaleY = s
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val frame = evaluatePrismCoverTransition(progressProvider(), directionProvider())
-                    transformOrigin = TransformOrigin(frame.outgoingPivotX, 0.5f)
-                    translationX = this.size.width * frame.outgoingTxFraction
-                    rotationY = frame.outgoingRotationYDeg
-                    alpha = frame.outgoingAlpha
-                    cameraDistance = 10f * density
-                    if (shadowPx > 0f && frame.outgoingAlpha > 0f) {
-                        this.shadowElevation = shadowPx
-                        this.shape = shape
-                        clip = true
-                    }
-                }
-                .clip(shape)
-                .drawWithContent {
-                    drawContent()
-                    val frame = evaluatePrismCoverTransition(progressProvider(), directionProvider())
-                    if (frame.outgoingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.outgoingScrimAlpha))
-                    }
-                },
-        ) {
-            CoverImage(
-                url = outgoingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val frame = evaluatePrismCoverTransition(progressProvider(), directionProvider())
-                    transformOrigin = TransformOrigin(frame.incomingPivotX, 0.5f)
-                    translationX = this.size.width * frame.incomingTxFraction
-                    rotationY = frame.incomingRotationYDeg
-                    alpha = frame.incomingAlpha
-                    cameraDistance = 10f * density
-                    if (shadowPx > 0f && frame.incomingAlpha > 0f) {
-                        this.shadowElevation = shadowPx
-                        this.shape = shape
-                        clip = true
-                    }
-                }
-                .clip(shape)
-                .drawWithContent {
-                    drawContent()
-                    val dir = directionProvider()
-                    val frame = evaluatePrismCoverTransition(progressProvider(), dir)
-                    if (frame.incomingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.incomingScrimAlpha))
-                    }
-                    if (frame.incomingSheenAlpha > 0.002f) {
-                        val sheenColors = if (dir == MiniPlayerCoverSpinDirection.Left) {
-                            listOf(
-                                Color.White.copy(alpha = frame.incomingSheenAlpha),
-                                Color.Transparent,
-                            )
-                        } else {
-                            listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = frame.incomingSheenAlpha),
-                            )
-                        }
-                        drawRect(brush = Brush.horizontalGradient(colors = sheenColors))
-                    }
-                },
-        ) {
-            CoverImage(
-                url = incomingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-        }
-
-        if (overlayContent != null) {
-            Box(modifier = Modifier.fillMaxSize().clip(shape)) {
-                overlayContent()
-            }
-        }
     }
 }
 

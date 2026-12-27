@@ -576,7 +576,6 @@ object EnStrings : AppStrings {
     override val settingsCoverTransitionStyle: String = "Cover transition style"
     override val settingsCoverTransitionStyleDesc: String = "Transition effect used when switching or dragging track covers"
     override val coverTransitionDepthDissolve: String = "Depth (AutoMix)"
-    override val coverTransitionPrism: String = "3D Prism"
     override val coverTransitionDeckPeel: String = "Deck Peel"
     override val coverTransitionCinemaWipe: String = "Cinema Wipe"
     override val coverTransitionAperture: String = "Aperture"

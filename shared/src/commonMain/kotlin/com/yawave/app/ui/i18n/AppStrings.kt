@@ -470,7 +470,6 @@ interface AppStrings {
     val settingsCoverTransitionStyle: String
     val settingsCoverTransitionStyleDesc: String
     val coverTransitionDepthDissolve: String
-    val coverTransitionPrism: String
     val coverTransitionDeckPeel: String
     val coverTransitionCinemaWipe: String
     val coverTransitionAperture: String

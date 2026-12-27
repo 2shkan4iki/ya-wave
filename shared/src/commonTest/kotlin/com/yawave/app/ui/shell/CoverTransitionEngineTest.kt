@@ -72,65 +72,6 @@ class CoverTransitionEngineTest {
     }
 
     @Test
-    fun prismRestStatesMidpointAndSeamContinuity() {
-        val leftStart = evaluatePrismCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(1f, leftStart.outgoingAlpha, 0.0001f)
-        assertEquals(0f, leftStart.incomingAlpha, 0.0001f)
-        assertEquals(0f, leftStart.outgoingTxFraction, 0.0001f)
-        assertEquals(0f, leftStart.outgoingRotationYDeg, 0.0001f)
-        assertEquals(1f, leftStart.depthScale, 0.0001f)
-        assertEquals(0f, leftStart.incomingSheenAlpha, 0.0001f)
-
-        val leftEnd = evaluatePrismCoverTransition(1f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(0f, leftEnd.outgoingAlpha, 0.0001f)
-        assertEquals(1f, leftEnd.incomingAlpha, 0.0001f)
-        assertEquals(0f, leftEnd.incomingTxFraction, 0.0001f)
-        assertEquals(0f, leftEnd.incomingRotationYDeg, 0.0001f)
-        assertEquals(0f, leftEnd.incomingScrimAlpha, 0.0001f)
-        assertEquals(1f, leftEnd.depthScale, 0.0001f)
-
-        // Seam continuity across the entire transition for both directions:
-        // Left: outgoing right edge (1 + tx) == incoming left edge (0 + tx)
-        // Right: outgoing left edge (0 + tx) == incoming right edge (1 + tx)
-        for (step in 0..10) {
-            val t = step / 10f
-            val l = evaluatePrismCoverTransition(t, MiniPlayerCoverSpinDirection.Left)
-            assertEquals(1f, l.outgoingPivotX, 0.0001f)
-            assertEquals(0f, l.incomingPivotX, 0.0001f)
-            assertEquals(
-                1f + l.outgoingTxFraction,
-                l.incomingTxFraction,
-                0.0001f,
-                "Left seam broke at t=$t",
-            )
-            assertEquals(-90f * t, l.outgoingRotationYDeg, 0.001f)
-            assertEquals(90f * (1f - t), l.incomingRotationYDeg, 0.001f)
-
-            val r = evaluatePrismCoverTransition(t, MiniPlayerCoverSpinDirection.Right)
-            assertEquals(0f, r.outgoingPivotX, 0.0001f)
-            assertEquals(1f, r.incomingPivotX, 0.0001f)
-            assertEquals(
-                r.outgoingTxFraction,
-                1f + r.incomingTxFraction,
-                0.0001f,
-                "Right seam broke at t=$t",
-            )
-            assertEquals(-l.outgoingRotationYDeg, r.outgoingRotationYDeg, 0.001f)
-            assertEquals(-l.incomingRotationYDeg, r.incomingRotationYDeg, 0.001f)
-            assertEquals(l.depthScale, r.depthScale, 0.0001f)
-            assertEquals(l.incomingSheenAlpha, r.incomingSheenAlpha, 0.0001f)
-        }
-
-        val leftMid = evaluatePrismCoverTransition(0.5f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(0.92f, leftMid.depthScale, 0.001f)
-        assertEquals(0.22f, leftMid.incomingSheenAlpha, 0.001f)
-
-        // Clamping beyond [0, 1]
-        assertEquals(leftStart, evaluatePrismCoverTransition(-0.5f, MiniPlayerCoverSpinDirection.Left))
-        assertEquals(leftEnd, evaluatePrismCoverTransition(1.5f, MiniPlayerCoverSpinDirection.Left))
-    }
-
-    @Test
     fun deckPeelRestStatesMidpointAndDirectionStacking() {
         val leftStart = evaluateDeckPeelCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
         assertFalse(leftStart.incomingOnTop)
