@@ -336,6 +336,15 @@ data class Lyrics(
     val writers: String = "",
 )
 
+/** Returns true when a lyric line has real text (letters or digits), rejecting `"..."` / `"…"` / punctuation-only placeholders. */
+fun isMeaningfulLyricLine(text: String): Boolean = text.any { it.isLetterOrDigit() }
+
+fun Lyrics?.hasMeaningfulSyncedLyrics(): Boolean =
+    this?.synced.orEmpty().any { isMeaningfulLyricLine(it.text) }
+
+fun Lyrics?.hasMeaningfulContent(): Boolean =
+    hasMeaningfulSyncedLyrics() || this?.text.orEmpty().any { isMeaningfulLyricLine(it) }
+
 data class TrackInfo(
     val shortDescription: String = "",
     val albumId: String? = null,

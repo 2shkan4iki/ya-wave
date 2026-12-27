@@ -1,6 +1,8 @@
 package com.yawave.app.network
 
 import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.hasMeaningfulContent
+import com.yawave.app.network.model.isMeaningfulLyricLine
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -49,11 +51,21 @@ class LrclibApi(
 
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
+    private fun hasMeaningfulSynced(synced: String?): Boolean =
+        nonEmpty(synced)?.let { JsonParsers.parseLrc(it).any { line -> isMeaningfulLyricLine(line.text) } } == true
+
+    private fun hasMeaningfulPlain(plain: String?): Boolean =
+        nonEmpty(plain)?.lines()?.any { isMeaningfulLyricLine(it) } == true
+
     private fun toLyrics(synced: String?, plain: String?): Lyrics? {
         val syncedLines = synced?.let(JsonParsers::parseLrc).orEmpty()
+            .takeIf { lines -> lines.any { isMeaningfulLyricLine(it.text) } }
+            .orEmpty()
         val plainLines = nonEmpty(plain)?.lines().orEmpty()
-        if (syncedLines.none { it.text.isNotBlank() } && plainLines.none { it.isNotBlank() }) return null
-        return Lyrics(synced = syncedLines, source = "LRCLIB", text = plainLines)
+            .takeIf { lines -> lines.any { isMeaningfulLyricLine(it) } }
+            .orEmpty()
+        val result = Lyrics(synced = syncedLines, source = "LRCLIB", text = plainLines)
+        return result.takeIf { it.hasMeaningfulContent() }
     }
 
     internal fun scoreCandidate(
@@ -63,8 +75,8 @@ class LrclibApi(
         durationSecs: Double?,
     ): Int {
         if (item.instrumental) return Int.MIN_VALUE
-        val hasSynced = !item.syncedLyrics.isNullOrBlank()
-        if (!hasSynced && item.plainLyrics.isNullOrBlank()) return Int.MIN_VALUE
+        val hasSynced = hasMeaningfulSynced(item.syncedLyrics)
+        if (!hasSynced && !hasMeaningfulPlain(item.plainLyrics)) return Int.MIN_VALUE
 
         var score = 100
         if (durationSecs != null && item.duration != null) {
@@ -94,7 +106,7 @@ class LrclibApi(
     ): LrclibItem? = items
         .map { it to scoreCandidate(it, title, primaryArtist, durationSecs) }
         .filter { it.second > Int.MIN_VALUE }
-        .maxWithOrNull(compareBy<Pair<LrclibItem, Int>> { it.second }.thenBy { !it.first.syncedLyrics.isNullOrBlank() })
+        .maxWithOrNull(compareBy<Pair<LrclibItem, Int>> { it.second }.thenBy { hasMeaningfulSynced(it.first.syncedLyrics) })
         ?.first
 
     private suspend fun getWithFallback(
@@ -133,7 +145,7 @@ class LrclibApi(
             HttpClientFactory.json.decodeFromString<LrclibItem>(resp.bodyAsText())
         }.getOrNull() ?: return null
         if (item.instrumental) return null
-        if (nonEmpty(item.syncedLyrics) == null && nonEmpty(item.plainLyrics) == null) return null
+        if (!hasMeaningfulSynced(item.syncedLyrics) && !hasMeaningfulPlain(item.plainLyrics)) return null
         return item
     }
 
@@ -181,7 +193,7 @@ class LrclibApi(
         } else {
             null
         }
-        if (found?.syncedLyrics.isNullOrBlank() && primaryArtist.isNotEmpty()) {
+        if (!hasMeaningfulSynced(found?.syncedLyrics) && primaryArtist.isNotEmpty()) {
             val searched = querySearch(
                 listOf("track_name" to cleanTitle, "artist_name" to primaryArtist),
                 cleanTitle,
@@ -190,7 +202,7 @@ class LrclibApi(
             )
             found = pickBest(listOfNotNull(found, searched), cleanTitle, primaryArtist, durationDouble)
         }
-        if (found?.syncedLyrics.isNullOrBlank()) {
+        if (!hasMeaningfulSynced(found?.syncedLyrics)) {
             val q = if (primaryArtist.isEmpty()) cleanTitle else "$primaryArtist $cleanTitle"
             val searched = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
             found = pickBest(listOfNotNull(found, searched), cleanTitle, primaryArtist, durationDouble)
@@ -198,10 +210,15 @@ class LrclibApi(
         if (found == null && !enabled) return null
 
         val synced = nonEmpty(found?.syncedLyrics)
-            ?.takeIf { JsonParsers.parseLrc(it).any { line -> line.text.isNotBlank() } }
+            ?.takeIf { JsonParsers.parseLrc(it).any { line -> isMeaningfulLyricLine(line.text) } }
+        val plain = if (synced == null) {
+            nonEmpty(found?.plainLyrics)?.takeIf { text -> text.lines().any { isMeaningfulLyricLine(it) } }
+        } else {
+            null
+        }
         val entry = CachedLyrics(
             synced = synced,
-            plain = if (synced == null) nonEmpty(found?.plainLyrics) else null,
+            plain = plain,
         )
         cache.remove(cacheKey)
         while (cache.size >= MAX_CACHE_ENTRIES) {

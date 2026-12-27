@@ -948,15 +948,17 @@ fun DesktopPlayerBar(
                 horizontalArrangement = Arrangement.spacedBy(rightGap, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val lyricsButtonEnabled = track != null &&
+                    (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
                 YaIconButton(
                     icon = YaIconId.Lyrics,
                     onClick = onOpenLyrics,
-                    enabled = track != null,
+                    enabled = lyricsButtonEnabled,
                     active = player.sidePanel == PlayerSidePanel.Lyrics,
                     size = rightBtnSize,
                     iconSize = playerIconSize,
                     tint = when {
-                        track == null -> barIconDisabledTint
+                        !lyricsButtonEnabled -> barIconDisabledTint
                         player.sidePanel == PlayerSidePanel.Lyrics -> Color.White
                         else -> barIconTint
                     },

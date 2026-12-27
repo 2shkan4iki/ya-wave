@@ -136,6 +136,8 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.hasMeaningfulContent
+import com.yawave.app.network.model.hasMeaningfulSyncedLyrics
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
@@ -471,10 +473,10 @@ data class LyricsSyncState(
 )
 
 fun hasSyncedLyrics(lyrics: Lyrics?): Boolean =
-    lyrics?.synced.orEmpty().any { it.text.isNotBlank() }
+    lyrics.hasMeaningfulSyncedLyrics()
 
 internal fun hasAvailableLyricsContent(lyrics: Lyrics?): Boolean =
-    hasSyncedLyrics(lyrics) || lyrics?.text?.any { it.isNotBlank() } == true
+    lyrics.hasMeaningfulContent()
 
 internal fun isLyricsViewEffectivelyVisible(
     sidePanel: PlayerSidePanel,
@@ -1360,7 +1362,7 @@ fun FullscreenPlayer(
                                     modifier = heroImageModifier,
                                 )
                             }
-                        } else if (cachedHeroBitmap != null) {
+                        } else if (cachedHeroBitmap != null && (heroCoverUrl == swipeCommittedCoverUrl || currRaw == null)) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
                                 Image(
                                     bitmap = cachedHeroBitmap,
@@ -2600,6 +2602,8 @@ private fun DesktopPoster(
                         }
                     }
 
+                    val overlayLyricsButtonEnabled = track != null &&
+                        (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
                     PosterRoundButton(
                         icon = YaIconId.Lyrics,
                         size = roundBtnSize,
@@ -2607,6 +2611,7 @@ private fun DesktopPoster(
                         tint = if (player.sidePanel == PlayerSidePanel.Lyrics) Color.White else Color.White.copy(alpha = 0.72f),
                         onClick = onToggleLyrics,
                         modifier = Modifier.align(Alignment.BottomCenter),
+                        enabled = overlayLyricsButtonEnabled,
                     )
 
                     PosterRoundButton(
@@ -2848,6 +2853,8 @@ private fun DesktopPoster(
                                     )
                                 }
                             }
+                            val belowLyricsButtonEnabled = track != null &&
+                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
                             PosterRoundButton(
                                 icon = YaIconId.Lyrics,
                                 size = 30.dp,
@@ -2855,6 +2862,7 @@ private fun DesktopPoster(
                                 tint = if (player.sidePanel == PlayerSidePanel.Lyrics) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
                                 onClick = onToggleLyrics,
                                 showBackground = false,
+                                enabled = belowLyricsButtonEnabled,
                             )
                             PosterRoundButton(
                                 icon = YaIconId.Queue,
@@ -3939,12 +3947,14 @@ internal fun PosterRoundButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showBackground: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val effectiveHovered = enabled && hovered
 
     val bg by animateColorAsState(
-        targetValue = if (hovered) Color(0x99333333) else Color(0x991A1A1A),
+        targetValue = if (effectiveHovered) Color(0x99333333) else Color(0x991A1A1A),
         animationSpec = tween(durationMillis = 140),
     )
 
@@ -3953,15 +3963,26 @@ internal fun PosterRoundButton(
             .size(size)
             .clip(CircleShape)
             .then(if (showBackground) Modifier.background(bg) else Modifier)
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick),
+            .then(
+                if (enabled) {
+                    Modifier
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         YaIcon(
             icon = icon,
             size = iconSize,
-            tint = if (hovered) Color.White else tint,
+            tint = when {
+                !enabled -> tint.copy(alpha = 0.28f)
+                effectiveHovered -> Color.White
+                else -> tint
+            },
         )
     }
 }

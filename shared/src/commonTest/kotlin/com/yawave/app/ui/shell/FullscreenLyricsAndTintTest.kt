@@ -522,6 +522,21 @@ class FullscreenLyricsAndTintTest {
         assertFalse(hasAvailableLyricsContent(Lyrics()))
         assertFalse(hasAvailableLyricsContent(Lyrics(text = listOf("", "   "))))
         assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "  ")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "...")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "…")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, ". . .")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "---")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(text = listOf("...", "…", ". . .", "---"))))
+
+        val lyricsWithBreak = Lyrics(
+            synced = listOf(
+                SyncLine(0f, 5f, "..."),
+                SyncLine(5f, 10f, "Real verse line"),
+                SyncLine(10f, 15f, "…"),
+            ),
+        )
+        assertTrue(hasAvailableLyricsContent(lyricsWithBreak))
+        assertTrue(hasSyncedLyrics(lyricsWithBreak))
 
         val syncedLyrics = Lyrics(synced = listOf(SyncLine(0f, 5f, "Hello world")))
         val plainLyrics = Lyrics(text = listOf("Plain line"))

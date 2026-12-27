@@ -37,6 +37,9 @@ import com.yawave.app.network.model.SearchLanding
 import com.yawave.app.network.model.SearchResult
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.TrackInfo
+import com.yawave.app.network.model.hasMeaningfulContent
+import com.yawave.app.network.model.hasMeaningfulSyncedLyrics
+import com.yawave.app.network.model.isMeaningfulLyricLine
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
@@ -754,10 +757,11 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
     val yandex = lyrics(track.id)
     yandex.fold(
         onSuccess = { l ->
-            if (l.synced.any { it.text.isNotBlank() }) {
+            if (l.hasMeaningfulSyncedLyrics()) {
                 l
             } else {
-                lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs) ?: l
+                lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
+                    ?: if (l.hasMeaningfulContent()) l else Lyrics()
             }
         },
         onFailure = { err ->
@@ -794,7 +798,7 @@ suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
     val writers = v.asObj()?.get("writers").asArr().orEmpty().mapNotNull { it.asStr() }.joinToString(", ")
     val source = v.pointer("/major/prettyName").asStr() ?: ""
     val synced = parseLrc(text)
-    if (synced.none { it.text.isNotBlank() }) {
+    if (!synced.any { isMeaningfulLyricLine(it.text) }) {
         Lyrics()
     } else {
         Lyrics(synced = synced, writers = writers, source = source)

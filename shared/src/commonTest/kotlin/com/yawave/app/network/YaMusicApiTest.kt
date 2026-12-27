@@ -6,6 +6,7 @@ import com.yawave.app.network.model.UploadResult
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WAVE_SHADOWBAN_ERR
 import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.model.hasMeaningfulContent
 import com.yawave.app.network.model.pic
 import com.yawave.app.network.model.picWide
 import io.ktor.client.HttpClient
@@ -512,6 +513,58 @@ class YaMusicApiTest {
         val lyrics = api.lyricsFor(Track(id = "77", title = "Test", artists = "Artist", durationMs = 180_000L)).getOrThrow()
         assertEquals("LRCLIB", lyrics.source)
         assertEquals("Hello world", lyrics.synced.single().text)
+    }
+
+    @Test
+    fun lyricsFallsBackToLrclibWhenYandexReturnsPlaceholderAndRejectsPlaceholderFromBoth() = runTest {
+        val api = mockApi { req ->
+            when {
+                req.url.encodedPath == "/tracks/78/lyrics" -> respondJson(
+                    """{"result":{"downloadUrl":"https://storage.yandex.net/lyrics/78.lrc","major":{"prettyName":"Yandex"}}}""",
+                )
+                req.url.toString() == "https://storage.yandex.net/lyrics/78.lrc" -> respond(
+                    "[00:00.00] ...",
+                    HttpStatusCode.OK,
+                )
+                req.url.encodedPath == "/tracks/79/lyrics" -> respondJson(
+                    """{"result":{"downloadUrl":"https://storage.yandex.net/lyrics/79.lrc","major":{"prettyName":"Yandex"}}}""",
+                )
+                req.url.toString() == "https://storage.yandex.net/lyrics/79.lrc" -> respond(
+                    "[00:00.00] …",
+                    HttpStatusCode.OK,
+                )
+                req.url.encodedPath.endsWith("/get") -> {
+                    when (req.url.parameters["track_name"]) {
+                        "FallbackTrack" -> respondJson(
+                            """{"trackName":"FallbackTrack","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":"[00:01.00] Real LRCLIB line"}""",
+                        )
+                        "EmptyBothTrack" -> respondJson(
+                            """{"trackName":"EmptyBothTrack","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":"[00:00.00] ...","plainLyrics":"..."}""",
+                        )
+                        else -> respondJson("{}", HttpStatusCode.NotFound)
+                    }
+                }
+                req.url.encodedPath.endsWith("/search") -> respondJson(
+                    """[{"trackName":"EmptyBothTrack","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":"[00:00.00] …","plainLyrics":"---"}]""",
+                )
+                else -> error("unexpected: ${req.url}")
+            }
+        }
+
+        api.setHasPlus(true)
+        val fallbackLyrics = api.lyricsFor(
+            Track(id = "78", title = "FallbackTrack", artists = "Artist", durationMs = 180_000L),
+        ).getOrThrow()
+        assertEquals("LRCLIB", fallbackLyrics.source)
+        assertEquals("Real LRCLIB line", fallbackLyrics.synced.single().text)
+        assertTrue(fallbackLyrics.hasMeaningfulContent())
+
+        val emptyLyrics = api.lyricsFor(
+            Track(id = "79", title = "EmptyBothTrack", artists = "Artist", durationMs = 180_000L),
+        ).getOrThrow()
+        assertFalse(emptyLyrics.hasMeaningfulContent())
+        assertTrue(emptyLyrics.synced.isEmpty())
+        assertTrue(emptyLyrics.text.isEmpty())
     }
 
     @Test

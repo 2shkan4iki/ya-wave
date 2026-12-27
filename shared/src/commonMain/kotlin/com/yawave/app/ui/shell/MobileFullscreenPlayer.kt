@@ -1331,17 +1331,20 @@ internal fun MobileFullscreenPlayerView(
                                     tint = if (player.repeatMode != RepeatMode.Off) activePillTint else Color.White.copy(alpha = 0.75f),
                                 )
                             }
+                            val lyricsButtonEnabled = track != null &&
+                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
                             MobilePlayerPillButton(
                                 active = player.sidePanel == PlayerSidePanel.Lyrics,
+                                enabled = lyricsButtonEnabled,
                                 onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
                             ) {
                                 YaIcon(
                                     icon = YaIconId.Lyrics,
                                     size = 22.dp,
-                                    tint = if (player.sidePanel == PlayerSidePanel.Lyrics) {
-                                        activePillTint
-                                    } else {
-                                        Color.White.copy(alpha = 0.85f)
+                                    tint = when {
+                                        !lyricsButtonEnabled -> Color.White.copy(alpha = 0.30f)
+                                        player.sidePanel == PlayerSidePanel.Lyrics -> activePillTint
+                                        else -> Color.White.copy(alpha = 0.85f)
                                     },
                                 )
                             }
