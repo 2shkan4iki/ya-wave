@@ -186,7 +186,7 @@ fun MixTransitionOverlay(
     surface: MixVisualSurface,
     modifier: Modifier = Modifier,
 ) {
-    if (!enabled || activeMix == null) return
+    if (!enabled || activeMix == null || !isPlaying) return
 
     val isDark = YaWaveTheme.isDark
     val isWinter = YaWaveTheme.isNewYearTheme

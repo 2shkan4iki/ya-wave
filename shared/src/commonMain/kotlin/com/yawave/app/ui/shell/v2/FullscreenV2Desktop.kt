@@ -1219,6 +1219,7 @@ private fun V2DesktopCoverHero(
             mix != null &&
             !mix.isLeadIn &&
             (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
+        val initialMixP = if (mixActiveForSwitch) mixSyncProgressState.value else null
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (committedFromInteractive) {
@@ -1226,12 +1227,12 @@ private fun V2DesktopCoverHero(
             outgoingCover = newCover
             incomingCover = newCover
             posterSpinAnim.snapTo(1f)
-        } else if (prevId != newId && mixActiveForSwitch && prevCover != null && prevCover != newCover) {
+        } else if (prevId != newId && initialMixP != null && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
-            posterSpinAnim.snapTo(mixSyncProgressState.value?.coerceIn(0f, 1f) ?: 0f)
+            posterSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
@@ -1251,12 +1252,11 @@ private fun V2DesktopCoverHero(
     }
 
     val mixSyncValue = mixSyncProgressState.value
-    LaunchedEffect(mixSyncValue, isMixDrivenSpin, spinActive) {
+    LaunchedEffect(mixSyncValue, spinActive) {
         if (!spinActive) {
-            if (mixSyncValue == null && isMixDrivenSpin) {
-                isMixDrivenSpin = false
-                outgoingCover = incomingCover
-            }
+            posterSpinAnim.snapTo(1f)
+            outgoingCover = incomingCover
+            isMixDrivenSpin = false
             return@LaunchedEffect
         }
         if (spinController.isInteracting) return@LaunchedEffect
@@ -1278,7 +1278,15 @@ private fun V2DesktopCoverHero(
                     targetValue = 1f,
                     animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
+            } else {
+                posterSpinAnim.snapTo(1f)
             }
+            outgoingCover = incomingCover
+        } else if (posterSpinAnim.value < 0.999f && !posterSpinAnim.isRunning) {
+            posterSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
             outgoingCover = incomingCover
         }
     }
@@ -1809,6 +1817,7 @@ private fun V2DesktopBottomDock(
             mix != null &&
             !mix.isLeadIn &&
             (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
+        val initialMixP = if (mixActiveForSwitch) mixSyncProgressState.value else null
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (committedFromInteractive) {
@@ -1816,12 +1825,12 @@ private fun V2DesktopBottomDock(
             outgoingCover = newCover
             incomingCover = newCover
             miniSpinAnim.snapTo(1f)
-        } else if (prevId != newId && mixActiveForSwitch && fullscreenCoverSpinEnabled && !lightMode && prevCover != null && prevCover != newCover) {
+        } else if (prevId != newId && initialMixP != null && fullscreenCoverSpinEnabled && !lightMode && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
-            miniSpinAnim.snapTo(mixSyncProgressState.value?.coerceIn(0f, 1f) ?: 0f)
+            miniSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
@@ -1841,8 +1850,14 @@ private fun V2DesktopBottomDock(
     }
 
     val mixSyncValue = mixSyncProgressState.value
-    LaunchedEffect(mixSyncValue, isMixDrivenSpin, spinActive) {
-        if (!spinActive || miniSpinController.isInteracting) return@LaunchedEffect
+    LaunchedEffect(mixSyncValue, spinActive) {
+        if (!spinActive) {
+            miniSpinAnim.snapTo(1f)
+            outgoingCover = incomingCover
+            isMixDrivenSpin = false
+            return@LaunchedEffect
+        }
+        if (miniSpinController.isInteracting) return@LaunchedEffect
         if (mixSyncValue != null) {
             if (outgoingCover != incomingCover) {
                 isMixDrivenSpin = true
@@ -1861,7 +1876,15 @@ private fun V2DesktopBottomDock(
                     targetValue = 1f,
                     animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
+            } else {
+                miniSpinAnim.snapTo(1f)
             }
+            outgoingCover = incomingCover
+        } else if (miniSpinAnim.value < 0.999f && !miniSpinAnim.isRunning) {
+            miniSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
             outgoingCover = incomingCover
         }
     }

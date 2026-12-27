@@ -130,6 +130,17 @@ class MixSyncedTrackTransitionTest {
                 enabled = true,
             ),
         )
+        assertNull(
+            computeMixSyncedTransitionProgress(
+                activeMix = active,
+                currentTrackId = "in-2",
+                nowMs = 4_000L,
+                dspActive = true,
+                dspProgress = 0.5f,
+                enabled = true,
+                isPlaying = false,
+            ),
+        )
     }
 
     @Test

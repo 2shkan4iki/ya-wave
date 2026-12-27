@@ -2528,9 +2528,10 @@ private fun DesktopPoster(
                 activeMixVisual != null &&
                 !activeMixVisual.isLeadIn &&
                 (activeMixVisual.incomingTrackId.isEmpty() || activeMixVisual.incomingTrackId == newId)
-            if (mixMatches) {
+            val initialMixP = if (mixMatches) mixSyncProgressState.value else null
+            if (initialMixP != null) {
                 isMixDrivenSpin = true
-                posterSpinAnim.snapTo(mixSyncProgressState.value ?: 0f)
+                posterSpinAnim.snapTo(initialMixP)
             } else {
                 isMixDrivenSpin = false
                 posterSpinAnim.snapTo(0f)
@@ -2554,6 +2555,7 @@ private fun DesktopPoster(
                 posterSpinAnim.snapTo(syncP)
                 if (syncP >= 1f) {
                     isMixDrivenSpin = false
+                    outgoingCover = incomingCover
                 }
             }
         } else if (isMixDrivenSpin) {
@@ -2566,6 +2568,7 @@ private fun DesktopPoster(
             } else {
                 posterSpinAnim.snapTo(1f)
             }
+            outgoingCover = incomingCover
         }
     }
 

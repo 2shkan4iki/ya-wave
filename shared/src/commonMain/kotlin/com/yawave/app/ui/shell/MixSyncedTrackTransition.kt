@@ -66,7 +66,7 @@ internal fun shapeMixCoverTransitionProgress(
 /**
  * Computes the shaped live audio-mix transition progress for the active incoming track,
  * preferring live DSP crossfade telemetry over wall-clock fallback when available.
- * Returns `null` when mix-synced animation is disabled, inactive, still in lead-in,
+ * Returns `null` when mix-synced animation is disabled, paused, inactive, still in lead-in,
  * or belongs to a different track.
  */
 internal fun computeMixSyncedTransitionProgress(
@@ -76,8 +76,9 @@ internal fun computeMixSyncedTransitionProgress(
     dspActive: Boolean,
     dspProgress: Float,
     enabled: Boolean,
+    isPlaying: Boolean = true,
 ): Float? {
-    if (!enabled || activeMix == null || activeMix.isLeadIn) return null
+    if (!enabled || !isPlaying || activeMix == null || activeMix.isLeadIn) return null
     if (activeMix.incomingTrackId.isNotEmpty() &&
         currentTrackId != null &&
         activeMix.incomingTrackId != currentTrackId
@@ -96,8 +97,8 @@ internal fun computeMixSyncedTransitionProgress(
 
 /**
  * Tracks live monotonic transition progress `[0f, 1f]` synchronized with the active
- * audio crossfade/DJ mix for [currentTrackId]. Freezes while paused and emits `null`
- * when no matching non-lead-in mix is active.
+ * audio crossfade/DJ mix for [currentTrackId]. Emits `null` when paused or when no
+ * matching non-lead-in mix is active so transitions finish cleanly instead of freezing.
  */
 @Composable
 internal fun rememberMixSyncedTransitionProgress(
@@ -114,6 +115,7 @@ internal fun rememberMixSyncedTransitionProgress(
         }
     }
     val matchesMix = enabled &&
+        isPlaying &&
         activeMix != null &&
         !activeMix.isLeadIn &&
         (activeMix.incomingTrackId.isEmpty() || activeMix.incomingTrackId == currentTrackId)
@@ -121,8 +123,14 @@ internal fun rememberMixSyncedTransitionProgress(
     val latestActiveMix by rememberUpdatedState(activeMix)
     val latestTrackId by rememberUpdatedState(currentTrackId)
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
 
-    fun evaluateMonotonic(mix: ActiveMixVisual?, trackId: String?, isEnabled: Boolean): Float? {
+    fun evaluateMonotonic(
+        mix: ActiveMixVisual?,
+        trackId: String?,
+        isEnabled: Boolean,
+        playing: Boolean,
+    ): Float? {
         val shaped = computeMixSyncedTransitionProgress(
             activeMix = mix,
             currentTrackId = trackId,
@@ -130,6 +138,7 @@ internal fun rememberMixSyncedTransitionProgress(
             dspActive = DjTelemetryBus.isTransitionActive,
             dspProgress = DjTelemetryBus.transitionProgress,
             enabled = isEnabled,
+            isPlaying = playing,
         ) ?: return null
         if (mix == null) return null
         if (mix.id != tracker.lastMixId) {
@@ -143,7 +152,7 @@ internal fun rememberMixSyncedTransitionProgress(
 
     val mixId = activeMix?.id
     val mixIsLeadIn = activeMix?.isLeadIn ?: true
-    remember(mixId, mixIsLeadIn, currentTrackId, enabled) {
+    remember(mixId, mixIsLeadIn, currentTrackId, isPlaying, enabled) {
         if (!matchesMix) {
             if (state.value != null) {
                 state.value = null
@@ -153,7 +162,7 @@ internal fun rememberMixSyncedTransitionProgress(
                 tracker.maxProgressForMix = 0f
             }
         } else {
-            val initial = evaluateMonotonic(activeMix, currentTrackId, enabled)
+            val initial = evaluateMonotonic(activeMix, currentTrackId, enabled, isPlaying)
             if (state.value != initial) {
                 state.value = initial
             }
@@ -166,20 +175,14 @@ internal fun rememberMixSyncedTransitionProgress(
             state.value = null
             return@LaunchedEffect
         }
-        if (!isPlaying) {
-            if (state.value == null || tracker.lastMixId != activeMix?.id) {
-                state.value = evaluateMonotonic(latestActiveMix, latestTrackId, latestEnabled)
-            }
-            return@LaunchedEffect
-        }
-        val first = evaluateMonotonic(latestActiveMix, latestTrackId, latestEnabled)
+        val first = evaluateMonotonic(latestActiveMix, latestTrackId, latestEnabled, latestIsPlaying)
         state.value = first
         if (first == null || first >= 1f) {
             return@LaunchedEffect
         }
         while (true) {
             withFrameNanos {
-                state.value = evaluateMonotonic(latestActiveMix, latestTrackId, latestEnabled)
+                state.value = evaluateMonotonic(latestActiveMix, latestTrackId, latestEnabled, latestIsPlaying)
             }
             val current = state.value
             if (current == null || current >= 1f) break

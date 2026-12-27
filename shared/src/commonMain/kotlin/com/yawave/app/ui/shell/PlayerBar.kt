@@ -459,9 +459,10 @@ fun DesktopPlayerBar(
                 activeMixVisual != null &&
                 !activeMixVisual.isLeadIn &&
                 (activeMixVisual.incomingTrackId.isEmpty() || activeMixVisual.incomingTrackId == track?.id)
-            if (mixMatches) {
+            val initialMixP = if (mixMatches) mixSyncProgressState.value else null
+            if (initialMixP != null) {
                 isDesktopBarMixDrivenSpin = true
-                desktopBarCoverSpinAnim.snapTo(mixSyncProgressState.value ?: 0f)
+                desktopBarCoverSpinAnim.snapTo(initialMixP)
             } else {
                 isDesktopBarMixDrivenSpin = false
                 desktopBarCoverSpinAnim.snapTo(0f)
@@ -484,6 +485,7 @@ fun DesktopPlayerBar(
                 desktopBarCoverSpinAnim.snapTo(syncP)
                 if (syncP >= 1f) {
                     isDesktopBarMixDrivenSpin = false
+                    desktopBarOutgoingCover = desktopBarIncomingCover
                 }
             }
         } else if (isDesktopBarMixDrivenSpin) {
@@ -496,6 +498,7 @@ fun DesktopPlayerBar(
             } else {
                 desktopBarCoverSpinAnim.snapTo(1f)
             }
+            desktopBarOutgoingCover = desktopBarIncomingCover
         }
     }
     LaunchedEffect(track?.id, track?.cover) {
