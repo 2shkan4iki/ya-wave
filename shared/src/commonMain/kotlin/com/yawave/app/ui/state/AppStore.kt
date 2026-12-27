@@ -131,6 +131,12 @@ import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
+import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
+import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
+import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
+import com.yawave.app.ui.shell.v2.FullscreenV2Settings
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.theme.CoverColorSampler
 import com.yawave.app.ui.theme.isNewYearSeasonNow
 import kotlin.concurrent.Volatile
@@ -351,6 +357,14 @@ class AppStore(
             notifyRecommendations = initialSettings.notifyRecommendations,
             notifyTrackSwitch = initialSettings.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = initialSettings.notificationsCheckIntervalMinutes,
+            devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
+            fullscreenV2Settings = FullscreenV2Settings(
+                stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
+                fxMode = FullscreenV2FxMode.fromStorageKey(initialSettings.fullscreenV2FxMode),
+                dockDensity = FullscreenV2DockDensity.fromStorageKey(initialSettings.fullscreenV2DockDensity),
+                panelLayout = FullscreenV2PanelLayout.fromStorageKey(initialSettings.fullscreenV2PanelLayout),
+                switcherStyle = FullscreenV2SwitcherStyle.fromStorageKey(initialSettings.fullscreenV2SwitcherStyle),
+            ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
                 ?: initialAccount?.account?.login.orEmpty(),
@@ -388,6 +402,8 @@ class AppStore(
     val mediaTimeline: StateFlow<MediaTimelineState> = _mediaTimeline.asStateFlow()
     private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
+
+    val trackProfiles: StateFlow<Map<String, TrackAudioProfile>> get() = trackProfileCache
     private val settingsWriteMutex = Mutex()
     internal val strings: com.yawave.app.ui.i18n.AppStrings
         get() = com.yawave.app.ui.i18n.stringsForLang(_state.value.lang)
@@ -1046,6 +1062,12 @@ class AppStore(
             notifyRecommendations = st.notifyRecommendations,
             notifyTrackSwitch = st.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = st.notificationsCheckIntervalMinutes,
+            devNewFullscreenPlayer = st.devNewFullscreenPlayer,
+            fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
+            fullscreenV2FxMode = st.fullscreenV2Settings.fxMode.storageKey,
+            fullscreenV2DockDensity = st.fullscreenV2Settings.dockDensity.storageKey,
+            fullscreenV2PanelLayout = st.fullscreenV2Settings.panelLayout.storageKey,
+            fullscreenV2SwitcherStyle = st.fullscreenV2Settings.switcherStyle.storageKey,
         )
     }
 
@@ -2051,6 +2073,12 @@ class AppStore(
     fun setDevDisableProgressiveBlur(enabled: Boolean) = settingsController.setDevDisableProgressiveBlur(enabled)
     fun setDevFullscreenCoverSpin(enabled: Boolean) = settingsController.setDevFullscreenCoverSpin(enabled)
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
+    fun setDevNewFullscreenPlayer(enabled: Boolean) = settingsController.setDevNewFullscreenPlayer(enabled)
+    fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
+    fun setFullscreenV2FxMode(mode: FullscreenV2FxMode) = settingsController.setFullscreenV2FxMode(mode)
+    fun setFullscreenV2DockDensity(density: FullscreenV2DockDensity) = settingsController.setFullscreenV2DockDensity(density)
+    fun setFullscreenV2PanelLayout(layout: FullscreenV2PanelLayout) = settingsController.setFullscreenV2PanelLayout(layout)
+    fun setFullscreenV2SwitcherStyle(style: FullscreenV2SwitcherStyle) = settingsController.setFullscreenV2SwitcherStyle(style)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()

@@ -24,6 +24,11 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
+import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
+import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1263,6 +1268,36 @@ internal class SettingsController(
 
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) {
         store._state.update { it.copy(devFullscreenCoverSpinAttachedControls = enabled) }
+    }
+
+    fun setDevNewFullscreenPlayer(enabled: Boolean) {
+        store._state.update { it.copy(devNewFullscreenPlayer = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2FxMode(mode: FullscreenV2FxMode) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(fxMode = mode)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2DockDensity(density: FullscreenV2DockDensity) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(dockDensity = density)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2PanelLayout(layout: FullscreenV2PanelLayout) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(panelLayout = layout)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2SwitcherStyle(style: FullscreenV2SwitcherStyle) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(switcherStyle = style)) }
+        store.persistSettingsNow()
     }
 
     fun reopenOnboarding() {

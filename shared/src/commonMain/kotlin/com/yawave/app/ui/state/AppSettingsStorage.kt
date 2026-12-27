@@ -10,6 +10,11 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
+import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
+import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -176,6 +181,12 @@ data class PersistedSettings(
     val notifyRecommendations: Boolean = false,
     val notifyTrackSwitch: Boolean = true,
     val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
+    val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
+    val fullscreenV2FxMode: String = FullscreenV2FxMode.Wave.storageKey,
+    val fullscreenV2DockDensity: String = FullscreenV2DockDensity.Balanced.storageKey,
+    val fullscreenV2PanelLayout: String = FullscreenV2PanelLayout.CenterStage.storageKey,
+    val fullscreenV2SwitcherStyle: String = FullscreenV2SwitcherStyle.Popover.storageKey,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -214,6 +225,11 @@ data class PersistedSettings(
         offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
+        fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
+        fullscreenV2FxMode = FullscreenV2FxMode.fromStorageKey(fullscreenV2FxMode).storageKey,
+        fullscreenV2DockDensity = FullscreenV2DockDensity.fromStorageKey(fullscreenV2DockDensity).storageKey,
+        fullscreenV2PanelLayout = FullscreenV2PanelLayout.fromStorageKey(fullscreenV2PanelLayout).storageKey,
+        fullscreenV2SwitcherStyle = FullscreenV2SwitcherStyle.fromStorageKey(fullscreenV2SwitcherStyle).storageKey,
     )
 
     fun parsedRepeatMode(): RepeatMode =

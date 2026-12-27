@@ -53,6 +53,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import com.yawave.app.ui.shell.v2.FullscreenPlayerV2
+import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -1065,7 +1067,84 @@ fun AppShell(
                     scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f)
             },
         ) {
-            FullscreenPlayer(
+            if (state.devNewFullscreenPlayer) {
+                FullscreenPlayerV2(
+                    player = state.player,
+                    narrow = narrow,
+                    settings = state.fullscreenV2Settings,
+                    onSettingsChange = { updated: FullscreenV2Settings ->
+                        val cur = state.fullscreenV2Settings
+                        if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
+                        if (updated.fxMode != cur.fxMode) store.setFullscreenV2FxMode(updated.fxMode)
+                        if (updated.dockDensity != cur.dockDensity) store.setFullscreenV2DockDensity(updated.dockDensity)
+                        if (updated.panelLayout != cur.panelLayout) store.setFullscreenV2PanelLayout(updated.panelLayout)
+                        if (updated.switcherStyle != cur.switcherStyle) store.setFullscreenV2SwitcherStyle(updated.switcherStyle)
+                    },
+                    likedTrackIds = state.likedTrackIds,
+                    dislikedTrackIds = state.dislikedTrackIds,
+                    likedArtistIds = state.likedArtistIds,
+                    ownPlaylists = ownPlaylists,
+                    blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
+                    beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
+                    pulseSharpness = state.playerPulseSharpness,
+                    waveFps = state.waveFps,
+                    activeMixVisual = state.activeMixVisual,
+                    mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                    playerVideoClips = state.playerVideoClips && !state.effectiveLightMode,
+                    api = store.api,
+                    offlineMode = state.offlineMode,
+                    trackProfilesFlow = store.trackProfiles,
+                    transitionStartFraction = transitionStartFraction,
+                    positionSecFlow = store.playbackPositionSec,
+                    cloudSync = state.cloudSync,
+                    onClose = { store.setFullscreen(false) },
+                    onTogglePlay = store::togglePlayPause,
+                    onPrev = store::prevTrack,
+                    onPrevForce = { store.prevTrack(force = true) },
+                    onNext = store::nextTrack,
+                    onSeek = store::seekTo,
+                    onVolumeChange = { vol -> store.setVolume(vol) },
+                    onToggleMute = store::toggleMute,
+                    onToggleLike = store::toggleLike,
+                    onToggleDislike = store::toggleDislike,
+                    onToggleLikeArtist = store::toggleLikeArtist,
+                    onToggleShuffle = store::toggleShuffle,
+                    onCycleRepeat = store::cycleRepeat,
+                    onSelectSidePanel = { panel -> store.toggleSidePanel(panel) },
+                    onSelectQueueIndex = store::selectQueueIndex,
+                    onOpenAlbum = { _, _ ->
+                        state.player.currentTrack?.let(store::onTrackTitleClick)
+                    },
+                    onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                    onStartTrackWave = { track ->
+                        store.startTrackWave(track)
+                        store.setFullscreen(false)
+                    },
+                    onAddToPlaylist = store::addTrackToPlaylist,
+                    onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                    onOpenSoundSettings = { store.openModal(ActiveModal.SoundSettings) },
+                    onOpenTrackAbout = { track ->
+                        store.setFullscreen(false)
+                        store.openTrackInfoPanel(track)
+                    },
+                    onShareTrack = shareTrackAction,
+                    onStartSleepTimer = store::startSleepTimer,
+                    onCancelSleepTimer = store::cancelSleepTimer,
+                    onGetCachedArtistBrief = store::cachedArtistBrief,
+                    onFetchArtistBrief = store::fetchArtistBrief,
+                    onTakeOverHere = store.cloudSyncController::takeOverPlaybackHere,
+                    onTransferTo = store.cloudSyncController::transferPlaybackTo,
+                    onDeviceVolumeChange = store.cloudSyncController::setDeviceVolume,
+                    onTogglePrivateGroup = store::setCloudSyncPrivateGroup,
+                    onReconnectSync = store.cloudSyncController::reconnectNow,
+                    onOpenSyncSettings = {
+                        store.setFullscreen(false)
+                        store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
+                    },
+                    onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
+                )
+            } else {
+                FullscreenPlayer(
                 player = state.player,
                 narrow = narrow,
                 likedTrackIds = state.likedTrackIds,
@@ -1135,6 +1214,7 @@ fun AppShell(
                 api = store.api,
                 offlineMode = state.offlineMode,
             )
+            }
         }
 
         var lastNarrowTrackPanel by remember { mutableStateOf(state.trackInfoPanel) }

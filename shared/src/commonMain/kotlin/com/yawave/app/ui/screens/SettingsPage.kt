@@ -102,6 +102,11 @@ import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.cloudSyncStatusDotColor
 import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
+import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
+import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
+import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
@@ -2556,6 +2561,77 @@ internal fun DevToolsSettingsContent(
             enabled = state.devFullscreenCoverSpin,
             onClick = { store.setDevFullscreenCoverSpinAttachedControls(!state.devFullscreenCoverSpinAttachedControls) },
         )
+
+        SettingItemRow(
+            title = strings.settingsDevNewFullscreenPlayer,
+            description = strings.settingsDevNewFullscreenPlayerDesc,
+            toggle = true,
+            checked = state.devNewFullscreenPlayer,
+            onClick = { store.setDevNewFullscreenPlayer(!state.devNewFullscreenPlayer) },
+        )
+
+        if (state.devNewFullscreenPlayer) {
+            val fsV2 = state.fullscreenV2Settings
+            val stageOptions = remember(strings) {
+                listOf(strings.fsV2StageFluidGlass, strings.fsV2StageCinematic)
+            }
+            SettingChipRow(
+                title = strings.fsV2StageStyle,
+                options = stageOptions,
+                selectedIndex = fsV2.stageStyle.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2StageStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2StageStyle)
+                },
+            )
+
+            val fxOptions = remember(strings) {
+                listOf(strings.fsV2FxCalm, strings.fsV2FxWave, strings.fsV2FxStage)
+            }
+            SettingChipRow(
+                title = strings.fsV2FxMode,
+                options = fxOptions,
+                selectedIndex = fsV2.fxMode.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2FxMode.entries.getOrNull(idx)?.let(store::setFullscreenV2FxMode)
+                },
+            )
+
+            val dockOptions = remember(strings) {
+                listOf(strings.fsV2DockMinimal, strings.fsV2DockBalanced, strings.fsV2DockRich)
+            }
+            SettingChipRow(
+                title = strings.fsV2DockDensity,
+                options = dockOptions,
+                selectedIndex = fsV2.dockDensity.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2DockDensity.entries.getOrNull(idx)?.let(store::setFullscreenV2DockDensity)
+                },
+            )
+
+            val layoutOptions = remember(strings) {
+                listOf(strings.fsV2LayoutCenter, strings.fsV2LayoutSplit, strings.fsV2LayoutSheet)
+            }
+            SettingChipRow(
+                title = strings.fsV2PanelLayout,
+                options = layoutOptions,
+                selectedIndex = fsV2.panelLayout.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2PanelLayout.entries.getOrNull(idx)?.let(store::setFullscreenV2PanelLayout)
+                },
+            )
+
+            val switcherOptions = remember(strings) {
+                listOf(strings.fsV2SwitcherPopover, strings.fsV2SwitcherTopChips)
+            }
+            SettingChipRow(
+                title = strings.fsV2SwitcherStyle,
+                options = switcherOptions,
+                selectedIndex = fsV2.switcherStyle.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2SwitcherStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2SwitcherStyle)
+                },
+            )
+        }
 
         SettingItemRow(
             title = strings.settingsDevToolsReopenOnboarding,

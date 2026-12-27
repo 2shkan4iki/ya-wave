@@ -38,6 +38,7 @@ import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.theme.ColorExtractor
 
 enum class RepeatMode { Off, All, One }
@@ -503,6 +504,8 @@ data class AppUiState(
     val devDisableProgressiveBlur: Boolean = false,
     val devFullscreenCoverSpin: Boolean = false,
     val devFullscreenCoverSpinAttachedControls: Boolean = false,
+    val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2Settings: FullscreenV2Settings = FullscreenV2Settings(),
     val devLastActionMessage: String? = null,
 ) {
     val showOfflineModePrompt: Boolean
