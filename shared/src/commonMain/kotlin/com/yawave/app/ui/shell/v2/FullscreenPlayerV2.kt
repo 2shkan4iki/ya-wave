@@ -1,6 +1,8 @@
 package com.yawave.app.ui.shell.v2
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -80,11 +82,13 @@ fun FullscreenPlayerV2(
     ownPlaylists: List<Playlist> = emptyList(),
     blurredBg: Boolean = true,
     beatPulse: Boolean = true,
+    coverShake: Boolean = false,
     pulseSharpness: Int = 55,
     waveFps: Int = 60,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     playerVideoClips: Boolean = false,
+    fullscreenCoverSpinEnabled: Boolean = false,
     api: YaMusicApi? = null,
     offlineMode: Boolean = false,
     trackProfilesFlow: StateFlow<Map<String, TrackAudioProfile>> = remember { MutableStateFlow(emptyMap()) },
@@ -181,9 +185,9 @@ fun FullscreenPlayerV2(
     }
     val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
 
-    val fxAudioReactive = !lightMode && settings.fxMode != FullscreenV2FxMode.Calm
+    val beatActive = beatPulse && !lightMode && settings.fxMode != FullscreenV2FxMode.Calm
     val beatLevelState = rememberBeatLevelState(
-        active = (beatPulse || fxAudioReactive) && !lightMode,
+        active = beatActive,
         isPlaying = player.isPlaying,
         sharpnessPercent = pulseSharpness,
         targetFps = waveFps,
@@ -196,7 +200,6 @@ fun FullscreenPlayerV2(
 
     val lyricsDimTarget = if (
         player.sidePanel == PlayerSidePanel.Lyrics &&
-        settings.panelLayout != FullscreenV2PanelLayout.Sheet &&
         (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading)
     ) {
         1f
@@ -217,7 +220,8 @@ fun FullscreenPlayerV2(
             stageStyle = settings.stageStyle,
             fxMode = settings.fxMode,
             isPlaying = player.isPlaying,
-            beatLevelProvider = { if (fxAudioReactive) beatLevelState.value else 0f },
+            beatPulseEnabled = beatActive,
+            beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },
             auraClockProvider = { auraTimeState.value },
             trackRgbColor = track?.color,
             videoClipUrl = activeClipUrl,
@@ -236,10 +240,8 @@ fun FullscreenPlayerV2(
                 onSettingsChange = onSettingsChange,
                 artworkState = artworkState,
                 audioProfile = audioProfile,
-                beatLevelProvider = { if (fxAudioReactive) beatLevelState.value else 0f },
-                videoClipUrl = activeClipUrl,
-                playerVideoClips = playerVideoClips,
-                offlineMode = offlineMode,
+                beatPulseEnabled = beatActive,
+                beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },
                 likedTrackIds = likedTrackIds,
                 dislikedTrackIds = dislikedTrackIds,
                 likedArtistIds = likedArtistIds,
@@ -292,10 +294,11 @@ fun FullscreenPlayerV2(
                 onSettingsChange = onSettingsChange,
                 artworkState = artworkState,
                 audioProfile = audioProfile,
-                beatLevelProvider = { if (fxAudioReactive) beatLevelState.value else 0f },
-                videoClipUrl = activeClipUrl,
-                playerVideoClips = playerVideoClips,
-                offlineMode = offlineMode,
+                coverShake = coverShake,
+                beatPulseEnabled = beatActive,
+                fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+                pulseSharpness = pulseSharpness,
+                beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },
                 likedTrackIds = likedTrackIds,
                 dislikedTrackIds = dislikedTrackIds,
                 likedArtistIds = likedArtistIds,
@@ -344,8 +347,8 @@ fun FullscreenPlayerV2(
         // Frosted-glass Sleep Timer dialog for Desktop V2
         AnimatedVisibility(
             visible = !narrow && showDesktopSleepTimerDialog,
-            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.94f),
-            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.96f),
+            enter = if (lightMode) EnterTransition.None else fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.94f),
+            exit = if (lightMode) ExitTransition.None else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.96f),
             modifier = Modifier.fillMaxSize(),
         ) {
             V2DesktopSleepTimerOverlay(

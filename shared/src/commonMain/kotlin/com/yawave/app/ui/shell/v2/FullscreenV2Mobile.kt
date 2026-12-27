@@ -2,12 +2,15 @@ package com.yawave.app.ui.shell.v2
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -104,6 +107,7 @@ import com.yawave.app.ui.shell.computeMobileHeroSwipeCornerRadiusDp
 import com.yawave.app.ui.shell.evaluateMobileCoverCarouselSlot
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
+import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveTrackSwipe
 import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.state.CloudSyncUiState
@@ -112,8 +116,6 @@ import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
-import com.yawave.app.ui.wave.WaveClipVideoSurface
-import com.yawave.app.ui.wave.rememberWaveClipFrame
 import kotlin.math.abs
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -125,10 +127,8 @@ internal fun FullscreenV2MobileView(
     onSettingsChange: (FullscreenV2Settings) -> Unit,
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
+    beatPulseEnabled: Boolean = true,
     beatLevelProvider: () -> Float,
-    videoClipUrl: String?,
-    playerVideoClips: Boolean,
-    offlineMode: Boolean,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
     likedArtistIds: Set<String>,
@@ -186,6 +186,9 @@ internal fun FullscreenV2MobileView(
     val accentColor = artworkState.readableAccent
     val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
     val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.68f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
+    val effectiveBeatLevelProvider: () -> Float = {
+        if (beatPulseEnabled && !lightMode) beatLevelProvider() else 0f
+    }
     val onSeekSec: (Float) -> Unit = { targetSec ->
         if (player.durationSec > 0f) {
             onSeek(v2SecondsToSeekFraction(targetSec, player.durationSec))
@@ -200,42 +203,27 @@ internal fun FullscreenV2MobileView(
     var showGlassSheet by remember { mutableStateOf(false) }
     var activeSheetTab by remember { mutableStateOf(FullscreenV2SheetTab.Queue) }
 
-    val sheetAvailableTabs = remember(settings.panelLayout) {
-        if (settings.panelLayout == FullscreenV2PanelLayout.Sheet) {
-            listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Lyrics, FullscreenV2SheetTab.Info)
-        } else {
-            listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Info)
-        }
+    val sheetAvailableTabs = remember {
+        listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Info)
     }
 
-    // Keep activeSheetTab valid when panelLayout changes
-    LaunchedEffect(sheetAvailableTabs) {
-        if (activeSheetTab !in sheetAvailableTabs) {
-            activeSheetTab = sheetAvailableTabs.first()
-        }
-    }
-
-    // Sync external sidePanel state with V2 sheet & overlay
-    LaunchedEffect(player.sidePanel, settings.panelLayout) {
+    // Sync external sidePanel state with V2 sheet & lyrics overlay
+    LaunchedEffect(player.sidePanel) {
         when (player.sidePanel) {
             PlayerSidePanel.Queue -> {
                 activeSheetTab = FullscreenV2SheetTab.Queue
                 showGlassSheet = true
             }
             PlayerSidePanel.Lyrics -> {
-                if (settings.panelLayout == FullscreenV2PanelLayout.Sheet) {
-                    activeSheetTab = FullscreenV2SheetTab.Lyrics
-                    showGlassSheet = true
-                } else {
-                    showGlassSheet = false
-                }
+                showGlassSheet = false
             }
             else -> Unit
         }
     }
 
-    val isLyricsOverlayActive = player.sidePanel == PlayerSidePanel.Lyrics &&
-        settings.panelLayout != FullscreenV2PanelLayout.Sheet
+    val lyricsOverlayActive = player.sidePanel == PlayerSidePanel.Lyrics
+    val hasLyrics = hasAvailableLyricsContent(player.lyrics)
+    val lyricsButtonEnabled = track != null && (hasLyrics || player.lyricsLoading || lyricsOverlayActive)
 
     fun selectSidePanelIdempotent(target: PlayerSidePanel) {
         if (player.sidePanel != target) {
@@ -251,12 +239,8 @@ internal fun FullscreenV2MobileView(
         showGlassSheet = true
         when (tab) {
             FullscreenV2SheetTab.Queue -> selectSidePanelIdempotent(PlayerSidePanel.Queue)
-            FullscreenV2SheetTab.Lyrics -> selectSidePanelIdempotent(PlayerSidePanel.Lyrics)
             FullscreenV2SheetTab.Info -> {
-                if (
-                    player.sidePanel == PlayerSidePanel.Queue ||
-                    (player.sidePanel == PlayerSidePanel.Lyrics && settings.panelLayout == FullscreenV2PanelLayout.Sheet)
-                ) {
+                if (player.sidePanel == PlayerSidePanel.Queue) {
                     selectSidePanelIdempotent(PlayerSidePanel.None)
                 }
             }
@@ -265,33 +249,22 @@ internal fun FullscreenV2MobileView(
 
     val closeGlassSheet: () -> Unit = {
         showGlassSheet = false
-        if (
-            player.sidePanel == PlayerSidePanel.Queue ||
-            (player.sidePanel == PlayerSidePanel.Lyrics && settings.panelLayout == FullscreenV2PanelLayout.Sheet)
-        ) {
+        if (player.sidePanel == PlayerSidePanel.Queue) {
             selectSidePanelIdempotent(PlayerSidePanel.None)
         }
     }
 
     val toggleLyrics: () -> Unit = {
-        if (settings.panelLayout == FullscreenV2PanelLayout.Sheet) {
-            if (showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Lyrics) {
-                closeGlassSheet()
-            } else {
-                openSheetOnTab(FullscreenV2SheetTab.Lyrics)
-            }
-        } else {
-            showGlassSheet = false
-            if (player.sidePanel == PlayerSidePanel.Lyrics) {
-                selectSidePanelIdempotent(PlayerSidePanel.None)
-            } else {
-                selectSidePanelIdempotent(PlayerSidePanel.Lyrics)
-            }
+        showGlassSheet = false
+        if (lyricsOverlayActive) {
+            selectSidePanelIdempotent(PlayerSidePanel.None)
+        } else if (lyricsButtonEnabled) {
+            selectSidePanelIdempotent(PlayerSidePanel.Lyrics)
         }
     }
 
     // Reset horizontal swipe cleanly if lyrics/sheet mode toggles mid-gesture
-    LaunchedEffect(isLyricsOverlayActive, showGlassSheet, showStudioPopover) {
+    LaunchedEffect(lyricsOverlayActive, showGlassSheet, showStudioPopover) {
         if (coverSwipeController.isDragging || coverSwipeController.isCommitting) {
             coverSwipeController.resetImmediate()
             coverSwipeController.offsetX.snapTo(0f)
@@ -339,6 +312,9 @@ internal fun FullscreenV2MobileView(
 
     // Programmatic Prev / Next with rapid-tap safety & cover commit handoff
     val handleProgrammaticPrev: () -> Unit = {
+        val canSwitchToPrevTrack = prevTrack != null &&
+            prevTrack.id != track?.id &&
+            positionSecFlow.value <= 3f
         if (coverSwipeController.isCommitting) {
             coverSwipeController.interruptCommit()
             coroutineScope.launch {
@@ -346,25 +322,24 @@ internal fun FullscreenV2MobileView(
                     coverSwipeController.offsetX.snapTo(0f)
                 }
             }
-            onSwipeCommitCoverUrl(prevCoverUrl)
+            if (canSwitchToPrevTrack) {
+                onSwipeCommitCoverUrl(prevCoverUrl)
+            } else {
+                onSwipeCommitCoverUrl(null)
+            }
             onPrev()
-        } else if (
-            !lightMode &&
-            prevTrack != null &&
-            prevTrack.id != track?.id &&
-            positionSecFlow.value <= 3f &&
-            stageWidthPx > 1f
-        ) {
+        } else if (!lightMode && canSwitchToPrevTrack && stageWidthPx > 1f) {
             coroutineScope.launch {
                 onSwipeCommitCoverUrl(prevCoverUrl)
-                if (
-                    coverSwipeController.animateProgrammaticSwitch(
-                        direction = TrackSwipeDirection.Prev,
-                        pageWidthPx = stageWidthPx,
-                        currentTrackId = track?.id,
-                    )
-                ) {
+                val committed = coverSwipeController.animateProgrammaticSwitch(
+                    direction = TrackSwipeDirection.Prev,
+                    pageWidthPx = stageWidthPx,
+                    currentTrackId = track?.id,
+                )
+                if (committed) {
                     onPrev()
+                } else if (!coverSwipeController.isCommitting) {
+                    onSwipeCommitCoverUrl(null)
                 }
             }
         } else {
@@ -390,14 +365,15 @@ internal fun FullscreenV2MobileView(
         ) {
             coroutineScope.launch {
                 onSwipeCommitCoverUrl(nextCoverUrl)
-                if (
-                    coverSwipeController.animateProgrammaticSwitch(
-                        direction = TrackSwipeDirection.Next,
-                        pageWidthPx = stageWidthPx,
-                        currentTrackId = track?.id,
-                    )
-                ) {
+                val committed = coverSwipeController.animateProgrammaticSwitch(
+                    direction = TrackSwipeDirection.Next,
+                    pageWidthPx = stageWidthPx,
+                    currentTrackId = track?.id,
+                )
+                if (committed) {
                     onNext()
+                } else if (!coverSwipeController.isCommitting) {
+                    onSwipeCommitCoverUrl(null)
                 }
             }
         } else {
@@ -410,7 +386,7 @@ internal fun FullscreenV2MobileView(
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
     val maxDismissDragPx = with(density) { 360.dp.toPx() }
     val currentOnClose by rememberUpdatedState(onClose)
-    val canDragDismiss by rememberUpdatedState(!hasAnyModalOpen && !isLyricsOverlayActive)
+    val canDragDismiss by rememberUpdatedState(!hasAnyModalOpen && !lyricsOverlayActive)
 
     val verticalDismissModifier = Modifier.pointerInput(dismissOffsetY, dismissThresholdPx, maxDismissDragPx) {
         awaitEachGesture {
@@ -528,8 +504,7 @@ internal fun FullscreenV2MobileView(
 
     val hasYnisonButton = cloudSync.devices.isNotEmpty() || cloudSync.isRemoteControlling
     val remoteActiveDevice = cloudSync.activeDevice
-    val showBpmBadge = settings.fxMode == FullscreenV2FxMode.Stage ||
-        settings.dockDensity == FullscreenV2DockDensity.Rich
+    val showBpmBadge = settings.dockDensity == FullscreenV2DockDensity.Rich
 
     Box(
         modifier = modifier
@@ -570,67 +545,57 @@ internal fun FullscreenV2MobileView(
                     accentColor = accentColor,
                 )
 
-                if (settings.switcherStyle == FullscreenV2SwitcherStyle.TopChips) {
-                    V2TopModeChipsRow(
-                        settings = settings,
-                        onSettingsChange = onSettingsChange,
-                        accentColor = accentColor,
-                        isDarkStage = isDarkStage,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val formatBadge = visibleV2FormatLabel(player.formatLabel)
-                        if (showBpmBadge) {
-                            V2BpmTelemetryBadge(
-                                visible = true,
-                                isPlaying = player.isPlaying,
-                                accentColor = accentColor,
-                                fallbackBpm = audioProfile?.bpm,
-                                isDarkStage = isDarkStage,
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val formatBadge = visibleV2FormatLabel(player.formatLabel)
+                    if (showBpmBadge) {
+                        V2BpmTelemetryBadge(
+                            visible = true,
+                            isPlaying = player.isPlaying,
+                            accentColor = accentColor,
+                            fallbackBpm = audioProfile?.bpm,
+                            isDarkStage = isDarkStage,
+                        )
+                    } else if (formatBadge != null) {
+                        V2GlassSurface(
+                            shape = RoundedCornerShape(999.dp),
+                            isDarkStage = isDarkStage,
+                            accentColor = accentColor,
+                        ) {
+                            Text(
+                                text = formatBadge,
+                                color = inkPrimary.copy(alpha = 0.86f),
+                                fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
-                        } else if (formatBadge != null) {
-                            V2GlassSurface(
-                                shape = RoundedCornerShape(999.dp),
-                                isDarkStage = isDarkStage,
-                                accentColor = accentColor,
-                            ) {
-                                Text(
-                                    text = formatBadge,
-                                    color = inkPrimary.copy(alpha = 0.86f),
-                                    fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
                         }
                     }
+                }
 
-                    V2GlassPillButton(
-                        onClick = { showStudioPopover = !showStudioPopover },
-                        active = showStudioPopover,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                    ) {
-                        YaIcon(
-                            icon = YaIconId.Settings,
-                            size = 15.dp,
-                            tint = if (showStudioPopover) accentColor else inkPrimary.copy(alpha = 0.90f),
-                        )
-                        Text(
-                            text = strings.fsV2StudioTitle,
-                            color = inkPrimary.copy(alpha = 0.92f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
+                V2GlassPillButton(
+                    onClick = { showStudioPopover = !showStudioPopover },
+                    active = showStudioPopover,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    YaIcon(
+                        icon = YaIconId.Settings,
+                        size = 15.dp,
+                        tint = if (showStudioPopover) accentColor else inkPrimary.copy(alpha = 0.90f),
+                    )
+                    Text(
+                        text = strings.fsV2StudioTitle,
+                        color = inkPrimary.copy(alpha = 0.92f),
+                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
                 }
 
                 if (settings.dockDensity == FullscreenV2DockDensity.Minimal) {
@@ -640,10 +605,16 @@ internal fun FullscreenV2MobileView(
                         contentDescription = strings.lyrics,
                         size = 38.dp,
                         iconSize = 18.dp,
-                        active = isLyricsOverlayActive ||
-                            (showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Lyrics),
+                        enabled = lyricsButtonEnabled,
+                        active = lyricsOverlayActive,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
+                        tint = when {
+                            !lyricsButtonEnabled -> inkMuted.copy(alpha = 0.72f)
+                            lyricsOverlayActive -> accentColor
+                            isDarkStage -> Color.White.copy(alpha = 0.92f)
+                            else -> inkPrimary
+                        },
                     )
                     V2GlassIconButton(
                         onClick = { openSheetOnTab(FullscreenV2SheetTab.Queue) },
@@ -651,7 +622,7 @@ internal fun FullscreenV2MobileView(
                         contentDescription = strings.queue,
                         size = 38.dp,
                         iconSize = 18.dp,
-                        active = showGlassSheet && activeSheetTab != FullscreenV2SheetTab.Lyrics,
+                        active = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Queue,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
                     )
@@ -725,7 +696,33 @@ internal fun FullscreenV2MobileView(
                 )
             }
 
-            // 2. Interactive 1:1 Hero Stage OR Lyrics Overlay
+            // 2. Interactive 1:1 Hero Stage (FluidGlass / Cinematic) OR Lyrics Overlay
+            val fluidStageWeight by animateFloatAsState(
+                targetValue = if (settings.stageStyle == FullscreenV2StageStyle.FluidGlass) 1f else 0f,
+                animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                label = "v2MobileFluidStageWeight",
+            )
+            val cinematicStageWeight = (1f - fluidStageWeight).coerceIn(0f, 1f)
+            val heroAlphaTarget = when {
+                lyricsOverlayActive && settings.lyricsFullscreen -> 0f
+                lyricsOverlayActive -> 0.16f
+                else -> 1f
+            }
+            val heroScaleTarget = when {
+                lyricsOverlayActive && settings.lyricsFullscreen -> 0.90f
+                lyricsOverlayActive -> 0.94f
+                else -> 1f
+            }
+            val heroDimAlpha by animateFloatAsState(
+                targetValue = heroAlphaTarget,
+                animationSpec = if (lightMode) snap() else tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "v2MobileHeroDimAlpha",
+            )
+            val heroScale by animateFloatAsState(
+                targetValue = heroScaleTarget,
+                animationSpec = if (lightMode) snap() else tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                label = "v2MobileHeroScale",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -734,45 +731,89 @@ internal fun FullscreenV2MobileView(
                     .then(verticalDismissModifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Crossfade(
-                    targetState = isLyricsOverlayActive,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                    label = "v2MobileStageLyricsCrossfade",
-                ) { showLyrics ->
-                    if (showLyrics) {
-                        V2MobileLyricsOverlaySlot(
-                            player = player,
-                            fxMode = settings.fxMode,
-                            centered = settings.panelLayout == FullscreenV2PanelLayout.CenterStage,
-                            accentColor = accentColor,
-                            beatLevelProvider = beatLevelProvider,
-                            isDarkStage = isDarkStage,
-                            positionSecFlow = positionSecFlow,
-                            onSeekSec = onSeekSec,
-                            swipeModifier = sharedInteractiveSwipeModifier,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                if (fluidStageWeight > 0.005f && heroDimAlpha > 0.005f) {
+                    V2MobileHeroStage(
+                        track = track,
+                        prevTrack = prevTrack,
+                        nextTrack = nextTrack,
+                        prevCoverUrl = prevCoverUrl,
+                        nextCoverUrl = nextCoverUrl,
+                        artworkState = artworkState,
+                        coverSwipeController = coverSwipeController,
+                        stageWidthPx = stageWidthPx,
+                        swipeModifier = if (
+                            !lyricsOverlayActive &&
+                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass
+                        ) {
+                            sharedInteractiveSwipeModifier
+                        } else {
+                            Modifier
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = (fluidStageWeight * heroDimAlpha).coerceIn(0f, 1f)
+                                val sc = heroScale * (0.94f + 0.06f * fluidStageWeight)
+                                scaleX = sc
+                                scaleY = sc
+                            },
+                    )
+                }
+
+                if (cinematicStageWeight > 0.005f && !lyricsOverlayActive) {
+                    V2MobileCinematicSwipeZone(
+                        track = track,
+                        prevTrack = prevTrack,
+                        nextTrack = nextTrack,
+                        prevCoverUrl = prevCoverUrl,
+                        nextCoverUrl = nextCoverUrl,
+                        artworkState = artworkState,
+                        coverSwipeController = coverSwipeController,
+                        stageWidthPx = stageWidthPx,
+                        swipeModifier = if (
+                            !lyricsOverlayActive &&
+                            settings.stageStyle == FullscreenV2StageStyle.Cinematic
+                        ) {
+                            sharedInteractiveSwipeModifier
+                        } else {
+                            Modifier
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = cinematicStageWeight },
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = lyricsOverlayActive,
+                    enter = if (lightMode) {
+                        EnterTransition.None
                     } else {
-                        V2MobileHeroStage(
-                            track = track,
-                            prevTrack = prevTrack,
-                            nextTrack = nextTrack,
-                            prevCoverUrl = prevCoverUrl,
-                            nextCoverUrl = nextCoverUrl,
-                            artworkState = artworkState,
-                            stageStyle = settings.stageStyle,
-                            fxMode = settings.fxMode,
-                            isPlaying = player.isPlaying,
-                            beatLevelProvider = beatLevelProvider,
-                            videoClipUrl = videoClipUrl,
-                            playerVideoClips = playerVideoClips,
-                            offlineMode = offlineMode,
-                            coverSwipeController = coverSwipeController,
-                            stageWidthPx = stageWidthPx,
-                            swipeModifier = sharedInteractiveSwipeModifier,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                        fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                            scaleIn(tween(300, easing = FastOutSlowInEasing), initialScale = 0.96f) +
+                            slideInVertically(tween(300, easing = FastOutSlowInEasing)) { (it * 0.05f).toInt() }
+                    },
+                    exit = if (lightMode) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleOut(tween(200, easing = FastOutSlowInEasing), targetScale = 0.97f) +
+                            slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { (it * 0.04f).toInt() }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    V2MobileLyricsOverlaySlot(
+                        player = player,
+                        fxMode = settings.fxMode,
+                        centered = settings.lyricsFullscreen,
+                        accentColor = accentColor,
+                        beatLevelProvider = effectiveBeatLevelProvider,
+                        isDarkStage = isDarkStage,
+                        positionSecFlow = positionSecFlow,
+                        onSeekSec = onSeekSec,
+                        swipeModifier = sharedInteractiveSwipeModifier,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
 
@@ -803,16 +844,17 @@ internal fun FullscreenV2MobileView(
                 track = track,
                 nextTrack = nextTrack,
                 settings = settings,
+                dominantColor = artworkState.dominantColor,
                 audioProfile = audioProfile,
-                beatLevelProvider = beatLevelProvider,
+                beatLevelProvider = effectiveBeatLevelProvider,
                 transitionStartFraction = transitionStartFraction,
                 positionSecFlow = positionSecFlow,
                 accentColor = accentColor,
                 isDarkStage = isDarkStage,
                 inkPrimary = inkPrimary,
                 inkMuted = inkMuted,
-                isLyricsActive = isLyricsOverlayActive ||
-                    (showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Lyrics),
+                isLyricsActive = lyricsOverlayActive,
+                lyricsEnabled = lyricsButtonEnabled,
                 isSheetOpen = showGlassSheet,
                 onSeek = onSeek,
                 onTogglePlay = onTogglePlay,
@@ -883,12 +925,8 @@ internal fun FullscreenV2MobileView(
                     activeSheetTab = tab
                     when (tab) {
                         FullscreenV2SheetTab.Queue -> selectSidePanelIdempotent(PlayerSidePanel.Queue)
-                        FullscreenV2SheetTab.Lyrics -> selectSidePanelIdempotent(PlayerSidePanel.Lyrics)
                         FullscreenV2SheetTab.Info -> {
-                            if (
-                                player.sidePanel == PlayerSidePanel.Queue ||
-                                (player.sidePanel == PlayerSidePanel.Lyrics && settings.panelLayout == FullscreenV2PanelLayout.Sheet)
-                            ) {
+                            if (player.sidePanel == PlayerSidePanel.Queue) {
                                 selectSidePanelIdempotent(PlayerSidePanel.None)
                             }
                         }
@@ -899,7 +937,7 @@ internal fun FullscreenV2MobileView(
                 audioProfile = audioProfile,
                 fxMode = settings.fxMode,
                 accentColor = accentColor,
-                beatLevelProvider = beatLevelProvider,
+                beatLevelProvider = effectiveBeatLevelProvider,
                 isDarkStage = isDarkStage,
                 positionSecFlow = positionSecFlow,
                 onTogglePlay = onTogglePlay,
@@ -968,20 +1006,11 @@ private fun V2MobileHeroStage(
     prevCoverUrl: String?,
     nextCoverUrl: String?,
     artworkState: V2ArtworkState,
-    stageStyle: FullscreenV2StageStyle,
-    fxMode: FullscreenV2FxMode,
-    isPlaying: Boolean,
-    beatLevelProvider: () -> Float,
-    videoClipUrl: String?,
-    playerVideoClips: Boolean,
-    offlineMode: Boolean,
     coverSwipeController: InteractiveTrackSwipeController,
     stageWidthPx: Float,
     swipeModifier: Modifier,
     modifier: Modifier = Modifier,
 ) {
-    val lightMode = LocalLightMode.current
-    val isCinematic = stageStyle == FullscreenV2StageStyle.Cinematic
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
 
     val showPrevSlot by remember(prevTrack?.id, track?.id) {
@@ -994,29 +1023,6 @@ private fun V2MobileHeroStage(
             nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
         }
     }
-
-    val effectiveClipUrl = if (
-        !isCinematic &&
-        videoClipUrl != null &&
-        playerVideoClips &&
-        !offlineMode &&
-        !lightMode
-    ) {
-        videoClipUrl
-    } else {
-        null
-    }
-    var nativeClipReady by remember(effectiveClipUrl) { mutableStateOf(false) }
-    val clipFrame = rememberWaveClipFrame(
-        videoUrl = effectiveClipUrl,
-        playing = isPlaying && effectiveClipUrl != null,
-    )
-    val hasClipVisual = effectiveClipUrl != null && (clipFrame != null || nativeClipReady)
-    val baseClipAlpha by animateFloatAsState(
-        targetValue = if (hasClipVisual && isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
-        label = "v2MobileHeroClipAlpha",
-    )
 
     val prevBitmap = artworkState.prevBitmap ?: prevCoverUrl?.let { artworkState.coverBitmapCache[it] }
     val nextBitmap = artworkState.nextBitmap ?: nextCoverUrl?.let { artworkState.coverBitmapCache[it] }
@@ -1057,91 +1063,130 @@ private fun V2MobileHeroStage(
             )
         }
 
-        // Current slot (0) — rendered in FluidGlass; in Cinematic the backdrop already holds the full-bleed cover/clip
-        if (!isCinematic) {
-            Box(
-                modifier = Modifier.size(cardSize),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (fxMode == FullscreenV2FxMode.Stage) {
-                    V2StageAudioHalo(
-                        fxMode = fxMode,
-                        auraColors = artworkState.auraColors,
-                        fallbackAccent = artworkState.accentColor,
-                        beatLevelProvider = beatLevelProvider,
-                        isPlaying = isPlaying,
-                        modifier = Modifier
-                            .size(cardSize + 44.dp)
-                            .graphicsLayer {
-                                val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                                val fade = (1f - abs(swipeOffset) / (effectivePageWidth * 0.45f)).coerceIn(0f, 1f)
-                                translationX = swipeOffset
-                                alpha = fade
-                            },
+        // Current slot (0) — backdrop renders the single video clip behind the stage
+        Box(
+            modifier = Modifier
+                .size(cardSize)
+                .graphicsLayer {
+                    val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
+                    val slot = evaluateMobileCoverCarouselSlot(
+                        slotDelta = 0,
+                        swipeOffsetPx = swipeOffset,
+                        pageWidthPx = effectivePageWidth,
                     )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(cardSize)
-                        .graphicsLayer {
-                            val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                            val slot = evaluateMobileCoverCarouselSlot(
-                                slotDelta = 0,
-                                swipeOffsetPx = swipeOffset,
-                                pageWidthPx = effectivePageWidth,
-                            )
-                            translationX = slot.translationXPx
-                            scaleX = slot.scale
-                            scaleY = slot.scale
-                            rotationY = slot.rotationYDeg
-                            cameraDistance = 12f * this.density
-                            alpha = slot.alpha
-                            val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                            val cornerDp = maxOf(16f, swipeCorner)
-                            shape = RoundedCornerShape(cornerDp.dp)
-                            clip = true
-                            shadowElevation = 18.dp.toPx()
-                        },
-                ) {
-                    V2HeroCoverCard(
-                        bitmap = heroBitmap,
-                        fallbackUrl = track?.cover,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    if (effectiveClipUrl != null) {
-                        val swipeFade by remember(track?.id, effectivePageWidth) {
-                            derivedStateOf {
-                                val offset = abs(coverSwipeController.effectiveOffsetX(track?.id))
-                                (1f - offset / (effectivePageWidth * 0.35f)).coerceIn(0f, 1f)
-                            }
-                        }
-                        val effectiveClipAlpha = (baseClipAlpha * swipeFade).coerceIn(0f, 1f)
-                        val handledNatively = WaveClipVideoSurface(
-                            videoUrl = effectiveClipUrl,
-                            playing = isPlaying,
-                            onReadyChanged = { nativeClipReady = it },
-                            alpha = effectiveClipAlpha,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (!handledNatively && clipFrame != null && effectiveClipAlpha > 0.005f) {
-                            Image(
-                                bitmap = clipFrame,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.Medium,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = effectiveClipAlpha },
-                            )
-                        }
-                    }
-                }
-            }
+                    translationX = slot.translationXPx
+                    scaleX = slot.scale
+                    scaleY = slot.scale
+                    rotationY = slot.rotationYDeg
+                    cameraDistance = 12f * this.density
+                    alpha = slot.alpha
+                    val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
+                    val cornerDp = maxOf(16f, swipeCorner)
+                    shape = RoundedCornerShape(cornerDp.dp)
+                    clip = true
+                    shadowElevation = 18.dp.toPx()
+                },
+        ) {
+            V2HeroCoverCard(
+                bitmap = heroBitmap,
+                fallbackUrl = track?.cover,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         // Next slot (+1)
+        if (showNextSlot && nextTrack != null) {
+            V2HeroCoverCard(
+                bitmap = nextBitmap,
+                fallbackUrl = nextTrack.cover,
+                modifier = Modifier
+                    .size(cardSize)
+                    .graphicsLayer {
+                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
+                        val slot = evaluateMobileCoverCarouselSlot(
+                            slotDelta = +1,
+                            swipeOffsetPx = swipeOffset,
+                            pageWidthPx = effectivePageWidth,
+                        )
+                        translationX = slot.translationXPx
+                        scaleX = slot.scale
+                        scaleY = slot.scale
+                        rotationY = slot.rotationYDeg
+                        cameraDistance = 12f * this.density
+                        alpha = if (slot.visible) slot.alpha else 0f
+                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
+                        val cornerDp = maxOf(16f, swipeCorner)
+                        shape = RoundedCornerShape(cornerDp.dp)
+                        clip = true
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun V2MobileCinematicSwipeZone(
+    track: Track?,
+    prevTrack: Track?,
+    nextTrack: Track?,
+    prevCoverUrl: String?,
+    nextCoverUrl: String?,
+    artworkState: V2ArtworkState,
+    coverSwipeController: InteractiveTrackSwipeController,
+    stageWidthPx: Float,
+    swipeModifier: Modifier,
+    modifier: Modifier = Modifier,
+) {
+    val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
+
+    val showPrevSlot by remember(prevTrack?.id, track?.id) {
+        derivedStateOf {
+            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+        }
+    }
+    val showNextSlot by remember(nextTrack?.id, track?.id) {
+        derivedStateOf {
+            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+        }
+    }
+
+    val prevBitmap = artworkState.prevBitmap ?: prevCoverUrl?.let { artworkState.coverBitmapCache[it] }
+    val nextBitmap = artworkState.nextBitmap ?: nextCoverUrl?.let { artworkState.coverBitmapCache[it] }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .then(swipeModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        val cardSize = minOf(maxWidth - 20.dp, maxHeight - 16.dp).coerceIn(96.dp, 360.dp)
+
+        if (showPrevSlot && prevTrack != null) {
+            V2HeroCoverCard(
+                bitmap = prevBitmap,
+                fallbackUrl = prevTrack.cover,
+                modifier = Modifier
+                    .size(cardSize)
+                    .graphicsLayer {
+                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
+                        val slot = evaluateMobileCoverCarouselSlot(
+                            slotDelta = -1,
+                            swipeOffsetPx = swipeOffset,
+                            pageWidthPx = effectivePageWidth,
+                        )
+                        translationX = slot.translationXPx
+                        scaleX = slot.scale
+                        scaleY = slot.scale
+                        rotationY = slot.rotationYDeg
+                        cameraDistance = 12f * this.density
+                        alpha = if (slot.visible) slot.alpha else 0f
+                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
+                        val cornerDp = maxOf(16f, swipeCorner)
+                        shape = RoundedCornerShape(cornerDp.dp)
+                        clip = true
+                    },
+            )
+        }
+
         if (showNextSlot && nextTrack != null) {
             V2HeroCoverCard(
                 bitmap = nextBitmap,
@@ -1499,6 +1544,7 @@ private fun V2MobileFloatingDock(
     track: Track?,
     nextTrack: Track?,
     settings: FullscreenV2Settings,
+    dominantColor: Color,
     audioProfile: TrackAudioProfile?,
     beatLevelProvider: () -> Float,
     transitionStartFraction: Float?,
@@ -1508,6 +1554,7 @@ private fun V2MobileFloatingDock(
     inkPrimary: Color,
     inkMuted: Color,
     isLyricsActive: Boolean,
+    lyricsEnabled: Boolean,
     isSheetOpen: Boolean,
     onSeek: (Float) -> Unit,
     onTogglePlay: () -> Unit,
@@ -1524,26 +1571,36 @@ private fun V2MobileFloatingDock(
     onShareTrack: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    val lightMode = LocalLightMode.current
+    val colors = YaWaveTheme.colors
     val dockShape = RoundedCornerShape(20.dp)
     val density = settings.dockDensity
     val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
-    val dockSurfaceBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
-        alpha = if (isDarkStage) 0.78f else 0.90f,
+    val harmonizedDockColor by animateColorAsState(
+        targetValue = computeV2HarmonizedDockColor(
+            dominantColor = dominantColor,
+            trackRgbColor = track?.color,
+            isDarkStage = isDarkStage,
+            fallbackBg = colors.backgroundColorPrimaryEnabledPlayer,
+        ),
+        animationSpec = if (lightMode) snap() else tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        label = "v2MobileHarmonizedDockColor",
     )
 
     V2GlassSurface(
         shape = dockShape,
         isDarkStage = isDarkStage,
         accentColor = accentColor,
+        tintColor = harmonizedDockColor,
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                color = dockSurfaceBg,
-                shape = dockShape,
-            )
             .animateContentSize(
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                animationSpec = if (lightMode) {
+                    snap()
+                } else {
+                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                },
             ),
     ) {
         Column(
@@ -1683,9 +1740,16 @@ private fun V2MobileFloatingDock(
                         contentDescription = strings.lyrics,
                         size = 38.dp,
                         iconSize = 18.dp,
+                        enabled = lyricsEnabled,
                         active = isLyricsActive,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
+                        tint = when {
+                            !lyricsEnabled -> inkMuted.copy(alpha = 0.72f)
+                            isLyricsActive -> accentColor
+                            isDarkStage -> Color.White.copy(alpha = 0.92f)
+                            else -> inkPrimary
+                        },
                     )
 
                     Box(

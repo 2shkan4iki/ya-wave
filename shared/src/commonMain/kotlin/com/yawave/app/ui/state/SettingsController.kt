@@ -26,9 +26,7 @@ import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
-import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1302,13 +1300,8 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
-    fun setFullscreenV2PanelLayout(layout: FullscreenV2PanelLayout) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(panelLayout = layout)) }
-        store.persistSettingsNow()
-    }
-
-    fun setFullscreenV2SwitcherStyle(style: FullscreenV2SwitcherStyle) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(switcherStyle = style)) }
+    fun setFullscreenV2LyricsFullscreen(enabled: Boolean) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(lyricsFullscreen = enabled)) }
         store.persistSettingsNow()
     }
 

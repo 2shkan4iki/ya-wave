@@ -969,21 +969,14 @@ interface AppStrings {
     val fsV2FxMode: String
     val fsV2FxCalm: String
     val fsV2FxWave: String
-    val fsV2FxStage: String
     val fsV2DockDensity: String
     val fsV2DockMinimal: String
     val fsV2DockBalanced: String
     val fsV2DockRich: String
-    val fsV2PanelLayout: String
-    val fsV2LayoutCenter: String
-    val fsV2LayoutSplit: String
-    val fsV2LayoutSheet: String
-    val fsV2SwitcherStyle: String
-    val fsV2SwitcherPopover: String
-    val fsV2SwitcherTopChips: String
+    val fsV2LyricsFullscreen: String
+    val fsV2LyricsFullscreenDesc: String
     val fsV2UpNext: String
     val fsV2TabQueue: String
-    val fsV2TabLyrics: String
     val fsV2TabInfo: String
     val fsV2TrackWave: String
     val fsV2NoLyrics: String

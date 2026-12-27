@@ -168,28 +168,38 @@ fun V2GlassSurface(
     isDarkStage: Boolean = true,
     highlighted: Boolean = false,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
+    tintColor: Color? = null,
+    showBorder: Boolean = true,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedAccent = accentColor
     val base = v2PopoverSurfaceBase(isDarkStage)
-    val fillColor = when {
+    val fillColor = tintColor ?: when {
         highlighted && isDarkStage -> base.copy(alpha = 0.86f)
         highlighted -> base.copy(alpha = 0.94f)
         isDarkStage -> base.copy(alpha = 0.80f)
         else -> base.copy(alpha = 0.90f)
     }
+    val borderAlpha = if (tintColor != null) 0.06f else 0.08f
     val borderColor = if (isDarkStage) {
-        Color.White.copy(alpha = 0.08f)
+        Color.White.copy(alpha = borderAlpha)
     } else {
-        Color.Black.copy(alpha = 0.08f)
+        Color.Black.copy(alpha = borderAlpha)
     }
+    val surfaceModifier = modifier
+        .clip(shape)
+        .background(fillColor)
+        .then(
+            if (showBorder) {
+                Modifier.border(width = 1.dp, color = borderColor, shape = shape)
+            } else {
+                Modifier
+            },
+        )
     Box(
-        modifier = modifier
-            .clip(shape)
-            .background(fillColor)
-            .border(width = 1.dp, color = borderColor, shape = shape),
+        modifier = surfaceModifier,
         contentAlignment = contentAlignment,
         content = content,
     )
@@ -390,18 +400,14 @@ fun V2GlassIconButton(
 }
 
 // ---------------------------------------------------------------------------
-// 2. Waveform & Capsule Seekbar
+// 2. Expanding Capsule Seekbar
 // ---------------------------------------------------------------------------
 
 /**
- * Adaptive V2 seekbar:
- * - [FullscreenV2FxMode.Calm]: sleek minimal capsule track (`4.dp` -> `6.dp` on hover/drag)
- *   matching native `FullscreenSeekBar`, with clean matte fill transitioning to [accentColor]
- *   on hover/scrub, hover/drag thumb dot, and crisp DJ transition cue tick.
- * - [FullscreenV2FxMode.Wave] & [FullscreenV2FxMode.Stage]: interactive [barCount]-bar
- *   waveform sampled from [TrackAudioProfile] via [sampleV2WaveformBars], with matte played
- *   bars, subtle [accentColor] playhead accent, floating matte time preview bubble during scrub,
- *   and vertical DJ transition cue tick.
+ * Clean, refined expanding capsule seekbar (`4.dp` resting -> `6.dp` hover/scrub),
+ * with matte fill transitioning to [accentColor] on hover/scrub, hover/drag thumb dot,
+ * dark-halo + crisp white DJ transition cue tick, floating scrub time preview pill,
+ * and `12.sp` `tnum` timestamps.
  *
  * @param onSeek Callback receiving the committed seek fraction in `[0f, 1f]` (for `AppStore.seekTo`).
  */
@@ -409,9 +415,9 @@ fun V2GlassIconButton(
 fun V2WaveformSeekBar(
     positionSec: Float,
     durationSec: Float,
-    audioProfile: TrackAudioProfile?,
-    trackId: String,
-    fxMode: FullscreenV2FxMode,
+    audioProfile: TrackAudioProfile? = null,
+    trackId: String = "",
+    fxMode: FullscreenV2FxMode = FullscreenV2FxMode.Calm,
     accentColor: Color,
     transitionStartFraction: Float? = null,
     isPlaying: Boolean = false,
@@ -423,6 +429,17 @@ fun V2WaveformSeekBar(
     showRemainingTime: Boolean = true,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedAudioProfile = audioProfile
+    @Suppress("UNUSED_VARIABLE")
+    val unusedFxMode = fxMode
+    @Suppress("UNUSED_VARIABLE")
+    val unusedIsPlaying = isPlaying
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBarCount = barCount
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBeatLevelProvider = beatLevelProvider
+
     val typo = YaWaveTheme.typography
     val safeDuration = durationSec.coerceAtLeast(0f)
     val liveFraction = if (safeDuration > 0f) (positionSec / safeDuration).coerceIn(0f, 1f) else 0f
@@ -439,15 +456,6 @@ fun V2WaveformSeekBar(
     val displaySec = displayFraction * safeDuration
     val remainingSec = (safeDuration - displaySec).coerceAtLeast(0f)
 
-    val waveformBars = remember(audioProfile, barCount, trackId) {
-        sampleV2WaveformBars(
-            profile = audioProfile,
-            barCount = barCount,
-            trackSeed = trackId,
-        )
-    }
-
-    val isWaveform = fxMode != FullscreenV2FxMode.Calm
     val isEngaged = isHovered || isScrubbing
     val capsuleHeight by animateDpAsState(
         targetValue = if (isEngaged) 6.dp else 4.dp,
@@ -462,14 +470,12 @@ fun V2WaveformSeekBar(
 
     val inkPrimary = v2PrimaryInk(isDarkStage)
     val inkMuted = v2MutedInk(isDarkStage)
-    val calmTrackColor = if (isDarkStage) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
-    val waveUnplayedColor = if (isDarkStage) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
-    val wavePlayedColor = if (isDarkStage) Color.White.copy(alpha = 0.88f) else inkPrimary.copy(alpha = 0.85f)
-    val calmIdleFillColor = if (isDarkStage) Color.White.copy(alpha = 0.85f) else inkPrimary.copy(alpha = 0.85f)
-    val calmFillColor by animateColorAsState(
-        targetValue = if (isEngaged) accentColor else calmIdleFillColor,
+    val trackColor = if (isDarkStage) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
+    val idleFillColor = if (isDarkStage) Color.White.copy(alpha = 0.85f) else inkPrimary.copy(alpha = 0.85f)
+    val fillColor by animateColorAsState(
+        targetValue = if (isEngaged) accentColor else idleFillColor,
         animationSpec = tween(durationMillis = 140),
-        label = "v2CalmFillColor",
+        label = "v2CapsuleFillColor",
     )
     val bubbleFill = v2PopoverSurfaceBase(isDarkStage).copy(alpha = 0.92f)
     val bubbleBorder = if (isDarkStage) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
@@ -479,7 +485,7 @@ fun V2WaveformSeekBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isWaveform) 42.dp else 24.dp)
+                .height(24.dp)
                 .hoverable(interactionSource)
                 .pointerHoverIcon(if (safeDuration > 0f) PointerIcon.Hand else PointerIcon.Default)
                 .onSizeChanged { trackWidthPx = it.width }
@@ -512,128 +518,64 @@ fun V2WaveformSeekBar(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (isWaveform) {
-                Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 3.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val count = waveformBars.size
-                    if (w <= 1f || h <= 1f || count <= 0) return@Canvas
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val cy = size.height * 0.5f
+                val trackH = capsuleHeight.toPx()
+                val halfH = trackH * 0.5f
+                val corner = CornerRadius(halfH, halfH)
 
-                    val slotW = w / count.toFloat()
-                    val barW = (slotW * 0.56f).coerceIn(1.8.dp.toPx(), 4.dp.toPx())
-                    val radius = CornerRadius(barW * 0.5f, barW * 0.5f)
-                    val playheadX = w * displayFraction
-                    val activeBarIndex = (displayFraction * count).toInt().coerceIn(0, count - 1)
-                    val stageBoost = if (fxMode == FullscreenV2FxMode.Stage && isPlaying) {
-                        beatLevelProvider().coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
+                // Background track
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(0f, cy - halfH),
+                    size = Size(w, trackH),
+                    cornerRadius = corner,
+                )
 
-                    for (i in 0 until count) {
-                        val barCenterX = (i + 0.5f) * slotW
-                        var barNorm = waveformBars[i]
-                        if (stageBoost > 0.01f) {
-                            val dist = abs(i - activeBarIndex)
-                            if (dist <= 2) {
-                                val falloff = 1f - dist * 0.34f
-                                barNorm = (barNorm + stageBoost * 0.24f * falloff).coerceAtMost(1f)
-                            }
-                        }
-                        val barH = (h * barNorm).coerceAtLeast(3.dp.toPx())
-                        val top = (h - barH) * 0.5f
-                        val isPlayed = barCenterX <= playheadX
-                        val barColor = when {
-                            i == activeBarIndex -> accentColor
-                            isPlayed && isEngaged -> lerp(wavePlayedColor, accentColor, 0.35f)
-                            isPlayed -> wavePlayedColor
-                            else -> waveUnplayedColor
-                        }
-                        drawRoundRect(
-                            color = barColor,
-                            topLeft = Offset(barCenterX - barW * 0.5f, top),
-                            size = Size(barW, barH),
-                            cornerRadius = radius,
-                        )
-                    }
-
-                    // DJ transition vertical cue tick (dark halo + crisp white tick)
-                    val cueFrac = transitionStartFraction?.takeIf { it.isFinite() && it in 0.01f..0.99f }
-                    if (cueFrac != null) {
-                        val cueX = (w * cueFrac).coerceIn(2.dp.toPx(), (w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
-                        drawLine(
-                            color = Color.Black.copy(alpha = 0.45f),
-                            start = Offset(cueX, 1.dp.toPx()),
-                            end = Offset(cueX, h - 1.dp.toPx()),
-                            strokeWidth = 3.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            color = if (isDarkStage) Color.White.copy(alpha = 0.92f) else inkPrimary.copy(alpha = 0.92f),
-                            start = Offset(cueX, 1.dp.toPx()),
-                            end = Offset(cueX, h - 1.dp.toPx()),
-                            strokeWidth = 1.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-            } else {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val cy = size.height * 0.5f
-                    val trackH = capsuleHeight.toPx()
-                    val halfH = trackH * 0.5f
-                    val corner = CornerRadius(halfH, halfH)
-
-                    // Background track
+                // Clean matte fill (transitions to accent on hover/scrub)
+                val activeW = (w * displayFraction).coerceIn(0f, w)
+                if (activeW > 0.5f) {
                     drawRoundRect(
-                        color = calmTrackColor,
+                        color = fillColor,
                         topLeft = Offset(0f, cy - halfH),
-                        size = Size(w, trackH),
+                        size = Size(activeW, trackH),
                         cornerRadius = corner,
                     )
+                }
 
-                    // Clean matte fill (transitions to accent on hover/scrub, no fuzzy bloom glow)
-                    val activeW = (w * displayFraction).coerceIn(0f, w)
-                    if (activeW > 0.5f) {
-                        drawRoundRect(
-                            color = calmFillColor,
-                            topLeft = Offset(0f, cy - halfH),
-                            size = Size(activeW, trackH),
-                            cornerRadius = corner,
-                        )
-                    }
+                // DJ transition cue (dark halo + crisp white vertical tick)
+                val cueFrac = transitionStartFraction?.takeIf { it.isFinite() && it in 0.01f..0.99f }
+                if (cueFrac != null) {
+                    val cueX = (w * cueFrac).coerceIn(2.dp.toPx(), (w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                    val halfTick = 5.dp.toPx()
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        start = Offset(cueX, cy - halfTick),
+                        end = Offset(cueX, cy + halfTick),
+                        strokeWidth = 3.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = if (isDarkStage) Color.White.copy(alpha = 0.92f) else inkPrimary.copy(alpha = 0.92f),
+                        start = Offset(cueX, cy - halfTick),
+                        end = Offset(cueX, cy + halfTick),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
 
-                    // DJ transition cue (dark halo + crisp white vertical tick)
-                    val cueFrac = transitionStartFraction?.takeIf { it.isFinite() && it in 0.01f..0.99f }
-                    if (cueFrac != null) {
-                        val cueX = (w * cueFrac).coerceIn(2.dp.toPx(), (w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
-                        val halfTick = 5.dp.toPx()
-                        drawLine(
-                            color = Color.Black.copy(alpha = 0.45f),
-                            start = Offset(cueX, cy - halfTick),
-                            end = Offset(cueX, cy + halfTick),
-                            strokeWidth = 3.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            color = if (isDarkStage) Color.White.copy(alpha = 0.92f) else inkPrimary.copy(alpha = 0.92f),
-                            start = Offset(cueX, cy - halfTick),
-                            end = Offset(cueX, cy + halfTick),
-                            strokeWidth = 1.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-
-                    // Thumb dot on hover/drag
-                    if (thumbAlpha > 0.01f) {
-                        val thumbColor = if (isDarkStage) Color.White else inkPrimary
-                        drawCircle(
-                            color = thumbColor.copy(alpha = thumbAlpha),
-                            radius = 5.5.dp.toPx(),
-                            center = Offset(activeW.coerceIn(5.5.dp.toPx(), (w - 5.5.dp.toPx()).coerceAtLeast(5.5.dp.toPx())), cy),
-                        )
-                    }
+                // Matte thumb dot on hover/scrub
+                if (thumbAlpha > 0.01f) {
+                    val thumbColor = if (isDarkStage) Color.White else inkPrimary
+                    drawCircle(
+                        color = thumbColor.copy(alpha = thumbAlpha),
+                        radius = 5.5.dp.toPx(),
+                        center = Offset(
+                            activeW.coerceIn(5.5.dp.toPx(), (w - 5.5.dp.toPx()).coerceAtLeast(5.5.dp.toPx())),
+                            cy,
+                        ),
+                    )
                 }
             }
 
@@ -642,7 +584,7 @@ fun V2WaveformSeekBar(
                 val pillHalfWidthPx = with(density) { 28.dp.toPx() }
                 val rawX = trackWidthPx * scrubFraction
                 val clampedX = (rawX - pillHalfWidthPx).coerceIn(0f, (trackWidthPx - pillHalfWidthPx * 2f).coerceAtLeast(0f))
-                val liftPx = with(density) { (if (isWaveform) -36.dp else -28.dp).toPx() }
+                val liftPx = with(density) { (-28.dp).toPx() }
                 val bubbleShape = RoundedCornerShape(999.dp)
                 Box(
                     modifier = Modifier
@@ -693,11 +635,12 @@ fun V2WaveformSeekBar(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Studio Customization Popover & Inline Top Mode Chips
+// 3. Studio Customization Popover
 // ---------------------------------------------------------------------------
 
 /**
- * Matte-translucent customization popover with segmented pills for all 5 V2 settings.
+ * Matte-translucent customization popover with controls for Stage Style, Audio FX,
+ * Dock Density, and Fullscreen Lyrics mode.
  */
 @Composable
 fun V2StudioCustomizationPopover(
@@ -770,7 +713,6 @@ fun V2StudioCustomizationPopover(
                 options = listOf(
                     FullscreenV2FxMode.Calm to strings.fsV2FxCalm,
                     FullscreenV2FxMode.Wave to strings.fsV2FxWave,
-                    FullscreenV2FxMode.Stage to strings.fsV2FxStage,
                 ),
                 selected = settings.fxMode,
                 onSelect = { onSettingsChange(settings.copy(fxMode = it)) },
@@ -789,27 +731,94 @@ fun V2StudioCustomizationPopover(
                 isDarkStage = isDarkStage,
             )
 
-            V2SegmentedSettingRow(
-                label = strings.fsV2PanelLayout,
-                options = listOf(
-                    FullscreenV2PanelLayout.CenterStage to strings.fsV2LayoutCenter,
-                    FullscreenV2PanelLayout.Split to strings.fsV2LayoutSplit,
-                    FullscreenV2PanelLayout.Sheet to strings.fsV2LayoutSheet,
-                ),
-                selected = settings.panelLayout,
-                onSelect = { onSettingsChange(settings.copy(panelLayout = it)) },
+            V2ToggleSettingRow(
+                label = strings.fsV2LyricsFullscreen,
+                description = strings.fsV2LyricsFullscreenDesc,
+                checked = settings.lyricsFullscreen,
+                onCheckedChange = { onSettingsChange(settings.copy(lyricsFullscreen = it)) },
+                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
+        }
+    }
+}
 
-            V2SegmentedSettingRow(
-                label = strings.fsV2SwitcherStyle,
-                options = listOf(
-                    FullscreenV2SwitcherStyle.Popover to strings.fsV2SwitcherPopover,
-                    FullscreenV2SwitcherStyle.TopChips to strings.fsV2SwitcherTopChips,
-                ),
-                selected = settings.switcherStyle,
-                onSelect = { onSettingsChange(settings.copy(switcherStyle = it)) },
-                isDarkStage = isDarkStage,
+@Composable
+private fun V2ToggleSettingRow(
+    label: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    accentColor: Color,
+    isDarkStage: Boolean,
+) {
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
+    val trackBg by animateColorAsState(
+        targetValue = if (checked) {
+            accentColor
+        } else if (isDarkStage) {
+            Color.White.copy(alpha = 0.14f)
+        } else {
+            Color.Black.copy(alpha = 0.12f)
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "v2ToggleTrack",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 20.dp else 2.dp,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "v2ToggleThumb",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isDarkStage) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f))
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                color = inkPrimary,
+                fontSize = typo.fontSizeLabelS,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (description.isNotBlank()) {
+                Text(
+                    text = description,
+                    color = inkMuted,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(22.dp)
+                .clip(CircleShape)
+                .background(trackBg),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
             )
         }
     }
@@ -881,120 +890,6 @@ private fun <T> V2SegmentedSettingRow(
                 }
             }
         }
-    }
-}
-
-/**
- * Ultra-compact inline flat chips showing current StageStyle, FxMode,
- * DockDensity, and PanelLayout (1 tap cycles each mode), plus a compact button
- * to switch back to the Popover style.
- */
-@Composable
-fun V2TopModeChipsRow(
-    settings: FullscreenV2Settings,
-    onSettingsChange: (FullscreenV2Settings) -> Unit,
-    accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
-    isDarkStage: Boolean = true,
-    modifier: Modifier = Modifier,
-) {
-    val strings = LocalStrings.current
-    val inkPrimary = v2PrimaryInk(isDarkStage)
-
-    val stageLabel = when (settings.stageStyle) {
-        FullscreenV2StageStyle.FluidGlass -> strings.fsV2StageFluidGlass
-        FullscreenV2StageStyle.Cinematic -> strings.fsV2StageCinematic
-    }
-    val fxLabel = when (settings.fxMode) {
-        FullscreenV2FxMode.Calm -> strings.fsV2FxCalm
-        FullscreenV2FxMode.Wave -> strings.fsV2FxWave
-        FullscreenV2FxMode.Stage -> strings.fsV2FxStage
-    }
-    val dockLabel = when (settings.dockDensity) {
-        FullscreenV2DockDensity.Minimal -> strings.fsV2DockMinimal
-        FullscreenV2DockDensity.Balanced -> strings.fsV2DockBalanced
-        FullscreenV2DockDensity.Rich -> strings.fsV2DockRich
-    }
-    val layoutLabel = when (settings.panelLayout) {
-        FullscreenV2PanelLayout.CenterStage -> strings.fsV2LayoutCenter
-        FullscreenV2PanelLayout.Split -> strings.fsV2LayoutSplit
-        FullscreenV2PanelLayout.Sheet -> strings.fsV2LayoutSheet
-    }
-
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        V2CompactModeChip(
-            text = stageLabel,
-            active = settings.stageStyle == FullscreenV2StageStyle.Cinematic,
-            accentColor = accentColor,
-            isDarkStage = isDarkStage,
-            inkPrimary = inkPrimary,
-            onClick = { onSettingsChange(settings.copy(stageStyle = settings.stageStyle.next())) },
-        )
-        V2CompactModeChip(
-            text = fxLabel,
-            active = settings.fxMode == FullscreenV2FxMode.Stage,
-            accentColor = accentColor,
-            isDarkStage = isDarkStage,
-            inkPrimary = inkPrimary,
-            onClick = { onSettingsChange(settings.copy(fxMode = settings.fxMode.next())) },
-        )
-        V2CompactModeChip(
-            text = dockLabel,
-            active = settings.dockDensity == FullscreenV2DockDensity.Rich,
-            accentColor = accentColor,
-            isDarkStage = isDarkStage,
-            inkPrimary = inkPrimary,
-            onClick = { onSettingsChange(settings.copy(dockDensity = settings.dockDensity.next())) },
-        )
-        V2CompactModeChip(
-            text = layoutLabel,
-            active = settings.panelLayout != FullscreenV2PanelLayout.CenterStage,
-            accentColor = accentColor,
-            isDarkStage = isDarkStage,
-            inkPrimary = inkPrimary,
-            onClick = { onSettingsChange(settings.copy(panelLayout = settings.panelLayout.next())) },
-        )
-        V2GlassIconButton(
-            onClick = {
-                onSettingsChange(settings.copy(switcherStyle = FullscreenV2SwitcherStyle.Popover))
-            },
-            icon = YaIconId.Settings,
-            contentDescription = strings.fsV2SwitcherPopover,
-            size = 30.dp,
-            iconSize = 14.dp,
-            isDarkStage = isDarkStage,
-            accentColor = accentColor,
-        )
-    }
-}
-
-@Composable
-private fun V2CompactModeChip(
-    text: String,
-    active: Boolean,
-    accentColor: Color,
-    isDarkStage: Boolean,
-    inkPrimary: Color,
-    onClick: () -> Unit,
-) {
-    val typo = YaWaveTheme.typography
-    V2GlassPillButton(
-        onClick = onClick,
-        active = active,
-        isDarkStage = isDarkStage,
-        accentColor = accentColor,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = text,
-            color = inkPrimary.copy(alpha = if (active) 1f else 0.84f),
-            fontSize = typo.fontSizeLabelXs,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1192,6 +1087,13 @@ fun V2LyricsCanvas(
     modifier: Modifier = Modifier,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedFxMode = fxMode
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBeatLevel = beatLevel
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBeatLevelProvider = beatLevelProvider
+
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
     val lightMode = LocalLightMode.current
@@ -1464,19 +1366,8 @@ fun V2LyricsCanvas(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
-                                        val stageScaleBoost = if (isActive) {
-                                            computeV2StageLyricScale(
-                                                fxMode = fxMode,
-                                                beatLevel = beatLevelProvider(),
-                                                isPlaying = isPlaying,
-                                                lightMode = lightMode,
-                                            )
-                                        } else {
-                                            1f
-                                        }
-                                        val effectiveScale = baseScale * stageScaleBoost
-                                        scaleX = effectiveScale
-                                        scaleY = effectiveScale
+                                        scaleX = baseScale
+                                        scaleY = baseScale
                                         transformOrigin = if (centered) {
                                             androidx.compose.ui.graphics.TransformOrigin.Center
                                         } else {
@@ -1564,7 +1455,7 @@ private fun V2LyricsWaitingDots(
 }
 
 // ---------------------------------------------------------------------------
-// 7. Unified Panel Content (Queue / Lyrics / Track Info + Artists + Wave)
+// 7. Unified Panel Content (Queue / Track Info + Artists + Wave)
 // ---------------------------------------------------------------------------
 
 /**
@@ -1577,7 +1468,6 @@ fun V2UnifiedPanelContent(
     activeTab: FullscreenV2SheetTab,
     availableTabs: List<FullscreenV2SheetTab> = listOf(
         FullscreenV2SheetTab.Queue,
-        FullscreenV2SheetTab.Lyrics,
         FullscreenV2SheetTab.Info,
     ),
     onSelectTab: (FullscreenV2SheetTab) -> Unit,
@@ -1593,7 +1483,7 @@ fun V2UnifiedPanelContent(
     onToggleLikeTrack: (Track) -> Unit,
     onToggleLikeArtist: (String) -> Unit = {},
     onSelectQueueIndex: (Int) -> Unit,
-    onSeekSec: (Float) -> Unit,
+    onSeekSec: (Float) -> Unit = {},
     onStartTrackWave: (Track) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
@@ -1606,6 +1496,17 @@ fun V2UnifiedPanelContent(
     modifier: Modifier = Modifier,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedFxMode = fxMode
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBeatLevel = beatLevel
+    @Suppress("UNUSED_VARIABLE")
+    val unusedPositionSecProvider = positionSecProvider
+    @Suppress("UNUSED_VARIABLE")
+    val unusedOnSeekSec = onSeekSec
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBeatLevelProvider = beatLevelProvider
+
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
     val inkPrimary = v2PrimaryInk(isDarkStage)
@@ -1628,7 +1529,6 @@ fun V2UnifiedPanelContent(
                     val isSelected = tab == activeTab
                     val label = when (tab) {
                         FullscreenV2SheetTab.Queue -> strings.fsV2TabQueue
-                        FullscreenV2SheetTab.Lyrics -> strings.fsV2TabLyrics
                         FullscreenV2SheetTab.Info -> strings.fsV2TabInfo
                     }
                     val tabBg by animateColorAsState(
@@ -1674,25 +1574,6 @@ fun V2UnifiedPanelContent(
                         onTogglePlay = onTogglePlay,
                         onToggleLikeTrack = onToggleLikeTrack,
                         onSelectQueueIndex = onSelectQueueIndex,
-                    )
-                }
-
-                FullscreenV2SheetTab.Lyrics -> {
-                    V2LyricsCanvas(
-                        lyrics = player.lyrics,
-                        lyricsLoading = player.lyricsLoading,
-                        trackId = player.currentTrack?.id,
-                        positionSec = player.positionSec,
-                        isPlaying = player.isPlaying,
-                        fxMode = fxMode,
-                        accentColor = accentColor,
-                        beatLevel = beatLevel,
-                        beatLevelProvider = beatLevelProvider,
-                        centered = false,
-                        isDarkStage = isDarkStage,
-                        onSeekSec = onSeekSec,
-                        positionSecProvider = positionSecProvider,
-                        modifier = Modifier.fillMaxSize(),
                     )
                 }
 

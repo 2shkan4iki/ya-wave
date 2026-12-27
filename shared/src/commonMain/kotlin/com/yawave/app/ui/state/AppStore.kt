@@ -83,6 +83,7 @@ import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.VibeRoom
 import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.hasMeaningfulContent
 import com.yawave.app.network.model.pic
 import com.yawave.app.network.model.resolveSubscriptionTier
 import com.yawave.app.network.offlineIoDispatcher
@@ -133,10 +134,8 @@ import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
-import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.theme.CoverColorSampler
 import com.yawave.app.ui.theme.isNewYearSeasonNow
 import kotlin.concurrent.Volatile
@@ -374,8 +373,7 @@ class AppStore(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
                 fxMode = FullscreenV2FxMode.fromStorageKey(initialSettings.fullscreenV2FxMode),
                 dockDensity = FullscreenV2DockDensity.fromStorageKey(initialSettings.fullscreenV2DockDensity),
-                panelLayout = FullscreenV2PanelLayout.fromStorageKey(initialSettings.fullscreenV2PanelLayout),
-                switcherStyle = FullscreenV2SwitcherStyle.fromStorageKey(initialSettings.fullscreenV2SwitcherStyle),
+                lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
             ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1085,8 +1083,7 @@ class AppStore(
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2FxMode = st.fullscreenV2Settings.fxMode.storageKey,
             fullscreenV2DockDensity = st.fullscreenV2Settings.dockDensity.storageKey,
-            fullscreenV2PanelLayout = st.fullscreenV2Settings.panelLayout.storageKey,
-            fullscreenV2SwitcherStyle = st.fullscreenV2Settings.switcherStyle.storageKey,
+            fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
         )
     }
 
@@ -2097,8 +2094,7 @@ class AppStore(
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2FxMode(mode: FullscreenV2FxMode) = settingsController.setFullscreenV2FxMode(mode)
     fun setFullscreenV2DockDensity(density: FullscreenV2DockDensity) = settingsController.setFullscreenV2DockDensity(density)
-    fun setFullscreenV2PanelLayout(layout: FullscreenV2PanelLayout) = settingsController.setFullscreenV2PanelLayout(layout)
-    fun setFullscreenV2SwitcherStyle(style: FullscreenV2SwitcherStyle) = settingsController.setFullscreenV2SwitcherStyle(style)
+    fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()
@@ -6982,7 +6978,15 @@ class AppStore(
             _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
             val lyrics = loadLyricsForTrack(track)
             if (_state.value.player.currentTrack?.id == track.id) {
-                _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
+                val hasLyrics = lyrics?.hasMeaningfulContent() == true
+                _state.update { st ->
+                    val nextSidePanel = if (!hasLyrics && st.player.sidePanel == PlayerSidePanel.Lyrics) {
+                        PlayerSidePanel.None
+                    } else {
+                        st.player.sidePanel
+                    }
+                    st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false, sidePanel = nextSidePanel))
+                }
             }
         }
         if (!_state.value.offlineMode && _state.value.networkAvailable) {
@@ -7094,12 +7098,10 @@ class AppStore(
         val offlineMeta = withContext(ioDispatcher) {
             OfflineMusicStore.loadIndex(uid).firstOrNull { it.id == track.id }
         }
-        offlineMeta?.lyrics?.toLyrics()?.takeIf { lyrics ->
-            lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
-        }?.let { return it }
+        offlineMeta?.lyrics?.toLyrics()?.takeIf { it.hasMeaningfulContent() }?.let { return it }
         if (_state.value.offlineMode || !_state.value.networkAvailable) return null
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
-        if (offlineMeta != null) {
+        if (offlineMeta != null && lyrics.hasMeaningfulContent()) {
             withContext(ioDispatcher) {
                 OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
             }

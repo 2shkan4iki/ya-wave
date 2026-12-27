@@ -1077,8 +1077,7 @@ fun AppShell(
                         if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
                         if (updated.fxMode != cur.fxMode) store.setFullscreenV2FxMode(updated.fxMode)
                         if (updated.dockDensity != cur.dockDensity) store.setFullscreenV2DockDensity(updated.dockDensity)
-                        if (updated.panelLayout != cur.panelLayout) store.setFullscreenV2PanelLayout(updated.panelLayout)
-                        if (updated.switcherStyle != cur.switcherStyle) store.setFullscreenV2SwitcherStyle(updated.switcherStyle)
+                        if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
                     },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,
@@ -1086,11 +1085,13 @@ fun AppShell(
                     ownPlaylists = ownPlaylists,
                     blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
                     beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
+                    coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
                     pulseSharpness = state.playerPulseSharpness,
                     waveFps = state.waveFps,
                     activeMixVisual = state.activeMixVisual,
                     mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                     playerVideoClips = state.playerVideoClips && !state.effectiveLightMode,
+                    fullscreenCoverSpinEnabled = state.devFullscreenCoverSpin,
                     api = store.api,
                     offlineMode = state.offlineMode,
                     trackProfilesFlow = store.trackProfiles,

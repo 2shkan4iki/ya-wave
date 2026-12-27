@@ -104,9 +104,7 @@ import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
-import com.yawave.app.ui.shell.v2.FullscreenV2PanelLayout
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.FullscreenV2SwitcherStyle
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
@@ -2592,7 +2590,7 @@ internal fun DevToolsSettingsContent(
             )
 
             val fxOptions = remember(strings) {
-                listOf(strings.fsV2FxCalm, strings.fsV2FxWave, strings.fsV2FxStage)
+                listOf(strings.fsV2FxCalm, strings.fsV2FxWave)
             }
             SettingChipRow(
                 title = strings.fsV2FxMode,
@@ -2615,28 +2613,12 @@ internal fun DevToolsSettingsContent(
                 },
             )
 
-            val layoutOptions = remember(strings) {
-                listOf(strings.fsV2LayoutCenter, strings.fsV2LayoutSplit, strings.fsV2LayoutSheet)
-            }
-            SettingChipRow(
-                title = strings.fsV2PanelLayout,
-                options = layoutOptions,
-                selectedIndex = fsV2.panelLayout.ordinal,
-                onSelect = { idx ->
-                    FullscreenV2PanelLayout.entries.getOrNull(idx)?.let(store::setFullscreenV2PanelLayout)
-                },
-            )
-
-            val switcherOptions = remember(strings) {
-                listOf(strings.fsV2SwitcherPopover, strings.fsV2SwitcherTopChips)
-            }
-            SettingChipRow(
-                title = strings.fsV2SwitcherStyle,
-                options = switcherOptions,
-                selectedIndex = fsV2.switcherStyle.ordinal,
-                onSelect = { idx ->
-                    FullscreenV2SwitcherStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2SwitcherStyle)
-                },
+            SettingItemRow(
+                title = strings.fsV2LyricsFullscreen,
+                description = strings.fsV2LyricsFullscreenDesc,
+                toggle = true,
+                checked = fsV2.lyricsFullscreen,
+                onClick = { store.setFullscreenV2LyricsFullscreen(!fsV2.lyricsFullscreen) },
             )
         }
 

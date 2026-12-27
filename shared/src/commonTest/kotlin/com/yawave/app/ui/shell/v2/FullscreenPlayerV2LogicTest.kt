@@ -2,12 +2,11 @@ package com.yawave.app.ui.shell.v2
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import com.yawave.app.audio.TrackAudioProfile
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.state.PersistedSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -29,6 +28,8 @@ class FullscreenPlayerV2LogicTest {
             fromStorageKey = FullscreenV2FxMode::fromStorageKey,
             next = { it.next() },
         )
+        assertEquals(FullscreenV2FxMode.Wave, FullscreenV2FxMode.fromStorageKey("stage"))
+        assertEquals(FullscreenV2FxMode.Wave, FullscreenV2FxMode.fromStorageKey("STAGE"))
         assertEnumBehavior(
             entries = FullscreenV2DockDensity.entries,
             defaultValue = FullscreenV2DockDensity.Balanced,
@@ -36,20 +37,7 @@ class FullscreenPlayerV2LogicTest {
             fromStorageKey = FullscreenV2DockDensity::fromStorageKey,
             next = { it.next() },
         )
-        assertEnumBehavior(
-            entries = FullscreenV2PanelLayout.entries,
-            defaultValue = FullscreenV2PanelLayout.CenterStage,
-            storageKey = { it.storageKey },
-            fromStorageKey = FullscreenV2PanelLayout::fromStorageKey,
-            next = { it.next() },
-        )
-        assertEnumBehavior(
-            entries = FullscreenV2SwitcherStyle.entries,
-            defaultValue = FullscreenV2SwitcherStyle.Popover,
-            storageKey = { it.storageKey },
-            fromStorageKey = FullscreenV2SwitcherStyle::fromStorageKey,
-            next = { it.next() },
-        )
+        assertEquals(listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Info), FullscreenV2SheetTab.entries)
     }
 
     @Test
@@ -57,50 +45,50 @@ class FullscreenPlayerV2LogicTest {
         val valid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = FullscreenV2StageStyle.Cinematic.storageKey,
-            fullscreenV2FxMode = FullscreenV2FxMode.Stage.storageKey,
+            fullscreenV2FxMode = FullscreenV2FxMode.Calm.storageKey,
             fullscreenV2DockDensity = FullscreenV2DockDensity.Rich.storageKey,
-            fullscreenV2PanelLayout = FullscreenV2PanelLayout.Split.storageKey,
-            fullscreenV2SwitcherStyle = FullscreenV2SwitcherStyle.TopChips.storageKey,
+            fullscreenV2LyricsFullscreen = true,
         ).normalized()
 
         assertTrue(valid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, valid.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2FxMode.Stage.storageKey, valid.fullscreenV2FxMode)
+        assertEquals(FullscreenV2FxMode.Calm.storageKey, valid.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Rich.storageKey, valid.fullscreenV2DockDensity)
-        assertEquals(FullscreenV2PanelLayout.Split.storageKey, valid.fullscreenV2PanelLayout)
-        assertEquals(FullscreenV2SwitcherStyle.TopChips.storageKey, valid.fullscreenV2SwitcherStyle)
+        assertTrue(valid.fullscreenV2LyricsFullscreen)
 
         val invalid = PersistedSettings(
             devNewFullscreenPlayer = true,
-            fullscreenV2StageStyle = "neon_stage",
-            fullscreenV2FxMode = "",
+            fullscreenV2StageStyle = "retro",
+            fullscreenV2FxMode = "stage",
             fullscreenV2DockDensity = "ultra",
-            fullscreenV2PanelLayout = "floating_grid",
-            fullscreenV2SwitcherStyle = "hidden",
+            fullscreenV2LyricsFullscreen = false,
         ).normalized()
 
         assertTrue(invalid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.FluidGlass.storageKey, invalid.fullscreenV2StageStyle)
         assertEquals(FullscreenV2FxMode.Wave.storageKey, invalid.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Balanced.storageKey, invalid.fullscreenV2DockDensity)
-        assertEquals(FullscreenV2PanelLayout.CenterStage.storageKey, invalid.fullscreenV2PanelLayout)
-        assertEquals(FullscreenV2SwitcherStyle.Popover.storageKey, invalid.fullscreenV2SwitcherStyle)
+        assertFalse(invalid.fullscreenV2LyricsFullscreen)
 
         val mixedCase = PersistedSettings(
             devNewFullscreenPlayer = false,
-            fullscreenV2StageStyle = "CINEMATIC",
+            fullscreenV2StageStyle = "CiNeMaTiC",
             fullscreenV2FxMode = "CaLm",
             fullscreenV2DockDensity = "MINIMAL",
-            fullscreenV2PanelLayout = "ShEeT",
-            fullscreenV2SwitcherStyle = "TOP_CHIPS",
+            fullscreenV2LyricsFullscreen = true,
         ).normalized()
 
         assertFalse(mixedCase.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, mixedCase.fullscreenV2StageStyle)
         assertEquals(FullscreenV2FxMode.Calm.storageKey, mixedCase.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Minimal.storageKey, mixedCase.fullscreenV2DockDensity)
-        assertEquals(FullscreenV2PanelLayout.Sheet.storageKey, mixedCase.fullscreenV2PanelLayout)
-        assertEquals(FullscreenV2SwitcherStyle.TopChips.storageKey, mixedCase.fullscreenV2SwitcherStyle)
+        assertTrue(mixedCase.fullscreenV2LyricsFullscreen)
+
+        val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(mixedCase))
+        assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, roundTripped.fullscreenV2StageStyle)
+        assertEquals(FullscreenV2FxMode.Calm.storageKey, roundTripped.fullscreenV2FxMode)
+        assertEquals(FullscreenV2DockDensity.Minimal.storageKey, roundTripped.fullscreenV2DockDensity)
+        assertTrue(roundTripped.fullscreenV2LyricsFullscreen)
     }
 
     @Test
@@ -163,180 +151,82 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
-    fun sampleV2WaveformBarsDownsamplesEnergyCurveAndReflectsHigherEnergy() {
-        val curve = List(200) { idx ->
-            when {
-                idx < 70 -> 0.08f
-                idx < 140 -> 0.92f
-                else -> 0.25f
-            }
-        }
-        val profile = fakeTrackAudioProfile(energyCurve = curve)
-
-        for (targetBars in listOf(56, 72)) {
-            val bars = sampleV2WaveformBars(profile = profile, barCount = targetBars, trackSeed = "track-1")
-            assertEquals(targetBars, bars.size)
-            assertTrue(bars.all { it in 0.14f..1.0f }, "Expected all bars in [0.14f, 1.0f] for size=$targetBars")
-
-            val lowEnd = (targetBars * 0.3f).toInt()
-            val highStart = (targetBars * 0.4f).toInt()
-            val highEnd = (targetBars * 0.65f).toInt()
-            val quietAvg = bars.subList(0, lowEnd).average()
-            val loudAvg = bars.subList(highStart, highEnd).average()
-            assertTrue(
-                loudAvg > quietAvg + 0.35,
-                "Expected loud section ($loudAvg) noticeably taller than quiet section ($quietAvg) for size=$targetBars",
-            )
-        }
-    }
-
-    @Test
-    fun sampleV2WaveformBarsNullProfileIsDeterministicAndSeedSensitive() {
-        val first = sampleV2WaveformBars(profile = null, barCount = 56, trackSeed = "track-alpha")
-        val repeat = sampleV2WaveformBars(profile = null, barCount = 56, trackSeed = "track-alpha")
-        val other = sampleV2WaveformBars(profile = null, barCount = 56, trackSeed = "track-beta")
-
-        assertEquals(56, first.size)
-        assertEquals(first, repeat)
-        assertNotEquals(first, other)
-        assertTrue(first.all { it in 0.16f..0.96f })
-        assertTrue(other.all { it in 0.16f..0.96f })
-    }
-
-    @Test
-    fun sampleV2WaveformBarsClampsBarCountBounds() {
-        val profile = fakeTrackAudioProfile(energyCurve = List(40) { (it % 10) / 10f })
-
-        assertEquals(12, sampleV2WaveformBars(profile = profile, barCount = 1, trackSeed = "s").size)
-        assertEquals(12, sampleV2WaveformBars(profile = null, barCount = -5, trackSeed = "s").size)
-        assertEquals(128, sampleV2WaveformBars(profile = profile, barCount = 500, trackSeed = "s").size)
-        assertEquals(128, sampleV2WaveformBars(profile = null, barCount = 1000, trackSeed = "s").size)
-    }
-
-    @Test
-    fun shouldAutoHideV2DesktopHudOnlyInCinematicIdlePlayingWithoutBlockers() {
+    fun shouldAutoHideV2DesktopHudWhenPlayingAndIdleWithoutBlockers() {
         assertTrue(
             shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
                 isPlaying = true,
                 isIdle = true,
                 hasOpenOverlay = false,
                 isPointerOverHud = false,
-                isLyricsCentered = false,
-            ),
-        )
-
-        assertFalse(
-            shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.FluidGlass,
-                isPlaying = true,
-                isIdle = true,
-                hasOpenOverlay = false,
-                isPointerOverHud = false,
-                isLyricsCentered = false,
             ),
         )
         assertFalse(
             shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
                 isPlaying = false,
                 isIdle = true,
                 hasOpenOverlay = false,
                 isPointerOverHud = false,
-                isLyricsCentered = false,
             ),
         )
         assertFalse(
             shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
                 isPlaying = true,
                 isIdle = false,
                 hasOpenOverlay = false,
                 isPointerOverHud = false,
-                isLyricsCentered = false,
             ),
         )
         assertFalse(
             shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
                 isPlaying = true,
                 isIdle = true,
                 hasOpenOverlay = true,
                 isPointerOverHud = false,
-                isLyricsCentered = false,
             ),
         )
         assertFalse(
             shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
                 isPlaying = true,
                 isIdle = true,
                 hasOpenOverlay = false,
                 isPointerOverHud = true,
-                isLyricsCentered = false,
-            ),
-        )
-        assertFalse(
-            shouldAutoHideV2DesktopHud(
-                stageStyle = FullscreenV2StageStyle.Cinematic,
-                isPlaying = true,
-                isIdle = true,
-                hasOpenOverlay = false,
-                isPointerOverHud = false,
-                isLyricsCentered = true,
             ),
         )
     }
 
     @Test
-    fun stageHaloParamsAndLyricScaleInactiveOutsideActiveStageMode() {
-        val neutralHalo = 1f to 0f
+    fun computeV2HarmonizedDockColorBlendsLightAndDarkStages() {
+        val dominant = Color(0xFF4080C0)
+        val fallbackLight = Color(0xFFFFFFFF)
 
-        assertEquals(neutralHalo, computeV2StageHaloParams(FullscreenV2FxMode.Calm, 0.8f, 0.5f, isPlaying = true, lightMode = false))
-        assertEquals(neutralHalo, computeV2StageHaloParams(FullscreenV2FxMode.Wave, 0.8f, 0.5f, isPlaying = true, lightMode = false))
-        assertEquals(neutralHalo, computeV2StageHaloParams(FullscreenV2FxMode.Stage, 0.8f, 0.5f, isPlaying = false, lightMode = false))
-        assertEquals(neutralHalo, computeV2StageHaloParams(FullscreenV2FxMode.Stage, 0.8f, 0.5f, isPlaying = true, lightMode = true))
-
-        assertEquals(1f, computeV2StageLyricScale(FullscreenV2FxMode.Calm, 0.8f, isPlaying = true, lightMode = false))
-        assertEquals(1f, computeV2StageLyricScale(FullscreenV2FxMode.Wave, 0.8f, isPlaying = true, lightMode = false))
-        assertEquals(1f, computeV2StageLyricScale(FullscreenV2FxMode.Stage, 0.8f, isPlaying = false, lightMode = false))
-        assertEquals(1f, computeV2StageLyricScale(FullscreenV2FxMode.Stage, 0.8f, isPlaying = true, lightMode = true))
-    }
-
-    @Test
-    fun stageHaloParamsAndLyricScaleIncreaseMonotonicallyWithBeatLevel() {
-        val beatLevels = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
-        val halos = beatLevels.map { beat ->
-            computeV2StageHaloParams(
-                fxMode = FullscreenV2FxMode.Stage,
-                beatLevel = beat,
-                beatPhase01 = 0.5f,
-                isPlaying = true,
-                lightMode = false,
-            )
-        }
-        val lyricScales = beatLevels.map { beat ->
-            computeV2StageLyricScale(
-                fxMode = FullscreenV2FxMode.Stage,
-                beatLevel = beat,
-                isPlaying = true,
-                lightMode = false,
-            )
-        }
-
-        for (i in 0 until beatLevels.lastIndex) {
-            assertTrue(halos[i + 1].first > halos[i].first, "Halo scale must increase with beatLevel")
-            assertTrue(halos[i + 1].second > halos[i].second, "Halo alpha must increase with beatLevel")
-            assertTrue(lyricScales[i + 1] > lyricScales[i], "Lyric scale must increase with beatLevel")
-        }
-
-        val clampedHighHalo = computeV2StageHaloParams(FullscreenV2FxMode.Stage, 2.5f, 0.5f, isPlaying = true, lightMode = false)
-        assertEquals(halos.last(), clampedHighHalo)
-        assertTrue(clampedHighHalo.second <= 0.78f)
-        assertEquals(
-            lyricScales.last(),
-            computeV2StageLyricScale(FullscreenV2FxMode.Stage, 2.5f, isPlaying = true, lightMode = false),
+        val lightDock = computeV2HarmonizedDockColor(
+            dominantColor = dominant,
+            trackRgbColor = RgbColor(200, 100, 50),
+            isDarkStage = false,
+            fallbackBg = fallbackLight,
         )
+        assertEquals(0.84f, lightDock.alpha, 0.001f)
+        assertTrue(lightDock.red < fallbackLight.red && lightDock.green < fallbackLight.green)
+
+        val darkWithRgb = computeV2HarmonizedDockColor(
+            dominantColor = dominant,
+            trackRgbColor = RgbColor(255, 0, 100),
+            isDarkStage = true,
+            fallbackBg = Color.Black,
+        )
+        assertEquals(0.62f, darkWithRgb.alpha, 0.001f)
+        assertEquals(74f / 255f, darkWithRgb.red, 0.005f)
+        assertEquals(12f / 255f, darkWithRgb.green, 0.005f)
+        assertEquals(40f / 255f, darkWithRgb.blue, 0.005f)
+
+        val darkFallback = computeV2HarmonizedDockColor(
+            dominantColor = dominant,
+            trackRgbColor = null,
+            isDarkStage = true,
+            fallbackBg = Color.Black,
+        )
+        assertEquals(0.62f, darkFallback.alpha, 0.001f)
+        assertTrue(darkFallback.blue > darkFallback.red)
     }
 
     @Test
@@ -420,29 +310,4 @@ class FullscreenPlayerV2LogicTest {
         assertEquals(entries.toSet(), visited)
         assertEquals(start, current)
     }
-
-    private fun fakeTrackAudioProfile(energyCurve: List<Float>): TrackAudioProfile = TrackAudioProfile(
-        trackId = "test-track",
-        durationSec = 180f,
-        isFullAnalysis = true,
-        energyCurve = energyCurve,
-        bassCurve = energyCurve,
-        vocalCurve = emptyList(),
-        highCurve = emptyList(),
-        energyScaleRms = 0.2f,
-        bpm = 120f,
-        bpmConfidence = 0.9f,
-        beatPeriodSec = 0.5f,
-        integratedRms = 0.15f,
-        integratedDb = -16f,
-        peakDb = -1f,
-        dynamicRangeDb = 10f,
-        firstBeatSec = 0f,
-        firstDropSec = 30f,
-        peakHookSec = 60f,
-        breakdownPointsSec = emptyList(),
-        phraseCuesSec = emptyList(),
-        outroStartSec = 150f,
-        endOfAudioSec = 180f,
-    )
 }

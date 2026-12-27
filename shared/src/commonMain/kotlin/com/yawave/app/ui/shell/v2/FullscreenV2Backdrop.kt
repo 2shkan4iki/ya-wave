@@ -3,12 +3,7 @@ package com.yawave.app.ui.shell.v2
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -19,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +40,6 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.player.CoverAuraColors
@@ -65,7 +59,6 @@ import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.WaveClipVideoSurface
 import com.yawave.app.ui.wave.rememberWaveClipFrame
-import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -105,6 +98,7 @@ data class V2ArtworkState(
     val coverBitmapCache: Map<String, ImageBitmap>,
     val backdropCrossfadeProgressProvider: () -> Float = { backdropCrossfadeProgress },
     val blurredBgEnabled: Boolean = true,
+    val settledCoverUrl: String? = null,
 )
 
 /**
@@ -308,9 +302,8 @@ fun rememberV2ArtworkState(
         }
     }
 
-    LaunchedEffect(currentBackdrop) {
+    LaunchedEffect(currentBackdrop, lightMode) {
         if (currentBackdrop != null && previousBackdrop != null && !latestLightMode) {
-            backdropCrossfade.snapTo(0f)
             backdropCrossfade.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
@@ -341,7 +334,14 @@ fun rememberV2ArtworkState(
         ensureV2ReadableAccent(accentColor, lightMode = !isDarkStage)
     }
 
-    val heroBitmap = coverUrl?.let { coverBitmapCache[it] } ?: currentBackdrop?.rawBitmap
+    val heroBitmap = if (
+        coverUrl != null &&
+        (coverUrl == swipeCommittedCoverUrl || currentBackdrop?.coverUrl == coverUrl || currentBackdrop == null)
+    ) {
+        coverBitmapCache[coverUrl] ?: currentBackdrop?.rawBitmap
+    } else {
+        currentBackdrop?.rawBitmap
+    }
     val prevBitmap = prevCoverUrl?.let { coverBitmapCache[it] }
     val nextBitmap = nextCoverUrl?.let { coverBitmapCache[it] }
     val backdropCrossfadeProgressProvider = remember(backdropCrossfade) {
@@ -367,19 +367,20 @@ fun rememberV2ArtworkState(
         coverBitmapCache = coverBitmapCache,
         backdropCrossfadeProgressProvider = backdropCrossfadeProgressProvider,
         blurredBgEnabled = blurredBg,
+        settledCoverUrl = currentBackdrop?.coverUrl,
     )
 }
 
 /**
  * Fullscreen Player V2 backdrop supporting smooth animated transitions between
  * [FullscreenV2StageStyle.FluidGlass] and [FullscreenV2StageStyle.Cinematic],
- * GPU [BeatAuraCanvas], optional live video clip surface, lyrics dim scrim,
- * and [MixTransitionOverlay].
+ * GPU [BeatAuraCanvas], optional live video clip surface in both stage styles
+ * (Android native + Desktop frame stream), lyrics dim scrim, and [MixTransitionOverlay].
  */
 @Composable
 fun V2BackdropLayer(
     artworkState: V2ArtworkState,
-    stageStyle: FullscreenV2StageStyle,
+    stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
     fxMode: FullscreenV2FxMode,
     isPlaying: Boolean,
     beatLevelProvider: () -> Float,
@@ -388,6 +389,7 @@ fun V2BackdropLayer(
     videoClipUrl: String? = null,
     playerVideoClips: Boolean = false,
     offlineMode: Boolean = false,
+    beatPulseEnabled: Boolean = true,
     lyricsDimProgress: Float = 0f,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
@@ -422,29 +424,39 @@ fun V2BackdropLayer(
     )
 
     val effectiveClipUrl = if (
-        stageStyle == FullscreenV2StageStyle.Cinematic &&
         playerVideoClips &&
         !offlineMode &&
-        !lightMode
+        !lightMode &&
+        !videoClipUrl.isNullOrBlank()
     ) {
         videoClipUrl
     } else {
         null
     }
-    var nativeClipReady by remember(effectiveClipUrl) { mutableStateOf(false) }
+    var nativeReadyClipUrl by remember { mutableStateOf<String?>(null) }
+    val nativeClipReady = effectiveClipUrl != null && nativeReadyClipUrl == effectiveClipUrl
+    LaunchedEffect(effectiveClipUrl) {
+        if (effectiveClipUrl == null) {
+            nativeReadyClipUrl = null
+        }
+    }
     val clipFrame = rememberWaveClipFrame(
         videoUrl = effectiveClipUrl,
-        playing = isPlaying && effectiveClipUrl != null,
+        playing = isPlaying && !lightMode && effectiveClipUrl != null,
     )
     val hasClipVisual = effectiveClipUrl != null && (clipFrame != null || nativeClipReady)
     val clipAlpha by animateFloatAsState(
         targetValue = if (hasClipVisual && isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = if (lightMode) {
+            snap()
+        } else {
+            tween(durationMillis = 420, easing = FastOutSlowInEasing)
+        },
         label = "v2ClipAlpha",
     )
 
     Box(modifier = modifier.fillMaxSize().background(baseWashColor)) {
-        // 1. FluidGlass Layer
+        // 1. FluidGlass Ambient Backdrop Layer
         val fluidAlpha = (1f - cinematicWeight).coerceIn(0f, 1f)
         if (fluidAlpha > 0.005f) {
             Box(
@@ -515,12 +527,11 @@ fun V2BackdropLayer(
                     val auraIntensity = when (fxMode) {
                         FullscreenV2FxMode.Calm -> 0.56f
                         FullscreenV2FxMode.Wave -> 0.88f
-                        FullscreenV2FxMode.Stage -> 1.0f
                     }
                     BeatAuraCanvas(
                         baseColor = trackRgbColor,
                         bassLevelProvider = {
-                            if (fxMode == FullscreenV2FxMode.Calm) 0f else beatLevelProvider()
+                            if (!beatPulseEnabled || fxMode == FullscreenV2FxMode.Calm) 0f else beatLevelProvider()
                         },
                         timeSecProvider = auraClockProvider,
                         centerXFraction = 0.5f,
@@ -550,40 +561,13 @@ fun V2BackdropLayer(
             }
         }
 
-        // 2. Cinematic Layer (Full-bleed artwork or live video clip + subtle Ken Burns + scrims)
+        // 2. Cinematic Full-Bleed Cover Layer (no infinite Ken Burns; crisp cover crossfade + legibility scrims)
         if (cinematicWeight > 0.005f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = cinematicWeight },
             ) {
-                val scaleAnimState: State<Float>?
-                val panAnimState: State<Float>?
-                if (isPlaying && !lightMode && !hasClipVisual) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "v2KenBurns")
-                    scaleAnimState = infiniteTransition.animateFloat(
-                        initialValue = 1.02f,
-                        targetValue = 1.10f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 18_000, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse,
-                        ),
-                        label = "v2KenBurnsScale",
-                    )
-                    panAnimState = infiniteTransition.animateFloat(
-                        initialValue = -0.018f,
-                        targetValue = 0.018f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse,
-                        ),
-                        label = "v2KenBurnsPan",
-                    )
-                } else {
-                    scaleAnimState = null
-                    panAnimState = null
-                }
-
                 val skipHeroCrossfade = artworkState.skipHeroCrossfade
                 val prevRaw = artworkState.previousRawBitmap
                 val heroRaw = artworkState.heroBitmap
@@ -598,12 +582,7 @@ fun V2BackdropLayer(
                             .fillMaxSize()
                             .graphicsLayer {
                                 val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
-                                val kenBurnsScale = scaleAnimState?.value ?: 1.02f
-                                val kenBurnsPanX = panAnimState?.value ?: 0f
                                 alpha = 1f - crossfade
-                                scaleX = kenBurnsScale
-                                scaleY = kenBurnsScale
-                                translationX = size.width * kenBurnsPanX
                             },
                     )
                 }
@@ -621,35 +600,9 @@ fun V2BackdropLayer(
                                 } else {
                                     artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
                                 }
-                                val kenBurnsScale = scaleAnimState?.value ?: 1.02f
-                                val kenBurnsPanX = panAnimState?.value ?: 0f
                                 alpha = crossfade
-                                scaleX = kenBurnsScale
-                                scaleY = kenBurnsScale
-                                translationX = size.width * kenBurnsPanX
                             },
                     )
-                }
-
-                if (effectiveClipUrl != null) {
-                    val handledNatively = WaveClipVideoSurface(
-                        videoUrl = effectiveClipUrl,
-                        playing = isPlaying,
-                        onReadyChanged = { nativeClipReady = it },
-                        alpha = clipAlpha,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (!handledNatively && clipFrame != null && clipAlpha > 0.005f) {
-                        Image(
-                            bitmap = clipFrame,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = clipAlpha },
-                        )
-                    }
                 }
 
                 // Cinematic top & bottom gradient scrims for crisp HUD contrast
@@ -667,11 +620,48 @@ fun V2BackdropLayer(
             }
         }
 
-        // 3. Ambient lyrics dim scrim
+        // 3. Live Video Clip Layer (both FluidGlass & Cinematic modes; Android native + Desktop ffmpeg frame stream)
+        if (effectiveClipUrl != null) {
+            key(effectiveClipUrl) {
+                val handledNatively = WaveClipVideoSurface(
+                    videoUrl = effectiveClipUrl,
+                    playing = isPlaying,
+                    onReadyChanged = { ready ->
+                        if (ready) {
+                            nativeReadyClipUrl = effectiveClipUrl
+                        } else if (nativeReadyClipUrl == effectiveClipUrl) {
+                            nativeReadyClipUrl = null
+                        }
+                    },
+                    alpha = clipAlpha,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (!handledNatively && clipFrame != null && clipAlpha > 0.005f) {
+                    Image(
+                        bitmap = clipFrame,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Medium,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = clipAlpha },
+                    )
+                }
+            }
+            if (clipAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = clipAlpha }
+                        .background(Color.Black.copy(alpha = 0.34f)),
+                )
+            }
+        }
+
+        // 4. Ambient lyrics dim scrim
         val clampedLyricsDim = lyricsDimProgress.coerceIn(0f, 1f)
         if (clampedLyricsDim > 0.005f) {
-            val effectiveDarkStage = artworkState.isDarkBackdrop || stageStyle == FullscreenV2StageStyle.Cinematic
-            val dimColor = if (effectiveDarkStage) {
+            val dimColor = if (artworkState.isDarkBackdrop) {
                 Color.Black.copy(alpha = 0.38f * clampedLyricsDim)
             } else {
                 Color.White.copy(alpha = 0.28f * clampedLyricsDim)
@@ -679,7 +669,7 @@ fun V2BackdropLayer(
             Box(modifier = Modifier.fillMaxSize().background(dimColor))
         }
 
-        // 4. Dual-color DJ / Crossfade MixTransitionOverlay
+        // 5. Dual-color DJ / Crossfade MixTransitionOverlay
         if (activeMixVisual != null && mixTransitionAnimation && !lightMode) {
             MixTransitionOverlay(
                 activeMix = activeMixVisual,
@@ -735,76 +725,6 @@ private fun V2LightModeFrostedBackdrop(
             ),
             radius = maxOf(size.width, size.height) * 0.55f,
             center = Offset(size.width * 0.5f, size.height * 0.42f),
-        )
-    }
-}
-
-/**
- * Refined, soft cover-colored radial ambient aura breathing gently behind
- * the floating cover hero when [fxMode] is [FullscreenV2FxMode.Stage],
- * extending [BeatAuraCanvas] seamlessly without visual clutter.
- * Reads [beatLevelProvider] and [DjTelemetryBus.beatPhase01] strictly in draw scope.
- */
-@Composable
-fun V2StageAudioHalo(
-    fxMode: FullscreenV2FxMode,
-    auraColors: CoverAuraColors?,
-    fallbackAccent: Color,
-    beatLevelProvider: () -> Float,
-    isPlaying: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val lightMode = LocalLightMode.current
-    if (lightMode || fxMode != FullscreenV2FxMode.Stage) return
-
-    val primaryTarget = auraColors?.primary ?: fallbackAccent
-    val secondaryTarget = auraColors?.secondary ?: lerp(primaryTarget, Color.White, 0.25f)
-    val primaryColor by animateColorAsState(
-        targetValue = primaryTarget,
-        animationSpec = tween(durationMillis = 520),
-        label = "v2HaloPrimary",
-    )
-    val secondaryColor by animateColorAsState(
-        targetValue = secondaryTarget,
-        animationSpec = tween(durationMillis = 520),
-        label = "v2HaloSecondary",
-    )
-    val presence by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "v2HaloPresence",
-    )
-
-    Canvas(modifier = modifier) {
-        if (presence <= 0.005f || size.width <= 1f || size.height <= 1f) return@Canvas
-        val beat = beatLevelProvider().coerceIn(0f, 1f)
-        val beatPhase = DjTelemetryBus.beatPhase01.coerceIn(0f, 1f)
-        val (haloScale, haloAlpha) = computeV2StageHaloParams(
-            fxMode = fxMode,
-            beatLevel = beat,
-            beatPhase01 = beatPhase,
-            isPlaying = isPlaying,
-            lightMode = lightMode,
-        )
-        // Refined ambient aura peaking softly at alpha <= 0.35f on beats
-        val effectiveAlpha = (haloAlpha * presence * 0.44f).coerceIn(0f, 0.35f)
-        if (effectiveAlpha <= 0.005f) return@Canvas
-
-        val center = Offset(size.width * 0.5f, size.height * 0.5f)
-        val baseRadius = min(size.width, size.height) * 0.5f
-        val outerRadius = baseRadius * haloScale
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to primaryColor.copy(alpha = effectiveAlpha),
-                0.42f to primaryColor.copy(alpha = effectiveAlpha * 0.72f),
-                0.72f to secondaryColor.copy(alpha = effectiveAlpha * 0.32f),
-                1.00f to Color.Transparent,
-                center = center,
-                radius = outerRadius.coerceAtLeast(1f),
-            ),
-            radius = outerRadius,
-            center = center,
         )
     }
 }
