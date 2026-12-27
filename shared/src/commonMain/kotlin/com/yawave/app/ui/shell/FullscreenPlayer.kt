@@ -1846,6 +1846,7 @@ fun FullscreenPlayer(
                     onClose = onClose,
                     onTogglePlay = onTogglePlay,
                     onPrev = onPrev,
+                    onPrevForce = onPrevForce,
                     onNext = onNext,
                     onSeek = onSeek,
                     onSeekBy = onSeekBy,
@@ -1896,6 +1897,7 @@ private fun DesktopFullscreenContent(
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeek: (Float) -> Unit,
     onSeekBy: (Float) -> Unit,
@@ -1973,6 +1975,7 @@ private fun DesktopFullscreenContent(
             onCommitSeek = onCommitSeek,
             onTogglePlay = onTogglePlay,
             onPrev = onPrev,
+            onPrevForce = onPrevForce,
             onNext = onNext,
             onSeekBy = onSeekBy,
             onToggleLike = { track?.let(onToggleLike) },
@@ -2235,6 +2238,7 @@ private fun DesktopPoster(
     onCommitSeek: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeekBy: (Float) -> Unit,
     onToggleLike: () -> Unit,
@@ -2253,6 +2257,14 @@ private fun DesktopPoster(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val density = LocalDensity.current
+    val prevTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, -1)
+    }
+    val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, +1)
+    }
+    val coverSpinController = rememberInteractiveCoverSpinController()
     val coverInteraction = remember { MutableInteractionSource() }
     val coverHovered by coverInteraction.collectIsHoveredAsState()
     var posterHovered by remember { mutableStateOf(false) }
@@ -2328,12 +2340,25 @@ private fun DesktopPoster(
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val posterSpinAnim = remember { Animatable(1f) }
 
-    LaunchedEffect(track?.id, fullscreenCoverSpinEnabled) {
+    LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
         val newCover = track?.cover
         val newIndex = player.index
+        val prevTrackId = lastTrackId
+        if ((!fullscreenCoverSpinEnabled || lightMode) && coverSpinController.isInteracting) {
+            coverSpinController.resetImmediate()
+        }
+        if (coverSpinController.consumeCommittedFromTrackId(prevTrackId)) {
+            pendingPosterSpinDir = null
+            lastTrackId = newId
+            lastTrackIndex = newIndex
+            outgoingCover = newCover
+            incomingCover = newCover
+            posterSpinAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
         val dir = resolveMiniPlayerCoverSpinDirection(
-            prevTrackId = lastTrackId,
+            prevTrackId = prevTrackId,
             nextTrackId = newId,
             prevIndex = lastTrackIndex,
             nextIndex = newIndex,
@@ -2399,6 +2424,9 @@ private fun DesktopPoster(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Cover square with hover controls overlay (unclipped outer container so lifted buttons can float cleanly)
+        val spinEnabled = fullscreenCoverSpinEnabled && !lightMode && track != null
+        val isInteractiveSpin = coverSpinController.isInteracting
+        val showInteractiveIncoming by remember { derivedStateOf { coverSpinController.dragProgress >= 0.5f } }
         Box(
             modifier = Modifier
                 .size(posterSize)
@@ -2415,6 +2443,18 @@ private fun DesktopPoster(
                     } else {
                         Modifier
                     },
+                )
+                .interactiveCoverSpin(
+                    enabled = spinEnabled,
+                    controller = coverSpinController,
+                    currentTrackId = track?.id,
+                    prevCoverUrl = prevTrack?.cover,
+                    nextCoverUrl = nextTrack?.cover,
+                    canPrev = prevTrack != null,
+                    canNext = nextTrack != null,
+                    dragSpanPx = with(density) { (posterSize * 0.68f).coerceAtLeast(160.dp).toPx() },
+                    onPrev = onPrevForce,
+                    onNext = onNext,
                 ),
         ) {
             // Layer A — Spinning Cover + Hover Scrim
@@ -2423,7 +2463,9 @@ private fun DesktopPoster(
                     .fillMaxSize()
                     .graphicsLayer {
                         val s = coverScaleProvider()
-                        val spinFrame = evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
+                        val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else posterSpinAnim.value
+                        val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else activeSpinDir
+                        val spinFrame = evaluateMiniPlayerCoverSpin(progress, dir)
                         rotationY = spinFrame.rotationYDeg
                         scaleX = s * spinFrame.scale
                         scaleY = s * spinFrame.scale
@@ -2438,22 +2480,43 @@ private fun DesktopPoster(
                     ),
             ) {
                 val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
-                CoverImage(
-                    url = incomingCover,
-                    size = posterSize,
-                    cornerRadius = 12.dp,
-                    requestPx = 600,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                    },
-                )
-                if (showPosterOutgoing && outgoingCover != incomingCover) {
+                if (isInteractiveSpin) {
+                    val frontUrl = track?.cover ?: incomingCover
                     CoverImage(
-                        url = outgoingCover,
+                        url = coverSpinController.previewCoverUrl,
                         size = posterSize,
                         cornerRadius = 12.dp,
                         requestPx = 600,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (coverSpinController.dragProgress >= 0.5f) 1f else 0f
+                        },
                     )
+                    if (!showInteractiveIncoming) {
+                        CoverImage(
+                            url = frontUrl,
+                            size = posterSize,
+                            cornerRadius = 12.dp,
+                            requestPx = 600,
+                        )
+                    }
+                } else {
+                    CoverImage(
+                        url = incomingCover,
+                        size = posterSize,
+                        cornerRadius = 12.dp,
+                        requestPx = 600,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                        },
+                    )
+                    if (showPosterOutgoing && outgoingCover != incomingCover) {
+                        CoverImage(
+                            url = outgoingCover,
+                            size = posterSize,
+                            cornerRadius = 12.dp,
+                            requestPx = 600,
+                        )
+                    }
                 }
                 if (!controlsBelowCover && overlayAlpha > 0.01f) {
                     Box(
@@ -2470,9 +2533,11 @@ private fun DesktopPoster(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else posterSpinAnim.value
+                            val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else activeSpinDir
                             val t = computeFullscreenSpinControlsTransform(
-                                progress = posterSpinAnim.value,
-                                direction = activeSpinDir,
+                                progress = progress,
+                                direction = dir,
                                 attachedControls = fullscreenCoverSpinAttachedControls,
                                 coverScale = coverScaleProvider(),
                             )

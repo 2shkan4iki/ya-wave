@@ -354,6 +354,7 @@ fun DesktopPlayerBar(
     isDisliked: Boolean,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeek: (Float) -> Unit,
     onSeekBy: (Float) -> Unit = {},
@@ -393,6 +394,13 @@ fun DesktopPlayerBar(
     val typo = YaWaveTheme.typography
     val lightMode = LocalLightMode.current
     val track = player.currentTrack
+    val prevTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, -1)
+    }
+    val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, +1)
+    }
+    val coverSpinController = rememberInteractiveCoverSpinController()
     var pendingDesktopBarSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
     LaunchedEffect(pendingDesktopBarSpinDir) {
         if (pendingDesktopBarSpinDir != null) {
@@ -406,9 +414,23 @@ fun DesktopPlayerBar(
     var desktopBarIncomingCover by remember { mutableStateOf(track?.cover) }
     var desktopBarSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val desktopBarCoverSpinAnim = remember { Animatable(1f) }
-    LaunchedEffect(track?.id) {
+    LaunchedEffect(track?.id, lightMode) {
+        val prevTrackId = desktopBarLastTrackId
+        val newCover = track?.cover
+        if (lightMode && coverSpinController.isInteracting) {
+            coverSpinController.resetImmediate()
+        }
+        if (coverSpinController.consumeCommittedFromTrackId(prevTrackId)) {
+            pendingDesktopBarSpinDir = null
+            desktopBarLastTrackId = track?.id
+            desktopBarLastTrackIndex = player.index
+            desktopBarOutgoingCover = newCover
+            desktopBarIncomingCover = newCover
+            desktopBarCoverSpinAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
         val dir = resolveMiniPlayerCoverSpinDirection(
-            prevTrackId = desktopBarLastTrackId,
+            prevTrackId = prevTrackId,
             nextTrackId = track?.id,
             prevIndex = desktopBarLastTrackIndex,
             nextIndex = player.index,
@@ -421,7 +443,7 @@ fun DesktopPlayerBar(
         if (dir != null && !lightMode && isAnimationActive) {
             val currentShown = if (desktopBarCoverSpinAnim.value >= 0.5f) desktopBarIncomingCover else desktopBarOutgoingCover
             desktopBarOutgoingCover = currentShown
-            desktopBarIncomingCover = track?.cover
+            desktopBarIncomingCover = newCover
             desktopBarSpinDir = dir
             desktopBarCoverSpinAnim.snapTo(0f)
             desktopBarCoverSpinAnim.animateTo(
@@ -433,8 +455,8 @@ fun DesktopPlayerBar(
                 animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
             )
         } else {
-            desktopBarOutgoingCover = track?.cover
-            desktopBarIncomingCover = track?.cover
+            desktopBarOutgoingCover = newCover
+            desktopBarIncomingCover = newCover
             desktopBarCoverSpinAnim.snapTo(1f)
         }
     }
@@ -658,35 +680,72 @@ fun DesktopPlayerBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val showDesktopBarOutgoing by remember { derivedStateOf { desktopBarCoverSpinAnim.value < 0.5f } }
+                val isInteractiveSpin = coverSpinController.isInteracting
+                val showInteractiveIncoming by remember { derivedStateOf { coverSpinController.dragProgress >= 0.5f } }
                 Box(
                     modifier = Modifier
                         .size(coverSize)
                         .graphicsLayer {
-                            val spinFrame = evaluateMiniPlayerCoverSpin(desktopBarCoverSpinAnim.value, desktopBarSpinDir)
+                            val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else desktopBarCoverSpinAnim.value
+                            val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else desktopBarSpinDir
+                            val spinFrame = evaluateMiniPlayerCoverSpin(progress, dir)
                             rotationY = spinFrame.rotationYDeg
                             scaleX = spinFrame.scale
                             scaleY = spinFrame.scale
                             cameraDistance = 8.5f * this.density
                         }
                         .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(enabled = track != null, onClick = onOpenFullscreen),
+                        .clickable(enabled = track != null, onClick = onOpenFullscreen)
+                        .interactiveCoverSpin(
+                            enabled = !lightMode && track != null,
+                            controller = coverSpinController,
+                            currentTrackId = track?.id,
+                            prevCoverUrl = prevTrack?.cover,
+                            nextCoverUrl = nextTrack?.cover,
+                            canPrev = prevTrack != null,
+                            canNext = nextTrack != null,
+                            dragSpanPx = with(density) { 96.dp.toPx() },
+                            onPrev = onPrevForce,
+                            onNext = onNext,
+                        ),
                 ) {
-                    CoverImage(
-                        url = desktopBarIncomingCover,
-                        size = coverSize,
-                        cornerRadius = sizes.radiusSizeS,
-                        requestPx = 200,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = if (desktopBarCoverSpinAnim.value >= 0.5f || desktopBarOutgoingCover == desktopBarIncomingCover) 1f else 0f
-                        },
-                    )
-                    if (showDesktopBarOutgoing && desktopBarOutgoingCover != desktopBarIncomingCover) {
+                    if (isInteractiveSpin) {
+                        val frontUrl = track?.cover ?: desktopBarIncomingCover
                         CoverImage(
-                            url = desktopBarOutgoingCover,
+                            url = coverSpinController.previewCoverUrl,
                             size = coverSize,
                             cornerRadius = sizes.radiusSizeS,
                             requestPx = 200,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = if (coverSpinController.dragProgress >= 0.5f) 1f else 0f
+                            },
                         )
+                        if (!showInteractiveIncoming) {
+                            CoverImage(
+                                url = frontUrl,
+                                size = coverSize,
+                                cornerRadius = sizes.radiusSizeS,
+                                requestPx = 200,
+                            )
+                        }
+                    } else {
+                        CoverImage(
+                            url = desktopBarIncomingCover,
+                            size = coverSize,
+                            cornerRadius = sizes.radiusSizeS,
+                            requestPx = 200,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = if (desktopBarCoverSpinAnim.value >= 0.5f || desktopBarOutgoingCover == desktopBarIncomingCover) 1f else 0f
+                            },
+                        )
+                        if (showDesktopBarOutgoing && desktopBarOutgoingCover != desktopBarIncomingCover) {
+                            CoverImage(
+                                url = desktopBarOutgoingCover,
+                                size = coverSize,
+                                cornerRadius = sizes.radiusSizeS,
+                                requestPx = 200,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(if (tightBar) 6.dp else if (compactBar) 8.dp else 12.dp))

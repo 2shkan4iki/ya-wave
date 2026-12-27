@@ -986,6 +986,7 @@ fun AppShell(
                                 isDisliked = state.player.currentTrack?.id in state.dislikedTrackIds,
                                 onTogglePlay = store::togglePlayPause,
                                 onPrev = store::prevTrack,
+                                onPrevForce = { store.prevTrack(force = true) },
                                 onNext = store::nextTrack,
                                 onSeek = store::seekTo,
                                 onSeekBy = store::seekBy,

@@ -81,6 +81,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -117,6 +118,8 @@ import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
 import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
+import com.yawave.app.ui.shell.interactiveCoverSpin
+import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
 import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.shouldShowDesktopFullscreenSyncButton
 import com.yawave.app.ui.state.CloudSyncConnectionState
@@ -152,6 +155,7 @@ internal fun FullscreenV2DesktopView(
     dislikedTrackIds: Set<String>,
     likedArtistIds: Set<String>,
     ownPlaylists: List<Playlist>,
+    prevTrack: Track? = null,
     nextTrack: Track?,
     transitionStartFraction: Float?,
     positionSecFlow: StateFlow<Float>,
@@ -159,6 +163,7 @@ internal fun FullscreenV2DesktopView(
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeek: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -512,6 +517,8 @@ internal fun FullscreenV2DesktopView(
             V2DesktopCoverHero(
                 player = player,
                 track = track,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
                 artworkState = artworkState,
                 coverShake = coverShake,
                 beatPulseEnabled = beatPulseEnabled,
@@ -526,6 +533,14 @@ internal fun FullscreenV2DesktopView(
                 isSplit = isSplitLyrics,
                 uiScale = 1f,
                 interactive = showCoverHero,
+                onPrevSpin = {
+                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
+                    onPrevForce()
+                },
+                onNextSpin = {
+                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
+                    onNext()
+                },
                 onOpenAlbum = onOpenAlbum,
                 onArtistClick = onArtistClick,
                 modifier = Modifier
@@ -1016,6 +1031,8 @@ internal fun FullscreenV2DesktopView(
         V2DesktopBottomDock(
             player = player,
             track = track,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
             artworkState = artworkState,
             audioProfile = audioProfile,
             beatLevelProvider = beatLevelProvider,
@@ -1033,7 +1050,15 @@ internal fun FullscreenV2DesktopView(
                 pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
                 onPrev()
             },
+            onPrevSpin = {
+                pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
+                onPrevForce()
+            },
             onNext = {
+                pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
+                onNext()
+            },
+            onNextSpin = {
                 pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
                 onNext()
             },
@@ -1102,6 +1127,8 @@ internal fun FullscreenV2DesktopView(
 private fun V2DesktopCoverHero(
     player: PlayerUiState,
     track: Track?,
+    prevTrack: Track?,
+    nextTrack: Track?,
     artworkState: V2ArtworkState,
     coverShake: Boolean,
     beatPulseEnabled: Boolean,
@@ -1116,14 +1143,20 @@ private fun V2DesktopCoverHero(
     isSplit: Boolean,
     uiScale: Float = 1f,
     interactive: Boolean,
+    onPrevSpin: () -> Unit,
+    onNextSpin: () -> Unit,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lightMode = LocalLightMode.current
+    val density = LocalDensity.current
     val accent = artworkState.readableAccent
     val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
     val spinActive = fullscreenCoverSpinEnabled && !lightMode
+    val spinController = rememberInteractiveCoverSpinController()
+    val interactiveSpinEnabled = spinActive && interactive && track != null
+    val dragSpanPx = with(density) { (coverSize * 0.68f).coerceAtLeast(160.dp).toPx() }
 
     var lastTrackId by remember { mutableStateOf(track?.id) }
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
@@ -1137,8 +1170,10 @@ private fun V2DesktopCoverHero(
         val newId = track?.id
         val newCover = track?.cover
         val newIndex = player.index
+        val prevId = lastTrackId
+        val committedFromInteractive = prevId != newId && spinController.consumeCommittedFromTrackId(prevId)
         val dir = resolveMiniPlayerCoverSpinDirection(
-            prevTrackId = lastTrackId,
+            prevTrackId = prevId,
             nextTrackId = newId,
             prevIndex = lastTrackIndex,
             nextIndex = newIndex,
@@ -1148,7 +1183,11 @@ private fun V2DesktopCoverHero(
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
         lastTrackId = newId
         lastTrackIndex = newIndex
-        if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+        if (committedFromInteractive) {
+            outgoingCover = newCover
+            incomingCover = newCover
+            posterSpinAnim.snapTo(1f)
+        } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir
@@ -1187,6 +1226,7 @@ private fun V2DesktopCoverHero(
         label = "v2CoverPausedScale",
     )
     val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
+    val showInteractiveIncoming by remember { derivedStateOf { spinController.dragProgress >= 0.5f } }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1196,6 +1236,25 @@ private fun V2DesktopCoverHero(
         Box(
             modifier = Modifier
                 .size(coverSize)
+                .then(
+                    if (interactiveSpinEnabled) {
+                        Modifier.pointerHoverIcon(PointerIcon.Hand)
+                    } else {
+                        Modifier
+                    },
+                )
+                .interactiveCoverSpin(
+                    enabled = interactiveSpinEnabled,
+                    controller = spinController,
+                    currentTrackId = track?.id,
+                    prevCoverUrl = prevTrack?.cover,
+                    nextCoverUrl = nextTrack?.cover,
+                    canPrev = prevTrack != null,
+                    canNext = nextTrack != null,
+                    dragSpanPx = dragSpanPx,
+                    onPrev = onPrevSpin,
+                    onNext = onNextSpin,
+                )
                 .graphicsLayer {
                     val beatScale = computeBeatCoverScale(
                         enabled = beatPulseEnabled && coverShake,
@@ -1204,7 +1263,11 @@ private fun V2DesktopCoverHero(
                         sharpnessPercent = pulseSharpness,
                     )
                     val spinFrame = if (spinActive) {
-                        evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
+                        if (spinController.isInteracting) {
+                            evaluateMiniPlayerCoverSpin(spinController.dragProgress, spinController.dragDirection)
+                        } else {
+                            evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
+                        }
                     } else {
                         null
                     }
@@ -1226,25 +1289,45 @@ private fun V2DesktopCoverHero(
                 .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover),
         ) {
             if (spinActive) {
-                CoverImage(
-                    url = incomingCover,
-                    size = null,
-                    cornerRadius = coverCornerRadius,
-                    requestPx = 800,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                        },
-                )
-                if (showPosterOutgoing && outgoingCover != incomingCover) {
+                if (spinController.isInteracting) {
+                    if (showInteractiveIncoming) {
+                        CoverImage(
+                            url = spinController.previewCoverUrl,
+                            size = null,
+                            cornerRadius = 0.dp,
+                            requestPx = 800,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        CoverImage(
+                            url = incomingCover,
+                            size = null,
+                            cornerRadius = coverCornerRadius,
+                            requestPx = 800,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
                     CoverImage(
-                        url = outgoingCover,
+                        url = incomingCover,
                         size = null,
                         cornerRadius = coverCornerRadius,
                         requestPx = 800,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                            },
                     )
+                    if (showPosterOutgoing && outgoingCover != incomingCover) {
+                        CoverImage(
+                            url = outgoingCover,
+                            size = null,
+                            cornerRadius = coverCornerRadius,
+                            requestPx = 800,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             } else {
                 Crossfade(
@@ -1540,6 +1623,8 @@ private fun V2DesktopLyricsSlot(
 private fun V2DesktopBottomDock(
     player: PlayerUiState,
     track: Track?,
+    prevTrack: Track?,
+    nextTrack: Track?,
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
     beatLevelProvider: () -> Float,
@@ -1554,7 +1639,9 @@ private fun V2DesktopBottomDock(
     uiScale: Float = 1f,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevSpin: () -> Unit,
     onNext: () -> Unit,
+    onNextSpin: () -> Unit,
     onSeek: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
@@ -1570,6 +1657,7 @@ private fun V2DesktopBottomDock(
 ) {
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
+    val density = LocalDensity.current
     val accent = artworkState.readableAccent
     val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
     val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.66f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
@@ -1577,6 +1665,8 @@ private fun V2DesktopBottomDock(
     val isDisliked = track != null && track.id in dislikedTrackIds
     val canShuffle = player.queue.size > 1 && !player.isWaveQueue
     val spinActive = fullscreenCoverSpinEnabled && !lightMode
+    val miniSpinController = rememberInteractiveCoverSpinController()
+    val miniDragSpanPx = with(density) { 96.dp.toPx() }
 
     var lastTrackId by remember { mutableStateOf(track?.id) }
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
@@ -1590,8 +1680,10 @@ private fun V2DesktopBottomDock(
         val newId = track?.id
         val newCover = track?.cover
         val newIndex = player.index
+        val prevId = lastTrackId
+        val committedFromInteractive = prevId != newId && miniSpinController.consumeCommittedFromTrackId(prevId)
         val dir = resolveMiniPlayerCoverSpinDirection(
-            prevTrackId = lastTrackId,
+            prevTrackId = prevId,
             nextTrackId = newId,
             prevIndex = lastTrackIndex,
             nextIndex = newIndex,
@@ -1601,7 +1693,11 @@ private fun V2DesktopBottomDock(
         val prevCover = if (miniSpinAnim.value >= 0.5f) incomingCover else outgoingCover
         lastTrackId = newId
         lastTrackIndex = newIndex
-        if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+        if (committedFromInteractive) {
+            outgoingCover = newCover
+            incomingCover = newCover
+            miniSpinAnim.snapTo(1f)
+        } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir
@@ -1634,6 +1730,7 @@ private fun V2DesktopBottomDock(
     }
 
     val showMiniOutgoing by remember { derivedStateOf { miniSpinAnim.value < 0.5f } }
+    val showMiniInteractiveIncoming by remember { derivedStateOf { miniSpinController.dragProgress >= 0.5f } }
 
     val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
     val dockMaxWidth = (880.dp * uiScale).coerceIn(680.dp, 1120.dp)
@@ -1730,9 +1827,35 @@ private fun V2DesktopBottomDock(
                             Box(
                                 modifier = Modifier
                                     .size(miniCoverSize)
+                                    .then(
+                                        if (spinActive) {
+                                            Modifier.pointerHoverIcon(PointerIcon.Hand)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .interactiveCoverSpin(
+                                        enabled = spinActive,
+                                        controller = miniSpinController,
+                                        currentTrackId = track.id,
+                                        prevCoverUrl = prevTrack?.cover,
+                                        nextCoverUrl = nextTrack?.cover,
+                                        canPrev = prevTrack != null,
+                                        canNext = nextTrack != null,
+                                        dragSpanPx = miniDragSpanPx,
+                                        onPrev = onPrevSpin,
+                                        onNext = onNextSpin,
+                                    )
                                     .graphicsLayer {
                                         val spinFrame = if (spinActive) {
-                                            evaluateMiniPlayerCoverSpin(miniSpinAnim.value, activeSpinDir)
+                                            if (miniSpinController.isInteracting) {
+                                                evaluateMiniPlayerCoverSpin(
+                                                    miniSpinController.dragProgress,
+                                                    miniSpinController.dragDirection,
+                                                )
+                                            } else {
+                                                evaluateMiniPlayerCoverSpin(miniSpinAnim.value, activeSpinDir)
+                                            }
                                         } else {
                                             null
                                         }
@@ -1747,22 +1870,40 @@ private fun V2DesktopBottomDock(
                                     .clip(RoundedCornerShape(8.dp)),
                             ) {
                                 if (spinActive) {
-                                    CoverImage(
-                                        url = incomingCover,
-                                        size = miniCoverSize,
-                                        cornerRadius = 8.dp,
-                                        requestPx = 120,
-                                        modifier = Modifier.graphicsLayer {
-                                            alpha = if (miniSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                                        },
-                                    )
-                                    if (showMiniOutgoing && outgoingCover != incomingCover) {
+                                    if (miniSpinController.isInteracting) {
+                                        if (showMiniInteractiveIncoming) {
+                                            CoverImage(
+                                                url = miniSpinController.previewCoverUrl,
+                                                size = miniCoverSize,
+                                                cornerRadius = 8.dp,
+                                                requestPx = 120,
+                                            )
+                                        } else {
+                                            CoverImage(
+                                                url = incomingCover,
+                                                size = miniCoverSize,
+                                                cornerRadius = 8.dp,
+                                                requestPx = 120,
+                                            )
+                                        }
+                                    } else {
                                         CoverImage(
-                                            url = outgoingCover,
+                                            url = incomingCover,
                                             size = miniCoverSize,
                                             cornerRadius = 8.dp,
                                             requestPx = 120,
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = if (miniSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                                            },
                                         )
+                                        if (showMiniOutgoing && outgoingCover != incomingCover) {
+                                            CoverImage(
+                                                url = outgoingCover,
+                                                size = miniCoverSize,
+                                                cornerRadius = 8.dp,
+                                                requestPx = 120,
+                                            )
+                                        }
                                     }
                                 } else {
                                     CoverImage(
