@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -55,6 +57,7 @@ import com.yawave.app.ui.player.DefaultPlayerBackgroundColor
 import com.yawave.app.ui.player.LocalProgressiveBlurFallbackBitmap
 import com.yawave.app.ui.player.createBlurredBottomBitmap
 import com.yawave.app.ui.player.createBlurredFullBitmap
+import com.yawave.app.ui.player.createEaseInOutScrimStops
 import com.yawave.app.ui.player.disableHardwareBitmaps
 import com.yawave.app.ui.player.extractBottomAverageColor
 import com.yawave.app.ui.player.extractCoverAuraColors
@@ -77,6 +80,7 @@ import com.yawave.app.ui.wave.WaveClipVideoSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.sin
 
 private const val V2_COVER_CACHE_LIMIT = 12
 
@@ -253,7 +257,7 @@ fun rememberV2ArtworkState(
         if (
             existing != null &&
             existing.coverUrl == coverUrl &&
-            (!blurredBg || lightMode || existing.blurredBackdrop != null) &&
+            (lightMode || (!blurredBg && !cpuBlurFallback) || existing.blurredBackdrop != null) &&
             (lightMode || !cpuBlurFallback || existing.blurredBottom != null)
         ) {
             return@LaunchedEffect
@@ -279,17 +283,13 @@ fun rememberV2ArtworkState(
 
         if (resolvedBitmap != null) {
             val wasCommittedSwipe = coverUrl == latestSwipeCommittedUrl
-            val shouldComputeBlur = latestBlurredBg && !latestLightMode
+            val shouldComputeBlur = !latestLightMode && (latestBlurredBg || cpuBlurFallback)
             val processed = withContext(Dispatchers.Default) {
                 val avgColor = extractBottomAverageColor(resolvedBitmap)
                 val aura = extractCoverAuraColors(resolvedBitmap)
                 val topLum = extractTopRegionLuminance(resolvedBitmap)
                 val blurred = if (shouldComputeBlur) {
-                    createBlurredFullBitmap(
-                        source = resolvedBitmap,
-                        blurRadius = 28,
-                        maxWidth = 140,
-                    )
+                    createBlurredFullBitmap(resolvedBitmap)
                 } else {
                     null
                 }
@@ -460,12 +460,19 @@ internal fun V2BackdropLayer(
         when {
             lightMode && !isDarkTheme -> lerp(colors.backgroundColorPrimaryEnabledPopover, artworkState.accentColor, 0.10f)
             lightMode -> lerp(darkPlayerBase, artworkState.dominantColor, 0.32f)
-            else -> lerp(darkPlayerBase, artworkState.dominantColor, 0.68f)
+            else -> artworkState.dominantColor
         }
     }
     val baseWashColor by animateColorAsState(
         targetValue = baseWashTarget,
-        animationSpec = if (lightMode) snap() else tween(durationMillis = 650),
+        animationSpec = if (lightMode) {
+            snap()
+        } else {
+            tween(
+                durationMillis = if (activeMixVisual != null && mixTransitionAnimation) 1100 else 700,
+                easing = FastOutSlowInEasing,
+            )
+        },
         label = "v2BaseWashColor",
     )
 
@@ -480,7 +487,7 @@ internal fun V2BackdropLayer(
     ) {
         val fluidAlpha = (1f - cinematicWeight).coerceIn(0f, 1f)
         val videoClipActive = playerVideoClips && !offlineMode && !lightMode && !videoClipUrl.isNullOrBlank()
-        // 1. FluidGlass Ambient Cover Layer (blurred cover sits behind video clip & atmosphere overlay)
+        // 1. FluidGlass Layer — exact Player V1 blurred-bg drifting cover (sits behind video clip & V1 scrims/aura)
         if (fluidAlpha > 0.005f) {
             Box(
                 modifier = Modifier
@@ -493,56 +500,84 @@ internal fun V2BackdropLayer(
                         dominantColor = artworkState.dominantColor,
                         isDarkTheme = isDarkTheme,
                     )
-                } else if (artworkState.blurredBgEnabled) {
-                    val prevBlur = artworkState.previousBlurredBackdrop
-                    val curBlur = artworkState.blurredBackdrop
+                } else {
+                    val useCpuBlur = remember { needsCpuBlurFallback() }
+                    val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
+                    val driftModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val t = auraClockProvider()
+                            val s = 1.17f + 0.05f * sin(t * 0.39f)
+                            scaleX = s
+                            scaleY = s
+                            translationX = 20f * sin(t * 0.33f)
+                            translationY = 14f * sin(t * 0.48f)
+                        }
+                    Box(modifier = driftModifier) {
+                        val prevRaw = artworkState.previousRawBitmap
+                        val prevCpu = artworkState.previousBlurredBackdrop
+                        val curRaw = artworkState.heroBitmap
+                        val curCpu = artworkState.blurredBackdrop
 
-                    if (prevBlur != null) {
-                        Image(
-                            bitmap = prevBlur,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
-                                    alpha = (1f - crossfade) * 0.42f
-                                    scaleX = 1.08f
-                                    scaleY = 1.08f
-                                },
-                        )
-                    }
-                    if (curBlur != null) {
-                        Image(
-                            bitmap = curBlur,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
-                                    alpha = crossfade * 0.42f
-                                    scaleX = 1.08f
-                                    scaleY = 1.08f
-                                },
-                        )
-                    } else if (artworkState.heroBitmap != null) {
-                        Image(
-                            bitmap = artworkState.heroBitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Low,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(44.dp)
-                                .graphicsLayer {
-                                    alpha = 0.34f
-                                    scaleX = 1.12f
-                                    scaleY = 1.12f
-                                },
-                        )
+                        if (useCpuBlur) {
+                            if (prevCpu != null) {
+                                Image(
+                                    bitmap = prevCpu,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.Medium,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val fade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                            alpha = baseAlpha * (1f - fade)
+                                        },
+                                )
+                            }
+                            if (curCpu != null) {
+                                Image(
+                                    bitmap = curCpu,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.Medium,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val fade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                            alpha = baseAlpha * fade
+                                        },
+                                )
+                            }
+                        } else {
+                            if (prevRaw != null) {
+                                Image(
+                                    bitmap = prevRaw,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(72.dp)
+                                        .graphicsLayer {
+                                            val fade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                            alpha = baseAlpha * (1f - fade)
+                                        },
+                                )
+                            }
+                            if (curRaw != null) {
+                                Image(
+                                    bitmap = curRaw,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(72.dp)
+                                        .graphicsLayer {
+                                            val fade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                            alpha = baseAlpha * fade
+                                        },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -896,7 +931,7 @@ internal fun V2BackdropLayer(
             }
         }
 
-        // 3b. FluidGlass Glass / Atmosphere Overlay (sits above blurred cover & video clip)
+        // 3b. FluidGlass Overlay — exact Player V1 blurred-bg scrims + radial vignette + BeatAura
         if (fluidAlpha > 0.005f && !lightMode) {
             Box(
                 modifier = Modifier
@@ -907,35 +942,61 @@ internal fun V2BackdropLayer(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(baseWashColor.copy(alpha = 0.34f * clipVisibleAlpha)),
+                            .background(Color.Black.copy(alpha = 0.34f * clipVisibleAlpha)),
                     )
                 }
 
-                BeatAuraCanvas(
-                    baseColor = trackRgbColor,
-                    bassLevelProvider = { if (beatPulseEnabled) beatLevelProvider() else 0f },
-                    timeSecProvider = auraClockProvider,
-                    centerXFraction = 0.5f,
-                    centerYFraction = 0.46f,
-                    intensity = if (beatPulseEnabled) 0.84f else 0.52f,
-                    fallbackColor = artworkState.dominantColor,
-                    coverColors = artworkState.auraColors,
-                    isPlaying = isPlaying,
-                    pausedOpacityFactor = 0.30f,
-                    modifier = Modifier.fillMaxSize(),
+                // Player V1 smooth ease-in-out vertical scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = createEaseInOutScrimStops(
+                                    backgroundColor = baseWashColor.copy(alpha = 0.92f),
+                                    startYFraction = 0.20f,
+                                ),
+                            ),
+                        ),
                 )
 
-                // Soft radial vignette for depth and guaranteed HUD legibility
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = maxOf(size.width, size.height) * 0.82f
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            0.0f to Color.Transparent,
-                            0.58f to Color.Black.copy(alpha = 0.14f),
-                            1.0f to Color.Black.copy(alpha = 0.56f),
-                            center = Offset(size.width * 0.5f, size.height * 0.46f),
-                            radius = radius.coerceAtLeast(1f),
-                        ),
+                // Player V1 cover-tinted radial vignette
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val vignetteBrush = if (size.width > 1f && size.height > 1f) {
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        baseWashColor.copy(alpha = 0.55f),
+                                    ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                    radius = size.maxDimension * 0.65f,
+                                )
+                            } else {
+                                null
+                            }
+                            onDrawBehind {
+                                if (vignetteBrush != null) {
+                                    drawRect(brush = vignetteBrush)
+                                }
+                            }
+                        },
+                )
+
+                if (beatPulseEnabled) {
+                    BeatAuraCanvas(
+                        baseColor = trackRgbColor,
+                        bassLevelProvider = beatLevelProvider,
+                        timeSecProvider = auraClockProvider,
+                        centerXFraction = 0.5f,
+                        centerYFraction = 0.46f,
+                        intensity = 0.58f,
+                        fallbackColor = artworkState.dominantColor,
+                        coverColors = artworkState.auraColors,
+                        isPlaying = isPlaying,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
