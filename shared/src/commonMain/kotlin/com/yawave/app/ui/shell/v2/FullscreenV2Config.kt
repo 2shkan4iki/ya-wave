@@ -115,3 +115,28 @@ fun ensureV2ReadableAccent(accent: Color, lightMode: Boolean): Color {
     }
     return if (accent.luminance() < 0.38f) lerp(accent, Color.White, 0.55f) else accent
 }
+
+/**
+ * Computes adaptive darkening alpha behind V2 lyrics so dark/moody backgrounds stay untouched
+ * (`0f`) while bright covers/backdrops gently darken just enough to keep white lyrics legible.
+ */
+fun computeV2AdaptiveLyricsDimAlpha(
+    backdropLuminance: Float,
+    dominantLuminance: Float,
+    cinematicWeight: Float,
+    isDarkStage: Boolean,
+    lyricsDimProgress: Float,
+): Float {
+    val progress = lyricsDimProgress.coerceIn(0f, 1f)
+    if (progress <= 0.005f || !isDarkStage) return 0f
+    val clampedCinematic = cinematicWeight.coerceIn(0f, 1f)
+    val fluidLum = maxOf(dominantLuminance, backdropLuminance * 0.68f)
+    val cinematicLum = maxOf(backdropLuminance, dominantLuminance)
+    val effectiveLum = (fluidLum * (1f - clampedCinematic) + cinematicLum * clampedCinematic)
+        .coerceIn(0f, 1f)
+    val threshold = 0.26f
+    val maxLum = 0.78f
+    if (effectiveLum <= threshold) return 0f
+    val t = ((effectiveLum - threshold) / (maxLum - threshold)).coerceIn(0f, 1f)
+    return t * 0.44f * progress
+}

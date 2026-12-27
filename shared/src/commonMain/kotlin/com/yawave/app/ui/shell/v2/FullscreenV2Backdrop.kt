@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
@@ -92,7 +93,68 @@ private data class V2ProcessedBackdrop(
     val dominantColor: Color,
     val auraColors: CoverAuraColors?,
     val topLuminance: Float,
+    val lyricsZoneLuminance: Float,
 )
+
+/**
+ * Samples perceptual luminance across the central lyrics region (`y in 0.15..0.85`)
+ * combining overall mean luminance with the brightest quartile so covers with bright
+ * skies/patches behind white lyrics are reliably detected.
+ */
+private fun extractV2LyricsZoneLuminance(bitmap: ImageBitmap): Float {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return 0f
+    val startY = (h * 0.15f).toInt().coerceIn(0, h - 1)
+    val endY = (h * 0.85f).toInt().coerceIn(startY + 1, h)
+    val stepX = (w / 24).coerceAtLeast(1)
+    val stepY = ((endY - startY) / 24).coerceAtLeast(1)
+    val rowBuffer = IntArray(w)
+    val samples = FloatArray(625)
+    var count = 0
+    var sum = 0f
+
+    var y = startY
+    while (y < endY && count < samples.size) {
+        bitmap.readPixels(
+            buffer = rowBuffer,
+            startX = 0,
+            startY = y,
+            width = w,
+            height = 1,
+            bufferOffset = 0,
+            stride = w,
+        )
+        var x = 0
+        while (x < w && count < samples.size) {
+            val argb = rowBuffer[x]
+            val a = (argb ushr 24) and 0xFF
+            if (a > 16) {
+                val r = ((argb ushr 16) and 0xFF) / 255f
+                val g = ((argb ushr 8) and 0xFF) / 255f
+                val b = (argb and 0xFF) / 255f
+                val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                samples[count++] = lum
+                sum += lum
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    if (count == 0) return 0f
+    val mean = sum / count
+    val sorted = samples.copyOf(count)
+    sorted.sort()
+    val qStart = (count * 3) / 4
+    var brightSum = 0f
+    var brightCount = 0
+    for (i in qStart until count) {
+        brightSum += sorted[i]
+        brightCount++
+    }
+    val brightMean = if (brightCount > 0) brightSum / brightCount else mean
+    return (0.55f * mean + 0.45f * brightMean).coerceIn(0f, 1f)
+}
 
 /**
  * Shared artwork, palette, and ambient backdrop state for Fullscreen Player V2.
@@ -118,6 +180,7 @@ data class V2ArtworkState(
     val readableAccent: Color,
     val isDarkBackdrop: Boolean,
     val topLuminance: Float,
+    val lyricsZoneLuminance: Float = 0f,
     val coverBitmapCache: Map<String, ImageBitmap>,
     val backdropCrossfadeProgressProvider: () -> Float = { backdropCrossfadeProgress },
     val blurredBgEnabled: Boolean = true,
@@ -288,6 +351,7 @@ fun rememberV2ArtworkState(
                 val avgColor = extractBottomAverageColor(resolvedBitmap)
                 val aura = extractCoverAuraColors(resolvedBitmap)
                 val topLum = extractTopRegionLuminance(resolvedBitmap)
+                val lyricsLum = extractV2LyricsZoneLuminance(resolvedBitmap)
                 val blurred = if (shouldComputeBlur) {
                     createBlurredFullBitmap(resolvedBitmap)
                 } else {
@@ -309,6 +373,7 @@ fun rememberV2ArtworkState(
                     dominantColor = avgColor,
                     auraColors = aura,
                     topLuminance = topLum,
+                    lyricsZoneLuminance = lyricsLum,
                 )
             }
 
@@ -400,6 +465,7 @@ fun rememberV2ArtworkState(
         readableAccent = readableAccent,
         isDarkBackdrop = isDarkStage,
         topLuminance = currentBackdrop?.topLuminance ?: 0f,
+        lyricsZoneLuminance = currentBackdrop?.lyricsZoneLuminance ?: dominantColor.luminance(),
         coverBitmapCache = coverBitmapCache,
         backdropCrossfadeProgressProvider = backdropCrossfadeProgressProvider,
         blurredBgEnabled = blurredBg,
@@ -1021,15 +1087,25 @@ internal fun V2BackdropLayer(
             }
         }
 
-        // 4. Subtle ambient lyrics dim scrim
-        val clampedLyricsDim = lyricsDimProgress.coerceIn(0f, 1f)
-        if (clampedLyricsDim > 0.005f) {
-            val dimColor = if (artworkState.isDarkBackdrop) {
-                Color.Black.copy(alpha = 0.26f * clampedLyricsDim)
-            } else {
-                Color.White.copy(alpha = 0.20f * clampedLyricsDim)
-            }
-            Box(modifier = Modifier.fillMaxSize().background(dimColor))
+        // 4. Adaptive lyrics dim scrim — only darkens when the backdrop is bright enough to wash out white lyrics
+        val targetLyricsDimAlpha = computeV2AdaptiveLyricsDimAlpha(
+            backdropLuminance = artworkState.lyricsZoneLuminance,
+            dominantLuminance = baseWashColor.luminance(),
+            cinematicWeight = cinematicWeight,
+            isDarkStage = artworkState.isDarkBackdrop,
+            lyricsDimProgress = lyricsDimProgress,
+        )
+        val adaptiveLyricsDimAlpha by animateFloatAsState(
+            targetValue = targetLyricsDimAlpha,
+            animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            label = "v2AdaptiveLyricsDimAlpha",
+        )
+        if (adaptiveLyricsDimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = adaptiveLyricsDimAlpha)),
+            )
         }
 
         // 5. Dual-color DJ / Crossfade MixTransitionOverlay

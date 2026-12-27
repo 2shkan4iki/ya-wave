@@ -262,6 +262,51 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
+    fun computeV2AdaptiveLyricsDimAlphaOnlyDimsBrightBackdrops() {
+        // Dark cover -> zero darkening in both FluidGlass and Cinematic
+        assertEquals(
+            0f,
+            computeV2AdaptiveLyricsDimAlpha(
+                backdropLuminance = 0.12f,
+                dominantLuminance = 0.08f,
+                cinematicWeight = 0f,
+                isDarkStage = true,
+                lyricsDimProgress = 1f,
+            ),
+        )
+        assertEquals(
+            0f,
+            computeV2AdaptiveLyricsDimAlpha(
+                backdropLuminance = 0.22f,
+                dominantLuminance = 0.18f,
+                cinematicWeight = 1f,
+                isDarkStage = true,
+                lyricsDimProgress = 1f,
+            ),
+        )
+        // Bright cover -> gently darkens so white lyrics remain readable
+        val brightCinematic = computeV2AdaptiveLyricsDimAlpha(
+            backdropLuminance = 0.72f,
+            dominantLuminance = 0.50f,
+            cinematicWeight = 1f,
+            isDarkStage = true,
+            lyricsDimProgress = 1f,
+        )
+        assertTrue(brightCinematic in 0.25f..0.44f, "Expected gentle bright dim, got $brightCinematic")
+        // Lyrics closed -> always zero
+        assertEquals(
+            0f,
+            computeV2AdaptiveLyricsDimAlpha(
+                backdropLuminance = 0.90f,
+                dominantLuminance = 0.85f,
+                cinematicWeight = 1f,
+                isDarkStage = true,
+                lyricsDimProgress = 0f,
+            ),
+        )
+    }
+
+    @Test
     fun computeV2HarmonizedDockColorBlendsLightAndDarkStages() {
         val dominant = Color(0xFF4080C0)
         val fallbackLight = Color(0xFFFFFFFF)
