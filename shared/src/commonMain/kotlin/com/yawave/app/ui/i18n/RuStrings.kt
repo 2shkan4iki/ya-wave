@@ -1104,6 +1104,10 @@ object RuStrings : AppStrings {
     override val settingsNotifPodcastsDesc: String = "Новые выпуски шоу, на которые вы подписаны"
     override val settingsNotifRecommendations: String = "Рекомендации и подборки"
     override val settingsNotifRecommendationsDesc: String = "Обновления персональных плейлистов и подборок"
+    override val settingsNotificationsPlaybackGroup: String = "Воспроизведение"
+    override val settingsNotifTrackSwitch: String = "Смена трека"
+    override val settingsNotifTrackSwitchDesc: String =
+        "Показывать системное уведомление при переключении трека в фоновом окне"
     override val settingsNotificationsScheduleGroup: String = "Расписание и проверка"
     override val settingsNotificationsIntervalTitle: String = "Интервал проверки"
     override val settingsNotificationsIntervalDesc: String = "Как часто проверять новые релизы и события"

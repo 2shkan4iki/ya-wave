@@ -492,6 +492,7 @@ data class AppUiState(
     val notifyConcerts: Boolean = true,
     val notifyPodcasts: Boolean = true,
     val notifyRecommendations: Boolean = false,
+    val notifyTrackSwitch: Boolean = true,
     val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
     val notificationPermissionState: NotificationPermissionState = NotificationPermissionState.NotDetermined,
     val notificationsChecking: Boolean = false,

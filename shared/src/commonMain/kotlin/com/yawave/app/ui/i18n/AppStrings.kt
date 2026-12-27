@@ -916,6 +916,9 @@ interface AppStrings {
     val settingsNotifPodcastsDesc: String
     val settingsNotifRecommendations: String
     val settingsNotifRecommendationsDesc: String
+    val settingsNotificationsPlaybackGroup: String
+    val settingsNotifTrackSwitch: String
+    val settingsNotifTrackSwitchDesc: String
     val settingsNotificationsScheduleGroup: String
     val settingsNotificationsIntervalTitle: String
     val settingsNotificationsIntervalDesc: String

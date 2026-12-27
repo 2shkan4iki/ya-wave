@@ -1087,6 +1087,10 @@ object EnStrings : AppStrings {
     override val settingsNotifPodcastsDesc: String = "New episodes of shows you follow"
     override val settingsNotifRecommendations: String = "Recommendations & mixes"
     override val settingsNotifRecommendationsDesc: String = "Updated personalized playlists & mixes"
+    override val settingsNotificationsPlaybackGroup: String = "Playback"
+    override val settingsNotifTrackSwitch: String = "Track switch"
+    override val settingsNotifTrackSwitchDesc: String =
+        "Show a system notification when the track changes while unfocused"
     override val settingsNotificationsScheduleGroup: String = "Schedule & diagnostics"
     override val settingsNotificationsIntervalTitle: String = "Check interval"
     override val settingsNotificationsIntervalDesc: String = "How often to check for new music and events"

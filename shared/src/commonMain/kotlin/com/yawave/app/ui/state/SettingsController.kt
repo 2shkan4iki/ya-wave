@@ -1097,6 +1097,11 @@ internal class SettingsController(
         store.refreshNotificationSchedule()
     }
 
+    fun setNotifyTrackSwitch(enabled: Boolean) {
+        store._state.update { it.copy(notifyTrackSwitch = enabled) }
+        store.persistSettingsNow()
+    }
+
     fun setNotificationsCheckIntervalMinutes(minutes: Int) {
         val normalized = normalizeNotificationCheckIntervalMinutes(minutes)
         store._state.update { it.copy(notificationsCheckIntervalMinutes = normalized) }

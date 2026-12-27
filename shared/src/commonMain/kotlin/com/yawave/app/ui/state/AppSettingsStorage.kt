@@ -174,6 +174,7 @@ data class PersistedSettings(
     val notifyConcerts: Boolean = true,
     val notifyPodcasts: Boolean = true,
     val notifyRecommendations: Boolean = false,
+    val notifyTrackSwitch: Boolean = true,
     val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
 ) {
     fun normalized(): PersistedSettings = copy(

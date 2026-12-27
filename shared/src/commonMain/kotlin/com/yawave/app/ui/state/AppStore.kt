@@ -349,6 +349,7 @@ class AppStore(
             notifyConcerts = initialSettings.notifyConcerts,
             notifyPodcasts = initialSettings.notifyPodcasts,
             notifyRecommendations = initialSettings.notifyRecommendations,
+            notifyTrackSwitch = initialSettings.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = initialSettings.notificationsCheckIntervalMinutes,
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1043,6 +1044,7 @@ class AppStore(
             notifyConcerts = st.notifyConcerts,
             notifyPodcasts = st.notifyPodcasts,
             notifyRecommendations = st.notifyRecommendations,
+            notifyTrackSwitch = st.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = st.notificationsCheckIntervalMinutes,
         )
     }
@@ -2095,6 +2097,7 @@ class AppStore(
     fun setNotifyConcerts(enabled: Boolean) = settingsController.setNotifyConcerts(enabled)
     fun setNotifyPodcasts(enabled: Boolean) = settingsController.setNotifyPodcasts(enabled)
     fun setNotifyRecommendations(enabled: Boolean) = settingsController.setNotifyRecommendations(enabled)
+    fun setNotifyTrackSwitch(enabled: Boolean) = settingsController.setNotifyTrackSwitch(enabled)
     fun setNotificationsCheckIntervalMinutes(minutes: Int) =
         settingsController.setNotificationsCheckIntervalMinutes(minutes)
     fun checkNotificationsNow(silent: Boolean = false) = settingsController.checkNotificationsNow(silent)
@@ -2232,8 +2235,14 @@ class AppStore(
         ) { pickedPath ->
             if (pickedPath.isNullOrBlank()) return@pickAudioFileAsync
             scope.launch {
-                com.yawave.app.network.LocalAudioReplacements.replaceTrackAudio(track.id, pickedPath)
+                val replaceResult = withContext(ioDispatcher) {
+                    com.yawave.app.network.LocalAudioReplacements.replaceTrackAudio(track.id, pickedPath)
+                }
+                replaceResult
                     .onSuccess {
+                        if (preloadedNext?.trackId == track.id) {
+                            clearPreloadedNext()
+                        }
                         showToast(strings.localReplacementApplied)
                         val cur = _state.value.player.currentTrack
                         if (cur != null && cur.id == track.id) {
@@ -2249,9 +2258,15 @@ class AppStore(
 
     fun removeLocalTrackAudio(track: Track) {
         scope.launch {
-            com.yawave.app.network.LocalAudioReplacements.removeLocalAudio(track.id)
+            val removeResult = withContext(ioDispatcher) {
+                com.yawave.app.network.LocalAudioReplacements.removeLocalAudio(track.id)
+            }
+            removeResult
                 .onSuccess { removed ->
                     if (removed) {
+                        if (preloadedNext?.trackId == track.id) {
+                            clearPreloadedNext()
+                        }
                         showToast(strings.localReplacementRemoved)
                         val cur = _state.value.player.currentTrack
                         if (cur != null && cur.id == track.id) {
@@ -2276,7 +2291,10 @@ class AppStore(
         ) { pickedPath ->
             if (pickedPath.isNullOrBlank()) return@pickZipSaveAsync
             scope.launch {
-                com.yawave.app.network.LocalAudioReplacements.exportLocalZip(pickedPath)
+                val exportResult = withContext(ioDispatcher) {
+                    com.yawave.app.network.LocalAudioReplacements.exportLocalZip(pickedPath)
+                }
+                exportResult
                     .onSuccess { stats ->
                         showToast(strings.exportLocalSuccess(stats.tracks))
                     }
@@ -2293,8 +2311,12 @@ class AppStore(
         ) { pickedPath ->
             if (pickedPath.isNullOrBlank()) return@pickZipOpenAsync
             scope.launch {
-                com.yawave.app.network.LocalAudioReplacements.importLocalZip(pickedPath)
+                val importResult = withContext(ioDispatcher) {
+                    com.yawave.app.network.LocalAudioReplacements.importLocalZip(pickedPath)
+                }
+                importResult
                     .onSuccess { stats ->
+                        clearPreloadedNext()
                         showToast(strings.importLocalSuccess(stats.tracks, stats.hasMetadata))
                     }
                     .onFailure { err ->
@@ -5063,6 +5085,82 @@ class AppStore(
                 isTrackLiked(track.id, stForAutoDl.likedTrackIds)
             val stForOffline = _state.value
             val useOffline = shouldUseOfflineTrack(track.id, stForOffline)
+
+            // Fast-path: when a matching preload is already warm (either a local replacement or
+            // an HTTP stream while not switching to offline mode), activate it immediately without
+            // stalling playback on synchronous disk lookups. Run liked-track auto-download check
+            // asynchronously in the background.
+            if (preloadHit != null && (!preloadHit.isLocal && !stForOffline.offlineMode && !useOffline || preloadHit.formatLabel == "LOCAL")) {
+                if (shouldCheckAutoDl) {
+                    scope.launch {
+                        val needsAutoDownload = withContext(ioDispatcher) {
+                            !OfflineMusicStore.isDownloaded(track.id, stForAutoDl.uid)
+                        }
+                        if (needsAutoDownload && !released) {
+                            enqueueTrackDownload(
+                                track = track,
+                                automatic = true,
+                                prioritize = true,
+                                owner = likedAutoDownloadOwner(stForAutoDl),
+                            )
+                        }
+                    }
+                }
+                if (preloadHit.formatLabel == "LOCAL") {
+                    if (gen == playbackGeneration) {
+                        currentTrackResolvedUrl = track.id to preloadHit.url
+                        scheduleCurrentTrackAnalysisIfNeeded()
+                    }
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
+                    }
+                    loadOrMirrorHostTrack(
+                        track = track,
+                        url = preloadHit.url,
+                        localFilePath = preloadHit.url,
+                        extension = preloadHit.url.substringAfterLast('.', "mp3"),
+                        expectFlac = false,
+                        crossfadeSec = crossfadeSec,
+                        djMode = djMode,
+                        djSettings = djSettings,
+                        seekToSec = seekToSec,
+                        outgoingBpm = outgoingBpm,
+                        incomingBpm = incomingBpm,
+                        incomingGainTrim = incomingGainTrim,
+                        gen = gen,
+                    )
+                    return@launch
+                }
+                currentStreamExpectsFlac = preloadHit.expectFlac
+                if (preloadHit.formatLabel == "UNCENSORED") {
+                    activeUncensoredUrl = preloadHit.url
+                    remainingUncensoredUrls.addAll(preloadHit.fallbackUrls)
+                }
+                if (gen == playbackGeneration) {
+                    currentTrackResolvedUrl = track.id to preloadHit.url
+                    scheduleCurrentTrackAnalysisIfNeeded()
+                }
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
+                }
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = preloadHit.url,
+                    localFilePath = null,
+                    extension = if (preloadHit.expectFlac) "flac" else "mp3",
+                    expectFlac = preloadHit.expectFlac,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
+                return@launch
+            }
+
             var acquiredLocalPath: String? = null
             val localLookup = try {
                 withContext(ioDispatcher) {

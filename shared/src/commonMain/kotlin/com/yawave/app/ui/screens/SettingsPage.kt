@@ -2289,6 +2289,7 @@ internal fun NotificationsSettingsContent(
 ) {
     val strings = LocalStrings.current
     val isIos = remember { getPlatform().isIos }
+    val isDesktop = remember { shouldShowDesktopSettings() }
 
     LaunchedEffect(Unit) {
         store.refreshNotificationPermission()
@@ -2377,6 +2378,18 @@ internal fun NotificationsSettingsContent(
             enabled = state.notificationsEnabled,
             onClick = { store.setNotifyRecommendations(!state.notifyRecommendations) },
         )
+    }
+
+    if (isDesktop) {
+        SettingSectionGroup(title = strings.settingsNotificationsPlaybackGroup) {
+            SettingItemRow(
+                title = strings.settingsNotifTrackSwitch,
+                description = strings.settingsNotifTrackSwitchDesc,
+                toggle = true,
+                checked = state.notifyTrackSwitch,
+                onClick = { store.setNotifyTrackSwitch(!state.notifyTrackSwitch) },
+            )
+        }
     }
 }
 
