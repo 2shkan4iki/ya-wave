@@ -176,12 +176,14 @@ actual fun applyPlatformTheme(mode: ThemeMode) {
         val uiModeManager = PlatformAssetStorage.contextOrNull()
             ?.getSystemService(UiModeManager::class.java)
             ?: return
-        uiModeManager.setApplicationNightMode(
-            when (mode) {
-                ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
-                ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
-                ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
-            },
-        )
+        runCatching {
+            uiModeManager.setApplicationNightMode(
+                when (mode) {
+                    ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
+                    ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
+                    ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
+                },
+            )
+        }
     }
 }

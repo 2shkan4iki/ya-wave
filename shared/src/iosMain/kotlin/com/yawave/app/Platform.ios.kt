@@ -35,11 +35,6 @@ import platform.UIKit.UIApplicationProtectedDataWillBecomeUnavailable
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIDevice
-import platform.UIKit.UIKeyboardAppearanceDark
-import platform.UIKit.UIKeyboardAppearanceDefault
-import platform.UIKit.UIKeyboardAppearanceLight
-import platform.UIKit.UITextField
-import platform.UIKit.UITextView
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
@@ -72,7 +67,6 @@ internal object IosPlatformAppearance {
     var rootController: UIViewController? = null
     private var currentThemeMode: ThemeMode = ThemeMode.System
     private var hasResolvedThemeMode = false
-    private var lastAppliedAppearanceMode: ThemeMode? = null
     private var observersRegistered = false
     private val observers = mutableListOf<Any>()
 
@@ -99,16 +93,6 @@ internal object IosPlatformAppearance {
         hasResolvedThemeMode = true
         ensureObserversRegistered()
         applyCurrentStyleToWindows()
-        if (lastAppliedAppearanceMode != mode) {
-            lastAppliedAppearanceMode = mode
-            val kbAppearance = when (mode) {
-                ThemeMode.System -> UIKeyboardAppearanceDefault
-                ThemeMode.Light -> UIKeyboardAppearanceLight
-                ThemeMode.Dark -> UIKeyboardAppearanceDark
-            }
-            UITextField.appearance().keyboardAppearance = kbAppearance
-            UITextView.appearance().keyboardAppearance = kbAppearance
-        }
         IosPlatformThemeBridge.notifyThemeChanged(mode)
     }
 

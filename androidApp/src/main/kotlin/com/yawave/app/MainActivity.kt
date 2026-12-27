@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
+import com.yawave.app.network.AndroidLocalAudioPickerBridge
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.notifications.AndroidNotificationPermissionBridge
 import com.yawave.app.sync.discovery.AndroidSyncPermissions
@@ -50,6 +51,22 @@ class MainActivity : AppCompatActivity() {
     private var multiplePermissionsRequesterHandle: ((Array<String>) -> Unit)? = null
     private var settingsNotificationPermissionHandle: (((Boolean) -> Unit) -> Boolean)? = null
     private var pendingSettingsNotificationCallback: ((Boolean) -> Unit)? = null
+    private var localAudioPickerHost: AndroidLocalAudioPickerBridge.Host? = null
+
+    private val openAudioDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            AndroidLocalAudioPickerBridge.dispatchAudioPickResult(uri?.toString())
+        }
+
+    private val openZipDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            AndroidLocalAudioPickerBridge.dispatchZipOpenResult(uri?.toString())
+        }
+
+    private val createZipDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            AndroidLocalAudioPickerBridge.dispatchZipSaveResult(uri?.toString())
+        }
 
     private val requestSettingsNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -109,6 +126,31 @@ class MainActivity : AppCompatActivity() {
         }
         settingsNotificationPermissionHandle = settingsNotifHandler
         AndroidNotificationPermissionBridge.register(settingsNotifHandler)
+        val pickerHost = object : AndroidLocalAudioPickerBridge.Host {
+            override fun launchPickAudio(): Boolean = runCatching {
+                openAudioDocumentLauncher.launch(
+                    arrayOf("audio/*", "application/ogg", "application/octet-stream"),
+                )
+                true
+            }.getOrDefault(false)
+
+            override fun launchPickZipOpen(): Boolean = runCatching {
+                openZipDocumentLauncher.launch(
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
+                )
+                true
+            }.getOrDefault(false)
+
+            override fun launchPickZipSave(defaultFileName: String): Boolean {
+                val fileName = defaultFileName.ifBlank { "fckcensor-local.zip" }
+                return runCatching {
+                    createZipDocumentLauncher.launch(fileName)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        localAudioPickerHost = pickerHost
+        AndroidLocalAudioPickerBridge.register(pickerHost)
         MediaPlaybackBridge.registerServiceHooks(
             onUpdate = { snapshot ->
                 if (snapshot?.isPlaying == true) {
@@ -252,6 +294,10 @@ class MainActivity : AppCompatActivity() {
         pendingSettingsNotificationCallback?.invoke(false)
         pendingSettingsNotificationCallback = null
         val cancelPending = !isChangingConfigurations
+        localAudioPickerHost?.let {
+            AndroidLocalAudioPickerBridge.unregister(it, cancelPending = cancelPending)
+        }
+        localAudioPickerHost = null
         localNetworkRequesterHandle?.let {
             AndroidSyncPermissions.unregisterLocalNetworkRequester(it, cancelPending = cancelPending)
         }
