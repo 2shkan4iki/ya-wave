@@ -1524,7 +1524,7 @@ private fun V2DesktopBottomDock(
     val isDisliked = track != null && track.id in dislikedTrackIds
     val canShuffle = player.queue.size > 1 && !player.isWaveQueue
 
-    val dockMaxWidth = 1040.dp
+    val dockMaxWidth = 880.dp
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
         targetValue = computeV2HarmonizedDockColor(
@@ -1543,8 +1543,8 @@ private fun V2DesktopBottomDock(
         accentColor = accent,
         tintColor = harmonizedDockColor,
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = dockMaxWidth)
+            .fillMaxWidth()
             .animateContentSize(
                 animationSpec = if (lightMode) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
             ),
