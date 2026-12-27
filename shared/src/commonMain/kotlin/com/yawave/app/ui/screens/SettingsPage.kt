@@ -102,7 +102,6 @@ import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.cloudSyncStatusDotColor
 import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
-import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
@@ -2588,24 +2587,20 @@ internal fun DevToolsSettingsContent(
                 },
             )
 
-            val dockOptions = remember(strings) {
-                listOf(strings.fsV2DockMinimal, strings.fsV2DockBalanced, strings.fsV2DockRich)
-            }
-            SettingChipRow(
-                title = strings.fsV2DockDensity,
-                options = dockOptions,
-                selectedIndex = fsV2.dockDensity.ordinal,
-                onSelect = { idx ->
-                    FullscreenV2DockDensity.entries.getOrNull(idx)?.let(store::setFullscreenV2DockDensity)
-                },
-            )
-
             SettingItemRow(
                 title = strings.fsV2LyricsFullscreen,
                 description = strings.fsV2LyricsFullscreenDesc,
                 toggle = true,
                 checked = fsV2.lyricsFullscreen,
                 onClick = { store.setFullscreenV2LyricsFullscreen(!fsV2.lyricsFullscreen) },
+            )
+
+            SettingItemRow(
+                title = strings.fsV2AutoHideHud,
+                description = strings.fsV2AutoHideHudDesc,
+                toggle = true,
+                checked = fsV2.autoHideHud,
+                onClick = { store.setFullscreenV2AutoHideHud(!fsV2.autoHideHud) },
             )
         }
 

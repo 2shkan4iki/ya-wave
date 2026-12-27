@@ -15,7 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
@@ -41,6 +44,7 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.BeatAuraCanvas
+import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.player.CoverAuraColors
 import com.yawave.app.ui.player.DefaultPlayerBackgroundColor
 import com.yawave.app.ui.player.createBlurredFullBitmap
@@ -49,6 +53,7 @@ import com.yawave.app.ui.player.extractBottomAverageColor
 import com.yawave.app.ui.player.extractCoverAuraColors
 import com.yawave.app.ui.player.extractTopRegionLuminance
 import com.yawave.app.ui.player.toReadableImageBitmap
+import com.yawave.app.ui.shell.InteractiveTrackSwipeController
 import com.yawave.app.ui.shell.MixTransitionOverlay
 import com.yawave.app.ui.shell.MixVisualSurface
 import com.yawave.app.ui.shell.fullscreenTintColor
@@ -59,6 +64,7 @@ import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.WaveClipVideoSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 private const val V2_COVER_CACHE_LIMIT = 12
 
@@ -376,7 +382,7 @@ fun rememberV2ArtworkState(
  * (Android native + Desktop frame stream), lyrics dim scrim, and [MixTransitionOverlay].
  */
 @Composable
-fun V2BackdropLayer(
+internal fun V2BackdropLayer(
     artworkState: V2ArtworkState,
     stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
     isPlaying: Boolean,
@@ -393,11 +399,18 @@ fun V2BackdropLayer(
     lyricsDimProgress: Float = 0f,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    coverSwipeController: InteractiveTrackSwipeController? = null,
+    currentTrackId: String? = null,
+    prevTrackCoverUrl: String? = null,
+    nextTrackCoverUrl: String? = null,
+    swipePageWidthPx: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val lightMode = LocalLightMode.current
     val isDarkTheme = YaWaveTheme.isDark
     val colors = YaWaveTheme.colors
+    var backdropWidthPx by remember { mutableFloatStateOf(0f) }
+    val effectiveSwipeWidthPx = (if (swipePageWidthPx > 1f) swipePageWidthPx else backdropWidthPx).coerceAtLeast(1f)
 
     val cinematicWeight by animateFloatAsState(
         targetValue = if (stageStyle == FullscreenV2StageStyle.Cinematic) 1f else 0f,
@@ -423,7 +436,12 @@ fun V2BackdropLayer(
         label = "v2BaseWashColor",
     )
 
-    Box(modifier = modifier.fillMaxSize().background(baseWashColor)) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(baseWashColor)
+            .onSizeChanged { backdropWidthPx = it.width.toFloat().coerceAtLeast(1f) },
+    ) {
         // 1. FluidGlass Ambient Backdrop Layer
         val fluidAlpha = (1f - cinematicWeight).coerceIn(0f, 1f)
         if (fluidAlpha > 0.005f) {
@@ -530,41 +548,138 @@ fun V2BackdropLayer(
                     .fillMaxSize()
                     .graphicsLayer { alpha = cinematicWeight },
             ) {
+                val showCinematicPrev by remember(coverSwipeController, currentTrackId, prevTrackCoverUrl) {
+                    derivedStateOf {
+                        coverSwipeController != null &&
+                            prevTrackCoverUrl != null &&
+                            coverSwipeController.effectiveOffsetX(currentTrackId) > 0.5f
+                    }
+                }
+                val showCinematicNext by remember(coverSwipeController, currentTrackId, nextTrackCoverUrl) {
+                    derivedStateOf {
+                        coverSwipeController != null &&
+                            nextTrackCoverUrl != null &&
+                            coverSwipeController.effectiveOffsetX(currentTrackId) < -0.5f
+                    }
+                }
+                val isCinematicSwiping by remember(coverSwipeController, currentTrackId) {
+                    derivedStateOf {
+                        coverSwipeController != null &&
+                            (
+                                coverSwipeController.isDragging ||
+                                    coverSwipeController.isCommitting ||
+                                    abs(coverSwipeController.effectiveOffsetX(currentTrackId)) > 0.5f
+                                )
+                    }
+                }
                 val skipHeroCrossfade = artworkState.skipHeroCrossfade
                 val prevRaw = artworkState.previousRawBitmap
                 val heroRaw = artworkState.heroBitmap
+                val prevRawSwipe = artworkState.prevBitmap ?: prevTrackCoverUrl?.let { artworkState.coverBitmapCache[it] }
+                val nextRawSwipe = artworkState.nextBitmap ?: nextTrackCoverUrl?.let { artworkState.coverBitmapCache[it] }
 
-                if (prevRaw != null && !skipHeroCrossfade) {
-                    Image(
-                        bitmap = prevRaw,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.Medium,
+                if (showCinematicPrev) {
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
-                                alpha = 1f - crossfade
+                                val offset = coverSwipeController?.effectiveOffsetX(currentTrackId) ?: 0f
+                                translationX = -effectiveSwipeWidthPx + offset
                             },
-                    )
+                    ) {
+                        if (prevRawSwipe != null) {
+                            Image(
+                                bitmap = prevRawSwipe,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.Medium,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CoverImage(
+                                url = prevTrackCoverUrl,
+                                size = null,
+                                cornerRadius = 0.dp,
+                                requestPx = 800,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
-                if (heroRaw != null) {
-                    Image(
-                        bitmap = heroRaw,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.Medium,
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val offset = if (coverSwipeController != null) {
+                                coverSwipeController.effectiveOffsetX(currentTrackId)
+                            } else {
+                                0f
+                            }
+                            translationX = offset
+                        },
+                ) {
+                    if (prevRaw != null && !skipHeroCrossfade && !isCinematicSwiping) {
+                        Image(
+                            bitmap = prevRaw,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                    alpha = 1f - crossfade
+                                },
+                        )
+                    }
+                    if (heroRaw != null) {
+                        Image(
+                            bitmap = heroRaw,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val crossfade = if (skipHeroCrossfade || isCinematicSwiping) {
+                                        1f
+                                    } else {
+                                        artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
+                                    }
+                                    alpha = crossfade
+                                },
+                        )
+                    }
+                }
+
+                if (showCinematicNext) {
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val crossfade = if (skipHeroCrossfade) {
-                                    1f
-                                } else {
-                                    artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
-                                }
-                                alpha = crossfade
+                                val offset = coverSwipeController?.effectiveOffsetX(currentTrackId) ?: 0f
+                                translationX = effectiveSwipeWidthPx + offset
                             },
-                    )
+                    ) {
+                        if (nextRawSwipe != null) {
+                            Image(
+                                bitmap = nextRawSwipe,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.Medium,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CoverImage(
+                                url = nextTrackCoverUrl,
+                                size = null,
+                                cornerRadius = 0.dp,
+                                requestPx = 800,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
 
                 // Cinematic top & bottom gradient scrims for crisp HUD contrast

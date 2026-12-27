@@ -10,7 +10,6 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
-import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
@@ -187,8 +186,8 @@ data class PersistedSettings(
     val devFullscreenCoverSpinAttachedControls: Boolean = false,
     val devNewFullscreenPlayer: Boolean = false,
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
-    val fullscreenV2DockDensity: String = FullscreenV2DockDensity.Balanced.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
+    val fullscreenV2AutoHideHud: Boolean = true,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -228,7 +227,6 @@ data class PersistedSettings(
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
-        fullscreenV2DockDensity = FullscreenV2DockDensity.fromStorageKey(fullscreenV2DockDensity).storageKey,
     )
 
     fun parsedRepeatMode(): RepeatMode =

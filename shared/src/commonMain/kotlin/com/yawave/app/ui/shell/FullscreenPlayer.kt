@@ -1969,6 +1969,7 @@ private fun DesktopFullscreenContent(
             onToggleMute = onToggleMute,
             onToggleQueue = { onSelectSidePanel(PlayerSidePanel.Queue) },
             onToggleLyrics = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
+            showLyricsSide = showDesktopLyricsSide,
             onOpenAlbum = {
                 val albumId = track?.albumId
                 if (!albumId.isNullOrBlank()) {
@@ -2177,6 +2178,7 @@ private fun DesktopPoster(
     onToggleMute: () -> Unit = {},
     onToggleQueue: () -> Unit,
     onToggleLyrics: () -> Unit,
+    showLyricsSide: Boolean = false,
     onOpenAlbum: () -> Unit,
     onArtistClick: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -2603,12 +2605,12 @@ private fun DesktopPoster(
                     }
 
                     val overlayLyricsButtonEnabled = track != null &&
-                        (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
+                        (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || showLyricsSide)
                     PosterRoundButton(
                         icon = YaIconId.Lyrics,
                         size = roundBtnSize,
                         iconSize = roundBtnIconSize,
-                        tint = if (player.sidePanel == PlayerSidePanel.Lyrics) Color.White else Color.White.copy(alpha = 0.72f),
+                        tint = if (showLyricsSide) Color.White else Color.White.copy(alpha = 0.72f),
                         onClick = onToggleLyrics,
                         modifier = Modifier.align(Alignment.BottomCenter),
                         enabled = overlayLyricsButtonEnabled,
@@ -2854,12 +2856,12 @@ private fun DesktopPoster(
                                 }
                             }
                             val belowLyricsButtonEnabled = track != null &&
-                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
+                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || showLyricsSide)
                             PosterRoundButton(
                                 icon = YaIconId.Lyrics,
                                 size = 30.dp,
                                 iconSize = 16.dp,
-                                tint = if (player.sidePanel == PlayerSidePanel.Lyrics) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                                tint = if (showLyricsSide) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
                                 onClick = onToggleLyrics,
                                 showBackground = false,
                                 enabled = belowLyricsButtonEnabled,

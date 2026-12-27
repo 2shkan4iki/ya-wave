@@ -27,7 +27,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,13 +45,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -221,9 +220,18 @@ internal fun FullscreenV2MobileView(
         }
     }
 
-    val lyricsOverlayActive = player.sidePanel == PlayerSidePanel.Lyrics
+    var lyricsWasVisible by remember { mutableStateOf(false) }
     val hasLyrics = hasAvailableLyricsContent(player.lyrics)
-    val lyricsButtonEnabled = track != null && (hasLyrics || player.lyricsLoading || lyricsOverlayActive)
+    val lyricsOverlayActive = resolveV2LyricsVisible(
+        sidePanel = player.sidePanel,
+        hasLyrics = hasLyrics,
+        lyricsLoading = player.lyricsLoading,
+        wasPreviouslyVisible = lyricsWasVisible,
+    )
+    SideEffect {
+        lyricsWasVisible = lyricsOverlayActive
+    }
+    val lyricsButtonEnabled = track != null && (hasLyrics || (player.lyricsLoading && lyricsOverlayActive))
 
     fun selectSidePanelIdempotent(target: PlayerSidePanel) {
         if (player.sidePanel != target) {
@@ -508,6 +516,7 @@ internal fun FullscreenV2MobileView(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onSizeChanged { stageWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .graphicsLayer {
                 val dy = dismissOffsetY.value.coerceAtLeast(0f)
                 val progress = (dy / maxDismissDragPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -564,36 +573,6 @@ internal fun FullscreenV2MobileView(
                         fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                    )
-                }
-
-                if (settings.dockDensity == FullscreenV2DockDensity.Minimal) {
-                    V2GlassIconButton(
-                        onClick = toggleLyrics,
-                        icon = YaIconId.Lyrics,
-                        contentDescription = strings.lyrics,
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        enabled = lyricsButtonEnabled,
-                        active = lyricsOverlayActive,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        tint = when {
-                            !lyricsButtonEnabled -> inkMuted.copy(alpha = 0.72f)
-                            lyricsOverlayActive -> accentColor
-                            isDarkStage -> Color.White.copy(alpha = 0.92f)
-                            else -> inkPrimary
-                        },
-                    )
-                    V2GlassIconButton(
-                        onClick = { openSheetOnTab(FullscreenV2SheetTab.Queue) },
-                        icon = YaIconId.Queue,
-                        contentDescription = strings.queue,
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        active = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Queue,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
                     )
                 }
 
@@ -696,7 +675,6 @@ internal fun FullscreenV2MobileView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .onSizeChanged { stageWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                     .then(verticalDismissModifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -731,14 +709,6 @@ internal fun FullscreenV2MobileView(
 
                 if (cinematicStageWeight > 0.005f && !lyricsOverlayActive) {
                     V2MobileCinematicSwipeZone(
-                        track = track,
-                        prevTrack = prevTrack,
-                        nextTrack = nextTrack,
-                        prevCoverUrl = prevCoverUrl,
-                        nextCoverUrl = nextCoverUrl,
-                        artworkState = artworkState,
-                        coverSwipeController = coverSwipeController,
-                        stageWidthPx = stageWidthPx,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.Cinematic
@@ -792,7 +762,6 @@ internal fun FullscreenV2MobileView(
                 nextTrack = nextTrack,
                 coverSwipeController = coverSwipeController,
                 stageWidthPx = stageWidthPx,
-                dockDensity = settings.dockDensity,
                 isLiked = isLiked,
                 isDisliked = isDisliked,
                 accentColor = accentColor,
@@ -806,12 +775,11 @@ internal fun FullscreenV2MobileView(
                 onShareTrack = onShareTrack,
             )
 
-            // 4. Bottom Frosted Floating Dock (Minimal / Balanced / Rich)
+            // 4. Bottom Frosted Floating Dock
             V2MobileFloatingDock(
                 player = player,
                 track = track,
                 nextTrack = nextTrack,
-                settings = settings,
                 dominantColor = artworkState.dominantColor,
                 audioProfile = audioProfile,
                 beatLevelProvider = effectiveBeatLevelProvider,
@@ -834,9 +802,7 @@ internal fun FullscreenV2MobileView(
                 onOpenQueueSheet = { openSheetOnTab(FullscreenV2SheetTab.Queue) },
                 onOpenInfoSheet = { openSheetOnTab(FullscreenV2SheetTab.Info) },
                 onOpenEqualizer = onOpenSoundSettings,
-                onOpenSleepTimer = { showSleepTimerSheet = true },
                 onStartTrackWave = { track?.let(onStartTrackWave) },
-                onShareTrack = { track?.let(onShareTrack) },
             )
         }
 
@@ -873,6 +839,7 @@ internal fun FullscreenV2MobileView(
                         onDismiss = { showStudioPopover = false },
                         accentColor = accentColor,
                         isDarkStage = isDarkStage,
+                        showAutoHideToggle = false,
                     )
                 }
             }
@@ -1093,94 +1060,10 @@ private fun V2MobileHeroStage(
 
 @Composable
 private fun V2MobileCinematicSwipeZone(
-    track: Track?,
-    prevTrack: Track?,
-    nextTrack: Track?,
-    prevCoverUrl: String?,
-    nextCoverUrl: String?,
-    artworkState: V2ArtworkState,
-    coverSwipeController: InteractiveTrackSwipeController,
-    stageWidthPx: Float,
     swipeModifier: Modifier,
     modifier: Modifier = Modifier,
 ) {
-    val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
-
-    val showPrevSlot by remember(prevTrack?.id, track?.id) {
-        derivedStateOf {
-            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
-        }
-    }
-    val showNextSlot by remember(nextTrack?.id, track?.id) {
-        derivedStateOf {
-            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
-        }
-    }
-
-    val prevBitmap = artworkState.prevBitmap ?: prevCoverUrl?.let { artworkState.coverBitmapCache[it] }
-    val nextBitmap = artworkState.nextBitmap ?: nextCoverUrl?.let { artworkState.coverBitmapCache[it] }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .then(swipeModifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        val cardSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp).coerceIn(110.dp, 420.dp)
-
-        if (showPrevSlot && prevTrack != null) {
-            V2HeroCoverCard(
-                bitmap = prevBitmap,
-                fallbackUrl = prevTrack.cover,
-                modifier = Modifier
-                    .size(cardSize)
-                    .graphicsLayer {
-                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                        val slot = evaluateMobileCoverCarouselSlot(
-                            slotDelta = -1,
-                            swipeOffsetPx = swipeOffset,
-                            pageWidthPx = effectivePageWidth,
-                        )
-                        translationX = slot.translationXPx
-                        scaleX = slot.scale
-                        scaleY = slot.scale
-                        rotationY = slot.rotationYDeg
-                        cameraDistance = 12f * this.density
-                        alpha = if (slot.visible) slot.alpha else 0f
-                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = maxOf(16f, swipeCorner)
-                        shape = RoundedCornerShape(cornerDp.dp)
-                        clip = true
-                    },
-            )
-        }
-
-        if (showNextSlot && nextTrack != null) {
-            V2HeroCoverCard(
-                bitmap = nextBitmap,
-                fallbackUrl = nextTrack.cover,
-                modifier = Modifier
-                    .size(cardSize)
-                    .graphicsLayer {
-                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                        val slot = evaluateMobileCoverCarouselSlot(
-                            slotDelta = +1,
-                            swipeOffsetPx = swipeOffset,
-                            pageWidthPx = effectivePageWidth,
-                        )
-                        translationX = slot.translationXPx
-                        scaleX = slot.scale
-                        scaleY = slot.scale
-                        rotationY = slot.rotationYDeg
-                        cameraDistance = 12f * this.density
-                        alpha = if (slot.visible) slot.alpha else 0f
-                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = maxOf(16f, swipeCorner)
-                        shape = RoundedCornerShape(cornerDp.dp)
-                        clip = true
-                    },
-            )
-        }
-    }
+    Box(modifier = modifier.then(swipeModifier))
 }
 
 @Composable
@@ -1282,7 +1165,6 @@ private fun V2MobileTrackMetadataRow(
     nextTrack: Track?,
     coverSwipeController: InteractiveTrackSwipeController,
     stageWidthPx: Float,
-    dockDensity: FullscreenV2DockDensity,
     isLiked: Boolean,
     isDisliked: Boolean,
     accentColor: Color,
@@ -1384,45 +1266,42 @@ private fun V2MobileTrackMetadataRow(
         // Right pinned action buttons (OUTSIDE translating container)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (dockDensity == FullscreenV2DockDensity.Rich) {
-                V2GlassIconButton(
-                    onClick = { track?.let(onToggleDislike) },
-                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                    contentDescription = strings.dislike,
-                    size = 38.dp,
-                    iconSize = 18.dp,
-                    enabled = track != null,
-                    active = isDisliked,
-                    isDarkStage = isDarkStage,
-                    accentColor = accentColor,
-                    showBackground = false,
-                )
-                V2GlassIconButton(
-                    onClick = { track?.let(onShareTrack) },
-                    icon = YaIconId.Share,
-                    contentDescription = strings.share,
-                    size = 38.dp,
-                    iconSize = 17.dp,
-                    enabled = track != null,
-                    isDarkStage = isDarkStage,
-                    accentColor = accentColor,
-                    showBackground = false,
-                )
-            }
-
             V2GlassIconButton(
                 onClick = { track?.let(onToggleLike) },
                 icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                 contentDescription = if (isLiked) strings.unlike else strings.like,
-                size = 42.dp,
-                iconSize = 20.dp,
+                size = 36.dp,
+                iconSize = 19.dp,
                 enabled = track != null,
                 active = isLiked,
                 isDarkStage = isDarkStage,
                 accentColor = accentColor,
                 tint = if (isLiked) Color(0xFFFF3B30) else inkPrimary.copy(alpha = 0.90f),
+                showBackground = false,
+            )
+            V2GlassIconButton(
+                onClick = { track?.let(onToggleDislike) },
+                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                contentDescription = strings.dislike,
+                size = 36.dp,
+                iconSize = 18.dp,
+                enabled = track != null,
+                active = isDisliked,
+                isDarkStage = isDarkStage,
+                accentColor = accentColor,
+                showBackground = false,
+            )
+            V2GlassIconButton(
+                onClick = { track?.let(onShareTrack) },
+                icon = YaIconId.Share,
+                contentDescription = strings.share,
+                size = 36.dp,
+                iconSize = 17.dp,
+                enabled = track != null,
+                isDarkStage = isDarkStage,
+                accentColor = accentColor,
                 showBackground = false,
             )
         }
@@ -1498,7 +1377,7 @@ private fun V2TrackMetaTextBlock(
 }
 
 // ---------------------------------------------------------------------------
-// Bottom Frosted Floating Dock (Minimal / Balanced / Rich)
+// Bottom Frosted Floating Dock
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -1506,7 +1385,6 @@ private fun V2MobileFloatingDock(
     player: PlayerUiState,
     track: Track?,
     nextTrack: Track?,
-    settings: FullscreenV2Settings,
     dominantColor: Color,
     audioProfile: TrackAudioProfile?,
     beatLevelProvider: () -> Float,
@@ -1529,16 +1407,12 @@ private fun V2MobileFloatingDock(
     onOpenQueueSheet: () -> Unit,
     onOpenInfoSheet: () -> Unit,
     onOpenEqualizer: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
     onStartTrackWave: () -> Unit,
-    onShareTrack: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
     val colors = YaWaveTheme.colors
     val dockShape = RoundedCornerShape(20.dp)
-    val density = settings.dockDensity
-    val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
     val harmonizedDockColor by animateColorAsState(
         targetValue = computeV2HarmonizedDockColor(
             dominantColor = dominantColor,
@@ -1633,7 +1507,7 @@ private fun V2MobileFloatingDock(
                 val onPlayTint = YaWaveTheme.colors.controlsColorPrimaryOnDefaultEnabled
                 Box(
                     modifier = Modifier
-                        .size(if (density == FullscreenV2DockDensity.Minimal) 54.dp else 56.dp)
+                        .size(56.dp)
                         .graphicsLayer {
                             scaleX = playScale
                             scaleY = playScale
@@ -1689,161 +1563,94 @@ private fun V2MobileFloatingDock(
                 )
             }
 
-            // Balanced & Rich Bottom Compact Bar: Lyrics | Up Next Pill | Info/Sheet
-            if (density != FullscreenV2DockDensity.Minimal) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    V2GlassIconButton(
-                        onClick = onToggleLyrics,
-                        icon = YaIconId.Lyrics,
-                        contentDescription = strings.lyrics,
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        enabled = lyricsEnabled,
-                        active = isLyricsActive,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        tint = when {
-                            !lyricsEnabled -> inkMuted.copy(alpha = 0.72f)
-                            isLyricsActive -> accentColor
-                            isDarkStage -> Color.White.copy(alpha = 0.92f)
-                            else -> inkPrimary
-                        },
-                    )
+            // Bottom Compact Action Row: Lyrics | Up Next Pill | Equalizer | Track Wave | Info
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                V2GlassIconButton(
+                    onClick = onToggleLyrics,
+                    icon = YaIconId.Lyrics,
+                    contentDescription = strings.lyrics,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    enabled = lyricsEnabled,
+                    active = isLyricsActive,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    tint = when {
+                        !lyricsEnabled -> inkMuted.copy(alpha = 0.72f)
+                        isLyricsActive -> accentColor
+                        isDarkStage -> Color.White.copy(alpha = 0.92f)
+                        else -> inkPrimary
+                    },
+                    showBackground = false,
+                )
 
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (nextTrack != null) {
-                            V2UpNextPill(
-                                nextTrack = nextTrack,
-                                onClick = onOpenQueueSheet,
-                                isDarkStage = isDarkStage,
-                                accentColor = accentColor,
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (nextTrack != null) {
+                        V2UpNextPill(
+                            nextTrack = nextTrack,
+                            onClick = onOpenQueueSheet,
+                            isDarkStage = isDarkStage,
+                            accentColor = accentColor,
+                        )
+                    } else {
+                        V2GlassPillButton(
+                            onClick = onOpenQueueSheet,
+                            isDarkStage = isDarkStage,
+                            accentColor = accentColor,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            YaIcon(icon = YaIconId.Queue, size = 15.dp, tint = inkMuted)
+                            Text(
+                                text = strings.queue,
+                                color = inkPrimary.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
-                        } else {
-                            V2GlassPillButton(
-                                onClick = onOpenQueueSheet,
-                                isDarkStage = isDarkStage,
-                                accentColor = accentColor,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                YaIcon(icon = YaIconId.Queue, size = 15.dp, tint = inkMuted)
-                                Text(
-                                    text = strings.queue,
-                                    color = inkPrimary.copy(alpha = 0.88f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
                         }
                     }
-
-                    V2GlassIconButton(
-                        onClick = onOpenInfoSheet,
-                        icon = YaIconId.Info,
-                        contentDescription = strings.fsV2TabInfo,
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        active = isSheetOpen,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                    )
                 }
-            }
 
-            // Rich Density Quick Glass Utility Strip
-            if (density == FullscreenV2DockDensity.Rich) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                V2GlassIconButton(
+                    onClick = onOpenEqualizer,
+                    size = 34.dp,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
                 ) {
-                    V2GlassPillButton(
-                        onClick = onOpenEqualizer,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.90f), size = 15.dp)
-                        Text(
-                            text = strings.equalizer,
-                            color = inkPrimary.copy(alpha = 0.90f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-
-                    val sleepTimerLabel = when {
-                        player.sleepTimerEndOfTrack -> {
-                            val rem = player.sleepTimerRemainingSec
-                            if (rem != null) formatSleepTimerEndOfTrack(rem) else strings.sleepTimerEndOfTrack
-                        }
-                        player.sleepTimerRemainingSec != null -> formatSleepTimerCountdown(player.sleepTimerRemainingSec)
-                        else -> strings.sleepTimer
-                    }
-                    V2GlassPillButton(
-                        onClick = onOpenSleepTimer,
-                        active = isSleepTimerActive,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        V2StopwatchIcon(
-                            tint = if (isSleepTimerActive) accentColor else inkPrimary.copy(alpha = 0.90f),
-                            size = 15.dp,
-                        )
-                        Text(
-                            text = sleepTimerLabel,
-                            color = if (isSleepTimerActive) accentColor else inkPrimary.copy(alpha = 0.90f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-
-                    V2GlassPillButton(
-                        onClick = onStartTrackWave,
-                        enabled = track != null,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        YaIcon(icon = YaIconId.Vibe, size = 15.dp, tint = accentColor)
-                        Text(
-                            text = strings.fsV2TrackWave,
-                            color = inkPrimary.copy(alpha = 0.92f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-
-                    V2GlassPillButton(
-                        onClick = onShareTrack,
-                        enabled = track != null,
-                        isDarkStage = isDarkStage,
-                        accentColor = accentColor,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        YaIcon(icon = YaIconId.Share, size = 15.dp, tint = inkPrimary.copy(alpha = 0.90f))
-                        Text(
-                            text = strings.share,
-                            color = inkPrimary.copy(alpha = 0.90f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
+                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 16.dp)
                 }
+
+                V2GlassIconButton(
+                    onClick = onStartTrackWave,
+                    icon = YaIconId.Vibe,
+                    contentDescription = strings.fsV2TrackWave,
+                    size = 34.dp,
+                    iconSize = 16.dp,
+                    enabled = track != null,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                )
+
+                V2GlassIconButton(
+                    onClick = onOpenInfoSheet,
+                    icon = YaIconId.Info,
+                    contentDescription = strings.fsV2TabInfo,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    active = isSheetOpen,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                )
             }
         }
     }

@@ -1075,8 +1075,8 @@ fun AppShell(
                     onSettingsChange = { updated: FullscreenV2Settings ->
                         val cur = state.fullscreenV2Settings
                         if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
-                        if (updated.dockDensity != cur.dockDensity) store.setFullscreenV2DockDensity(updated.dockDensity)
                         if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
+                        if (updated.autoHideHud != cur.autoHideHud) store.setFullscreenV2AutoHideHud(updated.autoHideHud)
                     },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,

@@ -31,14 +31,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -243,14 +246,18 @@ fun FullscreenPlayerV2(
         isPlaying = player.isPlaying,
     )
 
-    val lyricsDimTarget = if (
-        player.sidePanel == PlayerSidePanel.Lyrics &&
-        (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading)
-    ) {
-        1f
-    } else {
-        0f
+    var lyricsWasVisible by remember { mutableStateOf(false) }
+    val hasLyricsNow = hasAvailableLyricsContent(player.lyrics)
+    val isLyricsEffectivelyVisible = resolveV2LyricsVisible(
+        sidePanel = player.sidePanel,
+        hasLyrics = hasLyricsNow,
+        lyricsLoading = player.lyricsLoading,
+        wasPreviouslyVisible = lyricsWasVisible,
+    )
+    SideEffect {
+        lyricsWasVisible = isLyricsEffectivelyVisible
     }
+    val lyricsDimTarget = if (isLyricsEffectivelyVisible) 1f else 0f
     val lyricsDimProgress by animateFloatAsState(
         targetValue = lyricsDimTarget,
         animationSpec = if (lightMode) snap() else tween(320, easing = FastOutSlowInEasing),
@@ -258,8 +265,13 @@ fun FullscreenPlayerV2(
     )
 
     var showDesktopSleepTimerDialog by remember { mutableStateOf(false) }
+    var rootWidthPx by remember { mutableFloatStateOf(0f) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) },
+    ) {
         V2BackdropLayer(
             artworkState = artworkState,
             stageStyle = settings.stageStyle,
@@ -283,6 +295,11 @@ fun FullscreenPlayerV2(
             lyricsDimProgress = lyricsDimProgress,
             activeMixVisual = activeMixVisual,
             mixTransitionAnimation = mixTransitionAnimation && !lightMode,
+            coverSwipeController = if (narrow) coverSwipeController else null,
+            currentTrackId = track?.id,
+            prevTrackCoverUrl = prevCoverUrl,
+            nextTrackCoverUrl = nextCoverUrl,
+            swipePageWidthPx = rootWidthPx,
             modifier = Modifier.fillMaxSize(),
         )
 

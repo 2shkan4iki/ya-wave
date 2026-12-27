@@ -132,7 +132,6 @@ import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
-import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.CoverColorSampler
@@ -370,8 +369,8 @@ class AppStore(
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
             fullscreenV2Settings = FullscreenV2Settings(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
-                dockDensity = FullscreenV2DockDensity.fromStorageKey(initialSettings.fullscreenV2DockDensity),
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
+                autoHideHud = initialSettings.fullscreenV2AutoHideHud,
             ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1079,8 +1078,8 @@ class AppStore(
             devFullscreenCoverSpinAttachedControls = st.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = st.devNewFullscreenPlayer,
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
-            fullscreenV2DockDensity = st.fullscreenV2Settings.dockDensity.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
+            fullscreenV2AutoHideHud = st.fullscreenV2Settings.autoHideHud,
         )
     }
 
@@ -2089,8 +2088,8 @@ class AppStore(
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
     fun setDevNewFullscreenPlayer(enabled: Boolean) = settingsController.setDevNewFullscreenPlayer(enabled)
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
-    fun setFullscreenV2DockDensity(density: FullscreenV2DockDensity) = settingsController.setFullscreenV2DockDensity(density)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
+    fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()
@@ -6974,14 +6973,8 @@ class AppStore(
             _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
             val lyrics = loadLyricsForTrack(track)
             if (_state.value.player.currentTrack?.id == track.id) {
-                val hasLyrics = lyrics?.hasMeaningfulContent() == true
                 _state.update { st ->
-                    val nextSidePanel = if (!hasLyrics && st.player.sidePanel == PlayerSidePanel.Lyrics) {
-                        PlayerSidePanel.None
-                    } else {
-                        st.player.sidePanel
-                    }
-                    st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false, sidePanel = nextSidePanel))
+                    st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
                 }
             }
         }

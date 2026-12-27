@@ -27,7 +27,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -48,13 +47,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -132,8 +131,7 @@ import kotlinx.coroutines.flow.StateFlow
  * Desktop Fullscreen Player V2 view.
  * Renders the top frosted HUD bar, unified animated stage (supporting FluidGlass / Cinematic
  * stage styles, split & fullscreen lyrics), sliding right frosted-glass Queue/Info drawer,
- * and floating cover-harmonized glass bottom dock (`Minimal`, `Balanced`, `Rich`) with
- * idle HUD auto-hide across all modes.
+ * and floating cover-harmonized glass bottom dock with idle HUD auto-hide across all modes.
  */
 @Composable
 internal fun FullscreenV2DesktopView(
@@ -240,15 +238,24 @@ internal fun FullscreenV2DesktopView(
         }
     }
 
-    val isLyricsVisible = player.sidePanel == PlayerSidePanel.Lyrics
+    var lyricsWasVisible by remember { mutableStateOf(false) }
+    val hasLyrics = hasAvailableLyricsContent(player.lyrics)
+    val isLyricsVisible = resolveV2LyricsVisible(
+        sidePanel = player.sidePanel,
+        hasLyrics = hasLyrics,
+        lyricsLoading = player.lyricsLoading,
+        wasPreviouslyVisible = lyricsWasVisible,
+    )
+    SideEffect {
+        lyricsWasVisible = isLyricsVisible
+    }
     val isSplitLyrics = isLyricsVisible && !settings.lyricsFullscreen
     val isFullscreenLyrics = isLyricsVisible && settings.lyricsFullscreen
     val isRightDrawerOpen = drawerOpen || player.sidePanel == PlayerSidePanel.Queue
     val isQueueVisible = isRightDrawerOpen && activeSheetTab == FullscreenV2SheetTab.Queue
     val isInfoVisible = isRightDrawerOpen && activeSheetTab == FullscreenV2SheetTab.Info
 
-    val hasLyrics = hasAvailableLyricsContent(player.lyrics)
-    val lyricsButtonEnabled = track != null && (hasLyrics || player.lyricsLoading || isLyricsVisible)
+    val lyricsButtonEnabled = track != null && (hasLyrics || (player.lyricsLoading && isLyricsVisible))
 
     fun selectSidePanelIdempotent(target: PlayerSidePanel) {
         if (player.sidePanel != target) {
@@ -259,7 +266,7 @@ internal fun FullscreenV2DesktopView(
     fun toggleLyrics() {
         if (!lyricsButtonEnabled && !isLyricsVisible) return
         drawerOpen = false
-        val next = if (player.sidePanel == PlayerSidePanel.Lyrics) {
+        val next = if (isLyricsVisible) {
             PlayerSidePanel.None
         } else {
             PlayerSidePanel.Lyrics
@@ -343,18 +350,20 @@ internal fun FullscreenV2DesktopView(
 
     LaunchedEffect(
         lastInteractionEpoch,
+        settings.autoHideHud,
         player.isPlaying,
         hasOpenOverlay,
         isPointerOverHud,
     ) {
         isIdle = false
-        if (player.isPlaying && !hasOpenOverlay && !isPointerOverHud) {
+        if (settings.autoHideHud && player.isPlaying && !hasOpenOverlay && !isPointerOverHud) {
             delay(4000L)
             isIdle = true
         }
     }
 
     val shouldHideHud = shouldAutoHideV2DesktopHud(
+        autoHideEnabled = settings.autoHideHud,
         isPlaying = player.isPlaying,
         isIdle = isIdle,
         hasOpenOverlay = hasOpenOverlay,
@@ -377,11 +386,7 @@ internal fun FullscreenV2DesktopView(
         label = "v2BottomHudOffset",
     )
 
-    val dockReservedBottom = when (settings.dockDensity) {
-        FullscreenV2DockDensity.Minimal -> 98.dp
-        FullscreenV2DockDensity.Balanced -> 104.dp
-        FullscreenV2DockDensity.Rich -> 140.dp
-    }
+    val dockReservedBottom = 104.dp
     val stageTopPad by animateDpAsState(
         targetValue = if (shouldHideHud) 18.dp else 64.dp,
         animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
@@ -393,11 +398,6 @@ internal fun FullscreenV2DesktopView(
         label = "v2StageBottomPad",
     )
     val drawerWidth = 380.dp
-    val drawerEndPadding by animateDpAsState(
-        targetValue = if (isRightDrawerOpen) drawerWidth + 24.dp else 0.dp,
-        animationSpec = if (lightMode) snap() else tween(durationMillis = 340, easing = FastOutSlowInEasing),
-        label = "v2DrawerEndPadding",
-    )
 
     Box(
         modifier = modifier
@@ -438,7 +438,6 @@ internal fun FullscreenV2DesktopView(
                 .padding(
                     top = stageTopPad,
                     bottom = stageBottomPad,
-                    end = drawerEndPadding,
                 ),
         ) {
             val stageW = maxWidth
@@ -451,7 +450,7 @@ internal fun FullscreenV2DesktopView(
 
             val reservedMetaHeight = 112.dp
             val maxCoverH = (stageH - reservedMetaHeight).coerceAtLeast(96.dp)
-            val centeredMaxCover = if (isRightDrawerOpen) 420.dp else 520.dp
+            val centeredMaxCover = 520.dp
             val centeredTargetCover = minOf((stageW - 96.dp).coerceAtLeast(96.dp), maxCoverH)
                 .coerceIn(96.dp, centeredMaxCover)
             val splitTargetCover = minOf((splitLeftW - 36.dp).coerceAtLeast(96.dp), maxCoverH)
@@ -463,11 +462,7 @@ internal fun FullscreenV2DesktopView(
                 label = "v2HeroCoverSize",
             )
             val heroCoverCorner by animateDpAsState(
-                targetValue = when {
-                    isSplitLyrics -> 12.dp
-                    isRightDrawerOpen -> 12.dp
-                    else -> 16.dp
-                },
+                targetValue = if (isSplitLyrics) 12.dp else 16.dp,
                 animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
                 label = "v2HeroCoverCorner",
             )
@@ -613,6 +608,23 @@ internal fun FullscreenV2DesktopView(
 
         AnimatedVisibility(
             visible = isRightDrawerOpen,
+            enter = if (lightMode) EnterTransition.None else fadeIn(tween(220)),
+            exit = if (lightMode) ExitTransition.None else fadeOut(tween(180)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDarkStage) 0.28f else 0.14f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { closeDrawer() },
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isRightDrawerOpen,
             enter = if (lightMode) EnterTransition.None else slideInHorizontally(
                 animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                 initialOffsetX = { it + 40 },
@@ -634,7 +646,12 @@ internal fun FullscreenV2DesktopView(
                 contentAlignment = Alignment.TopStart,
                 modifier = Modifier
                     .width(drawerWidth)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             ) {
                 Column(
                     modifier = Modifier
@@ -779,11 +796,36 @@ internal fun FullscreenV2DesktopView(
                 }
             }
 
-            // Right: Studio popover trigger + Lyrics + Queue + Info + Ynison Devices + More
+            // Right: Active sleep timer pill + Studio popover trigger + Lyrics + Queue + Info + Ynison Devices + More
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val sleepActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
+                if (sleepActive) {
+                    val sleepLabel = when {
+                        player.sleepTimerRemainingSec != null -> Fmt.mmss(player.sleepTimerRemainingSec.toFloat())
+                        else -> strings.sleepTimerEndOfTrack
+                    }
+                    V2GlassPillButton(
+                        onClick = onOpenSleepTimer,
+                        active = true,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        V2StopwatchIcon(tint = accent, size = 14.dp)
+                        Text(
+                            text = sleepLabel,
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 V2GlassPillButton(
                     onClick = { showStudioPopover = !showStudioPopover },
                     active = showStudioPopover,
@@ -939,7 +981,6 @@ internal fun FullscreenV2DesktopView(
         V2DesktopBottomDock(
             player = player,
             track = track,
-            settings = settings,
             artworkState = artworkState,
             audioProfile = audioProfile,
             beatLevelProvider = beatLevelProvider,
@@ -947,7 +988,6 @@ internal fun FullscreenV2DesktopView(
             positionSecFlow = positionSecFlow,
             likedTrackIds = likedTrackIds,
             dislikedTrackIds = dislikedTrackIds,
-            isFullscreenLyrics = isFullscreenLyrics,
             isDarkStage = isDarkStage,
             onTogglePlay = onTogglePlay,
             onPrev = {
@@ -967,7 +1007,6 @@ internal fun FullscreenV2DesktopView(
             onCycleRepeat = onCycleRepeat,
             onStartTrackWave = onStartTrackWave,
             onOpenSoundSettings = onOpenSoundSettings,
-            onOpenSleepTimer = onOpenSleepTimer,
             onShareTrack = onShareTrack,
             onOpenAlbum = onOpenAlbum,
             modifier = Modifier
@@ -999,6 +1038,7 @@ internal fun FullscreenV2DesktopView(
                     onDismiss = { showStudioPopover = false },
                     accentColor = accent,
                     isDarkStage = isDarkStage,
+                    showAutoHideToggle = true,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 68.dp, end = 24.dp)
@@ -1444,14 +1484,13 @@ private fun V2DesktopLyricsSlot(
 }
 
 // ---------------------------------------------------------------------------
-// Bottom Floating Glass Dock (Minimal / Balanced / Rich)
+// Bottom Floating Glass Dock
 // ---------------------------------------------------------------------------
 
 @Composable
 private fun V2DesktopBottomDock(
     player: PlayerUiState,
     track: Track?,
-    settings: FullscreenV2Settings,
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
     beatLevelProvider: () -> Float,
@@ -1459,7 +1498,6 @@ private fun V2DesktopBottomDock(
     positionSecFlow: StateFlow<Float>,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
-    isFullscreenLyrics: Boolean,
     isDarkStage: Boolean,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -1473,7 +1511,6 @@ private fun V2DesktopBottomDock(
     onCycleRepeat: () -> Unit,
     onStartTrackWave: (Track) -> Unit,
     onOpenSoundSettings: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
     onShareTrack: (Track) -> Unit,
     onOpenAlbum: (String, String) -> Unit,
     modifier: Modifier = Modifier,
@@ -1487,11 +1524,7 @@ private fun V2DesktopBottomDock(
     val isDisliked = track != null && track.id in dislikedTrackIds
     val canShuffle = player.queue.size > 1 && !player.isWaveQueue
 
-    val dockMaxWidth by animateDpAsState(
-        targetValue = if (settings.dockDensity == FullscreenV2DockDensity.Minimal) 560.dp else 880.dp,
-        animationSpec = if (lightMode) snap() else tween(durationMillis = 280, easing = FastOutSlowInEasing),
-        label = "v2DockMaxWidth",
-    )
+    val dockMaxWidth = 1040.dp
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
         targetValue = computeV2HarmonizedDockColor(
@@ -1503,10 +1536,6 @@ private fun V2DesktopBottomDock(
         animationSpec = if (lightMode) snap() else tween(durationMillis = 350, easing = FastOutSlowInEasing),
         label = "v2HarmonizedDockColor",
     )
-    val showMiniTrackIdentity = track != null && (
-        isFullscreenLyrics ||
-            (settings.stageStyle == FullscreenV2StageStyle.Cinematic && settings.dockDensity != FullscreenV2DockDensity.Minimal)
-    )
 
     V2GlassSurface(
         shape = dockShape,
@@ -1514,426 +1543,223 @@ private fun V2DesktopBottomDock(
         accentColor = accent,
         tintColor = harmonizedDockColor,
         modifier = modifier
-            .widthIn(max = dockMaxWidth)
             .fillMaxWidth()
+            .widthIn(max = dockMaxWidth)
             .animateContentSize(
                 animationSpec = if (lightMode) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
             ),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Isolated 72-bar waveform / capsule seekbar
+            V2DesktopSeekBarSlot(
+                positionSecFlow = positionSecFlow,
+                durationSec = player.durationSec,
+                audioProfile = audioProfile,
+                trackId = track?.id ?: "",
+                accentColor = accent,
+                transitionStartFraction = transitionStartFraction,
+                isPlaying = player.isPlaying,
+                beatLevelProvider = beatLevelProvider,
+                isDarkStage = isDarkStage,
+                onSeek = onSeek,
+            )
+
+            // Unified Single Control Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // In Minimal + fullscreen lyrics: compact header line so track remains identifiable
-                if (settings.dockDensity == FullscreenV2DockDensity.Minimal && isFullscreenLyrics && track != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CoverImage(
-                            url = track.cover,
-                            size = 24.dp,
-                            cornerRadius = 6.dp,
-                            requestPx = 96,
-                        )
-                        Text(
-                            text = if (track.artists.isNotBlank()) "${track.title} — ${track.artists}" else track.title,
-                            fontFamily = YaWaveTheme.typography.headlineFontFamily,
-                            color = inkPrimary.copy(alpha = 0.90f),
-                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                // Left zone: mini track identity + Like, Dislike, Share
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (track != null) {
+                        val albumId = track.albumId?.takeIf { it.isNotBlank() }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (albumId != null) {
+                                        Modifier
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable { onOpenAlbum(albumId, track.albumTitle) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(end = 6.dp),
+                        ) {
+                            CoverImage(
+                                url = track.cover,
+                                size = 36.dp,
+                                cornerRadius = 8.dp,
+                                requestPx = 120,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = track.title,
+                                    fontFamily = YaWaveTheme.typography.headlineFontFamily,
+                                    color = inkPrimary,
+                                    fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (track.artists.isNotBlank()) {
+                                    Text(
+                                        text = track.artists,
+                                        color = inkMuted,
+                                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
+                    V2GlassIconButton(
+                        onClick = { if (track != null) onToggleLike(track) },
+                        icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                        contentDescription = if (isLiked) strings.unlike else strings.like,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        enabled = track != null,
+                        active = isLiked,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        tint = if (isLiked) Color(0xFFFF3B30) else inkPrimary.copy(alpha = 0.88f),
+                        showBackground = false,
+                    )
+                    V2GlassIconButton(
+                        onClick = { if (track != null) onToggleDislike(track) },
+                        icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                        contentDescription = strings.dislike,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        enabled = track != null,
+                        active = isDisliked,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
+                    V2GlassIconButton(
+                        onClick = { if (track != null) onShareTrack(track) },
+                        icon = YaIconId.Share,
+                        contentDescription = strings.share,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        enabled = track != null,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
                 }
 
-                // Isolated 72-bar waveform / capsule seekbar
-                V2DesktopSeekBarSlot(
-                    positionSecFlow = positionSecFlow,
-                    durationSec = player.durationSec,
-                    audioProfile = audioProfile,
-                    trackId = track?.id ?: "",
-                    accentColor = accent,
-                    transitionStartFraction = transitionStartFraction,
-                    isPlaying = player.isPlaying,
-                    beatLevelProvider = beatLevelProvider,
-                    isDarkStage = isDarkStage,
-                    onSeek = onSeek,
-                )
-
-                // Primary Transport Row
-                when (settings.dockDensity) {
-                    FullscreenV2DockDensity.Minimal -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Spacer(Modifier.weight(1f))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (canShuffle) {
-                                    V2GlassIconButton(
-                                        onClick = onToggleShuffle,
-                                        icon = YaIconId.Shuffle,
-                                        contentDescription = strings.shuffle,
-                                        size = 32.dp,
-                                        iconSize = 16.dp,
-                                        active = player.shuffle,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        showBackground = false,
-                                    )
-                                } else {
-                                    Spacer(Modifier.size(32.dp))
-                                }
-                                V2GlassIconButton(
-                                    onClick = onPrev,
-                                    icon = YaIconId.Prev,
-                                    contentDescription = strings.back,
-                                    size = 34.dp,
-                                    iconSize = 18.dp,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                                V2DockPlayPauseButton(
-                                    isPlaying = player.isPlaying,
-                                    onClick = onTogglePlay,
-                                )
-                                V2GlassIconButton(
-                                    onClick = onNext,
-                                    icon = YaIconId.Next,
-                                    contentDescription = strings.next,
-                                    size = 34.dp,
-                                    iconSize = 18.dp,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                                V2GlassIconButton(
-                                    onClick = onCycleRepeat,
-                                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
-                                    contentDescription = strings.repeat,
-                                    size = 32.dp,
-                                    iconSize = 16.dp,
-                                    active = player.repeatMode != RepeatMode.Off,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                V2GlassIconButton(
-                                    onClick = { if (track != null) onToggleLike(track) },
-                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                    contentDescription = if (isLiked) strings.unlike else strings.like,
-                                    size = 32.dp,
-                                    iconSize = 16.dp,
-                                    enabled = track != null,
-                                    active = isLiked,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                            }
-                        }
+                // Center zone: strictly symmetric 2 + 1 + 2 (Shuffle/Spacer + Prev + Play/Pause + Next + Repeat)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (canShuffle) {
+                        V2GlassIconButton(
+                            onClick = onToggleShuffle,
+                            icon = YaIconId.Shuffle,
+                            contentDescription = strings.shuffle,
+                            size = 32.dp,
+                            iconSize = 16.dp,
+                            active = player.shuffle,
+                            isDarkStage = isDarkStage,
+                            accentColor = accent,
+                            showBackground = false,
+                        )
+                    } else {
+                        Spacer(Modifier.size(32.dp))
                     }
+                    V2GlassIconButton(
+                        onClick = onPrev,
+                        icon = YaIconId.Prev,
+                        contentDescription = strings.back,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
+                    V2DockPlayPauseButton(
+                        isPlaying = player.isPlaying,
+                        onClick = onTogglePlay,
+                    )
+                    V2GlassIconButton(
+                        onClick = onNext,
+                        icon = YaIconId.Next,
+                        contentDescription = strings.next,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
+                    V2GlassIconButton(
+                        onClick = onCycleRepeat,
+                        icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
+                        contentDescription = strings.repeat,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        active = player.repeatMode != RepeatMode.Off,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
+                }
 
-                    FullscreenV2DockDensity.Balanced, FullscreenV2DockDensity.Rich -> {
-                        val isRich = settings.dockDensity == FullscreenV2DockDensity.Rich
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            // Left zone: mini cover + title/artist (when fullscreen lyrics or Cinematic) or format badge
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (showMiniTrackIdentity && track != null) {
-                                    val albumId = track.albumId?.takeIf { it.isNotBlank() }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .then(
-                                                if (albumId != null) {
-                                                    Modifier
-                                                        .pointerHoverIcon(PointerIcon.Hand)
-                                                        .clickable { onOpenAlbum(albumId, track.albumTitle) }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                            .padding(end = 4.dp),
-                                    ) {
-                                        CoverImage(
-                                            url = track.cover,
-                                            size = 38.dp,
-                                            cornerRadius = 8.dp,
-                                            requestPx = 120,
-                                        )
-                                        Column(
-                                            modifier = Modifier.widthIn(max = 176.dp),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp),
-                                        ) {
-                                            Text(
-                                                text = track.title,
-                                                fontFamily = YaWaveTheme.typography.headlineFontFamily,
-                                                color = inkPrimary,
-                                                fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (track.artists.isNotBlank()) {
-                                                Text(
-                                                    text = track.artists,
-                                                    color = inkMuted,
-                                                    fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Center zone: strictly symmetric 2 + 1 + 2 (Shuffle/Spacer + Prev + Play/Pause + Next + Repeat)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (canShuffle) {
-                                    V2GlassIconButton(
-                                        onClick = onToggleShuffle,
-                                        icon = YaIconId.Shuffle,
-                                        contentDescription = strings.shuffle,
-                                        size = 32.dp,
-                                        iconSize = 16.dp,
-                                        active = player.shuffle,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        showBackground = false,
-                                    )
-                                } else {
-                                    Spacer(Modifier.size(32.dp))
-                                }
-                                V2GlassIconButton(
-                                    onClick = onPrev,
-                                    icon = YaIconId.Prev,
-                                    contentDescription = strings.back,
-                                    size = 34.dp,
-                                    iconSize = 18.dp,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                                V2DockPlayPauseButton(
-                                    isPlaying = player.isPlaying,
-                                    onClick = onTogglePlay,
-                                )
-                                V2GlassIconButton(
-                                    onClick = onNext,
-                                    icon = YaIconId.Next,
-                                    contentDescription = strings.next,
-                                    size = 34.dp,
-                                    iconSize = 18.dp,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                                V2GlassIconButton(
-                                    onClick = onCycleRepeat,
-                                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
-                                    contentDescription = strings.repeat,
-                                    size = 32.dp,
-                                    iconSize = 16.dp,
-                                    active = player.repeatMode != RepeatMode.Off,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                            }
-
-                            // Right zone: Dislike/Like + compact inline Volume
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                            ) {
-                                if (isRich) {
-                                    V2GlassIconButton(
-                                        onClick = { if (track != null) onToggleDislike(track) },
-                                        icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                                        contentDescription = strings.dislike,
-                                        size = 32.dp,
-                                        iconSize = 16.dp,
-                                        enabled = track != null,
-                                        active = isDisliked,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        showBackground = false,
-                                    )
-                                }
-                                V2GlassIconButton(
-                                    onClick = { if (track != null) onToggleLike(track) },
-                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                    contentDescription = if (isLiked) strings.unlike else strings.like,
-                                    size = 32.dp,
-                                    iconSize = 16.dp,
-                                    enabled = track != null,
-                                    active = isLiked,
-                                    isDarkStage = isDarkStage,
-                                    accentColor = accent,
-                                    showBackground = false,
-                                )
-                                V2DesktopVolumeControl(
-                                    volume = player.volume,
-                                    muted = player.muted,
-                                    accentColor = accent,
-                                    isDarkStage = isDarkStage,
-                                    onVolumeChange = onVolumeChange,
-                                    onToggleMute = onToggleMute,
-                                )
-                            }
-                        }
-
-                        // Rich Density Secondary Media Deck Row
-                        if (isRich) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(
-                                        if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
-                                    ),
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(30.dp)
-                                    .horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (track != null) {
-                                        V2GlassPillButton(
-                                            onClick = { onStartTrackWave(track) },
-                                            active = true,
-                                            isDarkStage = isDarkStage,
-                                            accentColor = accent,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            YaIcon(
-                                                icon = YaIconId.Vibe,
-                                                size = 14.dp,
-                                                tint = inkPrimary,
-                                            )
-                                            Text(
-                                                text = strings.fsV2TrackWave,
-                                                color = inkPrimary,
-                                                fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.width(12.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    V2GlassPillButton(
-                                        onClick = onOpenSoundSettings,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.90f), size = 14.dp)
-                                        Text(
-                                            text = strings.equalizer,
-                                            color = inkPrimary.copy(alpha = 0.90f),
-                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                        )
-                                    }
-
-                                    val sleepActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
-                                    val sleepLabel = when {
-                                        player.sleepTimerRemainingSec != null -> Fmt.mmss(player.sleepTimerRemainingSec.toFloat())
-                                        player.sleepTimerEndOfTrack -> strings.sleepTimerEndOfTrack
-                                        else -> strings.sleepTimer
-                                    }
-                                    V2GlassPillButton(
-                                        onClick = onOpenSleepTimer,
-                                        active = sleepActive,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        V2StopwatchIcon(
-                                            tint = if (sleepActive) accent else inkPrimary.copy(alpha = 0.90f),
-                                            size = 14.dp,
-                                        )
-                                        Text(
-                                            text = sleepLabel,
-                                            color = if (sleepActive) accent else inkPrimary.copy(alpha = 0.90f),
-                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                            fontWeight = if (sleepActive) FontWeight.SemiBold else FontWeight.Medium,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                            maxLines = 1,
-                                        )
-                                    }
-
-                                    V2GlassPillButton(
-                                        onClick = { if (track != null) onShareTrack(track) },
-                                        enabled = track != null,
-                                        isDarkStage = isDarkStage,
-                                        accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        YaIcon(
-                                            icon = YaIconId.Share,
-                                            size = 14.dp,
-                                            tint = inkPrimary.copy(alpha = 0.90f),
-                                        )
-                                        Text(
-                                            text = strings.share,
-                                            color = inkPrimary.copy(alpha = 0.90f),
-                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                // Right zone: Equalizer + Track Wave + Volume
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                ) {
+                    V2GlassIconButton(
+                        onClick = onOpenSoundSettings,
+                        size = 32.dp,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    ) {
+                        V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 16.dp)
                     }
+                    V2GlassIconButton(
+                        onClick = { if (track != null) onStartTrackWave(track) },
+                        icon = YaIconId.Vibe,
+                        contentDescription = strings.fsV2TrackWave,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        enabled = track != null,
+                        isDarkStage = isDarkStage,
+                        accentColor = accent,
+                        showBackground = false,
+                    )
+                    V2DesktopVolumeControl(
+                        volume = player.volume,
+                        muted = player.muted,
+                        accentColor = accent,
+                        isDarkStage = isDarkStage,
+                        onVolumeChange = onVolumeChange,
+                        onToggleMute = onToggleMute,
+                    )
                 }
             }
         }

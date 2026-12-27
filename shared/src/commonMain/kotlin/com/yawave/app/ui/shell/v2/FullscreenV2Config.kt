@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.ui.state.PlayerSidePanel
 
 /** Visual stage preset for Fullscreen Player V2. */
 enum class FullscreenV2StageStyle(val storageKey: String) {
@@ -25,30 +26,6 @@ enum class FullscreenV2StageStyle(val storageKey: String) {
     }
 }
 
-/** Control density for the floating glass dock in Fullscreen Player V2. */
-enum class FullscreenV2DockDensity(val storageKey: String) {
-    /** Ultra-clean dock: seekbar + Prev/Play/Next + Like. */
-    Minimal("minimal"),
-
-    /** Balanced dock: transport + Shuffle/Repeat/Like + desktop volume & quality pill. */
-    Balanced("balanced"),
-
-    /** Full media deck: adds EQ, Sleep Timer, Track Wave, Dislike, Share, BPM/quality directly. */
-    Rich("rich"),
-    ;
-
-    fun next(): FullscreenV2DockDensity = when (this) {
-        Minimal -> Balanced
-        Balanced -> Rich
-        Rich -> Minimal
-    }
-
-    companion object {
-        fun fromStorageKey(key: String?): FullscreenV2DockDensity =
-            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: Balanced
-    }
-}
-
 /** Tab selection inside the unified V2 glass sheet/drawer. */
 enum class FullscreenV2SheetTab {
     Queue,
@@ -58,8 +35,8 @@ enum class FullscreenV2SheetTab {
 /** Bundled persisted customization state for Fullscreen Player V2. */
 data class FullscreenV2Settings(
     val stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
-    val dockDensity: FullscreenV2DockDensity = FullscreenV2DockDensity.Balanced,
     val lyricsFullscreen: Boolean = false,
+    val autoHideHud: Boolean = true,
 )
 
 /**
@@ -67,11 +44,24 @@ data class FullscreenV2Settings(
  * and no interactive overlay is open.
  */
 fun shouldAutoHideV2DesktopHud(
+    autoHideEnabled: Boolean = true,
     isPlaying: Boolean,
     isIdle: Boolean,
     hasOpenOverlay: Boolean,
     isPointerOverHud: Boolean,
-): Boolean = isPlaying && isIdle && !hasOpenOverlay && !isPointerOverHud
+): Boolean = autoHideEnabled && isPlaying && isIdle && !hasOpenOverlay && !isPointerOverHud
+
+/**
+ * Resolves whether V2 lyrics should currently be shown on screen while preserving
+ * [PlayerSidePanel.Lyrics] intent across tracks that lack lyrics so lyrics automatically
+ * reappear when a subsequent track has meaningful lyrics.
+ */
+fun resolveV2LyricsVisible(
+    sidePanel: PlayerSidePanel,
+    hasLyrics: Boolean,
+    lyricsLoading: Boolean,
+    wasPreviouslyVisible: Boolean,
+): Boolean = sidePanel == PlayerSidePanel.Lyrics && (hasLyrics || (lyricsLoading && wasPreviouslyVisible))
 
 /**
  * Computes a cover-harmonized background color for the V2 bottom dock so it blends

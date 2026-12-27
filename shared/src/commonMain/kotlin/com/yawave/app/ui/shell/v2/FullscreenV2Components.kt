@@ -658,7 +658,7 @@ fun V2WaveformSeekBar(
 
 /**
  * Matte-translucent customization popover with controls for Stage Style,
- * Dock Density, and Fullscreen Lyrics mode.
+ * Fullscreen Lyrics mode, and optional Auto-hide Controls toggle.
  */
 @Composable
 fun V2StudioCustomizationPopover(
@@ -667,6 +667,7 @@ fun V2StudioCustomizationPopover(
     onDismiss: () -> Unit,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     isDarkStage: Boolean = true,
+    showAutoHideToggle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -726,18 +727,6 @@ fun V2StudioCustomizationPopover(
                 isDarkStage = isDarkStage,
             )
 
-            V2SegmentedSettingRow(
-                label = strings.fsV2DockDensity,
-                options = listOf(
-                    FullscreenV2DockDensity.Minimal to strings.fsV2DockMinimal,
-                    FullscreenV2DockDensity.Balanced to strings.fsV2DockBalanced,
-                    FullscreenV2DockDensity.Rich to strings.fsV2DockRich,
-                ),
-                selected = settings.dockDensity,
-                onSelect = { onSettingsChange(settings.copy(dockDensity = it)) },
-                isDarkStage = isDarkStage,
-            )
-
             V2ToggleSettingRow(
                 label = strings.fsV2LyricsFullscreen,
                 description = strings.fsV2LyricsFullscreenDesc,
@@ -746,6 +735,17 @@ fun V2StudioCustomizationPopover(
                 accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
+
+            if (showAutoHideToggle) {
+                V2ToggleSettingRow(
+                    label = strings.fsV2AutoHideHud,
+                    description = strings.fsV2AutoHideHudDesc,
+                    checked = settings.autoHideHud,
+                    onCheckedChange = { onSettingsChange(settings.copy(autoHideHud = it)) },
+                    accentColor = accentColor,
+                    isDarkStage = isDarkStage,
+                )
+            }
         }
     }
 }

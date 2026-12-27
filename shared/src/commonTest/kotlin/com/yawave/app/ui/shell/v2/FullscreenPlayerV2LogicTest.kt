@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.state.PersistedSettings
+import com.yawave.app.ui.state.PlayerSidePanel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,13 +22,6 @@ class FullscreenPlayerV2LogicTest {
             fromStorageKey = FullscreenV2StageStyle::fromStorageKey,
             next = { it.next() },
         )
-        assertEnumBehavior(
-            entries = FullscreenV2DockDensity.entries,
-            defaultValue = FullscreenV2DockDensity.Balanced,
-            storageKey = { it.storageKey },
-            fromStorageKey = FullscreenV2DockDensity::fromStorageKey,
-            next = { it.next() },
-        )
         assertEquals(listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Info), FullscreenV2SheetTab.entries)
     }
 
@@ -36,43 +30,42 @@ class FullscreenPlayerV2LogicTest {
         val valid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = FullscreenV2StageStyle.Cinematic.storageKey,
-            fullscreenV2DockDensity = FullscreenV2DockDensity.Rich.storageKey,
             fullscreenV2LyricsFullscreen = true,
+            fullscreenV2AutoHideHud = false,
         ).normalized()
 
         assertTrue(valid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, valid.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2DockDensity.Rich.storageKey, valid.fullscreenV2DockDensity)
         assertTrue(valid.fullscreenV2LyricsFullscreen)
+        assertFalse(valid.fullscreenV2AutoHideHud)
 
         val invalid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = "retro",
-            fullscreenV2DockDensity = "ultra",
             fullscreenV2LyricsFullscreen = false,
         ).normalized()
 
         assertTrue(invalid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.FluidGlass.storageKey, invalid.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2DockDensity.Balanced.storageKey, invalid.fullscreenV2DockDensity)
         assertFalse(invalid.fullscreenV2LyricsFullscreen)
+        assertTrue(invalid.fullscreenV2AutoHideHud)
 
         val mixedCase = PersistedSettings(
             devNewFullscreenPlayer = false,
             fullscreenV2StageStyle = "CiNeMaTiC",
-            fullscreenV2DockDensity = "MINIMAL",
             fullscreenV2LyricsFullscreen = true,
+            fullscreenV2AutoHideHud = false,
         ).normalized()
 
         assertFalse(mixedCase.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, mixedCase.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2DockDensity.Minimal.storageKey, mixedCase.fullscreenV2DockDensity)
         assertTrue(mixedCase.fullscreenV2LyricsFullscreen)
+        assertFalse(mixedCase.fullscreenV2AutoHideHud)
 
         val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(mixedCase))
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, roundTripped.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2DockDensity.Minimal.storageKey, roundTripped.fullscreenV2DockDensity)
         assertTrue(roundTripped.fullscreenV2LyricsFullscreen)
+        assertFalse(roundTripped.fullscreenV2AutoHideHud)
     }
 
     @Test
@@ -138,6 +131,16 @@ class FullscreenPlayerV2LogicTest {
     fun shouldAutoHideV2DesktopHudWhenPlayingAndIdleWithoutBlockers() {
         assertTrue(
             shouldAutoHideV2DesktopHud(
+                autoHideEnabled = true,
+                isPlaying = true,
+                isIdle = true,
+                hasOpenOverlay = false,
+                isPointerOverHud = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoHideV2DesktopHud(
+                autoHideEnabled = false,
                 isPlaying = true,
                 isIdle = true,
                 hasOpenOverlay = false,
@@ -174,6 +177,72 @@ class FullscreenPlayerV2LogicTest {
                 isIdle = true,
                 hasOpenOverlay = false,
                 isPointerOverHud = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveV2LyricsVisiblePreservesIntentAcrossTracksWithoutLyrics() {
+        // Track A has lyrics and Lyrics panel is selected
+        assertTrue(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Lyrics,
+                hasLyrics = true,
+                lyricsLoading = false,
+                wasPreviouslyVisible = false,
+            ),
+        )
+        // Switching to Track B: stays visible during loading if previously visible
+        assertTrue(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Lyrics,
+                hasLyrics = false,
+                lyricsLoading = true,
+                wasPreviouslyVisible = true,
+            ),
+        )
+        // Track B finishes loading with no lyrics: hides while sidePanel remains Lyrics
+        assertFalse(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Lyrics,
+                hasLyrics = false,
+                lyricsLoading = false,
+                wasPreviouslyVisible = true,
+            ),
+        )
+        // Switching to Track C: stays hidden while loading if previously hidden
+        assertFalse(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Lyrics,
+                hasLyrics = false,
+                lyricsLoading = true,
+                wasPreviouslyVisible = false,
+            ),
+        )
+        // Track C finishes loading with meaningful lyrics: automatically becomes visible again
+        assertTrue(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Lyrics,
+                hasLyrics = true,
+                lyricsLoading = false,
+                wasPreviouslyVisible = false,
+            ),
+        )
+        // Non-Lyrics side panels never show lyrics
+        assertFalse(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.None,
+                hasLyrics = true,
+                lyricsLoading = false,
+                wasPreviouslyVisible = true,
+            ),
+        )
+        assertFalse(
+            resolveV2LyricsVisible(
+                sidePanel = PlayerSidePanel.Queue,
+                hasLyrics = true,
+                lyricsLoading = true,
+                wasPreviouslyVisible = true,
             ),
         )
     }

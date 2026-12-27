@@ -1332,9 +1332,9 @@ internal fun MobileFullscreenPlayerView(
                                 )
                             }
                             val lyricsButtonEnabled = track != null &&
-                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
+                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading)
                             MobilePlayerPillButton(
-                                active = player.sidePanel == PlayerSidePanel.Lyrics,
+                                active = player.sidePanel == PlayerSidePanel.Lyrics && lyricsButtonEnabled,
                                 enabled = lyricsButtonEnabled,
                                 onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
                             ) {

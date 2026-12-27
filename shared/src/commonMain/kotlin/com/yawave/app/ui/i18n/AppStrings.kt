@@ -966,12 +966,10 @@ interface AppStrings {
     val fsV2StageStyle: String
     val fsV2StageFluidGlass: String
     val fsV2StageCinematic: String
-    val fsV2DockDensity: String
-    val fsV2DockMinimal: String
-    val fsV2DockBalanced: String
-    val fsV2DockRich: String
     val fsV2LyricsFullscreen: String
     val fsV2LyricsFullscreenDesc: String
+    val fsV2AutoHideHud: String
+    val fsV2AutoHideHudDesc: String
     val fsV2UpNext: String
     val fsV2TabQueue: String
     val fsV2TabInfo: String
