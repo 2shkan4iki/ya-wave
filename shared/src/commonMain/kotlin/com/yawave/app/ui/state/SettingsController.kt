@@ -1227,6 +1227,7 @@ internal class SettingsController(
 
     fun setDevForceNewYearTheme(value: Boolean?) {
         store._state.update { it.copy(devForceNewYearTheme = value) }
+        store.persistSettingsNow()
     }
 
     fun setDevForceHasPlus(override: Boolean?) {
@@ -1258,22 +1259,27 @@ internal class SettingsController(
         if (!effectiveHasPlus) {
             store.clearNonLocalPreloadedNextIfAny()
         }
+        store.persistSettingsNow()
     }
 
     fun setDevShowPerfOverlay(enabled: Boolean) {
         store._state.update { it.copy(devShowPerfOverlay = enabled) }
+        store.persistSettingsNow()
     }
 
     fun setDevDisableProgressiveBlur(enabled: Boolean) {
         store._state.update { it.copy(devDisableProgressiveBlur = enabled) }
+        store.persistSettingsNow()
     }
 
     fun setDevFullscreenCoverSpin(enabled: Boolean) {
         store._state.update { it.copy(devFullscreenCoverSpin = enabled) }
+        store.persistSettingsNow()
     }
 
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) {
         store._state.update { it.copy(devFullscreenCoverSpinAttachedControls = enabled) }
+        store.persistSettingsNow()
     }
 
     fun setDevNewFullscreenPlayer(enabled: Boolean) {

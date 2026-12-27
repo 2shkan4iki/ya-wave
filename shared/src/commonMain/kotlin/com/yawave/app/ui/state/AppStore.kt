@@ -249,8 +249,13 @@ class AppStore(
     private val initialTier: SubscriptionTier =
         initialAccount.resolveSubscriptionTier(initialStatusVerified)
     internal var realSubscriptionTier: SubscriptionTier = initialTier
+    private val effectiveInitialTier: SubscriptionTier = when (initialSettings.devForceHasPlus) {
+        true -> SubscriptionTier.Plus
+        false -> SubscriptionTier.Free
+        null -> initialTier
+    }
     private val initialUiAudioQuality: Int =
-        if (initialTier == SubscriptionTier.Free && initialSettings.audioQuality == 0) {
+        if (effectiveInitialTier == SubscriptionTier.Free && initialSettings.audioQuality == 0) {
             1
         } else {
             initialSettings.audioQuality
@@ -358,6 +363,12 @@ class AppStore(
             notifyRecommendations = initialSettings.notifyRecommendations,
             notifyTrackSwitch = initialSettings.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = initialSettings.notificationsCheckIntervalMinutes,
+            devForceNewYearTheme = initialSettings.devForceNewYearTheme,
+            devForceHasPlus = initialSettings.devForceHasPlus,
+            devShowPerfOverlay = initialSettings.devShowPerfOverlay,
+            devDisableProgressiveBlur = initialSettings.devDisableProgressiveBlur,
+            devFullscreenCoverSpin = initialSettings.devFullscreenCoverSpin,
+            devFullscreenCoverSpinAttachedControls = initialSettings.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
             fullscreenV2Settings = FullscreenV2Settings(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
@@ -370,8 +381,8 @@ class AppStore(
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
                 ?: initialAccount?.account?.login.orEmpty(),
             accountLogin = initialAccount?.account?.login.orEmpty(),
-            hasPlus = initialTier == SubscriptionTier.Plus,
-            subscriptionTier = initialTier,
+            hasPlus = effectiveInitialTier == SubscriptionTier.Plus,
+            subscriptionTier = effectiveInitialTier,
             player = PlayerUiState(
                 queue = initialRestoredQueue,
                 index = if (initialRestoredQueue.isNotEmpty()) initialRestoredIndex else 0,
@@ -569,8 +580,8 @@ class AppStore(
 
     init {
         api.offlineMode = _state.value.offlineMode
-        api.setSubscriptionTier(initialTier)
-        api.quality = if (!initialTier.isConfirmedPlus && initialUiAudioQuality == 0) 1 else initialUiAudioQuality
+        api.setSubscriptionTier(effectiveInitialTier)
+        api.quality = if (!effectiveInitialTier.isConfirmedPlus && initialUiAudioQuality == 0) 1 else initialUiAudioQuality
         api.setLang(initialSettings.lang)
         api.addToEnd = initialSettings.addToEnd
         api.allowExplicit = initialSettings.allowExplicit
@@ -1064,6 +1075,12 @@ class AppStore(
             notifyRecommendations = st.notifyRecommendations,
             notifyTrackSwitch = st.notifyTrackSwitch,
             notificationsCheckIntervalMinutes = st.notificationsCheckIntervalMinutes,
+            devForceNewYearTheme = st.devForceNewYearTheme,
+            devForceHasPlus = st.devForceHasPlus,
+            devShowPerfOverlay = st.devShowPerfOverlay,
+            devDisableProgressiveBlur = st.devDisableProgressiveBlur,
+            devFullscreenCoverSpin = st.devFullscreenCoverSpin,
+            devFullscreenCoverSpinAttachedControls = st.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = st.devNewFullscreenPlayer,
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2FxMode = st.fullscreenV2Settings.fxMode.storageKey,

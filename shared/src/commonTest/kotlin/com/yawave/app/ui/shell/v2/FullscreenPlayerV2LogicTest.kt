@@ -104,6 +104,65 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
+    fun persistedSettingsPreservesAllDevFieldsThroughNormalizedAndJsonRoundTrip() {
+        val allEnabled = PersistedSettings(
+            devForceNewYearTheme = true,
+            devForceHasPlus = false,
+            devShowPerfOverlay = true,
+            devDisableProgressiveBlur = true,
+            devFullscreenCoverSpin = true,
+            devFullscreenCoverSpinAttachedControls = true,
+            devNewFullscreenPlayer = true,
+        )
+        val normalizedEnabled = allEnabled.normalized()
+        val roundTrippedEnabled = PersistedSettings.decodeOrDefault(PersistedSettings.encode(allEnabled))
+        for (s in listOf(normalizedEnabled, roundTrippedEnabled)) {
+            assertEquals(true, s.devForceNewYearTheme)
+            assertEquals(false, s.devForceHasPlus)
+            assertTrue(s.devShowPerfOverlay)
+            assertTrue(s.devDisableProgressiveBlur)
+            assertTrue(s.devFullscreenCoverSpin)
+            assertTrue(s.devFullscreenCoverSpinAttachedControls)
+            assertTrue(s.devNewFullscreenPlayer)
+        }
+
+        val flipped = PersistedSettings(
+            devForceNewYearTheme = false,
+            devForceHasPlus = true,
+            devShowPerfOverlay = false,
+            devDisableProgressiveBlur = false,
+            devFullscreenCoverSpin = false,
+            devFullscreenCoverSpinAttachedControls = false,
+            devNewFullscreenPlayer = false,
+        )
+        val roundTrippedFlipped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(flipped))
+        assertEquals(false, roundTrippedFlipped.devForceNewYearTheme)
+        assertEquals(true, roundTrippedFlipped.devForceHasPlus)
+        assertFalse(roundTrippedFlipped.devShowPerfOverlay)
+        assertFalse(roundTrippedFlipped.devDisableProgressiveBlur)
+        assertFalse(roundTrippedFlipped.devFullscreenCoverSpin)
+        assertFalse(roundTrippedFlipped.devFullscreenCoverSpinAttachedControls)
+        assertFalse(roundTrippedFlipped.devNewFullscreenPlayer)
+
+        val autoNull = PersistedSettings(
+            devForceNewYearTheme = null,
+            devForceHasPlus = null,
+        )
+        val roundTrippedNull = PersistedSettings.decodeOrDefault(PersistedSettings.encode(autoNull))
+        assertNull(roundTrippedNull.devForceNewYearTheme)
+        assertNull(roundTrippedNull.devForceHasPlus)
+
+        val legacyDefaults = PersistedSettings.decodeOrDefault("{}")
+        assertNull(legacyDefaults.devForceNewYearTheme)
+        assertNull(legacyDefaults.devForceHasPlus)
+        assertFalse(legacyDefaults.devShowPerfOverlay)
+        assertFalse(legacyDefaults.devDisableProgressiveBlur)
+        assertFalse(legacyDefaults.devFullscreenCoverSpin)
+        assertFalse(legacyDefaults.devFullscreenCoverSpinAttachedControls)
+        assertFalse(legacyDefaults.devNewFullscreenPlayer)
+    }
+
+    @Test
     fun sampleV2WaveformBarsDownsamplesEnergyCurveAndReflectsHigherEnergy() {
         val curve = List(200) { idx ->
             when {
