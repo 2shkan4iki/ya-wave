@@ -117,8 +117,9 @@ fun ensureV2ReadableAccent(accent: Color, lightMode: Boolean): Color {
 }
 
 /**
- * Computes adaptive darkening alpha behind V2 lyrics so dark/moody backgrounds stay untouched
- * (`0f`) while bright covers/backdrops gently darken just enough to keep white lyrics legible.
+ * Computes adaptive darkening alpha behind V2 lyrics so dark, low-contrast backgrounds stay
+ * untouched (`0f`), while both bright covers AND dark covers with bright high-contrast / neon
+ * artwork behind the lyrics gently darken enough to keep active & inactive lyrics legible.
  */
 fun computeV2AdaptiveLyricsDimAlpha(
     backdropLuminance: Float,
@@ -126,17 +127,32 @@ fun computeV2AdaptiveLyricsDimAlpha(
     cinematicWeight: Float,
     isDarkStage: Boolean,
     lyricsDimProgress: Float,
+    backdropPeakLuminance: Float = backdropLuminance,
+    backdropContrast: Float = 0f,
 ): Float {
     val progress = lyricsDimProgress.coerceIn(0f, 1f)
     if (progress <= 0.005f || !isDarkStage) return 0f
     val clampedCinematic = cinematicWeight.coerceIn(0f, 1f)
-    val fluidLum = maxOf(dominantLuminance, backdropLuminance * 0.68f)
-    val cinematicLum = maxOf(backdropLuminance, dominantLuminance)
+    val peakSignal = maxOf(backdropLuminance, backdropPeakLuminance * 0.80f)
+    val fluidLum = maxOf(dominantLuminance, peakSignal * 0.70f)
+    val cinematicLum = maxOf(peakSignal, dominantLuminance)
     val effectiveLum = (fluidLum * (1f - clampedCinematic) + cinematicLum * clampedCinematic)
         .coerceIn(0f, 1f)
-    val threshold = 0.26f
-    val maxLum = 0.78f
-    if (effectiveLum <= threshold) return 0f
-    val t = ((effectiveLum - threshold) / (maxLum - threshold)).coerceIn(0f, 1f)
-    return t * 0.44f * progress
+    val threshold = 0.24f
+    val maxLum = 0.76f
+    val brightnessDim = if (effectiveLum <= threshold) {
+        0f
+    } else {
+        ((effectiveLum - threshold) / (maxLum - threshold)).coerceIn(0f, 1f) * 0.44f
+    }
+    // Sharp high-contrast neon/detailed artwork in Cinematic mode clashes with gray inactive lyrics
+    // even when the surrounding background is dark.
+    val contrastThreshold = 0.18f
+    val clutterDim = if (backdropContrast <= contrastThreshold) {
+        0f
+    } else {
+        ((backdropContrast - contrastThreshold) / 0.42f).coerceIn(0f, 1f) *
+            (0.10f + 0.20f * clampedCinematic)
+    }
+    return (brightnessDim + clutterDim).coerceAtMost(0.48f) * progress
 }

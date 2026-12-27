@@ -293,6 +293,17 @@ class FullscreenPlayerV2LogicTest {
             lyricsDimProgress = 1f,
         )
         assertTrue(brightCinematic in 0.25f..0.44f, "Expected gentle bright dim, got $brightCinematic")
+        // Dark cover with bright high-contrast neon centerpiece (e.g. neon illustration on black)
+        val darkWithNeonArt = computeV2AdaptiveLyricsDimAlpha(
+            backdropLuminance = 0.18f,
+            dominantLuminance = 0.08f,
+            cinematicWeight = 1f,
+            isDarkStage = true,
+            lyricsDimProgress = 1f,
+            backdropPeakLuminance = 0.66f,
+            backdropContrast = 0.52f,
+        )
+        assertTrue(darkWithNeonArt in 0.28f..0.48f, "Expected high-contrast neon art dim, got $darkWithNeonArt")
         // Lyrics closed -> always zero
         assertEquals(
             0f,
