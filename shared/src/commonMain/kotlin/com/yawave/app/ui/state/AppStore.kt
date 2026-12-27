@@ -367,6 +367,7 @@ class AppStore(
             devFullscreenCoverSpin = initialSettings.devFullscreenCoverSpin,
             devFullscreenCoverSpinAttachedControls = initialSettings.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
+            fullscreenV2PromoDismissed = initialSettings.fullscreenV2PromoDismissed,
             fullscreenV2Settings = FullscreenV2Settings(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
@@ -1077,6 +1078,7 @@ class AppStore(
             devFullscreenCoverSpin = st.devFullscreenCoverSpin,
             devFullscreenCoverSpinAttachedControls = st.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = st.devNewFullscreenPlayer,
+            fullscreenV2PromoDismissed = st.fullscreenV2PromoDismissed,
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
             fullscreenV2AutoHideHud = st.fullscreenV2Settings.autoHideHud,
@@ -2087,6 +2089,7 @@ class AppStore(
     fun setDevFullscreenCoverSpin(enabled: Boolean) = settingsController.setDevFullscreenCoverSpin(enabled)
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
     fun setDevNewFullscreenPlayer(enabled: Boolean) = settingsController.setDevNewFullscreenPlayer(enabled)
+    fun setFullscreenV2PromoDismissed(dismissed: Boolean) = settingsController.setFullscreenV2PromoDismissed(dismissed)
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)

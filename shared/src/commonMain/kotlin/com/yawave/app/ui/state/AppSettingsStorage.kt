@@ -185,6 +185,7 @@ data class PersistedSettings(
     val devFullscreenCoverSpin: Boolean = false,
     val devFullscreenCoverSpinAttachedControls: Boolean = false,
     val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2PromoDismissed: Boolean = false,
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
     val fullscreenV2AutoHideHud: Boolean = true,

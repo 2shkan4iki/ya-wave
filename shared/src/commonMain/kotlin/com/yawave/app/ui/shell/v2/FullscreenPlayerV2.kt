@@ -134,6 +134,7 @@ fun FullscreenPlayerV2(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    onSwitchToClassicPlayer: (() -> Unit)? = null,
     externalOverlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -356,6 +357,7 @@ fun FullscreenPlayerV2(
                 onReconnectSync = onReconnectSync,
                 onOpenSyncSettings = onOpenSyncSettings,
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                onSwitchToClassicPlayer = onSwitchToClassicPlayer,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -410,6 +412,7 @@ fun FullscreenPlayerV2(
                 onReconnectSync = onReconnectSync,
                 onOpenSyncSettings = onOpenSyncSettings,
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                onSwitchToClassicPlayer = onSwitchToClassicPlayer,
                 externalOverlayOpen = showDesktopSleepTimerDialog || externalOverlayOpen,
                 modifier = Modifier.fillMaxSize(),
             )

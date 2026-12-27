@@ -358,6 +358,9 @@ internal fun MobileFullscreenPlayerView(
     nextTrack: Track? = null,
     pageWidthPxProvider: () -> Float = { 1080f },
     onPrevSwipe: () -> Unit = onPrev,
+    showNewPlayerPromo: Boolean = false,
+    onTryNewPlayer: (() -> Unit)? = null,
+    onDismissNewPlayerPromo: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1156,6 +1159,8 @@ internal fun MobileFullscreenPlayerView(
                                         callbacks = trackMenuCallbacks,
                                         preferAbove = true,
                                         horizontalAlignment = Alignment.End,
+                                        fullscreenPlayerSwitchLabel = if (onTryNewPlayer != null) strings.switchToNewFullscreenPlayer else null,
+                                        onToggleFullscreenPlayerVersion = onTryNewPlayer,
                                     )
                                 }
                             }
@@ -1765,6 +1770,66 @@ internal fun MobileFullscreenPlayerView(
                     }
                 },
             )
+            if (showNewPlayerPromo && onTryNewPlayer != null && !effectiveLyricsFullscreen && player.sidePanel != PlayerSidePanel.Queue) {
+                val pillShape = RoundedCornerShape(999.dp)
+                val promoBg = if (topBarDarkContent) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.16f)
+                val promoBorder = topBarBaseColor.copy(alpha = 0.22f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(promoBg, pillShape)
+                            .border(1.dp, promoBorder, pillShape)
+                            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onTryNewPlayer)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.Settings,
+                                size = 14.dp,
+                                tint = topBarBaseColor.copy(alpha = 0.94f),
+                            )
+                            Text(
+                                text = strings.tryNewFullscreenPlayer,
+                                color = topBarBaseColor.copy(alpha = 0.94f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(topBarBaseColor.copy(alpha = 0.12f))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onDismissNewPlayerPromo),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.CloseSmall,
+                                size = 11.dp,
+                                tint = topBarBaseColor.copy(alpha = 0.78f),
+                                contentDescription = strings.close,
+                            )
+                        }
+                    }
+                }
+            }
             if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
                 RemoteDeviceBannerStrip(
                     activeDevice = remoteActiveDevice,

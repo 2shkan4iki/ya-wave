@@ -506,6 +506,7 @@ data class AppUiState(
     val devFullscreenCoverSpin: Boolean = false,
     val devFullscreenCoverSpinAttachedControls: Boolean = false,
     val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2PromoDismissed: Boolean = false,
     val fullscreenV2Settings: FullscreenV2Settings = FullscreenV2Settings(),
     val devLastActionMessage: String? = null,
 ) {

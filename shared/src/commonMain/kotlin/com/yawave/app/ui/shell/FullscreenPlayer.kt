@@ -667,6 +667,9 @@ fun FullscreenPlayer(
     api: YaMusicApi? = null,
     offlineMode: Boolean = false,
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    showNewPlayerPromo: Boolean = false,
+    onTryNewPlayer: (() -> Unit)? = null,
+    onDismissNewPlayerPromo: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
@@ -1816,6 +1819,9 @@ fun FullscreenPlayer(
                 nextTrack = nextTrack,
                 pageWidthPxProvider = { containerWidthPx },
                 onPrevSwipe = onPrevForce,
+                showNewPlayerPromo = showNewPlayerPromo,
+                onTryNewPlayer = onTryNewPlayer,
+                onDismissNewPlayerPromo = onDismissNewPlayerPromo,
             )
         } else {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
@@ -1862,6 +1868,9 @@ fun FullscreenPlayer(
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
                     controlsBelowCover = controlsBelowCover,
+                    showNewPlayerPromo = showNewPlayerPromo,
+                    onTryNewPlayer = onTryNewPlayer,
+                    onDismissNewPlayerPromo = onDismissNewPlayerPromo,
                 )
             }
         }
@@ -1909,6 +1918,9 @@ private fun DesktopFullscreenContent(
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
+    showNewPlayerPromo: Boolean = false,
+    onTryNewPlayer: (() -> Unit)? = null,
+    onDismissNewPlayerPromo: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1981,6 +1993,7 @@ private fun DesktopFullscreenContent(
                 onClose()
                 onArtistClick(artistId)
             },
+            onTryNewPlayer = onTryNewPlayer,
             modifier = Modifier.offset(x = posterX, y = posterY),
         )
 
@@ -2079,6 +2092,58 @@ private fun DesktopFullscreenContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (showNewPlayerPromo && onTryNewPlayer != null) {
+                val pillShape = RoundedCornerShape(999.dp)
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(pillShape)
+                        .background(Color.White.copy(alpha = 0.14f), pillShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), pillShape)
+                        .padding(start = 14.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(onClick = onTryNewPlayer)
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        YaIcon(
+                            icon = YaIconId.Settings,
+                            size = 15.dp,
+                            tint = Color.White,
+                        )
+                        Text(
+                            text = strings.tryNewFullscreenPlayer,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(onClick = onDismissNewPlayerPromo),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(
+                            icon = YaIconId.CloseSmall,
+                            size = 12.dp,
+                            tint = Color.White.copy(alpha = 0.78f),
+                            contentDescription = strings.close,
+                        )
+                    }
+                }
+            }
             if (showDesktopSyncButton) {
                 Box {
                     val devicesAccent = cloudSync.isRemoteControlling ||
@@ -2181,8 +2246,10 @@ private fun DesktopPoster(
     showLyricsSide: Boolean = false,
     onOpenAlbum: () -> Unit,
     onArtistClick: (String) -> Unit,
+    onTryNewPlayer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val coverInteraction = remember { MutableInteractionSource() }
@@ -2600,6 +2667,8 @@ private fun DesktopPoster(
                                 callbacks = trackMenuCallbacks,
                                 preferAbove = false,
                                 horizontalAlignment = Alignment.Start,
+                                fullscreenPlayerSwitchLabel = if (onTryNewPlayer != null) strings.switchToNewFullscreenPlayer else null,
+                                onToggleFullscreenPlayerVersion = onTryNewPlayer,
                             )
                         }
                     }
@@ -2852,6 +2921,8 @@ private fun DesktopPoster(
                                         callbacks = trackMenuCallbacks,
                                         preferAbove = true,
                                         horizontalAlignment = Alignment.Start,
+                                        fullscreenPlayerSwitchLabel = if (onTryNewPlayer != null) strings.switchToNewFullscreenPlayer else null,
+                                        onToggleFullscreenPlayerVersion = onTryNewPlayer,
                                     )
                                 }
                             }

@@ -171,6 +171,7 @@ internal fun FullscreenV2MobileView(
     onReconnectSync: () -> Unit,
     onOpenSyncSettings: () -> Unit,
     onToggleSimultaneousPlayback: (Boolean) -> Unit,
+    onSwitchToClassicPlayer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -613,6 +614,8 @@ internal fun FullscreenV2MobileView(
                             callbacks = resolvedTrackMenuCallbacks,
                             preferAbove = false,
                             horizontalAlignment = Alignment.End,
+                            fullscreenPlayerSwitchLabel = if (onSwitchToClassicPlayer != null) strings.switchToClassicFullscreenPlayer else null,
+                            onToggleFullscreenPlayerVersion = onSwitchToClassicPlayer,
                         )
                     }
                 }

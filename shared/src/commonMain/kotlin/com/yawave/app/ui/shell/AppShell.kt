@@ -1143,6 +1143,7 @@ fun AppShell(
                     },
                     onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
                     externalOverlayOpen = state.activeModal != null,
+                    onSwitchToClassicPlayer = { store.setDevNewFullscreenPlayer(false) },
                 )
             } else {
                 FullscreenPlayer(
@@ -1217,6 +1218,9 @@ fun AppShell(
                 playerVideoClips = state.playerVideoClips && !state.effectiveLightMode,
                 api = store.api,
                 offlineMode = state.offlineMode,
+                showNewPlayerPromo = !state.fullscreenV2PromoDismissed,
+                onTryNewPlayer = { store.setDevNewFullscreenPlayer(true) },
+                onDismissNewPlayerPromo = { store.setFullscreenV2PromoDismissed(true) },
             )
             }
         }

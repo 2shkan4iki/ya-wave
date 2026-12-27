@@ -116,6 +116,8 @@ fun TrackDropdownMenu(
     callbacks: TrackMenuCallbacks,
     preferAbove: Boolean = false,
     horizontalAlignment: Alignment.Horizontal = Alignment.End,
+    fullscreenPlayerSwitchLabel: String? = null,
+    onToggleFullscreenPlayerVersion: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -172,6 +174,8 @@ fun TrackDropdownMenu(
                 onRemoveDownloadedTrack = { callbacks.onRemoveDownloadedTrack(track) },
                 onReplaceTrackAudio = { callbacks.onReplaceTrackAudio(track) },
                 onRemoveLocalAudio = { callbacks.onRemoveLocalAudio(track) },
+                fullscreenPlayerSwitchLabel = fullscreenPlayerSwitchLabel,
+                onToggleFullscreenPlayerVersion = onToggleFullscreenPlayerVersion,
             )
         }
         return
@@ -409,6 +413,18 @@ fun TrackDropdownMenu(
                 onClick = {
                     onDismiss()
                     callbacks.onRemoveLocalAudio(track)
+                },
+            )
+        }
+
+        if (fullscreenPlayerSwitchLabel != null && onToggleFullscreenPlayerVersion != null) {
+            YaMenuDivider()
+            YaDropdownMenuItem(
+                text = fullscreenPlayerSwitchLabel,
+                icon = YaIconId.Fullscreen,
+                onClick = {
+                    onDismiss()
+                    onToggleFullscreenPlayerVersion()
                 },
             )
         }
@@ -2254,6 +2270,8 @@ fun MobileTrackMenuSheetContent(
     onReplaceTrackAudio: (() -> Unit)? = null,
     onRemoveLocalAudio: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    fullscreenPlayerSwitchLabel: String? = null,
+    onToggleFullscreenPlayerVersion: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -2675,6 +2693,18 @@ fun MobileTrackMenuSheetContent(
                     onClick = {
                         onDismiss()
                         onRemoveLocalAudio()
+                    },
+                )
+            }
+
+            if (fullscreenPlayerSwitchLabel != null && onToggleFullscreenPlayerVersion != null) {
+                YaMenuDivider()
+                YaDropdownMenuItem(
+                    text = fullscreenPlayerSwitchLabel,
+                    icon = YaIconId.Fullscreen,
+                    onClick = {
+                        onDismiss()
+                        onToggleFullscreenPlayerVersion()
                     },
                 )
             }

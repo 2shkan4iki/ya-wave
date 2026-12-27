@@ -185,6 +185,7 @@ internal fun FullscreenV2DesktopView(
     onReconnectSync: () -> Unit,
     onOpenSyncSettings: () -> Unit,
     onToggleSimultaneousPlayback: (Boolean) -> Unit,
+    onSwitchToClassicPlayer: (() -> Unit)? = null,
     externalOverlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -924,6 +925,8 @@ internal fun FullscreenV2DesktopView(
                             callbacks = resolvedTrackMenuCallbacks,
                             preferAbove = false,
                             horizontalAlignment = Alignment.End,
+                            fullscreenPlayerSwitchLabel = if (onSwitchToClassicPlayer != null) strings.switchToClassicFullscreenPlayer else null,
+                            onToggleFullscreenPlayerVersion = onSwitchToClassicPlayer,
                         )
                     }
                 }

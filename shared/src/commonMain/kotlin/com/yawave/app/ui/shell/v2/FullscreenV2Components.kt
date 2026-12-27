@@ -1164,15 +1164,15 @@ fun V2LyricsCanvas(
             lineBreak = LineBreak.Heading,
             hyphens = Hyphens.None,
         )
-        val horizontalPad = if (centered) 24.dp else 16.dp
-        val topInset = (maxHeight * if (centered) 0.42f else 0.34f).coerceAtLeast(48.dp)
-        val bottomInset = (maxHeight * if (centered) 0.44f else 0.40f).coerceAtLeast(64.dp)
+        val horizontalPad = if (centered) 24.dp else 22.dp
+        val topInset = (maxHeight * if (centered) 0.44f else 0.42f).coerceAtLeast(56.dp)
+        val bottomInset = (maxHeight * if (centered) 0.46f else 0.44f).coerceAtLeast(68.dp)
         val availLineWidthPx = with(density) { (maxWidth - horizontalPad * 2).toPx().coerceAtLeast(1f) }
-        val lineHeightMultiplier = if (centered) 1.24f else 1.26f
+        val lineHeightMultiplier = 1.26f
         val baseFontSizeSp = if (centered) {
-            (maxWidth.value * 0.095f).coerceIn(36f, 52f)
+            (maxWidth.value * 0.105f).coerceIn(40f, 56f)
         } else {
-            (maxWidth.value * 0.082f).coerceIn(32f, 44f)
+            (maxWidth.value * 0.098f).coerceIn(38f, 52f)
         }
         val fallbackLinePx = with(density) { (baseFontSizeSp * lineHeightMultiplier).sp.toPx() }.toInt().coerceAtLeast(24)
 
@@ -1220,7 +1220,7 @@ fun V2LyricsCanvas(
             }
 
             else -> {
-                val edgeFadeHeight = if (centered) 44.dp else 32.dp
+                val edgeFadeHeight = (maxHeight * 0.16f).coerceIn(48.dp, 96.dp)
 
                 LazyColumn(
                     state = listState,
@@ -1230,7 +1230,7 @@ fun V2LyricsCanvas(
                         start = horizontalPad,
                         end = horizontalPad,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(if (centered) 24.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (centered) 28.dp else 32.dp),
                     horizontalAlignment = columnAlignment,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1318,12 +1318,12 @@ fun V2LyricsCanvas(
                             val targetAlpha = when {
                                 userScrolled -> 0.84f
                                 isActive -> 1.0f
-                                syncState.activeIndex >= 0 && distance == 1 -> 0.38f
-                                syncState.activeIndex >= 0 && distance == 2 -> 0.22f
-                                syncState.activeIndex >= 0 && distance >= 3 -> 0.11f
-                                (syncState.phase == LyricsPhase.Waiting || syncState.phase == LyricsPhase.Countdown) && i == 0 -> 0.42f
-                                syncState.phase == LyricsPhase.Finished && i == synced.lastIndex -> 0.26f
-                                else -> 0.16f
+                                syncState.activeIndex >= 0 && distance == 1 -> 0.34f
+                                syncState.activeIndex >= 0 && distance == 2 -> 0.13f
+                                syncState.activeIndex >= 0 && distance >= 3 -> 0.04f
+                                (syncState.phase == LyricsPhase.Waiting || syncState.phase == LyricsPhase.Countdown) && i == 0 -> 0.38f
+                                syncState.phase == LyricsPhase.Finished && i == synced.lastIndex -> 0.22f
+                                else -> 0.08f
                             }
                             val animatedAlpha by animateFloatAsState(
                                 targetValue = targetAlpha,
@@ -1331,7 +1331,7 @@ fun V2LyricsCanvas(
                                 label = "v2LyricAlpha",
                             )
                             val baseScale by animateFloatAsState(
-                                targetValue = if (isActive) 1.02f else 0.92f,
+                                targetValue = if (isActive) 1.03f else 0.94f,
                                 animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                                 label = "v2LyricScale",
                             )

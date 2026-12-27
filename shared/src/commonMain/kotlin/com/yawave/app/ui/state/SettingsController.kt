@@ -1283,6 +1283,11 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setFullscreenV2PromoDismissed(dismissed: Boolean) {
+        store._state.update { it.copy(fullscreenV2PromoDismissed = dismissed) }
+        store.persistSettingsNow()
+    }
+
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
         store.persistSettingsNow()
