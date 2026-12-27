@@ -1,7 +1,6 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -21,23 +21,73 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+internal const val MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS = 9f
 
 internal fun computeInteractiveCoverSpinProgress(
     dragDxPx: Float,
     dragSpanPx: Float,
     canSpinInDirection: Boolean,
+    maxHalfTurns: Float = MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
 ): Float {
     val safeSpan = dragSpanPx.coerceAtLeast(1f)
     val absDx = abs(dragDxPx)
     return if (canSpinInDirection) {
-        (absDx / safeSpan).coerceIn(0f, 1f)
+        (absDx / safeSpan).coerceIn(0f, maxHalfTurns.coerceAtLeast(1f))
     } else {
         (absDx / (safeSpan * 4f)).coerceIn(0f, 0.16f)
     }
 }
+
+internal fun computeMultiTurnCommitTarget(
+    currentProgress: Float,
+    directionalVelocity: Float,
+    maxHalfTurns: Float = MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+): Float {
+    val safeProgress = currentProgress.coerceAtLeast(0f)
+    val vel = directionalVelocity.coerceAtLeast(0f)
+    val extraFullTurns = when {
+        vel >= 5.2f -> 3
+        vel >= 2.8f -> 2
+        vel >= 1.1f -> 1
+        else -> 0
+    }
+    val minHalfTurn = if (safeProgress <= 0.92f) {
+        1
+    } else {
+        val base = kotlin.math.ceil(safeProgress - 0.15f).toInt().coerceAtLeast(1)
+        if (base % 2 == 1) base else base + 1
+    }
+    val maxOdd = maxHalfTurns.toInt().let { if (it % 2 == 1) it else (it - 1).coerceAtLeast(1) }
+    val target = (minHalfTurn + extraFullTurns * 2).coerceAtMost(maxOdd)
+    return (if (target % 2 == 1) target else (target - 1).coerceAtLeast(1)).toFloat()
+}
+
+internal fun evaluateInteractiveCoverSpin(
+    progress: Float,
+    direction: MiniPlayerCoverSpinDirection,
+): MiniPlayerCoverSpinFrame {
+    val p = progress.coerceAtLeast(0f)
+    val sign = if (direction == MiniPlayerCoverSpinDirection.Left) -1f else 1f
+    val halfTurnIndex = kotlin.math.floor(p + 0.5f).toInt()
+    val showIncoming = (halfTurnIndex % 2) != 0
+    val localPhase = p - halfTurnIndex
+    val rotationYDeg = sign * (localPhase * 180f)
+    val edgeFactor = abs(kotlin.math.sin(p * kotlin.math.PI)).toFloat()
+    val scale = 1f - 0.14f * edgeFactor
+    return MiniPlayerCoverSpinFrame(
+        rotationYDeg = rotationYDeg,
+        showIncoming = showIncoming,
+        scale = scale,
+    )
+}
+
+internal fun computeInteractiveSpinButtonLift(progress: Float): Float =
+    abs(kotlin.math.sin(progress.coerceAtLeast(0f) * kotlin.math.PI)).toFloat().coerceIn(0f, 1f)
 
 internal fun shouldCommitInteractiveCoverSpin(
     progress: Float,
@@ -76,9 +126,9 @@ internal class InteractiveCoverSpinController(
         internal set
 
     /**
-     * Signed 3D spin progress in `[-1f, +1f]`: negative spins Left (next track),
-     * positive spins Right (previous track). Kept continuous across `0f` so reversing
-     * drag direction glides smoothly without snapping.
+     * Signed 3D spin progress in `[-MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS, +MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS]`:
+     * negative spins Left (next track), positive spins Right (previous track). Kept continuous across `0f`
+     * so reversing drag direction glides smoothly without snapping.
      */
     val signedProgressAnim = Animatable(0f)
 
@@ -94,12 +144,20 @@ internal class InteractiveCoverSpinController(
             else -> preferredDirection
         }
 
-    var previewCoverUrl by mutableStateOf<String?>(null)
+    var lockedOutgoingCoverUrl by mutableStateOf<String?>(null)
         internal set
+    private var prevPreviewUrl by mutableStateOf<String?>(null)
+    private var nextPreviewUrl by mutableStateOf<String?>(null)
+
+    val previewCoverUrl: String?
+        get() = if (dragDirection == MiniPlayerCoverSpinDirection.Left) nextPreviewUrl else prevPreviewUrl
 
     private var committedFromTrackId: String? = null
     private var motionJob: Job? = null
     private var motionToken: Long = 0L
+    private var targetSignedProgress: Float = 0f
+    internal var lastSmoothVelocity: Float = 0f
+        private set
 
     internal fun cancelMotionJob() {
         motionToken++
@@ -111,16 +169,54 @@ internal class InteractiveCoverSpinController(
         preferredDirection = dir
     }
 
-    internal fun trackToward(signedTarget: Float) {
+    internal fun setCoverUrls(outgoingUrl: String?, prevUrl: String?, nextUrl: String?) {
+        lockedOutgoingCoverUrl = outgoingUrl
+        prevPreviewUrl = prevUrl
+        nextPreviewUrl = nextUrl
+    }
+
+    internal fun updateTarget(signedTarget: Float) {
+        targetSignedProgress = signedTarget.coerceIn(
+            -MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+            MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+        )
+    }
+
+    /**
+     * Runs a single vsync-locked exponential smoothing loop for the duration of a drag
+     * so high-frequency mouse polling never cancels/restarts animations or resets velocity.
+     */
+    internal fun startDragTracking(initialTarget: Float) {
+        val token = ++motionToken
         motionJob?.cancel()
+        targetSignedProgress = initialTarget.coerceIn(
+            -MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+            MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+        )
+        lastSmoothVelocity = 0f
         motionJob = scope.launch {
-            signedProgressAnim.animateTo(
-                targetValue = signedTarget,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 780f,
-                ),
-            )
+            if (abs(signedProgressAnim.value) > 0.5f) {
+                signedProgressAnim.snapTo(
+                    signedProgressAnim.value - kotlin.math.round(signedProgressAnim.value),
+                )
+            }
+            var lastNanos = withFrameNanos { it }
+            while (motionToken == token) {
+                val nowNanos = withFrameNanos { it }
+                val dtSec = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = nowNanos
+                val current = signedProgressAnim.value
+                val target = targetSignedProgress
+                val diff = target - current
+                if (abs(diff) > 0.0001f) {
+                    val blend = 1f - exp(-26f * dtSec)
+                    val next = current + diff * blend
+                    lastSmoothVelocity = (next - current) / dtSec
+                    signedProgressAnim.snapTo(next)
+                } else {
+                    lastSmoothVelocity *= 0.5f
+                }
+            }
         }
     }
 
@@ -147,7 +243,11 @@ internal class InteractiveCoverSpinController(
     fun resetImmediate() {
         cancelMotionJob()
         isInteracting = false
-        previewCoverUrl = null
+        lockedOutgoingCoverUrl = null
+        prevPreviewUrl = null
+        nextPreviewUrl = null
+        targetSignedProgress = 0f
+        lastSmoothVelocity = 0f
         committedFromTrackId = null
         scope.launch {
             signedProgressAnim.snapTo(0f)
@@ -166,6 +266,7 @@ internal fun Modifier.interactiveCoverSpin(
     enabled: Boolean,
     controller: InteractiveCoverSpinController,
     currentTrackId: String?,
+    currentCoverUrl: String? = null,
     prevCoverUrl: String?,
     nextCoverUrl: String?,
     canPrev: Boolean,
@@ -177,6 +278,7 @@ internal fun Modifier.interactiveCoverSpin(
     if (!enabled) return this
 
     val currentTrackIdState = rememberUpdatedState(currentTrackId)
+    val currentCoverUrlState = rememberUpdatedState(currentCoverUrl)
     val prevCoverUrlState = rememberUpdatedState(prevCoverUrl)
     val nextCoverUrlState = rememberUpdatedState(nextCoverUrl)
     val canPrevState = rememberUpdatedState(canPrev)
@@ -201,7 +303,7 @@ internal fun Modifier.interactiveCoverSpin(
             var activeCanSpin = false
             var completed = false
 
-            fun updateDragVisual(dx: Float) {
+            fun computeSignedTarget(dx: Float): Float {
                 val dir = when {
                     dx < 0f -> MiniPlayerCoverSpinDirection.Left
                     dx > 0f -> MiniPlayerCoverSpinDirection.Right
@@ -212,40 +314,34 @@ internal fun Modifier.interactiveCoverSpin(
                 } else {
                     canPrevState.value
                 }
-                val preview = if (dir == MiniPlayerCoverSpinDirection.Left) {
-                    nextCoverUrlState.value
-                } else {
-                    prevCoverUrlState.value
-                }
                 activeDir = dir
                 activeCanSpin = canSpin
-                controller.isInteracting = true
                 controller.setPreferredDirection(dir)
-                controller.previewCoverUrl = preview
                 val magnitude = computeInteractiveCoverSpinProgress(
                     dragDxPx = dx,
                     dragSpanPx = dragSpanPxState.value,
                     canSpinInDirection = canSpin,
                 )
-                val signedTarget = if (dir == MiniPlayerCoverSpinDirection.Left) -magnitude else magnitude
-                controller.trackToward(signedTarget)
+                return if (dir == MiniPlayerCoverSpinDirection.Left) -magnitude else magnitude
             }
 
             fun launchCancelSettle(releaseVelocityX: Float = 0f) {
                 settled = true
                 val span = dragSpanPxState.value.coerceAtLeast(1f)
-                val signedInitialVelocity = (releaseVelocityX / span).coerceIn(-5f, 5f)
+                val trackerVel = (releaseVelocityX / span).coerceIn(-5f, 5f)
+                val smoothVel = controller.lastSmoothVelocity.coerceIn(-5f, 5f)
+                val blendedVel = (smoothVel * 0.65f + trackerVel * 0.35f).coerceIn(-5f, 5f)
                 controller.launchSettle { isCurrent ->
                     try {
                         controller.signedProgressAnim.animateTo(
                             targetValue = 0f,
-                            initialVelocity = signedInitialVelocity,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+                            initialVelocity = blendedVel,
+                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 280f),
                         )
                     } finally {
                         if (isCurrent()) {
                             controller.isInteracting = false
-                            controller.previewCoverUrl = null
+                            controller.setCoverUrls(null, null, null)
                         }
                     }
                 }
@@ -274,16 +370,20 @@ internal fun Modifier.interactiveCoverSpin(
                         rawTotalDy = change.position.y - down.position.y
                         if (abs(rawTotalDx) > touchSlop && abs(rawTotalDx) > abs(rawTotalDy) * 1.15f) {
                             dragStarted = true
-                            controller.cancelMotionJob()
                             change.consume()
-                            // Subtract touchSlop so rotation starts seamlessly from 0° with zero snap
                             effectiveDx = if (rawTotalDx > 0f) {
                                 (rawTotalDx - touchSlop).coerceAtLeast(0f)
                             } else {
                                 (rawTotalDx + touchSlop).coerceAtMost(0f)
                             }
                             velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            updateDragVisual(effectiveDx)
+                            controller.isInteracting = true
+                            controller.setCoverUrls(
+                                outgoingUrl = currentCoverUrlState.value,
+                                prevUrl = prevCoverUrlState.value,
+                                nextUrl = nextCoverUrlState.value,
+                            )
+                            controller.startDragTracking(computeSignedTarget(effectiveDx))
                         } else if (abs(rawTotalDy) > touchSlop) {
                             return@awaitEachGesture
                         }
@@ -292,7 +392,7 @@ internal fun Modifier.interactiveCoverSpin(
                         effectiveDx += delta.x
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        updateDragVisual(effectiveDx)
+                        controller.updateTarget(computeSignedTarget(effectiveDx))
                     }
                 }
 
@@ -318,14 +418,28 @@ internal fun Modifier.interactiveCoverSpin(
                         } else {
                             onPrevState.value
                         }
-                        val targetSigned = if (dir == MiniPlayerCoverSpinDirection.Left) -1f else 1f
                         val span = dragSpanPxState.value.coerceAtLeast(1f)
-                        val rawVel = (velocityX / span).coerceIn(-6.5f, 6.5f)
-                        // Guarantee smooth forward momentum even after a slow drag release
+                        val trackerVel = (velocityX / span).coerceIn(-14f, 14f)
+                        val smoothVel = controller.lastSmoothVelocity.coerceIn(-14f, 14f)
+                        val blendedVel = (smoothVel * 0.55f + trackerVel * 0.45f).coerceIn(-14f, 14f)
+                        val directionalVel = if (dir == MiniPlayerCoverSpinDirection.Left) -blendedVel else blendedVel
+                        val targetTurns = computeMultiTurnCommitTarget(
+                            currentProgress = progress,
+                            directionalVelocity = directionalVel,
+                        )
+                        val targetSigned = if (dir == MiniPlayerCoverSpinDirection.Left) -targetTurns else targetTurns
+                        val remainingTurns = abs(targetSigned - controller.signedProgressAnim.value)
+                        val minKick = if (targetTurns >= 3f) 3.2f else 1.35f
                         val initialVel = if (targetSigned < 0f) {
-                            minOf(rawVel, -1.35f)
+                            minOf(blendedVel, -minKick)
                         } else {
-                            maxOf(rawVel, 1.35f)
+                            maxOf(blendedVel, minKick)
+                        }
+                        val settleSpec = when {
+                            remainingTurns <= 1.2f -> spring<Float>(dampingRatio = 0.80f, stiffness = 240f)
+                            remainingTurns <= 3.2f -> spring<Float>(dampingRatio = 0.86f, stiffness = 95f)
+                            remainingTurns <= 5.2f -> spring<Float>(dampingRatio = 0.88f, stiffness = 62f)
+                            else -> spring<Float>(dampingRatio = 0.90f, stiffness = 46f)
                         }
                         controller.launchSettle { isCurrent ->
                             try {
@@ -338,10 +452,7 @@ internal fun Modifier.interactiveCoverSpin(
                                 controller.signedProgressAnim.animateTo(
                                     targetValue = targetSigned,
                                     initialVelocity = initialVel,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.74f,
-                                        stiffness = 240f,
-                                    ),
+                                    animationSpec = settleSpec,
                                 ) {
                                     if (!callbackFired && abs(value) >= 0.5f) {
                                         callbackFired = true
@@ -354,7 +465,7 @@ internal fun Modifier.interactiveCoverSpin(
                             } finally {
                                 if (isCurrent()) {
                                     controller.isInteracting = false
-                                    controller.previewCoverUrl = null
+                                    controller.setCoverUrls(null, null, null)
                                     controller.signedProgressAnim.snapTo(0f)
                                 }
                             }
@@ -365,8 +476,9 @@ internal fun Modifier.interactiveCoverSpin(
                 }
             } finally {
                 if (dragStarted && !settled) {
+                    controller.cancelMotionJob()
                     controller.isInteracting = false
-                    controller.previewCoverUrl = null
+                    controller.setCoverUrls(null, null, null)
                     controller.scope.launch {
                         controller.signedProgressAnim.snapTo(0f)
                     }

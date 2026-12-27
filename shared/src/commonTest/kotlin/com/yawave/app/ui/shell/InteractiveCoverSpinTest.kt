@@ -15,9 +15,82 @@ class InteractiveCoverSpinTest {
         assertEquals(0f, computeInteractiveCoverSpinProgress(0f, 100f, canSpinInDirection = true), 0.0001f)
         assertEquals(0.25f, computeInteractiveCoverSpinProgress(-25f, 100f, canSpinInDirection = true), 0.0001f)
         assertEquals(0.75f, computeInteractiveCoverSpinProgress(75f, 100f, canSpinInDirection = true), 0.0001f)
-        assertEquals(1f, computeInteractiveCoverSpinProgress(220f, 100f, canSpinInDirection = true), 0.0001f)
+        assertEquals(2.2f, computeInteractiveCoverSpinProgress(220f, 100f, canSpinInDirection = true), 0.0001f)
+        assertEquals(
+            MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+            computeInteractiveCoverSpinProgress(1500f, 100f, canSpinInDirection = true),
+            0.0001f,
+        )
         // Safe span floor prevents division by zero or negative spans.
-        assertEquals(1f, computeInteractiveCoverSpinProgress(5f, 0f, canSpinInDirection = true), 0.0001f)
+        assertEquals(5f, computeInteractiveCoverSpinProgress(5f, 0f, canSpinInDirection = true), 0.0001f)
+        assertEquals(
+            MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS,
+            computeInteractiveCoverSpinProgress(50f, 0f, canSpinInDirection = true),
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun evaluateInteractiveCoverSpinUnmirroredMultiTurn() {
+        val points = listOf(0f, 0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 5.0f)
+        val expectedIncoming = listOf(false, false, true, true, false, false, true, true, true)
+        for (dir in listOf(MiniPlayerCoverSpinDirection.Left, MiniPlayerCoverSpinDirection.Right)) {
+            val sign = if (dir == MiniPlayerCoverSpinDirection.Left) -1f else 1f
+            for ((index, p) in points.withIndex()) {
+                val frame = evaluateInteractiveCoverSpin(p, dir)
+                assertTrue(
+                    frame.rotationYDeg in -90f..90f,
+                    "rotationYDeg out of bounds for p=$p dir=$dir: ${frame.rotationYDeg}",
+                )
+                assertEquals(expectedIncoming[index], frame.showIncoming, "showIncoming mismatch for p=$p dir=$dir")
+                assertTrue(frame.scale in 0.85f..1.0001f, "scale out of bounds for p=$p: ${frame.scale}")
+                if (p == p.toInt().toFloat()) {
+                    assertEquals(0f, frame.rotationYDeg, 0.0001f, "integer half-turn must land at 0° for p=$p")
+                    assertEquals(1f, frame.scale, 0.0001f, "integer half-turn must have scale 1f for p=$p")
+                }
+            }
+            // Quarter-turn rotates toward dir sign.
+            assertEquals(sign * 45f, evaluateInteractiveCoverSpin(0.25f, dir).rotationYDeg, 0.001f)
+            assertEquals(sign * 45f, evaluateInteractiveCoverSpin(2.25f, dir).rotationYDeg, 0.001f)
+            // Half-turn edge dip reaches minimum scale 0.86f.
+            assertEquals(0.86f, evaluateInteractiveCoverSpin(0.5f, dir).scale, 0.001f)
+            assertEquals(0.86f, evaluateInteractiveCoverSpin(1.5f, dir).scale, 0.001f)
+            assertEquals(0.86f, evaluateInteractiveCoverSpin(2.5f, dir).scale, 0.001f)
+        }
+    }
+
+    @Test
+    fun computeMultiTurnCommitTargetLandsOnOddHalfTurns() {
+        // Slow drag -> 1f
+        assertEquals(1f, computeMultiTurnCommitTarget(currentProgress = 0.45f, directionalVelocity = 0.4f), 0.0001f)
+        // Normal flick -> 3f
+        assertEquals(3f, computeMultiTurnCommitTarget(currentProgress = 0.45f, directionalVelocity = 1.5f), 0.0001f)
+        // Brisk flick -> 5f
+        assertEquals(5f, computeMultiTurnCommitTarget(currentProgress = 0.45f, directionalVelocity = 3.2f), 0.0001f)
+        // Hard flick -> 7f
+        assertEquals(7f, computeMultiTurnCommitTarget(currentProgress = 0.45f, directionalVelocity = 6.0f), 0.0001f)
+        // Multi-turn manual drags land on next odd half-turn.
+        assertEquals(3f, computeMultiTurnCommitTarget(currentProgress = 2.2f, directionalVelocity = 0.2f), 0.0001f)
+        assertEquals(5f, computeMultiTurnCommitTarget(currentProgress = 3.2f, directionalVelocity = 0.2f), 0.0001f)
+        // Always odd and capped at MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS.
+        val capped = computeMultiTurnCommitTarget(currentProgress = 8.4f, directionalVelocity = 12f)
+        assertEquals(MAX_INTERACTIVE_COVER_SPIN_HALF_TURNS, capped, 0.0001f)
+        assertEquals(1, capped.toInt() % 2)
+        // Even maxHalfTurns still yields odd target.
+        assertEquals(
+            7f,
+            computeMultiTurnCommitTarget(currentProgress = 8.4f, directionalVelocity = 12f, maxHalfTurns = 8f),
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun interactiveSpinButtonLiftOscillatesSmoothly() {
+        assertEquals(0f, computeInteractiveSpinButtonLift(0f), 0.0001f)
+        assertEquals(1f, computeInteractiveSpinButtonLift(0.5f), 0.0001f)
+        assertEquals(0f, computeInteractiveSpinButtonLift(1f), 0.0001f)
+        assertEquals(1f, computeInteractiveSpinButtonLift(1.5f), 0.0001f)
+        assertEquals(0f, computeInteractiveSpinButtonLift(2f), 0.0001f)
     }
 
     @Test

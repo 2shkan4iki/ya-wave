@@ -117,6 +117,7 @@ import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
+import com.yawave.app.ui.shell.evaluateInteractiveCoverSpin
 import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
@@ -1297,7 +1298,6 @@ private fun V2DesktopCoverHero(
         label = "v2CoverPausedScale",
     )
     val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
-    val showInteractiveIncoming by remember { derivedStateOf { spinController.dragProgress >= 0.5f } }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1318,6 +1318,7 @@ private fun V2DesktopCoverHero(
                     enabled = interactiveSpinEnabled,
                     controller = spinController,
                     currentTrackId = track?.id,
+                    currentCoverUrl = track?.cover,
                     prevCoverUrl = prevTrack?.cover,
                     nextCoverUrl = nextTrack?.cover,
                     canPrev = prevTrack != null,
@@ -1335,7 +1336,7 @@ private fun V2DesktopCoverHero(
                     )
                     val spinFrame = if (spinActive) {
                         if (spinController.isInteracting) {
-                            evaluateMiniPlayerCoverSpin(spinController.dragProgress, spinController.dragDirection)
+                            evaluateInteractiveCoverSpin(spinController.dragProgress, spinController.dragDirection)
                         } else {
                             evaluateMiniPlayerCoverSpin(posterSpinAnim.value, activeSpinDir)
                         }
@@ -1361,23 +1362,36 @@ private fun V2DesktopCoverHero(
         ) {
             if (spinActive) {
                 if (spinController.isInteracting) {
-                    if (showInteractiveIncoming) {
-                        CoverImage(
-                            url = spinController.previewCoverUrl,
-                            size = null,
-                            cornerRadius = 0.dp,
-                            requestPx = 1000,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        CoverImage(
-                            url = incomingCover,
-                            size = null,
-                            cornerRadius = coverCornerRadius,
-                            requestPx = 1000,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                    CoverImage(
+                        url = spinController.previewCoverUrl,
+                        size = null,
+                        cornerRadius = 0.dp,
+                        requestPx = 1000,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val showIncoming = evaluateInteractiveCoverSpin(
+                                    spinController.dragProgress,
+                                    spinController.dragDirection,
+                                ).showIncoming
+                                alpha = if (showIncoming) 1f else 0f
+                            },
+                    )
+                    CoverImage(
+                        url = spinController.lockedOutgoingCoverUrl ?: incomingCover,
+                        size = null,
+                        cornerRadius = coverCornerRadius,
+                        requestPx = 1000,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val showIncoming = evaluateInteractiveCoverSpin(
+                                    spinController.dragProgress,
+                                    spinController.dragDirection,
+                                ).showIncoming
+                                alpha = if (showIncoming) 0f else 1f
+                            },
+                    )
                 } else {
                     CoverImage(
                         url = incomingCover,
@@ -1879,7 +1893,6 @@ private fun V2DesktopBottomDock(
     }
 
     val showMiniOutgoing by remember { derivedStateOf { miniSpinAnim.value < 0.5f } }
-    val showMiniInteractiveIncoming by remember { derivedStateOf { miniSpinController.dragProgress >= 0.5f } }
 
     val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
     val dockMaxWidth = (880.dp * uiScale).coerceIn(680.dp, 1120.dp)
@@ -1987,6 +2000,7 @@ private fun V2DesktopBottomDock(
                                         enabled = spinActive,
                                         controller = miniSpinController,
                                         currentTrackId = track.id,
+                                        currentCoverUrl = track.cover,
                                         prevCoverUrl = prevTrack?.cover,
                                         nextCoverUrl = nextTrack?.cover,
                                         canPrev = prevTrack != null,
@@ -1998,7 +2012,7 @@ private fun V2DesktopBottomDock(
                                     .graphicsLayer {
                                         val spinFrame = if (spinActive) {
                                             if (miniSpinController.isInteracting) {
-                                                evaluateMiniPlayerCoverSpin(
+                                                evaluateInteractiveCoverSpin(
                                                     miniSpinController.dragProgress,
                                                     miniSpinController.dragDirection,
                                                 )
@@ -2020,21 +2034,32 @@ private fun V2DesktopBottomDock(
                             ) {
                                 if (spinActive) {
                                     if (miniSpinController.isInteracting) {
-                                        if (showMiniInteractiveIncoming) {
-                                            CoverImage(
-                                                url = miniSpinController.previewCoverUrl,
-                                                size = miniCoverSize,
-                                                cornerRadius = 8.dp,
-                                                requestPx = 120,
-                                            )
-                                        } else {
-                                            CoverImage(
-                                                url = incomingCover,
-                                                size = miniCoverSize,
-                                                cornerRadius = 8.dp,
-                                                requestPx = 120,
-                                            )
-                                        }
+                                        CoverImage(
+                                            url = miniSpinController.previewCoverUrl,
+                                            size = miniCoverSize,
+                                            cornerRadius = 8.dp,
+                                            requestPx = 120,
+                                            modifier = Modifier.graphicsLayer {
+                                                val showIncoming = evaluateInteractiveCoverSpin(
+                                                    miniSpinController.dragProgress,
+                                                    miniSpinController.dragDirection,
+                                                ).showIncoming
+                                                alpha = if (showIncoming) 1f else 0f
+                                            },
+                                        )
+                                        CoverImage(
+                                            url = miniSpinController.lockedOutgoingCoverUrl ?: incomingCover,
+                                            size = miniCoverSize,
+                                            cornerRadius = 8.dp,
+                                            requestPx = 120,
+                                            modifier = Modifier.graphicsLayer {
+                                                val showIncoming = evaluateInteractiveCoverSpin(
+                                                    miniSpinController.dragProgress,
+                                                    miniSpinController.dragDirection,
+                                                ).showIncoming
+                                                alpha = if (showIncoming) 0f else 1f
+                                            },
+                                        )
                                     } else {
                                         CoverImage(
                                             url = incomingCover,
