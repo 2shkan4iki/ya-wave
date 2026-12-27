@@ -236,7 +236,7 @@ fun rememberV2ArtworkState(
         coverUrl?.let { url ->
             ImageRequest.Builder(platformContext)
                 .data(url)
-                .size(800, 800)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -246,7 +246,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(800, 800)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -258,7 +258,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(800, 800)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -626,7 +626,7 @@ internal fun V2BackdropLayer(
                                     bitmap = prevCpu,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.High,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
@@ -640,7 +640,7 @@ internal fun V2BackdropLayer(
                                     bitmap = curCpu,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.High,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
@@ -781,7 +781,7 @@ internal fun V2BackdropLayer(
                             bitmap = prevAmbientBlur,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -797,7 +797,7 @@ internal fun V2BackdropLayer(
                             bitmap = curAmbientBlur,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -852,7 +852,7 @@ internal fun V2BackdropLayer(
                                     bitmap = prevRawSwipe,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.High,
                                     modifier = cinematicImageModifier,
                                 )
                             } else {
@@ -860,7 +860,7 @@ internal fun V2BackdropLayer(
                                     url = prevTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 800,
+                                    requestPx = 1000,
                                     modifier = cinematicImageModifier,
                                 )
                             }
@@ -909,7 +909,7 @@ internal fun V2BackdropLayer(
                                 bitmap = prevRaw,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.Medium,
+                                filterQuality = FilterQuality.High,
                                 modifier = cinematicImageModifier
                                     .graphicsLayer {
                                         val crossfade = artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f)
@@ -924,7 +924,7 @@ internal fun V2BackdropLayer(
                                 bitmap = heroRaw,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.Medium,
+                                filterQuality = FilterQuality.High,
                                 modifier = cinematicImageModifier
                                     .graphicsLayer {
                                         val crossfade = if (skipHeroCrossfade || isCinematicSwiping) {
@@ -981,7 +981,7 @@ internal fun V2BackdropLayer(
                                     bitmap = nextRawSwipe,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.High,
                                     modifier = cinematicImageModifier,
                                 )
                             } else {
@@ -989,7 +989,7 @@ internal fun V2BackdropLayer(
                                     url = nextTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 800,
+                                    requestPx = 1000,
                                     modifier = cinematicImageModifier,
                                 )
                             }
@@ -1021,6 +1021,7 @@ internal fun V2BackdropLayer(
                         bitmap = clipFrame,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         alpha = clipVisibleAlpha,
                         modifier = clipFrameModifier,
                     )

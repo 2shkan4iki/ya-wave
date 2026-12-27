@@ -149,9 +149,9 @@ fun FullscreenPlayerV2(
     val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode) {
         resolveV2AdjacentTrack(player, +1)
     }
-    val heroCoverUrl = resolveCoverUrl(track?.cover, 800)
-    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 800)
-    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 800)
+    val heroCoverUrl = resolveCoverUrl(track?.cover, 1000)
+    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 1000)
+    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 1000)
 
     val trackProfiles by trackProfilesFlow.collectAsState()
     val audioProfile = remember(track?.id, trackProfiles) {

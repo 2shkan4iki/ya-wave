@@ -1295,7 +1295,7 @@ private fun V2DesktopCoverHero(
                             url = spinController.previewCoverUrl,
                             size = null,
                             cornerRadius = 0.dp,
-                            requestPx = 800,
+                            requestPx = 1000,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -1303,7 +1303,7 @@ private fun V2DesktopCoverHero(
                             url = incomingCover,
                             size = null,
                             cornerRadius = coverCornerRadius,
-                            requestPx = 800,
+                            requestPx = 1000,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1312,7 +1312,7 @@ private fun V2DesktopCoverHero(
                         url = incomingCover,
                         size = null,
                         cornerRadius = coverCornerRadius,
-                        requestPx = 800,
+                        requestPx = 1000,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -1324,7 +1324,7 @@ private fun V2DesktopCoverHero(
                             url = outgoingCover,
                             size = null,
                             cornerRadius = coverCornerRadius,
-                            requestPx = 800,
+                            requestPx = 1000,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1339,7 +1339,7 @@ private fun V2DesktopCoverHero(
                         url = targetCover,
                         size = null,
                         cornerRadius = coverCornerRadius,
-                        requestPx = 800,
+                        requestPx = 1000,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

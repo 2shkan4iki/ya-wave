@@ -680,15 +680,15 @@ fun FullscreenPlayer(
     val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
         resolveAdjacentTrack(player, +1)
     }
-    val heroCoverUrl = resolveCoverUrl(track?.cover, 800)
-    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 800)
-    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 800)
+    val heroCoverUrl = resolveCoverUrl(track?.cover, 1000)
+    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 1000)
+    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 1000)
     val mobileCoverSwipeController = rememberInteractiveTrackSwipeController(track?.id)
     val platformContext = LocalPlatformContext.current
     val heroRequest = remember(platformContext, heroCoverUrl) {
         ImageRequest.Builder(platformContext)
             .data(heroCoverUrl)
-            .size(800, 800)
+            .size(1000, 1000)
             .disableHardwareBitmaps()
             .precision(Precision.INEXACT)
             .build()
@@ -699,7 +699,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(800, 800)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -711,7 +711,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(800, 800)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -1720,6 +1720,7 @@ fun FullscreenPlayer(
                     bitmap = clipFrame,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                     alpha = clipVisibleAlpha,
                     modifier = Modifier.fillMaxSize(),
                 )

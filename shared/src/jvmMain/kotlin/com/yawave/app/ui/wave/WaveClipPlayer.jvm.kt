@@ -95,7 +95,7 @@ private fun startClipDecoder(
                 "-stream_loop", "-1",
                 "-i", videoUrl,
                 "-an", "-sn", "-dn",
-                "-vf", "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=20",
+                "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=24",
                 "-f", "image2pipe",
                 "-vcodec", "ppm",
                 "pipe:1",
@@ -107,7 +107,7 @@ private fun startClipDecoder(
 
             var rgbBuf = ByteArray(0)
             var rgbaBuf = ByteArray(0)
-            val frameIntervalMs = 50L
+            val frameIntervalMs = 42L
             var nextFrameAt = System.currentTimeMillis()
 
             while (!stopped.get()) {

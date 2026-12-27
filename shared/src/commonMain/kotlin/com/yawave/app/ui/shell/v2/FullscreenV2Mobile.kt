@@ -273,8 +273,8 @@ internal fun FullscreenV2MobileView(
     }
 
     // Cover URLs for seamless 0-frame swipe handoff
-    val prevCoverUrl = remember(prevTrack?.cover) { resolveCoverUrl(prevTrack?.cover, 800) }
-    val nextCoverUrl = remember(nextTrack?.cover) { resolveCoverUrl(nextTrack?.cover, 800) }
+    val prevCoverUrl = remember(prevTrack?.cover) { resolveCoverUrl(prevTrack?.cover, 1000) }
+    val nextCoverUrl = remember(nextTrack?.cover) { resolveCoverUrl(nextTrack?.cover, 1000) }
 
     LaunchedEffect(
         coverSwipeController.isCommitting,
@@ -1121,7 +1121,7 @@ private fun V2HeroCoverCard(
             bitmap = bitmap,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            filterQuality = FilterQuality.Medium,
+            filterQuality = FilterQuality.High,
             modifier = modifier.aspectRatio(1f),
         )
     } else {
@@ -1129,7 +1129,7 @@ private fun V2HeroCoverCard(
             url = fallbackUrl,
             modifier = modifier.aspectRatio(1f),
             cornerRadius = 0.dp,
-            requestPx = 800,
+            requestPx = 1000,
         )
     }
 }

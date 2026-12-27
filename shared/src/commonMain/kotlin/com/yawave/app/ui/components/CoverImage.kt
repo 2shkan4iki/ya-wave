@@ -76,9 +76,10 @@ fun CoverImage(
     val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
     val decodePx = if (size != null) {
         val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        (size.value * safeDensity).roundToInt().coerceIn(48, 800)
+        val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
+        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
     } else {
-        effectivePx.coerceAtMost(800)
+        effectivePx.coerceAtMost(1000)
     }
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val clearBackdrop = transparentBackground && !resolvedUrl.isNullOrBlank()
@@ -111,7 +112,7 @@ fun CoverImage(
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
-                filterQuality = FilterQuality.Medium,
+                filterQuality = FilterQuality.High,
                 colorFilter = colorFilter,
             )
         }
