@@ -784,6 +784,13 @@ fun FullscreenPlayer(
     val latestLightMode by rememberUpdatedState(lightMode)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
+    var backdropMixSynced by remember { mutableStateOf(false) }
 
     val clipsApi = remember(api) { api?.let { ClipsApi(it.client) } }
     var resolvedClipUrl by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf<String?>(null) }
@@ -955,18 +962,59 @@ fun FullscreenPlayer(
 
     LaunchedEffect(currentBackdrop) {
         if (currentBackdrop != null && previousBackdrop != null && !latestLightMode) {
-            backdropCrossfade.snapTo(0f)
-            backdropCrossfade.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = backdropCrossfadeDurationMs,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
-            previousBackdrop = null
+            val syncP = mixSyncProgressState.value
+            if (syncP != null) {
+                backdropMixSynced = true
+                backdropCrossfade.snapTo(syncP)
+                if (syncP >= 1f) {
+                    backdropMixSynced = false
+                    previousBackdrop = null
+                }
+            } else {
+                backdropMixSynced = false
+                backdropCrossfade.snapTo(0f)
+                backdropCrossfade.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = backdropCrossfadeDurationMs,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+                previousBackdrop = null
+            }
         } else {
+            backdropMixSynced = false
             if (backdropCrossfade.value != 1f) {
                 backdropCrossfade.snapTo(1f)
+            }
+            previousBackdrop = null
+        }
+    }
+
+    LaunchedEffect(mixSyncProgressState.value) {
+        if (currentBackdrop == null || previousBackdrop == null || latestLightMode) {
+            backdropMixSynced = false
+            return@LaunchedEffect
+        }
+        val syncP = mixSyncProgressState.value
+        if (syncP != null) {
+            backdropMixSynced = true
+            backdropCrossfade.snapTo(syncP)
+            if (syncP >= 1f) {
+                backdropMixSynced = false
+                previousBackdrop = null
+            }
+        } else if (backdropMixSynced) {
+            backdropMixSynced = false
+            if (backdropCrossfade.value < 0.999f) {
+                val remainingFraction = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
+                backdropCrossfade.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = (backdropCrossfadeDurationMs * remainingFraction).toInt().coerceIn(120, 750),
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
             }
             previousBackdrop = null
         }
@@ -1921,6 +1969,8 @@ fun FullscreenPlayer(
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
                     controlsBelowCover = controlsBelowCover,
+                    activeMixVisual = activeMixVisual,
+                    mixTransitionAnimation = mixTransitionAnimation,
                     showNewPlayerPromo = showNewPlayerPromo,
                     onTryNewPlayer = onTryNewPlayer,
                     onDismissNewPlayerPromo = onDismissNewPlayerPromo,
@@ -1972,6 +2022,8 @@ private fun DesktopFullscreenContent(
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     showNewPlayerPromo: Boolean = false,
     onTryNewPlayer: (() -> Unit)? = null,
     onDismissNewPlayerPromo: () -> Unit = {},
@@ -2014,6 +2066,8 @@ private fun DesktopFullscreenContent(
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
             controlsBelowCover = controlsBelowCover,
+            activeMixVisual = activeMixVisual,
+            mixTransitionAnimation = mixTransitionAnimation,
             volume = effectiveVolume,
             muted = effectiveMuted,
             lightMode = LocalLightMode.current,
@@ -2277,6 +2331,8 @@ private fun DesktopPoster(
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     volume: Float = player.volume,
     muted: Boolean = player.muted,
     lightMode: Boolean = false,
@@ -2390,6 +2446,14 @@ private fun DesktopPoster(
     var incomingCover by remember { mutableStateOf(track?.cover) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val posterSpinAnim = remember { Animatable(1f) }
+    val spinEnabled = fullscreenCoverSpinEnabled && !lightMode && track != null
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying,
+        enabled = mixTransitionAnimation && spinEnabled,
+    )
+    var isMixDrivenSpin by remember { mutableStateOf(false) }
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -2405,6 +2469,7 @@ private fun DesktopPoster(
             lastTrackIndex = newIndex
             outgoingCover = newCover
             incomingCover = newCover
+            isMixDrivenSpin = false
             posterSpinAnim.snapTo(1f)
             return@LaunchedEffect
         }
@@ -2424,19 +2489,52 @@ private fun DesktopPoster(
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir
-            posterSpinAnim.snapTo(0f)
-            posterSpinAnim.animateTo(
-                targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
-            )
-            posterSpinAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
-            )
+            val mixMatches = mixTransitionAnimation &&
+                activeMixVisual != null &&
+                !activeMixVisual.isLeadIn &&
+                (activeMixVisual.incomingTrackId.isEmpty() || activeMixVisual.incomingTrackId == newId)
+            if (mixMatches) {
+                isMixDrivenSpin = true
+                posterSpinAnim.snapTo(mixSyncProgressState.value ?: 0f)
+            } else {
+                isMixDrivenSpin = false
+                posterSpinAnim.snapTo(0f)
+                posterSpinAnim.animateTo(
+                    targetValue = 0.5f,
+                    animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+                )
+                posterSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                )
+            }
         } else {
+            isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
             posterSpinAnim.snapTo(1f)
+        }
+    }
+
+    LaunchedEffect(mixSyncProgressState.value) {
+        val syncP = mixSyncProgressState.value
+        if (syncP != null) {
+            if (isMixDrivenSpin && !coverSpinController.isInteracting) {
+                posterSpinAnim.snapTo(syncP)
+                if (syncP >= 1f) {
+                    isMixDrivenSpin = false
+                }
+            }
+        } else if (isMixDrivenSpin) {
+            isMixDrivenSpin = false
+            if (posterSpinAnim.value < 0.999f) {
+                posterSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                )
+            } else {
+                posterSpinAnim.snapTo(1f)
+            }
         }
     }
 
@@ -2475,7 +2573,6 @@ private fun DesktopPoster(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Cover square with hover controls overlay (unclipped outer container so lifted buttons can float cleanly)
-        val spinEnabled = fullscreenCoverSpinEnabled && !lightMode && track != null
         val isInteractiveSpin = coverSpinController.isInteracting
         val showInteractiveIncoming by remember { derivedStateOf { coverSpinController.dragProgress >= 0.5f } }
         Box(
@@ -2514,7 +2611,12 @@ private fun DesktopPoster(
                     .fillMaxSize()
                     .graphicsLayer {
                         val s = coverScaleProvider()
-                        val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else posterSpinAnim.value
+                        val mixP = mixSyncProgressState.value
+                        val progress = when {
+                            coverSpinController.isInteracting -> coverSpinController.dragProgress
+                            isMixDrivenSpin && mixP != null -> mixP
+                            else -> posterSpinAnim.value
+                        }
                         val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else activeSpinDir
                         val spinFrame = evaluateMiniPlayerCoverSpin(progress, dir)
                         rotationY = spinFrame.rotationYDeg
@@ -2530,7 +2632,13 @@ private fun DesktopPoster(
                         spotColor = Color.Black.copy(alpha = 0.45f),
                     ),
             ) {
-                val showPosterOutgoing by remember { derivedStateOf { posterSpinAnim.value < 0.5f } }
+                val showPosterOutgoing by remember {
+                    derivedStateOf {
+                        val mixP = mixSyncProgressState.value
+                        val p = if (isMixDrivenSpin && mixP != null) mixP else posterSpinAnim.value
+                        p < 0.5f
+                    }
+                }
                 if (isInteractiveSpin) {
                     val frontUrl = track?.cover ?: incomingCover
                     CoverImage(
@@ -2557,7 +2665,9 @@ private fun DesktopPoster(
                         cornerRadius = 12.dp,
                         requestPx = 600,
                         modifier = Modifier.graphicsLayer {
-                            alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                            val mixP = mixSyncProgressState.value
+                            val p = if (isMixDrivenSpin && mixP != null) mixP else posterSpinAnim.value
+                            alpha = if (p >= 0.5f || outgoingCover == incomingCover) 1f else 0f
                         },
                     )
                     if (showPosterOutgoing && outgoingCover != incomingCover) {
@@ -2584,7 +2694,12 @@ private fun DesktopPoster(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else posterSpinAnim.value
+                            val mixP = mixSyncProgressState.value
+                            val progress = when {
+                                coverSpinController.isInteracting -> coverSpinController.dragProgress
+                                isMixDrivenSpin && mixP != null -> mixP
+                                else -> posterSpinAnim.value
+                            }
                             val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else activeSpinDir
                             val t = computeFullscreenSpinControlsTransform(
                                 progress = progress,

@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -113,7 +114,9 @@ import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveTrackSwipe
+import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
 import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
+import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
@@ -177,6 +180,8 @@ internal fun FullscreenV2MobileView(
     onOpenSyncSettings: () -> Unit,
     onToggleSimultaneousPlayback: (Boolean) -> Unit,
     onSwitchToClassicPlayer: (() -> Unit)? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -185,6 +190,12 @@ internal fun FullscreenV2MobileView(
     val coroutineScope = rememberCoroutineScope()
 
     val track = player.currentTrack
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
     val isDarkStage = artworkState.isDarkBackdrop || settings.stageStyle == FullscreenV2StageStyle.Cinematic
@@ -728,6 +739,7 @@ internal fun FullscreenV2MobileView(
                         coverSwipeController = coverSwipeController,
                         stageWidthPx = stageWidthPx,
                         uiScale = 1f,
+                        mixSyncProgressState = mixSyncProgressState,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.FluidGlass
@@ -986,6 +998,7 @@ private fun V2MobileHeroStage(
     stageWidthPx: Float,
     swipeModifier: Modifier,
     uiScale: Float = 1f,
+    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     modifier: Modifier = Modifier,
 ) {
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
@@ -1065,11 +1078,45 @@ private fun V2MobileHeroStage(
                     shadowElevation = 18.dp.toPx()
                 },
         ) {
-            V2HeroCoverCard(
-                bitmap = heroBitmap,
-                fallbackUrl = track?.cover,
-                modifier = Modifier.fillMaxSize(),
-            )
+            val previousRawBitmap = artworkState.previousRawBitmap
+            val mixSyncProgress = mixSyncProgressState.value
+            val showMixCrossfade = mixSyncProgress != null &&
+                previousRawBitmap != null &&
+                !coverSwipeController.isDragging &&
+                !coverSwipeController.isCommitting
+            if (showMixCrossfade) {
+                val p = mixSyncProgress!!.coerceIn(0f, 1f)
+                V2HeroCoverCard(
+                    bitmap = previousRawBitmap,
+                    fallbackUrl = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = 1f - p
+                            val sc = 1f - 0.03f * p
+                            scaleX = sc
+                            scaleY = sc
+                        },
+                )
+                V2HeroCoverCard(
+                    bitmap = heroBitmap,
+                    fallbackUrl = track?.cover,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = p
+                            val sc = 0.97f + 0.03f * p
+                            scaleX = sc
+                            scaleY = sc
+                        },
+                )
+            } else {
+                V2HeroCoverCard(
+                    bitmap = heroBitmap,
+                    fallbackUrl = track?.cover,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         // Next slot (+1)

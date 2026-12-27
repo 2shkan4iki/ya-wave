@@ -414,6 +414,13 @@ fun DesktopPlayerBar(
     var desktopBarIncomingCover by remember { mutableStateOf(track?.cover) }
     var desktopBarSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val desktopBarCoverSpinAnim = remember { Animatable(1f) }
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying && isAnimationActive,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
+    var isDesktopBarMixDrivenSpin by remember { mutableStateOf(false) }
     LaunchedEffect(track?.id, lightMode) {
         val prevTrackId = desktopBarLastTrackId
         val newCover = track?.cover
@@ -426,6 +433,7 @@ fun DesktopPlayerBar(
             desktopBarLastTrackIndex = player.index
             desktopBarOutgoingCover = newCover
             desktopBarIncomingCover = newCover
+            isDesktopBarMixDrivenSpin = false
             desktopBarCoverSpinAnim.snapTo(1f)
             return@LaunchedEffect
         }
@@ -445,19 +453,51 @@ fun DesktopPlayerBar(
             desktopBarOutgoingCover = currentShown
             desktopBarIncomingCover = newCover
             desktopBarSpinDir = dir
-            desktopBarCoverSpinAnim.snapTo(0f)
-            desktopBarCoverSpinAnim.animateTo(
-                targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
-            )
-            desktopBarCoverSpinAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
-            )
+            val mixMatches = mixTransitionAnimation &&
+                activeMixVisual != null &&
+                !activeMixVisual.isLeadIn &&
+                (activeMixVisual.incomingTrackId.isEmpty() || activeMixVisual.incomingTrackId == track?.id)
+            if (mixMatches) {
+                isDesktopBarMixDrivenSpin = true
+                desktopBarCoverSpinAnim.snapTo(mixSyncProgressState.value ?: 0f)
+            } else {
+                isDesktopBarMixDrivenSpin = false
+                desktopBarCoverSpinAnim.snapTo(0f)
+                desktopBarCoverSpinAnim.animateTo(
+                    targetValue = 0.5f,
+                    animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+                )
+                desktopBarCoverSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                )
+            }
         } else {
+            isDesktopBarMixDrivenSpin = false
             desktopBarOutgoingCover = newCover
             desktopBarIncomingCover = newCover
             desktopBarCoverSpinAnim.snapTo(1f)
+        }
+    }
+    LaunchedEffect(mixSyncProgressState.value) {
+        val syncP = mixSyncProgressState.value
+        if (syncP != null) {
+            if (isDesktopBarMixDrivenSpin && !coverSpinController.isInteracting) {
+                desktopBarCoverSpinAnim.snapTo(syncP)
+                if (syncP >= 1f) {
+                    isDesktopBarMixDrivenSpin = false
+                }
+            }
+        } else if (isDesktopBarMixDrivenSpin) {
+            isDesktopBarMixDrivenSpin = false
+            if (desktopBarCoverSpinAnim.value < 0.999f) {
+                desktopBarCoverSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                )
+            } else {
+                desktopBarCoverSpinAnim.snapTo(1f)
+            }
         }
     }
     LaunchedEffect(track?.id, track?.cover) {
@@ -679,14 +719,25 @@ fun DesktopPlayerBar(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val showDesktopBarOutgoing by remember { derivedStateOf { desktopBarCoverSpinAnim.value < 0.5f } }
+                val showDesktopBarOutgoing by remember {
+                    derivedStateOf {
+                        val mixP = mixSyncProgressState.value
+                        val p = if (isDesktopBarMixDrivenSpin && mixP != null) mixP else desktopBarCoverSpinAnim.value
+                        p < 0.5f
+                    }
+                }
                 val isInteractiveSpin = coverSpinController.isInteracting
                 val showInteractiveIncoming by remember { derivedStateOf { coverSpinController.dragProgress >= 0.5f } }
                 Box(
                     modifier = Modifier
                         .size(coverSize)
                         .graphicsLayer {
-                            val progress = if (coverSpinController.isInteracting) coverSpinController.dragProgress else desktopBarCoverSpinAnim.value
+                            val mixP = mixSyncProgressState.value
+                            val progress = when {
+                                coverSpinController.isInteracting -> coverSpinController.dragProgress
+                                isDesktopBarMixDrivenSpin && mixP != null -> mixP
+                                else -> desktopBarCoverSpinAnim.value
+                            }
                             val dir = if (coverSpinController.isInteracting) coverSpinController.dragDirection else desktopBarSpinDir
                             val spinFrame = evaluateMiniPlayerCoverSpin(progress, dir)
                             rotationY = spinFrame.rotationYDeg
@@ -735,7 +786,9 @@ fun DesktopPlayerBar(
                             cornerRadius = sizes.radiusSizeS,
                             requestPx = 200,
                             modifier = Modifier.graphicsLayer {
-                                alpha = if (desktopBarCoverSpinAnim.value >= 0.5f || desktopBarOutgoingCover == desktopBarIncomingCover) 1f else 0f
+                                val mixP = mixSyncProgressState.value
+                                val p = if (isDesktopBarMixDrivenSpin && mixP != null) mixP else desktopBarCoverSpinAnim.value
+                                alpha = if (p >= 0.5f || desktopBarOutgoingCover == desktopBarIncomingCover) 1f else 0f
                             },
                         )
                         if (showDesktopBarOutgoing && desktopBarOutgoingCover != desktopBarIncomingCover) {

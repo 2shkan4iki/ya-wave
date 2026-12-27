@@ -56,6 +56,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -120,8 +121,10 @@ import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
 import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
+import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
 import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.shouldShowDesktopFullscreenSyncButton
+import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
@@ -196,11 +199,19 @@ internal fun FullscreenV2DesktopView(
     onSwitchToClassicPlayer: (() -> Unit)? = null,
     externalOverlayOpen: Boolean = false,
     onHudHiddenChanged: (Boolean) -> Unit = {},
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
     val track = player.currentTrack
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
     val isCinematic = settings.stageStyle == FullscreenV2StageStyle.Cinematic
     val isDarkStage = artworkState.isDarkBackdrop || isCinematic
     val uiScale = (settings.playerScalePercent / 100f).coerceIn(0.75f, 1.30f)
@@ -526,6 +537,9 @@ internal fun FullscreenV2DesktopView(
                 pulseSharpness = pulseSharpness,
                 beatLevelProvider = beatLevelProvider,
                 pendingSpinDir = pendingPosterSpinDir,
+                activeMixVisual = activeMixVisual,
+                mixTransitionAnimation = mixTransitionAnimation,
+                mixSyncProgressState = mixSyncProgressState,
                 isDarkStage = isDarkStage,
                 coverSize = heroCoverSize,
                 coverCornerRadius = heroCoverCorner,
@@ -1042,6 +1056,9 @@ internal fun FullscreenV2DesktopView(
             dislikedTrackIds = dislikedTrackIds,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             pendingSpinDir = pendingPosterSpinDir,
+            activeMixVisual = activeMixVisual,
+            mixTransitionAnimation = mixTransitionAnimation,
+            mixSyncProgressState = mixSyncProgressState,
             isDarkStage = isDarkStage,
             controlsProgressiveBlur = settings.controlsProgressiveBlur,
             uiScale = uiScale,
@@ -1136,6 +1153,9 @@ private fun V2DesktopCoverHero(
     pulseSharpness: Int,
     beatLevelProvider: () -> Float,
     pendingSpinDir: MiniPlayerCoverSpinDirection?,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
+    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     isDarkStage: Boolean,
     coverSize: Dp,
     coverCornerRadius: Dp,
@@ -1163,8 +1183,11 @@ private fun V2DesktopCoverHero(
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    var isMixDrivenSpin by remember { mutableStateOf(false) }
     val posterSpinAnim = remember { Animatable(1f) }
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
+    val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
+    val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -1181,13 +1204,27 @@ private fun V2DesktopCoverHero(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        val mix = latestActiveMixVisual
+        val mixActiveForSwitch = latestMixTransitionAnimation &&
+            !lightMode &&
+            mix != null &&
+            !mix.isLeadIn &&
+            (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (committedFromInteractive) {
+            isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
             posterSpinAnim.snapTo(1f)
+        } else if (prevId != newId && mixActiveForSwitch && prevCover != null && prevCover != newCover) {
+            isMixDrivenSpin = true
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
+            posterSpinAnim.snapTo(mixSyncProgressState.value?.coerceIn(0f, 1f) ?: 0f)
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+            isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir
@@ -1201,9 +1238,43 @@ private fun V2DesktopCoverHero(
                 animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
             )
         } else {
+            isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
             posterSpinAnim.snapTo(1f)
+        }
+    }
+
+    val mixSyncValue = mixSyncProgressState.value
+    LaunchedEffect(mixSyncValue, isMixDrivenSpin, spinActive) {
+        if (!spinActive) {
+            if (mixSyncValue == null && isMixDrivenSpin) {
+                isMixDrivenSpin = false
+                outgoingCover = incomingCover
+            }
+            return@LaunchedEffect
+        }
+        if (spinController.isInteracting) return@LaunchedEffect
+        if (mixSyncValue != null) {
+            if (outgoingCover != incomingCover) {
+                isMixDrivenSpin = true
+                if (mixSyncValue >= 0.999f) {
+                    posterSpinAnim.snapTo(1f)
+                    outgoingCover = incomingCover
+                    isMixDrivenSpin = false
+                } else {
+                    posterSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
+                }
+            }
+        } else if (isMixDrivenSpin) {
+            isMixDrivenSpin = false
+            if (posterSpinAnim.value < 0.999f) {
+                posterSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+                )
+            }
+            outgoingCover = incomingCover
         }
     }
 
@@ -1212,7 +1283,7 @@ private fun V2DesktopCoverHero(
             val latestCover = track?.cover
             if (incomingCover != latestCover) {
                 incomingCover = latestCover
-                if (posterSpinAnim.value >= 1f) {
+                if (posterSpinAnim.value >= 1f && !isMixDrivenSpin) {
                     outgoingCover = latestCover
                 }
             }
@@ -1330,18 +1401,49 @@ private fun V2DesktopCoverHero(
                     }
                 }
             } else {
-                Crossfade(
-                    targetState = track?.cover,
-                    animationSpec = if (lightMode) snap() else tween(360, easing = FastOutSlowInEasing),
-                    label = "v2DesktopCoverCrossfade",
-                ) { targetCover ->
+                val canMixCrossfade = !lightMode &&
+                    mixSyncValue != null &&
+                    outgoingCover != null &&
+                    outgoingCover != incomingCover
+                if (canMixCrossfade) {
+                    val p = mixSyncValue!!.coerceIn(0f, 1f)
                     CoverImage(
-                        url = targetCover,
+                        url = outgoingCover,
                         size = null,
                         cornerRadius = coverCornerRadius,
                         requestPx = 1000,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 1f - p },
                     )
+                    CoverImage(
+                        url = incomingCover,
+                        size = null,
+                        cornerRadius = coverCornerRadius,
+                        requestPx = 1000,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = p
+                                val s = 0.96f + 0.04f * p
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
+                } else {
+                    Crossfade(
+                        targetState = track?.cover,
+                        animationSpec = if (lightMode) snap() else tween(360, easing = FastOutSlowInEasing),
+                        label = "v2DesktopCoverCrossfade",
+                    ) { targetCover ->
+                        CoverImage(
+                            url = targetCover,
+                            size = null,
+                            cornerRadius = coverCornerRadius,
+                            requestPx = 1000,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -1634,6 +1736,9 @@ private fun V2DesktopBottomDock(
     dislikedTrackIds: Set<String>,
     fullscreenCoverSpinEnabled: Boolean,
     pendingSpinDir: MiniPlayerCoverSpinDirection?,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
+    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     isDarkStage: Boolean,
     controlsProgressiveBlur: Boolean = false,
     uiScale: Float = 1f,
@@ -1673,8 +1778,11 @@ private fun V2DesktopBottomDock(
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    var isMixDrivenSpin by remember { mutableStateOf(false) }
     val miniSpinAnim = remember { Animatable(1f) }
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
+    val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
+    val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -1691,13 +1799,27 @@ private fun V2DesktopBottomDock(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (miniSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        val mix = latestActiveMixVisual
+        val mixActiveForSwitch = latestMixTransitionAnimation &&
+            !lightMode &&
+            mix != null &&
+            !mix.isLeadIn &&
+            (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (committedFromInteractive) {
+            isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
             miniSpinAnim.snapTo(1f)
+        } else if (prevId != newId && mixActiveForSwitch && fullscreenCoverSpinEnabled && !lightMode && prevCover != null && prevCover != newCover) {
+            isMixDrivenSpin = true
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
+            miniSpinAnim.snapTo(mixSyncProgressState.value?.coerceIn(0f, 1f) ?: 0f)
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+            isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
             activeSpinDir = dir
@@ -1711,9 +1833,36 @@ private fun V2DesktopBottomDock(
                 animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
             )
         } else {
+            isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
             miniSpinAnim.snapTo(1f)
+        }
+    }
+
+    val mixSyncValue = mixSyncProgressState.value
+    LaunchedEffect(mixSyncValue, isMixDrivenSpin, spinActive) {
+        if (!spinActive || miniSpinController.isInteracting) return@LaunchedEffect
+        if (mixSyncValue != null) {
+            if (outgoingCover != incomingCover) {
+                isMixDrivenSpin = true
+                if (mixSyncValue >= 0.999f) {
+                    miniSpinAnim.snapTo(1f)
+                    outgoingCover = incomingCover
+                    isMixDrivenSpin = false
+                } else {
+                    miniSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
+                }
+            }
+        } else if (isMixDrivenSpin) {
+            isMixDrivenSpin = false
+            if (miniSpinAnim.value < 0.999f) {
+                miniSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+                )
+            }
+            outgoingCover = incomingCover
         }
     }
 
@@ -1722,7 +1871,7 @@ private fun V2DesktopBottomDock(
             val latestCover = track?.cover
             if (incomingCover != latestCover) {
                 incomingCover = latestCover
-                if (miniSpinAnim.value >= 1f) {
+                if (miniSpinAnim.value >= 1f && !isMixDrivenSpin) {
                     outgoingCover = latestCover
                 }
             }

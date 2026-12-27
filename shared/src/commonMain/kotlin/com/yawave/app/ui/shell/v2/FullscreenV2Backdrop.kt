@@ -73,6 +73,7 @@ import com.yawave.app.ui.shell.MixVisualSurface
 import com.yawave.app.ui.shell.computeMobileHeroSwipeCornerRadiusDp
 import com.yawave.app.ui.shell.evaluateMobileCoverCarouselSlot
 import com.yawave.app.ui.shell.fullscreenTintColor
+import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
@@ -201,6 +202,7 @@ data class V2ArtworkState(
     val backdropCrossfadeProgressProvider: () -> Float = { backdropCrossfadeProgress },
     val blurredBgEnabled: Boolean = true,
     val settledCoverUrl: String? = null,
+    val previousDominantColor: Color? = null,
 )
 
 /**
@@ -222,6 +224,8 @@ fun rememberV2ArtworkState(
     onConsumeSwipeCommittedCoverUrl: () -> Unit = {},
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    trackId: String? = null,
+    isPlaying: Boolean = true,
 ): V2ArtworkState {
     val platformContext = LocalPlatformContext.current
     val isDarkTheme = YaWaveTheme.isDark
@@ -231,6 +235,12 @@ fun rememberV2ArtworkState(
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestSwipeCommittedUrl by rememberUpdatedState(swipeCommittedCoverUrl)
     val latestOnConsumeSwipeUrl by rememberUpdatedState(onConsumeSwipeCommittedCoverUrl)
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = trackId,
+        isPlaying = isPlaying,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
 
     val heroRequest = remember(platformContext, coverUrl) {
         coverUrl?.let { url ->
@@ -406,9 +416,16 @@ fun rememberV2ArtworkState(
                 } else {
                     720
                 }
-                previousBackdrop = prev
-                backdropCrossfade.snapTo(0f)
-                currentBackdrop = processed
+                val initialProgress = mixSyncProgressState.value?.coerceIn(0f, 1f) ?: 0f
+                if (initialProgress >= 0.999f) {
+                    previousBackdrop = null
+                    currentBackdrop = processed
+                    backdropCrossfade.snapTo(1f)
+                } else {
+                    previousBackdrop = prev
+                    backdropCrossfade.snapTo(initialProgress)
+                    currentBackdrop = processed
+                }
             } else {
                 previousBackdrop = null
                 currentBackdrop = processed
@@ -417,16 +434,41 @@ fun rememberV2ArtworkState(
         }
     }
 
-    LaunchedEffect(currentBackdrop, lightMode) {
-        if (currentBackdrop != null && previousBackdrop != null && !latestLightMode) {
-            backdropCrossfade.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = crossfadeDurationMs,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
+    val mixSyncValue = mixSyncProgressState.value
+    val isMixSyncActive = mixSyncValue != null
+    val hasPendingCrossfade = currentBackdrop != null && previousBackdrop != null && !lightMode
+
+    LaunchedEffect(mixSyncValue, hasPendingCrossfade) {
+        if (!hasPendingCrossfade) return@LaunchedEffect
+        val p = mixSyncValue ?: return@LaunchedEffect
+        if (p >= 0.999f) {
+            backdropCrossfade.snapTo(1f)
             previousBackdrop = null
+        } else {
+            backdropCrossfade.snapTo(p.coerceIn(0f, 1f))
+        }
+    }
+
+    LaunchedEffect(currentBackdrop, lightMode, isMixSyncActive) {
+        if (currentBackdrop != null && previousBackdrop != null && !latestLightMode) {
+            if (!isMixSyncActive) {
+                val remaining = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
+                if (remaining <= 0.001f) {
+                    backdropCrossfade.snapTo(1f)
+                } else {
+                    val duration = (remaining.coerceIn(0.15f, 1f) * crossfadeDurationMs)
+                        .toInt()
+                        .coerceAtLeast(180)
+                    backdropCrossfade.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = duration,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
+                previousBackdrop = null
+            }
         } else {
             if (backdropCrossfade.value != 1f) {
                 backdropCrossfade.snapTo(1f)
@@ -459,8 +501,14 @@ fun rememberV2ArtworkState(
     }
     val prevBitmap = prevCoverUrl?.let { coverBitmapCache[it] }
     val nextBitmap = nextCoverUrl?.let { coverBitmapCache[it] }
-    val backdropCrossfadeProgressProvider = remember(backdropCrossfade) {
-        { backdropCrossfade.value }
+    val backdropCrossfadeProgressProvider = remember(backdropCrossfade, mixSyncProgressState) {
+        {
+            if (previousBackdrop != null) {
+                mixSyncProgressState.value ?: backdropCrossfade.value
+            } else {
+                backdropCrossfade.value
+            }
+        }
     }
 
     return V2ArtworkState(
@@ -488,6 +536,7 @@ fun rememberV2ArtworkState(
         backdropCrossfadeProgressProvider = backdropCrossfadeProgressProvider,
         blurredBgEnabled = blurredBg,
         settledCoverUrl = currentBackdrop?.coverUrl,
+        previousDominantColor = previousBackdrop?.dominantColor,
     )
 }
 
@@ -547,7 +596,7 @@ internal fun V2BackdropLayer(
             else -> artworkState.dominantColor
         }
     }
-    val baseWashColor by animateColorAsState(
+    val animatedBaseWashColor by animateColorAsState(
         targetValue = baseWashTarget,
         animationSpec = if (lightMode) {
             snap()
@@ -559,6 +608,15 @@ internal fun V2BackdropLayer(
         },
         label = "v2BaseWashColor",
     )
+    val baseWashColor = if (artworkState.previousDominantColor != null && !lightMode) {
+        lerp(
+            artworkState.previousDominantColor,
+            artworkState.dominantColor,
+            artworkState.backdropCrossfadeProgressProvider().coerceIn(0f, 1f),
+        )
+    } else {
+        animatedBaseWashColor
+    }
 
     val targetLyricsDimAlpha = computeV2AdaptiveLyricsDimAlpha(
         backdropLuminance = artworkState.lyricsZoneLuminance,

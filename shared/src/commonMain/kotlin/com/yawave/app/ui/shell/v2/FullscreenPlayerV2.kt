@@ -180,6 +180,8 @@ fun FullscreenPlayerV2(
         activeMixVisual = activeMixVisual,
         mixTransitionAnimation = mixTransitionAnimation && !lightMode,
         stageStyle = settings.stageStyle,
+        trackId = track?.id,
+        isPlaying = player.isPlaying,
     )
 
     val clipsApi = remember(api) { api?.let { ClipsApi(it.client) } }
@@ -377,6 +379,8 @@ fun FullscreenPlayerV2(
                 onSettingsChange = onSettingsChange,
                 artworkState = artworkState,
                 audioProfile = audioProfile,
+                activeMixVisual = activeMixVisual,
+                mixTransitionAnimation = mixTransitionAnimation && !lightMode,
                 beatPulseEnabled = beatActive,
                 beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },
                 likedTrackIds = likedTrackIds,
@@ -432,6 +436,8 @@ fun FullscreenPlayerV2(
                 onSettingsChange = onSettingsChange,
                 artworkState = artworkState,
                 audioProfile = audioProfile,
+                activeMixVisual = activeMixVisual,
+                mixTransitionAnimation = mixTransitionAnimation && !lightMode,
                 coverShake = coverShake,
                 beatPulseEnabled = beatActive,
                 fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,

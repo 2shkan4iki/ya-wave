@@ -2740,9 +2740,6 @@ class AppStore(
             prevState.djMix &&
             prevState.djSettings.engineVersion == DjEngineVersion.V2 &&
             prevState.djSettings.mixOnManualSkip
-        val useManualCrossfade = !useManualDjMix &&
-            manualPrevTrack != null &&
-            prevState.crossfade
         if (useManualDjMix) {
             val dj = prevState.djSettings.sanitized()
             DjTelemetryBus.snapshotOutgoingTelemetry()
@@ -2768,15 +2765,6 @@ class AppStore(
                 outgoingBpm = liveBpm ?: skipPlan.outgoingBpm,
                 incomingBpm = skipPlan.incomingBpm,
                 incomingGainTrim = if (prevState.normalizeVolume) 1.0f else skipPlan.incomingGainTrim,
-                outgoingColor = manualPrevTrack.color,
-                outgoingTrackId = manualPrevTrack.id,
-                restartMixVisual = true,
-            )
-        } else if (useManualCrossfade) {
-            startTrackPlayback(
-                track = current,
-                crossfadeSec = prevState.crossfadeSecs.toFloat().coerceIn(1f, 3f),
-                djMode = false,
                 outgoingColor = manualPrevTrack.color,
                 outgoingTrackId = manualPrevTrack.id,
                 restartMixVisual = true,
@@ -3423,20 +3411,6 @@ class AppStore(
                 outgoingBpm = liveBpm ?: skipPlan?.outgoingBpm,
                 incomingBpm = skipPlan?.incomingBpm,
                 incomingGainTrim = if (st.normalizeVolume) 1.0f else skipPlan?.incomingGainTrim,
-                restartMixVisual = true,
-            )
-        } else if (index in p.queue.indices &&
-            !st.djMix &&
-            st.crossfade &&
-            p.isPlaying &&
-            !p.trailerMode &&
-            p.currentTrack?.let { cur -> p.queue[index].id != cur.id } == true
-        ) {
-            selectQueueIndexInternal(
-                index = index,
-                recordFeedback = recordFeedback,
-                crossfadeSec = st.crossfadeSecs.toFloat().coerceIn(1f, 3f),
-                djMode = false,
                 restartMixVisual = true,
             )
         } else {
@@ -4979,6 +4953,8 @@ class AppStore(
                 isDjMix = isDjMix,
                 isLeadIn = false,
                 djStyle = djStyle ?: existing.djStyle,
+                crossfadeStartedAtMs = nowMs,
+                crossfadeDurationMs = crossfadeDurationMs,
             )
         } else {
             val gen = ++mixVisualGen
@@ -4993,6 +4969,8 @@ class AppStore(
                 incomingTrackId = incomingTrackId,
                 isLeadIn = false,
                 djStyle = djStyle,
+                crossfadeStartedAtMs = nowMs,
+                crossfadeDurationMs = crossfadeDurationMs,
             )
         }
         val activeId = continued.id
