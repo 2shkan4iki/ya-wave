@@ -25,26 +25,6 @@ enum class FullscreenV2StageStyle(val storageKey: String) {
     }
 }
 
-/** Audio-reactive visuals intensity preset for Fullscreen Player V2. */
-enum class FullscreenV2FxMode(val storageKey: String) {
-    /** Serene mesh drift without beat pulse. */
-    Calm("calm"),
-
-    /** Beat-breathing GPU mesh + soft cover glow/spring. */
-    Wave("wave"),
-    ;
-
-    fun next(): FullscreenV2FxMode = when (this) {
-        Calm -> Wave
-        Wave -> Calm
-    }
-
-    companion object {
-        fun fromStorageKey(key: String?): FullscreenV2FxMode =
-            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: Wave
-    }
-}
-
 /** Control density for the floating glass dock in Fullscreen Player V2. */
 enum class FullscreenV2DockDensity(val storageKey: String) {
     /** Ultra-clean dock: seekbar + Prev/Play/Next + Like. */
@@ -78,7 +58,6 @@ enum class FullscreenV2SheetTab {
 /** Bundled persisted customization state for Fullscreen Player V2. */
 data class FullscreenV2Settings(
     val stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
-    val fxMode: FullscreenV2FxMode = FullscreenV2FxMode.Wave,
     val dockDensity: FullscreenV2DockDensity = FullscreenV2DockDensity.Balanced,
     val lyricsFullscreen: Boolean = false,
 )

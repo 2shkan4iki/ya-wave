@@ -76,7 +76,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -87,8 +86,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.TrackAudioProfile
@@ -417,7 +422,6 @@ fun V2WaveformSeekBar(
     durationSec: Float,
     audioProfile: TrackAudioProfile? = null,
     trackId: String = "",
-    fxMode: FullscreenV2FxMode = FullscreenV2FxMode.Calm,
     accentColor: Color,
     transitionStartFraction: Float? = null,
     isPlaying: Boolean = false,
@@ -432,8 +436,6 @@ fun V2WaveformSeekBar(
     @Suppress("UNUSED_VARIABLE")
     val unusedAudioProfile = audioProfile
     @Suppress("UNUSED_VARIABLE")
-    val unusedFxMode = fxMode
-    @Suppress("UNUSED_VARIABLE")
     val unusedIsPlaying = isPlaying
     @Suppress("UNUSED_VARIABLE")
     val unusedBarCount = barCount
@@ -446,7 +448,6 @@ fun V2WaveformSeekBar(
 
     var isScrubbing by remember(trackId) { mutableStateOf(false) }
     var scrubFraction by remember(trackId) { mutableFloatStateOf(liveFraction) }
-    var trackWidthPx by remember { mutableIntStateOf(0) }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -485,10 +486,9 @@ fun V2WaveformSeekBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .height(18.dp)
                 .hoverable(interactionSource)
                 .pointerHoverIcon(if (safeDuration > 0f) PointerIcon.Hand else PointerIcon.Default)
-                .onSizeChanged { trackWidthPx = it.width }
                 .pointerInput(trackId, safeDuration > 0f) {
                     if (safeDuration <= 0f) return@pointerInput
                     awaitEachGesture {
@@ -580,33 +580,51 @@ fun V2WaveformSeekBar(
             }
 
             // Floating matte time preview bubble above cursor/finger while scrubbing
-            if (isScrubbing && trackWidthPx > 0) {
-                val pillHalfWidthPx = with(density) { 28.dp.toPx() }
-                val rawX = trackWidthPx * scrubFraction
-                val clampedX = (rawX - pillHalfWidthPx).coerceIn(0f, (trackWidthPx - pillHalfWidthPx * 2f).coerceAtLeast(0f))
-                val liftPx = with(density) { (-28.dp).toPx() }
+            if (isScrubbing && safeDuration > 0f) {
+                val gapPx = with(density) { 8.dp.roundToPx() }
+                val activeFraction = scrubFraction.coerceIn(0f, 1f)
+                val positionProvider = remember(activeFraction, gapPx) {
+                    object : PopupPositionProvider {
+                        override fun calculatePosition(
+                            anchorBounds: IntRect,
+                            windowSize: IntSize,
+                            layoutDirection: LayoutDirection,
+                            popupContentSize: IntSize,
+                        ): IntOffset {
+                            val minX = anchorBounds.left
+                            val maxX = (anchorBounds.right - popupContentSize.width).coerceAtLeast(minX)
+                            val x = (anchorBounds.left + (anchorBounds.width * activeFraction).roundToInt() - popupContentSize.width / 2)
+                                .coerceIn(minX, maxX)
+                            val y = anchorBounds.top - popupContentSize.height - gapPx
+                            return IntOffset(x, y)
+                        }
+                    }
+                }
                 val bubbleShape = RoundedCornerShape(999.dp)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset { IntOffset(clampedX.roundToInt(), liftPx.roundToInt()) }
-                        .clip(bubbleShape)
-                        .background(bubbleFill)
-                        .border(width = 1.dp, color = bubbleBorder, shape = bubbleShape),
+                Popup(
+                    popupPositionProvider = positionProvider,
+                    properties = PopupProperties(focusable = false),
                 ) {
-                    Text(
-                        text = Fmt.mmss(displaySec),
-                        color = inkPrimary,
-                        fontSize = typo.fontSizeLabelXs,
-                        fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(bubbleShape)
+                            .background(bubbleFill)
+                            .border(width = 1.dp, color = bubbleBorder, shape = bubbleShape),
+                    ) {
+                        Text(
+                            text = Fmt.mmss(displaySec),
+                            color = inkPrimary,
+                            fontSize = typo.fontSizeLabelXs,
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -639,7 +657,7 @@ fun V2WaveformSeekBar(
 // ---------------------------------------------------------------------------
 
 /**
- * Matte-translucent customization popover with controls for Stage Style, Audio FX,
+ * Matte-translucent customization popover with controls for Stage Style,
  * Dock Density, and Fullscreen Lyrics mode.
  */
 @Composable
@@ -705,17 +723,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.stageStyle,
                 onSelect = { onSettingsChange(settings.copy(stageStyle = it)) },
-                isDarkStage = isDarkStage,
-            )
-
-            V2SegmentedSettingRow(
-                label = strings.fsV2FxMode,
-                options = listOf(
-                    FullscreenV2FxMode.Calm to strings.fsV2FxCalm,
-                    FullscreenV2FxMode.Wave to strings.fsV2FxWave,
-                ),
-                selected = settings.fxMode,
-                onSelect = { onSettingsChange(settings.copy(fxMode = it)) },
                 isDarkStage = isDarkStage,
             )
 
@@ -1076,7 +1083,6 @@ fun V2LyricsCanvas(
     trackId: String?,
     positionSec: Float,
     isPlaying: Boolean,
-    fxMode: FullscreenV2FxMode,
     accentColor: Color,
     beatLevel: Float = 0f,
     centered: Boolean = true,
@@ -1087,8 +1093,6 @@ fun V2LyricsCanvas(
     modifier: Modifier = Modifier,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedFxMode = fxMode
     @Suppress("UNUSED_VARIABLE")
     val unusedBeatLevel = beatLevel
     @Suppress("UNUSED_VARIABLE")
@@ -1164,12 +1168,13 @@ fun V2LyricsCanvas(
         val topInset = (maxHeight * if (centered) 0.42f else 0.34f).coerceAtLeast(48.dp)
         val bottomInset = (maxHeight * if (centered) 0.44f else 0.40f).coerceAtLeast(64.dp)
         val availLineWidthPx = with(density) { (maxWidth - horizontalPad * 2).toPx().coerceAtLeast(1f) }
+        val lineHeightMultiplier = if (centered) 1.24f else 1.26f
         val baseFontSizeSp = if (centered) {
-            (maxWidth.value * 0.064f).coerceIn(24f, 40f)
+            (maxWidth.value * 0.078f).coerceIn(36f, 40f)
         } else {
-            (maxWidth.value * 0.056f).coerceIn(19f, 28f)
+            (maxWidth.value * 0.066f).coerceIn(28f, 32f)
         }
-        val fallbackLinePx = with(density) { (baseFontSizeSp * 1.28f).sp.toPx() }.toInt().coerceAtLeast(24)
+        val fallbackLinePx = with(density) { (baseFontSizeSp * lineHeightMultiplier).sp.toPx() }.toInt().coerceAtLeast(24)
 
         LaunchedEffect(syncState.phase, syncState.targetIndex, userScrolled, trackId, synced.size, fallbackLinePx) {
             if (!hasSynced || userScrolled) return@LaunchedEffect
@@ -1225,7 +1230,7 @@ fun V2LyricsCanvas(
                         start = horizontalPad,
                         end = horizontalPad,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(if (centered) 26.dp else 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (centered) 20.dp else 16.dp),
                     horizontalAlignment = columnAlignment,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1292,7 +1297,7 @@ fun V2LyricsCanvas(
                                     text = line,
                                     fontFamily = typo.headlineFontFamily,
                                     fontSize = lineSizeSp.sp,
-                                    lineHeight = (lineSizeSp * 1.26f).sp,
+                                    lineHeight = (lineSizeSp * lineHeightMultiplier).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = inkPrimary.copy(alpha = 0.88f),
                                     textAlign = textAlign,
@@ -1358,7 +1363,7 @@ fun V2LyricsCanvas(
                                 text = line.text,
                                 fontFamily = typo.headlineFontFamily,
                                 fontSize = lineSizeSp.sp,
-                                lineHeight = (lineSizeSp * 1.24f).sp,
+                                lineHeight = (lineSizeSp * lineHeightMultiplier).sp,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                 color = inkPrimary.copy(alpha = animatedAlpha),
                                 textAlign = textAlign,
@@ -1474,7 +1479,6 @@ fun V2UnifiedPanelContent(
     likedTrackIds: Set<String>,
     likedArtistIds: Set<String> = emptySet(),
     audioProfile: TrackAudioProfile? = null,
-    fxMode: FullscreenV2FxMode = FullscreenV2FxMode.Wave,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     beatLevel: Float = 0f,
     isDarkStage: Boolean = true,
@@ -1496,8 +1500,6 @@ fun V2UnifiedPanelContent(
     modifier: Modifier = Modifier,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedFxMode = fxMode
     @Suppress("UNUSED_VARIABLE")
     val unusedBeatLevel = beatLevel
     @Suppress("UNUSED_VARIABLE")

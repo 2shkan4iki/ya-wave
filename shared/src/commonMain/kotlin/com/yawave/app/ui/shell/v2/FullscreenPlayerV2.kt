@@ -63,6 +63,8 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.rememberWaveClipFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -176,16 +178,59 @@ fun FullscreenPlayerV2(
     var resolvedClipUrl by remember(track?.id, playerVideoClips, offlineMode, lightMode) {
         mutableStateOf<String?>(null)
     }
-    LaunchedEffect(track?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
-        resolvedClipUrl = if (playerVideoClips && !offlineMode && !lightMode && track != null && clipsApi != null && api != null) {
-            runCatching { clipsApi.resolveVideoUrl(api, track) }.getOrNull()
-        } else {
+    var nativeReadyClipUrl by remember(track?.id, playerVideoClips, offlineMode, lightMode) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(
+        track?.id,
+        track?.backgroundVideoUri,
+        track?.clipIds,
+        playerVideoClips,
+        offlineMode,
+        lightMode,
+        clipsApi,
+        api,
+    ) {
+        if (!playerVideoClips || offlineMode || lightMode || track == null) {
+            resolvedClipUrl = null
+            return@LaunchedEffect
+        }
+        if (resolvedClipUrl != null) return@LaunchedEffect
+        if (clipsApi == null || api == null) return@LaunchedEffect
+        resolvedClipUrl = try {
+            clipsApi.resolveVideoUrl(api, track)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
             null
         }
     }
     val activeClipUrl = if (playerVideoClips && !offlineMode && !lightMode) resolvedClipUrl else null
+    LaunchedEffect(activeClipUrl) {
+        if (activeClipUrl == null) {
+            nativeReadyClipUrl = null
+        }
+    }
+    val nativeClipReady = activeClipUrl != null && nativeReadyClipUrl == activeClipUrl
+    val clipFrame = rememberWaveClipFrame(
+        videoUrl = activeClipUrl,
+        playing = player.isPlaying && player.fullscreenOpen && !lightMode,
+    )
+    val hasClipVisual = !lightMode && playerVideoClips && activeClipUrl != null && (clipFrame != null || nativeClipReady)
+    val clipVisibleAlpha by animateFloatAsState(
+        targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
+        animationSpec = if (lightMode) {
+            snap()
+        } else {
+            tween(
+                durationMillis = if (player.isPlaying) 420 else 360,
+                easing = FastOutSlowInEasing,
+            )
+        },
+        label = "v2ClipVisibleAlpha",
+    )
 
-    val beatActive = beatPulse && !lightMode && settings.fxMode != FullscreenV2FxMode.Calm
+    val beatActive = beatPulse && !lightMode
     val beatLevelState = rememberBeatLevelState(
         active = beatActive,
         isPlaying = player.isPlaying,
@@ -218,13 +263,21 @@ fun FullscreenPlayerV2(
         V2BackdropLayer(
             artworkState = artworkState,
             stageStyle = settings.stageStyle,
-            fxMode = settings.fxMode,
             isPlaying = player.isPlaying,
             beatPulseEnabled = beatActive,
             beatLevelProvider = { if (beatActive) beatLevelState.value else 0f },
             auraClockProvider = { auraTimeState.value },
             trackRgbColor = track?.color,
             videoClipUrl = activeClipUrl,
+            clipFrame = clipFrame,
+            clipVisibleAlpha = clipVisibleAlpha,
+            onNativeClipReadyChanged = { ready ->
+                nativeReadyClipUrl = when {
+                    ready -> activeClipUrl
+                    nativeReadyClipUrl == activeClipUrl -> null
+                    else -> nativeReadyClipUrl
+                }
+            },
             playerVideoClips = playerVideoClips,
             offlineMode = offlineMode,
             lyricsDimProgress = lyricsDimProgress,

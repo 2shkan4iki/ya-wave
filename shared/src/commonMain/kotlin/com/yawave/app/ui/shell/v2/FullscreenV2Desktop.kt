@@ -378,10 +378,20 @@ internal fun FullscreenV2DesktopView(
     )
 
     val dockReservedBottom = when (settings.dockDensity) {
-        FullscreenV2DockDensity.Minimal -> 144.dp
-        FullscreenV2DockDensity.Balanced -> 156.dp
-        FullscreenV2DockDensity.Rich -> 196.dp
+        FullscreenV2DockDensity.Minimal -> 98.dp
+        FullscreenV2DockDensity.Balanced -> 104.dp
+        FullscreenV2DockDensity.Rich -> 140.dp
     }
+    val stageTopPad by animateDpAsState(
+        targetValue = if (shouldHideHud) 18.dp else 64.dp,
+        animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "v2StageTopPad",
+    )
+    val stageBottomPad by animateDpAsState(
+        targetValue = if (shouldHideHud) 20.dp else dockReservedBottom,
+        animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "v2StageBottomPad",
+    )
     val drawerWidth = 380.dp
     val drawerEndPadding by animateDpAsState(
         targetValue = if (isRightDrawerOpen) drawerWidth + 24.dp else 0.dp,
@@ -393,19 +403,27 @@ internal fun FullscreenV2DesktopView(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                var lastPointerPos: Offset? = null
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (
-                            event.type == PointerEventType.Move ||
-                            event.type == PointerEventType.Press ||
-                            event.type == PointerEventType.Scroll
-                        ) {
-                            if (isIdle || lastBumpMark.elapsedNow().inWholeMilliseconds >= 250L) {
-                                isIdle = false
-                                lastBumpMark = TimeSource.Monotonic.markNow()
-                                lastInteractionEpoch++
+                        val shouldWake = when (event.type) {
+                            PointerEventType.Move -> {
+                                val pos = event.changes.firstOrNull()?.position
+                                if (pos != null && (lastPointerPos == null || (pos - lastPointerPos!!).getDistance() > 3f)) {
+                                    lastPointerPos = pos
+                                    true
+                                } else {
+                                    false
+                                }
                             }
+                            PointerEventType.Press, PointerEventType.Scroll -> true
+                            else -> false
+                        }
+                        if (shouldWake && (isIdle || lastBumpMark.elapsedNow().inWholeMilliseconds >= 250L)) {
+                            isIdle = false
+                            lastBumpMark = TimeSource.Monotonic.markNow()
+                            lastInteractionEpoch++
                         }
                     }
                 }
@@ -418,8 +436,8 @@ internal fun FullscreenV2DesktopView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = 74.dp,
-                    bottom = dockReservedBottom,
+                    top = stageTopPad,
+                    bottom = stageBottomPad,
                     end = drawerEndPadding,
                 ),
         ) {
@@ -431,13 +449,13 @@ internal fun FullscreenV2DesktopView(
             val splitLeftW = splitInnerW * 0.42f
             val splitRightW = splitInnerW * 0.58f
 
-            val reservedMetaHeight = 148.dp
+            val reservedMetaHeight = 112.dp
             val maxCoverH = (stageH - reservedMetaHeight).coerceAtLeast(96.dp)
-            val centeredMaxCover = if (isRightDrawerOpen) 360.dp else 440.dp
+            val centeredMaxCover = if (isRightDrawerOpen) 420.dp else 520.dp
             val centeredTargetCover = minOf((stageW - 96.dp).coerceAtLeast(96.dp), maxCoverH)
                 .coerceIn(96.dp, centeredMaxCover)
-            val splitTargetCover = minOf((splitLeftW - 48.dp).coerceAtLeast(96.dp), maxCoverH)
-                .coerceIn(96.dp, 350.dp)
+            val splitTargetCover = minOf((splitLeftW - 36.dp).coerceAtLeast(96.dp), maxCoverH)
+                .coerceIn(96.dp, 420.dp)
 
             val heroCoverSize by animateDpAsState(
                 targetValue = if (isSplitLyrics) splitTargetCover else centeredTargetCover,
@@ -467,7 +485,7 @@ internal fun FullscreenV2DesktopView(
                 targetValue = if (isSplitLyrics) {
                     splitLeftW.coerceAtLeast(160.dp)
                 } else {
-                    (stageW - 48.dp).coerceIn(220.dp, 560.dp)
+                    (stageW - 48.dp).coerceIn(220.dp, 620.dp)
                 },
                 animationSpec = if (lightMode) snap() else tween(durationMillis = 420, easing = FastOutSlowInEasing),
                 label = "v2HeroMaxWidth",
@@ -501,6 +519,7 @@ internal fun FullscreenV2DesktopView(
                 coverSize = heroCoverSize,
                 coverCornerRadius = heroCoverCorner,
                 maxMetaWidth = heroMaxWidth,
+                isSplit = isSplitLyrics,
                 interactive = showCoverHero,
                 onOpenAlbum = onOpenAlbum,
                 onArtistClick = onArtistClick,
@@ -522,7 +541,7 @@ internal fun FullscreenV2DesktopView(
                 exit = if (lightMode) ExitTransition.None else fadeOut(tween(220)),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 40.dp, vertical = 16.dp),
+                    .padding(horizontal = 40.dp, vertical = 12.dp),
             ) {
                 V2CinematicEditorialInfo(
                     player = player,
@@ -547,7 +566,6 @@ internal fun FullscreenV2DesktopView(
                 V2DesktopLyricsSlot(
                     player = player,
                     positionSecFlow = positionSecFlow,
-                    fxMode = settings.fxMode,
                     accentColor = accent,
                     beatLevelProvider = beatLevelProvider,
                     centered = false,
@@ -571,7 +589,6 @@ internal fun FullscreenV2DesktopView(
                     V2DesktopLyricsSlot(
                         player = player,
                         positionSecFlow = positionSecFlow,
-                        fxMode = settings.fxMode,
                         accentColor = accent,
                         beatLevelProvider = beatLevelProvider,
                         centered = true,
@@ -675,7 +692,6 @@ internal fun FullscreenV2DesktopView(
                         likedTrackIds = likedTrackIds,
                         likedArtistIds = likedArtistIds,
                         audioProfile = audioProfile,
-                        fxMode = settings.fxMode,
                         accentColor = accent,
                         beatLevelProvider = beatLevelProvider,
                         isDarkStage = isDarkStage,
@@ -712,7 +728,7 @@ internal fun FullscreenV2DesktopView(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .hoverable(topHudInteraction)
+                .hoverable(topHudInteraction, enabled = !shouldHideHud)
                 .graphicsLayer {
                     alpha = hudAlpha
                     translationY = topHudOffsetY.toPx()
@@ -745,13 +761,21 @@ internal fun FullscreenV2DesktopView(
                         simultaneousPlaybackEnabled = cloudSync.simultaneousPlaybackEnabled,
                         onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                     )
-                } else if (nextTrack != null && !isQueueVisible) {
-                    V2UpNextPill(
-                        nextTrack = nextTrack,
-                        onClick = { toggleQueue() },
-                        isDarkStage = isDarkStage,
-                        accentColor = accent,
-                    )
+                } else {
+                    AnimatedVisibility(
+                        visible = nextTrack != null && !isRightDrawerOpen,
+                        enter = if (lightMode) EnterTransition.None else fadeIn(tween(200)),
+                        exit = if (lightMode) ExitTransition.None else fadeOut(tween(160)),
+                    ) {
+                        if (nextTrack != null) {
+                            V2UpNextPill(
+                                nextTrack = nextTrack,
+                                onClick = { toggleQueue() },
+                                isDarkStage = isDarkStage,
+                                accentColor = accent,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -948,12 +972,12 @@ internal fun FullscreenV2DesktopView(
             onOpenAlbum = onOpenAlbum,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .hoverable(bottomHudInteraction)
+                .hoverable(bottomHudInteraction, enabled = !shouldHideHud)
                 .graphicsLayer {
                     alpha = hudAlpha
                     translationY = bottomHudOffsetY.toPx()
                 }
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         )
 
         // -----------------------------------------------------------------
@@ -1009,6 +1033,7 @@ private fun V2DesktopCoverHero(
     coverSize: Dp,
     coverCornerRadius: Dp,
     maxMetaWidth: Dp,
+    isSplit: Boolean,
     interactive: Boolean,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
@@ -1126,19 +1151,22 @@ private fun V2DesktopCoverHero(
             if (spinActive) {
                 CoverImage(
                     url = incomingCover,
-                    size = coverSize,
+                    size = null,
                     cornerRadius = coverCornerRadius,
-                    requestPx = 600,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
-                    },
+                    requestPx = 800,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = if (posterSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                        },
                 )
                 if (showPosterOutgoing && outgoingCover != incomingCover) {
                     CoverImage(
                         url = outgoingCover,
-                        size = coverSize,
+                        size = null,
                         cornerRadius = coverCornerRadius,
-                        requestPx = 600,
+                        requestPx = 800,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             } else {
@@ -1149,9 +1177,10 @@ private fun V2DesktopCoverHero(
                 ) { targetCover ->
                     CoverImage(
                         url = targetCover,
-                        size = coverSize,
+                        size = null,
                         cornerRadius = coverCornerRadius,
-                        requestPx = 600,
+                        requestPx = 800,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -1164,8 +1193,8 @@ private fun V2DesktopCoverHero(
             track = track,
             maxWidth = maxMetaWidth,
             centered = true,
-            titleSizeSp = 24f,
-            artistSizeSp = 15f,
+            titleSizeSp = if (isSplit) 24f else 30f,
+            artistSizeSp = if (isSplit) 16f else 18f,
             inkPrimary = inkPrimary,
             useDropShadow = false,
             interactive = interactive,
@@ -1211,8 +1240,8 @@ private fun V2CinematicEditorialInfo(
             track = track,
             maxWidth = 680.dp,
             centered = false,
-            titleSizeSp = 36f,
-            artistSizeSp = 18f,
+            titleSizeSp = 42f,
+            artistSizeSp = 20f,
             inkPrimary = Color.White,
             useDropShadow = true,
             interactive = true,
@@ -1381,7 +1410,6 @@ private fun V2DesktopSeekBarSlot(
     durationSec: Float,
     audioProfile: TrackAudioProfile?,
     trackId: String,
-    fxMode: FullscreenV2FxMode,
     accentColor: Color,
     transitionStartFraction: Float?,
     isPlaying: Boolean,
@@ -1396,7 +1424,6 @@ private fun V2DesktopSeekBarSlot(
         durationSec = durationSec,
         audioProfile = audioProfile,
         trackId = trackId,
-        fxMode = fxMode,
         accentColor = accentColor,
         transitionStartFraction = transitionStartFraction,
         isPlaying = isPlaying,
@@ -1412,7 +1439,6 @@ private fun V2DesktopSeekBarSlot(
 private fun V2DesktopLyricsSlot(
     player: PlayerUiState,
     positionSecFlow: StateFlow<Float>,
-    fxMode: FullscreenV2FxMode,
     accentColor: Color,
     beatLevelProvider: () -> Float,
     centered: Boolean,
@@ -1427,7 +1453,6 @@ private fun V2DesktopLyricsSlot(
         trackId = player.currentTrack?.id,
         positionSec = 0f,
         isPlaying = player.isPlaying,
-        fxMode = fxMode,
         accentColor = accentColor,
         beatLevelProvider = beatLevelProvider,
         centered = centered,
@@ -1521,8 +1546,8 @@ private fun V2DesktopBottomDock(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // In Minimal + fullscreen lyrics: compact header line so track remains identifiable
                 if (settings.dockDensity == FullscreenV2DockDensity.Minimal && isFullscreenLyrics && track != null) {
@@ -1556,7 +1581,6 @@ private fun V2DesktopBottomDock(
                     durationSec = player.durationSec,
                     audioProfile = audioProfile,
                     trackId = track?.id ?: "",
-                    fxMode = settings.fxMode,
                     accentColor = accent,
                     transitionStartFraction = transitionStartFraction,
                     isPlaying = player.isPlaying,
@@ -1583,7 +1607,7 @@ private fun V2DesktopBottomDock(
                                         onClick = onToggleShuffle,
                                         icon = YaIconId.Shuffle,
                                         contentDescription = strings.shuffle,
-                                        size = 36.dp,
+                                        size = 32.dp,
                                         iconSize = 16.dp,
                                         active = player.shuffle,
                                         isDarkStage = isDarkStage,
@@ -1591,13 +1615,13 @@ private fun V2DesktopBottomDock(
                                         showBackground = false,
                                     )
                                 } else {
-                                    Spacer(Modifier.size(36.dp))
+                                    Spacer(Modifier.size(32.dp))
                                 }
                                 V2GlassIconButton(
                                     onClick = onPrev,
                                     icon = YaIconId.Prev,
                                     contentDescription = strings.back,
-                                    size = 40.dp,
+                                    size = 34.dp,
                                     iconSize = 18.dp,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
@@ -1611,7 +1635,7 @@ private fun V2DesktopBottomDock(
                                     onClick = onNext,
                                     icon = YaIconId.Next,
                                     contentDescription = strings.next,
-                                    size = 40.dp,
+                                    size = 34.dp,
                                     iconSize = 18.dp,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
@@ -1621,7 +1645,7 @@ private fun V2DesktopBottomDock(
                                     onClick = onCycleRepeat,
                                     icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
                                     contentDescription = strings.repeat,
-                                    size = 36.dp,
+                                    size = 32.dp,
                                     iconSize = 16.dp,
                                     active = player.repeatMode != RepeatMode.Off,
                                     isDarkStage = isDarkStage,
@@ -1637,8 +1661,8 @@ private fun V2DesktopBottomDock(
                                     onClick = { if (track != null) onToggleLike(track) },
                                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                                     contentDescription = if (isLiked) strings.unlike else strings.like,
-                                    size = 38.dp,
-                                    iconSize = 18.dp,
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
                                     enabled = track != null,
                                     active = isLiked,
                                     isDarkStage = isDarkStage,
@@ -1729,7 +1753,7 @@ private fun V2DesktopBottomDock(
                                         onClick = onToggleShuffle,
                                         icon = YaIconId.Shuffle,
                                         contentDescription = strings.shuffle,
-                                        size = 36.dp,
+                                        size = 32.dp,
                                         iconSize = 16.dp,
                                         active = player.shuffle,
                                         isDarkStage = isDarkStage,
@@ -1737,13 +1761,13 @@ private fun V2DesktopBottomDock(
                                         showBackground = false,
                                     )
                                 } else {
-                                    Spacer(Modifier.size(36.dp))
+                                    Spacer(Modifier.size(32.dp))
                                 }
                                 V2GlassIconButton(
                                     onClick = onPrev,
                                     icon = YaIconId.Prev,
                                     contentDescription = strings.back,
-                                    size = 40.dp,
+                                    size = 34.dp,
                                     iconSize = 18.dp,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
@@ -1757,7 +1781,7 @@ private fun V2DesktopBottomDock(
                                     onClick = onNext,
                                     icon = YaIconId.Next,
                                     contentDescription = strings.next,
-                                    size = 40.dp,
+                                    size = 34.dp,
                                     iconSize = 18.dp,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
@@ -1767,7 +1791,7 @@ private fun V2DesktopBottomDock(
                                     onClick = onCycleRepeat,
                                     icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
                                     contentDescription = strings.repeat,
-                                    size = 36.dp,
+                                    size = 32.dp,
                                     iconSize = 16.dp,
                                     active = player.repeatMode != RepeatMode.Off,
                                     isDarkStage = isDarkStage,
@@ -1794,7 +1818,7 @@ private fun V2DesktopBottomDock(
                                         onClick = { if (track != null) onToggleDislike(track) },
                                         icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
                                         contentDescription = strings.dislike,
-                                        size = 36.dp,
+                                        size = 32.dp,
                                         iconSize = 16.dp,
                                         enabled = track != null,
                                         active = isDisliked,
@@ -1807,7 +1831,7 @@ private fun V2DesktopBottomDock(
                                     onClick = { if (track != null) onToggleLike(track) },
                                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                                     contentDescription = if (isLiked) strings.unlike else strings.like,
-                                    size = 36.dp,
+                                    size = 32.dp,
                                     iconSize = 16.dp,
                                     enabled = track != null,
                                     active = isLiked,
@@ -1839,6 +1863,7 @@ private fun V2DesktopBottomDock(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(30.dp)
                                     .horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1867,7 +1892,7 @@ private fun V2DesktopBottomDock(
                                             active = true,
                                             isDarkStage = isDarkStage,
                                             accentColor = accent,
-                                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
                                             YaIcon(
                                                 icon = YaIconId.Vibe,
@@ -1895,7 +1920,7 @@ private fun V2DesktopBottomDock(
                                         onClick = onOpenSoundSettings,
                                         isDarkStage = isDarkStage,
                                         accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
                                         V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.90f), size = 14.dp)
                                         Text(
@@ -1918,7 +1943,7 @@ private fun V2DesktopBottomDock(
                                         active = sleepActive,
                                         isDarkStage = isDarkStage,
                                         accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
                                         V2StopwatchIcon(
                                             tint = if (sleepActive) accent else inkPrimary.copy(alpha = 0.90f),
@@ -1939,7 +1964,7 @@ private fun V2DesktopBottomDock(
                                         enabled = track != null,
                                         isDarkStage = isDarkStage,
                                         accentColor = accent,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
                                         YaIcon(
                                             icon = YaIconId.Share,
@@ -1986,7 +2011,7 @@ private fun V2DockPlayPauseButton(
 
     Box(
         modifier = Modifier
-            .size(50.dp)
+            .size(42.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -2012,7 +2037,7 @@ private fun V2DockPlayPauseButton(
         ) { playing ->
             YaIcon(
                 icon = if (playing) YaIconId.Pause else YaIconId.Play,
-                size = 22.dp,
+                size = 20.dp,
                 tint = iconTint,
             )
         }

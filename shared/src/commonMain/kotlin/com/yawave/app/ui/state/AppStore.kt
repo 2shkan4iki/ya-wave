@@ -133,7 +133,6 @@ import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
-import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.CoverColorSampler
@@ -371,7 +370,6 @@ class AppStore(
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
             fullscreenV2Settings = FullscreenV2Settings(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
-                fxMode = FullscreenV2FxMode.fromStorageKey(initialSettings.fullscreenV2FxMode),
                 dockDensity = FullscreenV2DockDensity.fromStorageKey(initialSettings.fullscreenV2DockDensity),
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
             ),
@@ -1081,7 +1079,6 @@ class AppStore(
             devFullscreenCoverSpinAttachedControls = st.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = st.devNewFullscreenPlayer,
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
-            fullscreenV2FxMode = st.fullscreenV2Settings.fxMode.storageKey,
             fullscreenV2DockDensity = st.fullscreenV2Settings.dockDensity.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
         )
@@ -2092,7 +2089,6 @@ class AppStore(
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
     fun setDevNewFullscreenPlayer(enabled: Boolean) = settingsController.setDevNewFullscreenPlayer(enabled)
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
-    fun setFullscreenV2FxMode(mode: FullscreenV2FxMode) = settingsController.setFullscreenV2FxMode(mode)
     fun setFullscreenV2DockDensity(density: FullscreenV2DockDensity) = settingsController.setFullscreenV2DockDensity(density)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()

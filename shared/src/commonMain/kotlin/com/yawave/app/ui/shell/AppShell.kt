@@ -1075,7 +1075,6 @@ fun AppShell(
                     onSettingsChange = { updated: FullscreenV2Settings ->
                         val cur = state.fullscreenV2Settings
                         if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
-                        if (updated.fxMode != cur.fxMode) store.setFullscreenV2FxMode(updated.fxMode)
                         if (updated.dockDensity != cur.dockDensity) store.setFullscreenV2DockDensity(updated.dockDensity)
                         if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
                     },

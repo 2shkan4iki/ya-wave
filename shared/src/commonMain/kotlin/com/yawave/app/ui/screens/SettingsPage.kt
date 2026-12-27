@@ -103,7 +103,6 @@ import com.yawave.app.ui.shell.cloudSyncStatusDotColor
 import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
-import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
@@ -2586,18 +2585,6 @@ internal fun DevToolsSettingsContent(
                 selectedIndex = fsV2.stageStyle.ordinal,
                 onSelect = { idx ->
                     FullscreenV2StageStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2StageStyle)
-                },
-            )
-
-            val fxOptions = remember(strings) {
-                listOf(strings.fsV2FxCalm, strings.fsV2FxWave)
-            }
-            SettingChipRow(
-                title = strings.fsV2FxMode,
-                options = fxOptions,
-                selectedIndex = fsV2.fxMode.ordinal,
-                onSelect = { idx ->
-                    FullscreenV2FxMode.entries.getOrNull(idx)?.let(store::setFullscreenV2FxMode)
                 },
             )
 

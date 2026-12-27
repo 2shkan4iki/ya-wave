@@ -16,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +57,6 @@ import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.WaveClipVideoSurface
-import com.yawave.app.ui.wave.rememberWaveClipFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -381,12 +379,14 @@ fun rememberV2ArtworkState(
 fun V2BackdropLayer(
     artworkState: V2ArtworkState,
     stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
-    fxMode: FullscreenV2FxMode,
     isPlaying: Boolean,
     beatLevelProvider: () -> Float,
     auraClockProvider: () -> Float,
     trackRgbColor: RgbColor? = null,
     videoClipUrl: String? = null,
+    clipFrame: ImageBitmap? = null,
+    clipVisibleAlpha: Float = 0f,
+    onNativeClipReadyChanged: (Boolean) -> Unit = {},
     playerVideoClips: Boolean = false,
     offlineMode: Boolean = false,
     beatPulseEnabled: Boolean = true,
@@ -421,38 +421,6 @@ fun V2BackdropLayer(
         targetValue = baseWashTarget,
         animationSpec = if (lightMode) snap() else tween(durationMillis = 650),
         label = "v2BaseWashColor",
-    )
-
-    val effectiveClipUrl = if (
-        playerVideoClips &&
-        !offlineMode &&
-        !lightMode &&
-        !videoClipUrl.isNullOrBlank()
-    ) {
-        videoClipUrl
-    } else {
-        null
-    }
-    var nativeReadyClipUrl by remember { mutableStateOf<String?>(null) }
-    val nativeClipReady = effectiveClipUrl != null && nativeReadyClipUrl == effectiveClipUrl
-    LaunchedEffect(effectiveClipUrl) {
-        if (effectiveClipUrl == null) {
-            nativeReadyClipUrl = null
-        }
-    }
-    val clipFrame = rememberWaveClipFrame(
-        videoUrl = effectiveClipUrl,
-        playing = isPlaying && !lightMode && effectiveClipUrl != null,
-    )
-    val hasClipVisual = effectiveClipUrl != null && (clipFrame != null || nativeClipReady)
-    val clipAlpha by animateFloatAsState(
-        targetValue = if (hasClipVisual && isPlaying) 1f else 0f,
-        animationSpec = if (lightMode) {
-            snap()
-        } else {
-            tween(durationMillis = 420, easing = FastOutSlowInEasing)
-        },
-        label = "v2ClipAlpha",
     )
 
     Box(modifier = modifier.fillMaxSize().background(baseWashColor)) {
@@ -524,23 +492,17 @@ fun V2BackdropLayer(
                         }
                     }
 
-                    val auraIntensity = when (fxMode) {
-                        FullscreenV2FxMode.Calm -> 0.56f
-                        FullscreenV2FxMode.Wave -> 0.88f
-                    }
                     BeatAuraCanvas(
                         baseColor = trackRgbColor,
-                        bassLevelProvider = {
-                            if (!beatPulseEnabled || fxMode == FullscreenV2FxMode.Calm) 0f else beatLevelProvider()
-                        },
+                        bassLevelProvider = { if (beatPulseEnabled) beatLevelProvider() else 0f },
                         timeSecProvider = auraClockProvider,
                         centerXFraction = 0.5f,
                         centerYFraction = 0.46f,
-                        intensity = auraIntensity,
+                        intensity = if (beatPulseEnabled) 0.84f else 0.52f,
                         fallbackColor = artworkState.dominantColor,
                         coverColors = artworkState.auraColors,
                         isPlaying = isPlaying,
-                        pausedOpacityFactor = if (fxMode == FullscreenV2FxMode.Calm) 0.48f else 0.26f,
+                        pausedOpacityFactor = 0.30f,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -620,40 +582,32 @@ fun V2BackdropLayer(
             }
         }
 
-        // 3. Live Video Clip Layer (both FluidGlass & Cinematic modes; Android native + Desktop ffmpeg frame stream)
-        if (effectiveClipUrl != null) {
-            key(effectiveClipUrl) {
-                val handledNatively = WaveClipVideoSurface(
-                    videoUrl = effectiveClipUrl,
-                    playing = isPlaying,
-                    onReadyChanged = { ready ->
-                        if (ready) {
-                            nativeReadyClipUrl = effectiveClipUrl
-                        } else if (nativeReadyClipUrl == effectiveClipUrl) {
-                            nativeReadyClipUrl = null
-                        }
-                    },
-                    alpha = clipAlpha,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (!handledNatively && clipFrame != null && clipAlpha > 0.005f) {
+        // 3. Live Video Clip Layer (both FluidGlass & Cinematic modes; Desktop frame stream + Android native surface)
+        if (playerVideoClips && !offlineMode && !lightMode && !videoClipUrl.isNullOrBlank()) {
+            if (clipFrame != null) {
+                if (clipVisibleAlpha > 0.005f) {
                     Image(
                         bitmap = clipFrame,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.Medium,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = clipAlpha },
+                        alpha = clipVisibleAlpha,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
+            } else {
+                WaveClipVideoSurface(
+                    videoUrl = videoClipUrl,
+                    playing = isPlaying && !lightMode,
+                    onReadyChanged = onNativeClipReadyChanged,
+                    alpha = clipVisibleAlpha,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
-            if (clipAlpha > 0.005f) {
+            if (clipVisibleAlpha > 0.005f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = clipAlpha }
-                        .background(Color.Black.copy(alpha = 0.34f)),
+                        .background(Color.Black.copy(alpha = 0.24f * clipVisibleAlpha)),
                 )
             }
         }

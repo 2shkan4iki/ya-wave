@@ -966,9 +966,6 @@ interface AppStrings {
     val fsV2StageStyle: String
     val fsV2StageFluidGlass: String
     val fsV2StageCinematic: String
-    val fsV2FxMode: String
-    val fsV2FxCalm: String
-    val fsV2FxWave: String
     val fsV2DockDensity: String
     val fsV2DockMinimal: String
     val fsV2DockBalanced: String

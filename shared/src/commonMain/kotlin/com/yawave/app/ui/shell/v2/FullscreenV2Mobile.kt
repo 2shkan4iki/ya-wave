@@ -804,7 +804,6 @@ internal fun FullscreenV2MobileView(
                 ) {
                     V2MobileLyricsOverlaySlot(
                         player = player,
-                        fxMode = settings.fxMode,
                         centered = settings.lyricsFullscreen,
                         accentColor = accentColor,
                         beatLevelProvider = effectiveBeatLevelProvider,
@@ -935,7 +934,6 @@ internal fun FullscreenV2MobileView(
                 likedTrackIds = likedTrackIds,
                 likedArtistIds = likedArtistIds,
                 audioProfile = audioProfile,
-                fxMode = settings.fxMode,
                 accentColor = accentColor,
                 beatLevelProvider = effectiveBeatLevelProvider,
                 isDarkStage = isDarkStage,
@@ -1033,7 +1031,7 @@ private fun V2MobileHeroStage(
             .then(swipeModifier),
         contentAlignment = Alignment.Center,
     ) {
-        val cardSize = minOf(maxWidth - 20.dp, maxHeight - 16.dp).coerceIn(96.dp, 360.dp)
+        val cardSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp).coerceIn(110.dp, 420.dp)
 
         // Prev slot (-1)
         if (showPrevSlot && prevTrack != null) {
@@ -1158,7 +1156,7 @@ private fun V2MobileCinematicSwipeZone(
             .then(swipeModifier),
         contentAlignment = Alignment.Center,
     ) {
-        val cardSize = minOf(maxWidth - 20.dp, maxHeight - 16.dp).coerceIn(96.dp, 360.dp)
+        val cardSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp).coerceIn(110.dp, 420.dp)
 
         if (showPrevSlot && prevTrack != null) {
             V2HeroCoverCard(
@@ -1247,7 +1245,6 @@ private fun V2HeroCoverCard(
 @Composable
 private fun V2MobileLyricsOverlaySlot(
     player: PlayerUiState,
-    fxMode: FullscreenV2FxMode,
     centered: Boolean,
     accentColor: Color,
     beatLevelProvider: () -> Float,
@@ -1264,7 +1261,6 @@ private fun V2MobileLyricsOverlaySlot(
         trackId = player.currentTrack?.id,
         positionSec = 0f,
         isPlaying = player.isPlaying,
-        fxMode = fxMode,
         accentColor = accentColor,
         beatLevelProvider = beatLevelProvider,
         centered = centered,
@@ -1282,7 +1278,6 @@ private fun V2MobileSeekBarSlot(
     durationSec: Float,
     audioProfile: TrackAudioProfile?,
     trackId: String,
-    fxMode: FullscreenV2FxMode,
     accentColor: Color,
     transitionStartFraction: Float?,
     isPlaying: Boolean,
@@ -1296,7 +1291,6 @@ private fun V2MobileSeekBarSlot(
         durationSec = durationSec,
         audioProfile = audioProfile,
         trackId = trackId,
-        fxMode = fxMode,
         accentColor = accentColor,
         transitionStartFraction = transitionStartFraction,
         isPlaying = isPlaying,
@@ -1494,7 +1488,7 @@ private fun V2TrackMetaTextBlock(
                 text = track.title,
                 fontFamily = typo.headlineFontFamily,
                 color = inkPrimary,
-                fontSize = 21.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1518,7 +1512,7 @@ private fun V2TrackMetaTextBlock(
             Text(
                 text = track.artists,
                 color = inkMuted,
-                fontSize = 14.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1606,8 +1600,8 @@ private fun V2MobileFloatingDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Seekbar (isolated position collector)
             V2MobileSeekBarSlot(
@@ -1615,7 +1609,6 @@ private fun V2MobileFloatingDock(
                 durationSec = player.durationSec,
                 audioProfile = audioProfile,
                 trackId = track?.id ?: "",
-                fxMode = settings.fxMode,
                 accentColor = accentColor,
                 transitionStartFraction = transitionStartFraction,
                 isPlaying = player.isPlaying,
@@ -1636,7 +1629,7 @@ private fun V2MobileFloatingDock(
                         onClick = onToggleShuffle,
                         icon = YaIconId.Shuffle,
                         contentDescription = strings.shuffle,
-                        size = 40.dp,
+                        size = 36.dp,
                         iconSize = 19.dp,
                         active = player.shuffle,
                         isDarkStage = isDarkStage,
@@ -1644,14 +1637,14 @@ private fun V2MobileFloatingDock(
                         showBackground = false,
                     )
                 } else {
-                    Spacer(Modifier.size(40.dp))
+                    Spacer(Modifier.size(36.dp))
                 }
 
                 V2GlassIconButton(
                     onClick = onPrev,
                     icon = YaIconId.PrevSmall,
                     contentDescription = null,
-                    size = 46.dp,
+                    size = 40.dp,
                     iconSize = 22.dp,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1671,7 +1664,7 @@ private fun V2MobileFloatingDock(
                 val onPlayTint = YaWaveTheme.colors.controlsColorPrimaryOnDefaultEnabled
                 Box(
                     modifier = Modifier
-                        .size(if (density == FullscreenV2DockDensity.Minimal) 62.dp else 64.dp)
+                        .size(if (density == FullscreenV2DockDensity.Minimal) 54.dp else 56.dp)
                         .graphicsLayer {
                             scaleX = playScale
                             scaleY = playScale
@@ -1706,7 +1699,7 @@ private fun V2MobileFloatingDock(
                     onClick = onNext,
                     icon = YaIconId.NextSmall,
                     contentDescription = null,
-                    size = 46.dp,
+                    size = 40.dp,
                     iconSize = 22.dp,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1718,7 +1711,7 @@ private fun V2MobileFloatingDock(
                     onClick = onCycleRepeat,
                     icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
                     contentDescription = strings.repeat,
-                    size = 40.dp,
+                    size = 36.dp,
                     iconSize = 19.dp,
                     active = player.repeatMode != RepeatMode.Off,
                     isDarkStage = isDarkStage,
@@ -2037,7 +2030,6 @@ private fun V2MobileUnifiedSheetBody(
     likedTrackIds: Set<String>,
     likedArtistIds: Set<String>,
     audioProfile: TrackAudioProfile?,
-    fxMode: FullscreenV2FxMode,
     accentColor: Color,
     beatLevelProvider: () -> Float,
     isDarkStage: Boolean,
@@ -2066,7 +2058,6 @@ private fun V2MobileUnifiedSheetBody(
         likedTrackIds = likedTrackIds,
         likedArtistIds = likedArtistIds,
         audioProfile = audioProfile,
-        fxMode = fxMode,
         accentColor = accentColor,
         beatLevelProvider = beatLevelProvider,
         isDarkStage = isDarkStage,

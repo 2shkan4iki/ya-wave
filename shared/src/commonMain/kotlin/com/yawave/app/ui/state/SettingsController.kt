@@ -25,7 +25,6 @@ import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.v2.FullscreenV2DockDensity
-import com.yawave.app.ui.shell.v2.FullscreenV2FxMode
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
@@ -1287,11 +1286,6 @@ internal class SettingsController(
 
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
-        store.persistSettingsNow()
-    }
-
-    fun setFullscreenV2FxMode(mode: FullscreenV2FxMode) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(fxMode = mode)) }
         store.persistSettingsNow()
     }
 

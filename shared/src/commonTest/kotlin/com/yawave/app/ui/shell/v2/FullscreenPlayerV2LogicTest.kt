@@ -22,15 +22,6 @@ class FullscreenPlayerV2LogicTest {
             next = { it.next() },
         )
         assertEnumBehavior(
-            entries = FullscreenV2FxMode.entries,
-            defaultValue = FullscreenV2FxMode.Wave,
-            storageKey = { it.storageKey },
-            fromStorageKey = FullscreenV2FxMode::fromStorageKey,
-            next = { it.next() },
-        )
-        assertEquals(FullscreenV2FxMode.Wave, FullscreenV2FxMode.fromStorageKey("stage"))
-        assertEquals(FullscreenV2FxMode.Wave, FullscreenV2FxMode.fromStorageKey("STAGE"))
-        assertEnumBehavior(
             entries = FullscreenV2DockDensity.entries,
             defaultValue = FullscreenV2DockDensity.Balanced,
             storageKey = { it.storageKey },
@@ -45,48 +36,41 @@ class FullscreenPlayerV2LogicTest {
         val valid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = FullscreenV2StageStyle.Cinematic.storageKey,
-            fullscreenV2FxMode = FullscreenV2FxMode.Calm.storageKey,
             fullscreenV2DockDensity = FullscreenV2DockDensity.Rich.storageKey,
             fullscreenV2LyricsFullscreen = true,
         ).normalized()
 
         assertTrue(valid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, valid.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2FxMode.Calm.storageKey, valid.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Rich.storageKey, valid.fullscreenV2DockDensity)
         assertTrue(valid.fullscreenV2LyricsFullscreen)
 
         val invalid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = "retro",
-            fullscreenV2FxMode = "stage",
             fullscreenV2DockDensity = "ultra",
             fullscreenV2LyricsFullscreen = false,
         ).normalized()
 
         assertTrue(invalid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.FluidGlass.storageKey, invalid.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2FxMode.Wave.storageKey, invalid.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Balanced.storageKey, invalid.fullscreenV2DockDensity)
         assertFalse(invalid.fullscreenV2LyricsFullscreen)
 
         val mixedCase = PersistedSettings(
             devNewFullscreenPlayer = false,
             fullscreenV2StageStyle = "CiNeMaTiC",
-            fullscreenV2FxMode = "CaLm",
             fullscreenV2DockDensity = "MINIMAL",
             fullscreenV2LyricsFullscreen = true,
         ).normalized()
 
         assertFalse(mixedCase.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, mixedCase.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2FxMode.Calm.storageKey, mixedCase.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Minimal.storageKey, mixedCase.fullscreenV2DockDensity)
         assertTrue(mixedCase.fullscreenV2LyricsFullscreen)
 
         val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(mixedCase))
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, roundTripped.fullscreenV2StageStyle)
-        assertEquals(FullscreenV2FxMode.Calm.storageKey, roundTripped.fullscreenV2FxMode)
         assertEquals(FullscreenV2DockDensity.Minimal.storageKey, roundTripped.fullscreenV2DockDensity)
         assertTrue(roundTripped.fullscreenV2LyricsFullscreen)
     }
