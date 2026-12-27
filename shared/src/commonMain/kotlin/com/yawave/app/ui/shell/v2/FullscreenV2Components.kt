@@ -1849,9 +1849,6 @@ private fun V2TrackInfoTab(
         }
     }
 
-    val effectiveBpm = audioProfile?.bpm?.takeIf { it in 40f..240f }
-        ?: DjTelemetryBus.detectedBpm.takeIf { DjTelemetryBus.bpmConfidence >= 0.25f && it in 40f..240f }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1919,28 +1916,12 @@ private fun V2TrackInfoTab(
             }
         }
 
-        // 2. Metadata Chips (Quality / Format / BPM / Duration)
-        val formatBadge = visibleV2FormatLabel(player.formatLabel)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (formatBadge != null) {
-                V2InfoMetaChip(
-                    text = formatBadge,
-                    accentColor = accentColor,
-                    isDarkStage = isDarkStage,
-                    highlighted = true,
-                )
-            }
-            if (effectiveBpm != null) {
-                V2InfoMetaChip(
-                    text = "${effectiveBpm.roundToInt()} BPM",
-                    accentColor = accentColor,
-                    isDarkStage = isDarkStage,
-                )
-            }
-            if (track.durationMs > 0L) {
+        // 2. Metadata Chips (Duration)
+        if (track.durationMs > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 V2InfoMetaChip(
                     text = Fmt.mmSs(track.durationMs),
                     accentColor = accentColor,

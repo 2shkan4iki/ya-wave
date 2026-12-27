@@ -1201,17 +1201,6 @@ private fun V2DesktopCoverHero(
             onOpenAlbum = onOpenAlbum,
             onArtistClick = onArtistClick,
         )
-
-        // Optional audio quality pill
-        val formatBadge = visibleV2FormatLabel(player.formatLabel)
-        if (formatBadge != null) {
-            Spacer(Modifier.height(10.dp))
-            V2FormatBadgePill(
-                label = formatBadge,
-                accentColor = accent,
-                isDarkStage = isDarkStage,
-            )
-        }
     }
 }
 
@@ -1227,15 +1216,6 @@ private fun V2CinematicEditorialInfo(
         modifier = Modifier.widthIn(max = 680.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val formatBadge = visibleV2FormatLabel(player.formatLabel)
-        if (formatBadge != null) {
-            V2FormatBadgePill(
-                label = formatBadge,
-                accentColor = accentColor,
-                isDarkStage = true,
-            )
-        }
-
         V2DesktopTrackTitleAndArtists(
             track = track,
             maxWidth = 680.dp,
@@ -1505,7 +1485,6 @@ private fun V2DesktopBottomDock(
     val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.66f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
-    val formatBadge = visibleV2FormatLabel(player.formatLabel)
     val canShuffle = player.queue.size > 1 && !player.isWaveQueue
 
     val dockMaxWidth by animateDpAsState(
@@ -1542,7 +1521,6 @@ private fun V2DesktopBottomDock(
             ),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val showFormatPillInDock = maxWidth >= 760.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1734,12 +1712,6 @@ private fun V2DesktopBottomDock(
                                             }
                                         }
                                     }
-                                } else if (showFormatPillInDock && formatBadge != null) {
-                                    V2FormatBadgePill(
-                                        label = formatBadge,
-                                        accentColor = accent,
-                                        isDarkStage = isDarkStage,
-                                    )
                                 }
                             }
 
@@ -1800,19 +1772,12 @@ private fun V2DesktopBottomDock(
                                 )
                             }
 
-                            // Right zone: optional format pill (if left shows mini cover) + Dislike/Like + compact inline Volume
+                            // Right zone: Dislike/Like + compact inline Volume
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                             ) {
-                                if (showFormatPillInDock && showMiniTrackIdentity && !isRich && formatBadge != null) {
-                                    V2FormatBadgePill(
-                                        label = formatBadge,
-                                        accentColor = accent,
-                                        isDarkStage = isDarkStage,
-                                    )
-                                }
                                 if (isRich) {
                                     V2GlassIconButton(
                                         onClick = { if (track != null) onToggleDislike(track) },
@@ -1872,20 +1837,6 @@ private fun V2DesktopBottomDock(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    V2BpmTelemetryBadge(
-                                        visible = true,
-                                        isPlaying = player.isPlaying,
-                                        accentColor = accent,
-                                        fallbackBpm = audioProfile?.bpm,
-                                        isDarkStage = isDarkStage,
-                                    )
-                                    if (showMiniTrackIdentity && formatBadge != null) {
-                                        V2FormatBadgePill(
-                                            label = formatBadge,
-                                            accentColor = accent,
-                                            isDarkStage = isDarkStage,
-                                        )
-                                    }
                                     if (track != null) {
                                         V2GlassPillButton(
                                             onClick = { onStartTrackWave(track) },
@@ -2150,31 +2101,5 @@ private fun V2DesktopVolumeControl(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun V2FormatBadgePill(
-    label: String,
-    accentColor: Color,
-    isDarkStage: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    V2GlassSurface(
-        shape = RoundedCornerShape(999.dp),
-        isDarkStage = isDarkStage,
-        highlighted = true,
-        accentColor = accentColor,
-        modifier = modifier,
-    ) {
-        Text(
-            text = label,
-            color = accentColor,
-            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.4.sp,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-        )
     }
 }

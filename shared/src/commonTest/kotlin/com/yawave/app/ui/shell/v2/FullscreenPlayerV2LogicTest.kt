@@ -214,24 +214,6 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
-    fun visibleV2FormatLabelHidesOfflineAndUncensoredAndKeepsCodecs() {
-        assertNull(visibleV2FormatLabel(""))
-        assertNull(visibleV2FormatLabel("   "))
-        assertNull(visibleV2FormatLabel("OFFLINE"))
-        assertNull(visibleV2FormatLabel("offline"))
-        assertNull(visibleV2FormatLabel("  Offline  "))
-        assertNull(visibleV2FormatLabel("UNCENSORED"))
-        assertNull(visibleV2FormatLabel("uncensored"))
-        assertNull(visibleV2FormatLabel("  Uncensored "))
-
-        assertEquals("FLAC", visibleV2FormatLabel("FLAC"))
-        assertEquals("FLAC", visibleV2FormatLabel("  FLAC  "))
-        assertEquals("MP3", visibleV2FormatLabel("MP3"))
-        assertEquals("AAC", visibleV2FormatLabel("AAC"))
-        assertEquals("FLAC 24/96", visibleV2FormatLabel("FLAC 24/96"))
-    }
-
-    @Test
     fun v2SecondsToSeekFractionHandlesNormalBoundsAndInvalidDuration() {
         assertEquals(0.5f, v2SecondsToSeekFraction(90f, 180f), 0.0001f)
         assertEquals(0.25f, v2SecondsToSeekFraction(45f, 180f), 0.0001f)

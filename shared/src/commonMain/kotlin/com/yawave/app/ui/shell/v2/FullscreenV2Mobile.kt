@@ -504,7 +504,6 @@ internal fun FullscreenV2MobileView(
 
     val hasYnisonButton = cloudSync.devices.isNotEmpty() || cloudSync.isRemoteControlling
     val remoteActiveDevice = cloudSync.activeDevice
-    val showBpmBadge = settings.dockDensity == FullscreenV2DockDensity.Rich
 
     Box(
         modifier = modifier
@@ -545,37 +544,7 @@ internal fun FullscreenV2MobileView(
                     accentColor = accentColor,
                 )
 
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val formatBadge = visibleV2FormatLabel(player.formatLabel)
-                    if (showBpmBadge) {
-                        V2BpmTelemetryBadge(
-                            visible = true,
-                            isPlaying = player.isPlaying,
-                            accentColor = accentColor,
-                            fallbackBpm = audioProfile?.bpm,
-                            isDarkStage = isDarkStage,
-                        )
-                    } else if (formatBadge != null) {
-                        V2GlassSurface(
-                            shape = RoundedCornerShape(999.dp),
-                            isDarkStage = isDarkStage,
-                            accentColor = accentColor,
-                        ) {
-                            Text(
-                                text = formatBadge,
-                                color = inkPrimary.copy(alpha = 0.86f),
-                                fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
+                Spacer(Modifier.weight(1f))
 
                 V2GlassPillButton(
                     onClick = { showStudioPopover = !showStudioPopover },

@@ -103,21 +103,6 @@ fun v2SecondsToSeekFraction(targetSec: Float, durationSec: Float): Float =
     if (durationSec > 0f) (targetSec / durationSec).coerceIn(0f, 1f) else 0f
 
 /**
- * Filters internal playback source labels (`OFFLINE`, `UNCENSORED`) out of visible UI badges,
- * keeping real codec/format badges (e.g. `FLAC`, `MP3`, `AAC`) intact.
- */
-fun visibleV2FormatLabel(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    if (trimmed.equals("OFFLINE", ignoreCase = true) ||
-        trimmed.equals("UNCENSORED", ignoreCase = true)
-    ) {
-        return null
-    }
-    return trimmed
-}
-
-/**
  * Ensures accent color has clear legibility on dark glass surfaces.
  */
 fun ensureV2ReadableAccent(accent: Color, lightMode: Boolean): Color {
