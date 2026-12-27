@@ -205,14 +205,16 @@ fun ModalOverlay(
         }
     }
 
+    val isFullscreenSound = modal is ActiveModal.SoundSettings && state.player.fullscreenOpen
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                if (modal is ActiveModal.SoundSettings) {
-                    Color.Transparent
-                } else {
-                    colors.backgroundColorPrimaryEnabledOverlay
+                when {
+                    modal is ActiveModal.SoundSettings && !state.player.fullscreenOpen -> Color.Transparent
+                    isFullscreenSound -> Color.Black.copy(alpha = 0.42f)
+                    else -> colors.backgroundColorPrimaryEnabledOverlay
                 },
             )
             .safeDrawingPadding()
@@ -223,7 +225,7 @@ fun ModalOverlay(
             ),
         contentAlignment = when (modal) {
             is ActiveModal.AccountMenu -> Alignment.BottomStart
-            is ActiveModal.SoundSettings -> Alignment.BottomEnd
+            is ActiveModal.SoundSettings -> if (state.player.fullscreenOpen) Alignment.BottomCenter else Alignment.BottomEnd
             else -> Alignment.Center
         },
     ) {
@@ -233,7 +235,11 @@ fun ModalOverlay(
                     start = 24.dp,
                     top = maxOf(24.dp, LocalWindowControlsHeight.current),
                     end = 24.dp,
-                    bottom = if (modal is ActiveModal.SoundSettings) 104.dp else 24.dp,
+                    bottom = if (modal is ActiveModal.SoundSettings) {
+                        if (state.player.fullscreenOpen) 118.dp else 104.dp
+                    } else {
+                        24.dp
+                    },
                 )
                 .widthIn(
                     max = when (modal) {

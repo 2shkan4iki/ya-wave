@@ -1142,6 +1142,7 @@ fun AppShell(
                         store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback))
                     },
                     onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
+                    externalOverlayOpen = state.activeModal != null,
                 )
             } else {
                 FullscreenPlayer(

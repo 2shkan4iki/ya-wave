@@ -222,19 +222,9 @@ internal fun FullscreenV2DesktopView(
 
     // Synchronize local drawer/tab state with PlayerSidePanel
     LaunchedEffect(player.sidePanel) {
-        when (player.sidePanel) {
-            PlayerSidePanel.Queue -> {
-                activeSheetTab = FullscreenV2SheetTab.Queue
-                drawerOpen = true
-            }
-            PlayerSidePanel.Lyrics -> {
-                drawerOpen = false
-            }
-            PlayerSidePanel.None, PlayerSidePanel.Similar -> {
-                if (activeSheetTab != FullscreenV2SheetTab.Info) {
-                    drawerOpen = false
-                }
-            }
+        if (player.sidePanel == PlayerSidePanel.Queue) {
+            activeSheetTab = FullscreenV2SheetTab.Queue
+            drawerOpen = true
         }
     }
 
@@ -265,43 +255,37 @@ internal fun FullscreenV2DesktopView(
 
     fun toggleLyrics() {
         if (!lyricsButtonEnabled && !isLyricsVisible) return
-        drawerOpen = false
         val next = if (isLyricsVisible) {
             PlayerSidePanel.None
         } else {
+            drawerOpen = false
             PlayerSidePanel.Lyrics
         }
         selectSidePanelIdempotent(next)
-    }
-
-    fun toggleQueue() {
-        if (isQueueVisible) {
-            drawerOpen = false
-            selectSidePanelIdempotent(PlayerSidePanel.None)
-        } else {
-            activeSheetTab = FullscreenV2SheetTab.Queue
-            drawerOpen = true
-            selectSidePanelIdempotent(PlayerSidePanel.Queue)
-        }
-    }
-
-    fun toggleInfo() {
-        if (isInfoVisible) {
-            drawerOpen = false
-            selectSidePanelIdempotent(PlayerSidePanel.None)
-        } else {
-            activeSheetTab = FullscreenV2SheetTab.Info
-            drawerOpen = true
-            if (player.sidePanel == PlayerSidePanel.Queue) {
-                selectSidePanelIdempotent(PlayerSidePanel.None)
-            }
-        }
     }
 
     fun closeDrawer() {
         drawerOpen = false
         if (player.sidePanel == PlayerSidePanel.Queue) {
             selectSidePanelIdempotent(PlayerSidePanel.None)
+        }
+    }
+
+    fun toggleQueue() {
+        if (isQueueVisible) {
+            closeDrawer()
+        } else {
+            activeSheetTab = FullscreenV2SheetTab.Queue
+            drawerOpen = true
+        }
+    }
+
+    fun toggleInfo() {
+        if (isInfoVisible) {
+            closeDrawer()
+        } else {
+            activeSheetTab = FullscreenV2SheetTab.Info
+            drawerOpen = true
         }
     }
 
@@ -509,7 +493,6 @@ internal fun FullscreenV2DesktopView(
                 pulseSharpness = pulseSharpness,
                 beatLevelProvider = beatLevelProvider,
                 pendingSpinDir = pendingPosterSpinDir,
-                onConsumePendingSpinDir = { pendingPosterSpinDir = null },
                 isDarkStage = isDarkStage,
                 coverSize = heroCoverSize,
                 coverCornerRadius = heroCoverCorner,
@@ -695,16 +678,6 @@ internal fun FullscreenV2DesktopView(
                         availableTabs = drawerTabs,
                         onSelectTab = { selected ->
                             activeSheetTab = selected
-                            when (selected) {
-                                FullscreenV2SheetTab.Queue -> {
-                                    selectSidePanelIdempotent(PlayerSidePanel.Queue)
-                                }
-                                FullscreenV2SheetTab.Info -> {
-                                    if (player.sidePanel == PlayerSidePanel.Queue) {
-                                        selectSidePanelIdempotent(PlayerSidePanel.None)
-                                    }
-                                }
-                            }
                         },
                         likedTrackIds = likedTrackIds,
                         likedArtistIds = likedArtistIds,
@@ -988,6 +961,8 @@ internal fun FullscreenV2DesktopView(
             positionSecFlow = positionSecFlow,
             likedTrackIds = likedTrackIds,
             dislikedTrackIds = dislikedTrackIds,
+            fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+            pendingSpinDir = pendingPosterSpinDir,
             isDarkStage = isDarkStage,
             onTogglePlay = onTogglePlay,
             onPrev = {
@@ -1068,7 +1043,6 @@ private fun V2DesktopCoverHero(
     pulseSharpness: Int,
     beatLevelProvider: () -> Float,
     pendingSpinDir: MiniPlayerCoverSpinDirection?,
-    onConsumePendingSpinDir: () -> Unit,
     isDarkStage: Boolean,
     coverSize: Dp,
     coverCornerRadius: Dp,
@@ -1091,7 +1065,6 @@ private fun V2DesktopCoverHero(
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val posterSpinAnim = remember { Animatable(1f) }
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
-    val latestOnConsumePendingSpinDir by rememberUpdatedState(onConsumePendingSpinDir)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -1105,9 +1078,6 @@ private fun V2DesktopCoverHero(
             queueIds = player.queue.map { it.id },
             explicitSwipeDir = latestPendingSpinDir,
         )
-        if (latestPendingSpinDir != null) {
-            latestOnConsumePendingSpinDir()
-        }
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
         lastTrackId = newId
         lastTrackIndex = newIndex
@@ -1498,6 +1468,8 @@ private fun V2DesktopBottomDock(
     positionSecFlow: StateFlow<Float>,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
+    fullscreenCoverSpinEnabled: Boolean,
+    pendingSpinDir: MiniPlayerCoverSpinDirection?,
     isDarkStage: Boolean,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -1523,6 +1495,64 @@ private fun V2DesktopBottomDock(
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
     val canShuffle = player.queue.size > 1 && !player.isWaveQueue
+    val spinActive = fullscreenCoverSpinEnabled && !lightMode
+
+    var lastTrackId by remember { mutableStateOf(track?.id) }
+    var lastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var outgoingCover by remember { mutableStateOf(track?.cover) }
+    var incomingCover by remember { mutableStateOf(track?.cover) }
+    var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val miniSpinAnim = remember { Animatable(1f) }
+    val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
+
+    LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
+        val newId = track?.id
+        val newCover = track?.cover
+        val newIndex = player.index
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = lastTrackId,
+            nextTrackId = newId,
+            prevIndex = lastTrackIndex,
+            nextIndex = newIndex,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = latestPendingSpinDir,
+        )
+        val prevCover = if (miniSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        lastTrackId = newId
+        lastTrackIndex = newIndex
+        if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeSpinDir = dir
+            miniSpinAnim.snapTo(0f)
+            miniSpinAnim.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+            )
+            miniSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+            )
+        } else {
+            outgoingCover = newCover
+            incomingCover = newCover
+            miniSpinAnim.snapTo(1f)
+        }
+    }
+
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == lastTrackId) {
+            val latestCover = track?.cover
+            if (incomingCover != latestCover) {
+                incomingCover = latestCover
+                if (miniSpinAnim.value >= 1f) {
+                    outgoingCover = latestCover
+                }
+            }
+        }
+    }
+
+    val showMiniOutgoing by remember { derivedStateOf { miniSpinAnim.value < 0.5f } }
 
     val dockMaxWidth = 880.dp
     val dockShape = RoundedCornerShape(20.dp)
@@ -1600,12 +1630,52 @@ private fun V2DesktopBottomDock(
                                 )
                                 .padding(end = 6.dp),
                         ) {
-                            CoverImage(
-                                url = track.cover,
-                                size = 36.dp,
-                                cornerRadius = 8.dp,
-                                requestPx = 120,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .graphicsLayer {
+                                        val spinFrame = if (spinActive) {
+                                            evaluateMiniPlayerCoverSpin(miniSpinAnim.value, activeSpinDir)
+                                        } else {
+                                            null
+                                        }
+                                        rotationY = spinFrame?.rotationYDeg ?: 0f
+                                        val s = spinFrame?.scale ?: 1f
+                                        scaleX = s
+                                        scaleY = s
+                                        if (spinActive) {
+                                            cameraDistance = 8.5f * this.density
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(8.dp)),
+                            ) {
+                                if (spinActive) {
+                                    CoverImage(
+                                        url = incomingCover,
+                                        size = 36.dp,
+                                        cornerRadius = 8.dp,
+                                        requestPx = 120,
+                                        modifier = Modifier.graphicsLayer {
+                                            alpha = if (miniSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                                        },
+                                    )
+                                    if (showMiniOutgoing && outgoingCover != incomingCover) {
+                                        CoverImage(
+                                            url = outgoingCover,
+                                            size = 36.dp,
+                                            cornerRadius = 8.dp,
+                                            requestPx = 120,
+                                        )
+                                    }
+                                } else {
+                                    CoverImage(
+                                        url = track.cover,
+                                        size = 36.dp,
+                                        cornerRadius = 8.dp,
+                                        requestPx = 120,
+                                    )
+                                }
+                            }
                             Column(
                                 modifier = Modifier.weight(1f, fill = false),
                                 verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -1837,6 +1907,8 @@ private fun V2DesktopVolumeControl(
     val trackUnfilled = if (isDarkStage) Color.White.copy(alpha = 0.22f) else inkPrimary.copy(alpha = 0.18f)
     val sliderInteraction = remember { MutableInteractionSource() }
     val isHovered by sliderInteraction.collectIsHoveredAsState()
+    val currentVolume by rememberUpdatedState(volume)
+    val currentMuted by rememberUpdatedState(muted)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
     val fillColor = if (isHovered) {
         accentColor
@@ -1847,7 +1919,22 @@ private fun V2DesktopVolumeControl(
     }
 
     Row(
-        modifier = modifier,
+        modifier = modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.type == PointerEventType.Scroll) {
+                        val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                        if (dy != 0f) {
+                            event.changes.forEach { it.consume() }
+                            val base = if (currentMuted) 0f else currentVolume
+                            val delta = if (dy < 0f) 0.05f else -0.05f
+                            currentOnVolumeChange((base + delta).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
+        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

@@ -208,15 +208,9 @@ internal fun FullscreenV2MobileView(
 
     // Sync external sidePanel state with V2 sheet & lyrics overlay
     LaunchedEffect(player.sidePanel) {
-        when (player.sidePanel) {
-            PlayerSidePanel.Queue -> {
-                activeSheetTab = FullscreenV2SheetTab.Queue
-                showGlassSheet = true
-            }
-            PlayerSidePanel.Lyrics -> {
-                showGlassSheet = false
-            }
-            else -> Unit
+        if (player.sidePanel == PlayerSidePanel.Queue) {
+            activeSheetTab = FullscreenV2SheetTab.Queue
+            showGlassSheet = true
         }
     }
 
@@ -245,14 +239,6 @@ internal fun FullscreenV2MobileView(
         showSleepTimerSheet = false
         activeSheetTab = if (tab in sheetAvailableTabs) tab else sheetAvailableTabs.first()
         showGlassSheet = true
-        when (tab) {
-            FullscreenV2SheetTab.Queue -> selectSidePanelIdempotent(PlayerSidePanel.Queue)
-            FullscreenV2SheetTab.Info -> {
-                if (player.sidePanel == PlayerSidePanel.Queue) {
-                    selectSidePanelIdempotent(PlayerSidePanel.None)
-                }
-            }
-        }
     }
 
     val closeGlassSheet: () -> Unit = {
@@ -779,7 +765,6 @@ internal fun FullscreenV2MobileView(
             V2MobileFloatingDock(
                 player = player,
                 track = track,
-                nextTrack = nextTrack,
                 dominantColor = artworkState.dominantColor,
                 audioProfile = audioProfile,
                 beatLevelProvider = effectiveBeatLevelProvider,
@@ -791,7 +776,8 @@ internal fun FullscreenV2MobileView(
                 inkMuted = inkMuted,
                 isLyricsActive = lyricsOverlayActive,
                 lyricsEnabled = lyricsButtonEnabled,
-                isSheetOpen = showGlassSheet,
+                isQueueSheetOpen = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Queue,
+                isInfoSheetOpen = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Info,
                 onSeek = onSeek,
                 onTogglePlay = onTogglePlay,
                 onPrev = handleProgrammaticPrev,
@@ -858,14 +844,6 @@ internal fun FullscreenV2MobileView(
                 availableTabs = sheetAvailableTabs,
                 onSelectTab = { tab ->
                     activeSheetTab = tab
-                    when (tab) {
-                        FullscreenV2SheetTab.Queue -> selectSidePanelIdempotent(PlayerSidePanel.Queue)
-                        FullscreenV2SheetTab.Info -> {
-                            if (player.sidePanel == PlayerSidePanel.Queue) {
-                                selectSidePanelIdempotent(PlayerSidePanel.None)
-                            }
-                        }
-                    }
                 },
                 likedTrackIds = likedTrackIds,
                 likedArtistIds = likedArtistIds,
@@ -1384,7 +1362,6 @@ private fun V2TrackMetaTextBlock(
 private fun V2MobileFloatingDock(
     player: PlayerUiState,
     track: Track?,
-    nextTrack: Track?,
     dominantColor: Color,
     audioProfile: TrackAudioProfile?,
     beatLevelProvider: () -> Float,
@@ -1396,7 +1373,8 @@ private fun V2MobileFloatingDock(
     inkMuted: Color,
     isLyricsActive: Boolean,
     lyricsEnabled: Boolean,
-    isSheetOpen: Boolean,
+    isQueueSheetOpen: Boolean,
+    isInfoSheetOpen: Boolean,
     onSeek: (Float) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -1563,17 +1541,17 @@ private fun V2MobileFloatingDock(
                 )
             }
 
-            // Bottom Compact Action Row: Lyrics | Up Next Pill | Equalizer | Track Wave | Info
+            // Bottom Compact Action Row: Lyrics | Queue | Equalizer | Track Wave | Info
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 V2GlassIconButton(
                     onClick = onToggleLyrics,
                     icon = YaIconId.Lyrics,
                     contentDescription = strings.lyrics,
-                    size = 36.dp,
+                    size = 38.dp,
                     iconSize = 18.dp,
                     enabled = lyricsEnabled,
                     active = isLyricsActive,
@@ -1588,52 +1566,34 @@ private fun V2MobileFloatingDock(
                     showBackground = false,
                 )
 
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (nextTrack != null) {
-                        V2UpNextPill(
-                            nextTrack = nextTrack,
-                            onClick = onOpenQueueSheet,
-                            isDarkStage = isDarkStage,
-                            accentColor = accentColor,
-                        )
-                    } else {
-                        V2GlassPillButton(
-                            onClick = onOpenQueueSheet,
-                            isDarkStage = isDarkStage,
-                            accentColor = accentColor,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            YaIcon(icon = YaIconId.Queue, size = 15.dp, tint = inkMuted)
-                            Text(
-                                text = strings.queue,
-                                color = inkPrimary.copy(alpha = 0.88f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
+                V2GlassIconButton(
+                    onClick = onOpenQueueSheet,
+                    icon = YaIconId.Queue,
+                    contentDescription = strings.queue,
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    active = isQueueSheetOpen,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                )
 
                 V2GlassIconButton(
                     onClick = onOpenEqualizer,
-                    size = 34.dp,
+                    size = 38.dp,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     showBackground = false,
                 ) {
-                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 16.dp)
+                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 17.dp)
                 }
 
                 V2GlassIconButton(
                     onClick = onStartTrackWave,
                     icon = YaIconId.Vibe,
                     contentDescription = strings.fsV2TrackWave,
-                    size = 34.dp,
-                    iconSize = 16.dp,
+                    size = 38.dp,
+                    iconSize = 18.dp,
                     enabled = track != null,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1644,9 +1604,9 @@ private fun V2MobileFloatingDock(
                     onClick = onOpenInfoSheet,
                     icon = YaIconId.Info,
                     contentDescription = strings.fsV2TabInfo,
-                    size = 36.dp,
+                    size = 38.dp,
                     iconSize = 18.dp,
-                    active = isSheetOpen,
+                    active = isInfoSheetOpen,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     showBackground = false,

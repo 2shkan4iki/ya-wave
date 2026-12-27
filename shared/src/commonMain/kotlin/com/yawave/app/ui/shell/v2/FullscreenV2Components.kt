@@ -1170,9 +1170,9 @@ fun V2LyricsCanvas(
         val availLineWidthPx = with(density) { (maxWidth - horizontalPad * 2).toPx().coerceAtLeast(1f) }
         val lineHeightMultiplier = if (centered) 1.24f else 1.26f
         val baseFontSizeSp = if (centered) {
-            (maxWidth.value * 0.078f).coerceIn(36f, 40f)
+            (maxWidth.value * 0.095f).coerceIn(36f, 52f)
         } else {
-            (maxWidth.value * 0.066f).coerceIn(28f, 32f)
+            (maxWidth.value * 0.082f).coerceIn(32f, 44f)
         }
         val fallbackLinePx = with(density) { (baseFontSizeSp * lineHeightMultiplier).sp.toPx() }.toInt().coerceAtLeast(24)
 
@@ -1230,7 +1230,7 @@ fun V2LyricsCanvas(
                         start = horizontalPad,
                         end = horizontalPad,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(if (centered) 20.dp else 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (centered) 24.dp else 20.dp),
                     horizontalAlignment = columnAlignment,
                     modifier = Modifier
                         .fillMaxSize()

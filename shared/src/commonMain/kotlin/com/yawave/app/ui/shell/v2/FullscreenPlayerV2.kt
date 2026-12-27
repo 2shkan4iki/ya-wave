@@ -134,6 +134,7 @@ fun FullscreenPlayerV2(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    externalOverlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val lightMode = LocalLightMode.current
@@ -409,7 +410,7 @@ fun FullscreenPlayerV2(
                 onReconnectSync = onReconnectSync,
                 onOpenSyncSettings = onOpenSyncSettings,
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
-                externalOverlayOpen = showDesktopSleepTimerDialog,
+                externalOverlayOpen = showDesktopSleepTimerDialog || externalOverlayOpen,
                 modifier = Modifier.fillMaxSize(),
             )
         }
