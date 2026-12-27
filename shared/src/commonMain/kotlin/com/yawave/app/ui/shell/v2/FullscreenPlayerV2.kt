@@ -396,8 +396,7 @@ private fun V2DesktopSleepTimerOverlay(
     onDismiss: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val textPrimary = if (isDarkStage) Color.White else Color(0xFF141416)
-    val textSecondary = textPrimary.copy(alpha = 0.72f)
+    val textPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
     val presets = remember { listOf(5, 10, 15, 30, 45, 60, 90) }
     val hasActiveTimer = (remainingSec != null && remainingSec > 0) || endOfTrackActive
 
@@ -420,7 +419,7 @@ private fun V2DesktopSleepTimerOverlay(
                     indication = null,
                     onClick = {},
                 ),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(16.dp),
             isDarkStage = isDarkStage,
             highlighted = true,
             accentColor = accentColor,
@@ -443,6 +442,7 @@ private fun V2DesktopSleepTimerOverlay(
                         V2StopwatchIcon(tint = accentColor, size = 20.dp)
                         Text(
                             text = strings.sleepTimer,
+                            fontFamily = YaWaveTheme.typography.headlineFontFamily,
                             color = textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -462,6 +462,7 @@ private fun V2DesktopSleepTimerOverlay(
                 if (remainingSec != null && remainingSec > 0) {
                     Text(
                         text = formatSleepTimerCountdown(remainingSec),
+                        fontFamily = YaWaveTheme.typography.headlineFontFamily,
                         color = accentColor,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
@@ -469,6 +470,7 @@ private fun V2DesktopSleepTimerOverlay(
                 } else if (endOfTrackActive) {
                     Text(
                         text = strings.sleepTimerEndOfTrack,
+                        fontFamily = YaWaveTheme.typography.headlineFontFamily,
                         color = accentColor,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,

@@ -280,6 +280,16 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
+    fun v2SecondsToSeekFractionHandlesNormalBoundsAndInvalidDuration() {
+        assertEquals(0.5f, v2SecondsToSeekFraction(90f, 180f), 0.0001f)
+        assertEquals(0.25f, v2SecondsToSeekFraction(45f, 180f), 0.0001f)
+        assertEquals(0f, v2SecondsToSeekFraction(-10f, 180f), 0.0001f)
+        assertEquals(1f, v2SecondsToSeekFraction(240f, 180f), 0.0001f)
+        assertEquals(0f, v2SecondsToSeekFraction(45f, 0f), 0.0001f)
+        assertEquals(0f, v2SecondsToSeekFraction(45f, -30f), 0.0001f)
+    }
+
+    @Test
     fun ensureV2ReadableAccentLiftsDarkInDarkModeAndDarkensBrightInLightMode() {
         val darkAccent = Color(0xFF141B29)
         val lifted = ensureV2ReadableAccent(darkAccent, lightMode = false)

@@ -31,13 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -398,6 +395,7 @@ fun V2BackdropLayer(
 ) {
     val lightMode = LocalLightMode.current
     val isDarkTheme = YaWaveTheme.isDark
+    val colors = YaWaveTheme.colors
 
     val cinematicWeight by animateFloatAsState(
         targetValue = if (stageStyle == FullscreenV2StageStyle.Cinematic) 1f else 0f,
@@ -409,11 +407,12 @@ fun V2BackdropLayer(
         label = "v2StageStyleWeight",
     )
 
-    val baseWashTarget = remember(artworkState.dominantColor, lightMode, isDarkTheme) {
+    val darkPlayerBase = if (isDarkTheme) colors.backgroundColorPrimaryEnabledPlayer else Color(0xFF141414)
+    val baseWashTarget = remember(artworkState.dominantColor, lightMode, isDarkTheme, colors, darkPlayerBase) {
         when {
-            lightMode && !isDarkTheme -> lerp(Color(0xFFF3F4F8), artworkState.accentColor, 0.14f)
-            lightMode -> lerp(Color(0xFF101217), artworkState.dominantColor, 0.35f)
-            else -> lerp(Color(0xFF0A0B0F), artworkState.dominantColor, 0.72f)
+            lightMode && !isDarkTheme -> lerp(colors.backgroundColorPrimaryEnabledPopover, artworkState.accentColor, 0.10f)
+            lightMode -> lerp(darkPlayerBase, artworkState.dominantColor, 0.32f)
+            else -> lerp(darkPlayerBase, artworkState.dominantColor, 0.68f)
         }
     }
     val baseWashColor by animateColorAsState(
@@ -699,16 +698,22 @@ private fun V2LightModeFrostedBackdrop(
     dominantColor: Color,
     isDarkTheme: Boolean,
 ) {
+    val colors = YaWaveTheme.colors
+    val darkPopover = if (isDarkTheme) colors.backgroundColorPrimaryEnabledPopover else Color(0xFF1A1A1A)
+    val darkPlayer = if (isDarkTheme) colors.backgroundColorPrimaryEnabledPlayer else Color(0xFF141414)
+    val lightPopover = if (!isDarkTheme) colors.backgroundColorPrimaryEnabledPopover else Color(0xFFF5F5F5)
+    val lightBasic = if (!isDarkTheme) colors.backgroundColorPrimaryEnabledBasic else Color(0xFFF5F5F5)
+
     Canvas(modifier = Modifier.fillMaxSize()) {
         val topColor = if (isDarkTheme) {
-            lerp(Color(0xFF141720), dominantColor, 0.42f)
+            lerp(darkPopover, dominantColor, 0.36f)
         } else {
-            lerp(Color(0xFFF6F7FB), accentColor, 0.16f)
+            lerp(lightPopover, accentColor, 0.10f)
         }
         val bottomColor = if (isDarkTheme) {
-            Color(0xFF0C0D12)
+            darkPlayer
         } else {
-            lerp(Color(0xFFECEEF4), accentColor, 0.08f)
+            lerp(lightBasic, accentColor, 0.05f)
         }
         drawRect(
             brush = Brush.verticalGradient(
@@ -717,9 +722,9 @@ private fun V2LightModeFrostedBackdrop(
             ),
         )
         val glowColor = if (isDarkTheme) {
-            accentColor.copy(alpha = 0.16f)
+            accentColor.copy(alpha = 0.14f)
         } else {
-            accentColor.copy(alpha = 0.18f)
+            accentColor.copy(alpha = 0.14f)
         }
         drawCircle(
             brush = Brush.radialGradient(
@@ -735,8 +740,9 @@ private fun V2LightModeFrostedBackdrop(
 }
 
 /**
- * Reactive multi-ring radial halo + crisp animated beat-phase shimmer arc drawn behind
- * the floating cover hero when [fxMode] is [FullscreenV2FxMode.Stage].
+ * Refined, soft cover-colored radial ambient aura breathing gently behind
+ * the floating cover hero when [fxMode] is [FullscreenV2FxMode.Stage],
+ * extending [BeatAuraCanvas] seamlessly without visual clutter.
  * Reads [beatLevelProvider] and [DjTelemetryBus.beatPhase01] strictly in draw scope.
  */
 @Composable
@@ -752,7 +758,7 @@ fun V2StageAudioHalo(
     if (lightMode || fxMode != FullscreenV2FxMode.Stage) return
 
     val primaryTarget = auraColors?.primary ?: fallbackAccent
-    val secondaryTarget = auraColors?.secondary ?: lerp(primaryTarget, Color.White, 0.35f)
+    val secondaryTarget = auraColors?.secondary ?: lerp(primaryTarget, Color.White, 0.25f)
     val primaryColor by animateColorAsState(
         targetValue = primaryTarget,
         animationSpec = tween(durationMillis = 520),
@@ -780,63 +786,25 @@ fun V2StageAudioHalo(
             isPlaying = isPlaying,
             lightMode = lightMode,
         )
-        val effectiveAlpha = (haloAlpha * presence).coerceIn(0f, 0.85f)
+        // Refined ambient aura peaking softly at alpha <= 0.35f on beats
+        val effectiveAlpha = (haloAlpha * presence * 0.44f).coerceIn(0f, 0.35f)
         if (effectiveAlpha <= 0.005f) return@Canvas
 
         val center = Offset(size.width * 0.5f, size.height * 0.5f)
         val baseRadius = min(size.width, size.height) * 0.5f
         val outerRadius = baseRadius * haloScale
-        val innerRadius = baseRadius * (0.86f + beat * 0.06f)
 
-        // Outer soft bloom halo
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to primaryColor.copy(alpha = 0f),
-                0.62f to primaryColor.copy(alpha = effectiveAlpha * 0.32f),
-                0.82f to secondaryColor.copy(alpha = effectiveAlpha * 0.24f),
+                0.00f to primaryColor.copy(alpha = effectiveAlpha),
+                0.42f to primaryColor.copy(alpha = effectiveAlpha * 0.72f),
+                0.72f to secondaryColor.copy(alpha = effectiveAlpha * 0.32f),
                 1.00f to Color.Transparent,
                 center = center,
                 radius = outerRadius.coerceAtLeast(1f),
             ),
             radius = outerRadius,
             center = center,
-        )
-
-        // Crisp concentric reactive rings
-        val ringStrokePx = (1.5f + beat * 1.5f).dp.toPx()
-        drawCircle(
-            color = primaryColor.copy(alpha = (effectiveAlpha * 0.42f).coerceIn(0f, 1f)),
-            radius = innerRadius,
-            center = center,
-            style = Stroke(width = ringStrokePx),
-        )
-        drawCircle(
-            color = secondaryColor.copy(alpha = (effectiveAlpha * 0.22f).coerceIn(0f, 1f)),
-            radius = innerRadius * 1.07f,
-            center = center,
-            style = Stroke(width = 1.dp.toPx()),
-        )
-
-        // Animated beat-phase shimmer arc
-        val sweepDeg = 72f + beat * 56f
-        val startAngleDeg = (beatPhase * 360f) - 90f
-        val arcRadius = innerRadius * 1.025f
-        val topLeft = Offset(center.x - arcRadius, center.y - arcRadius)
-        val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
-        drawArc(
-            brush = Brush.sweepGradient(
-                0.0f to primaryColor.copy(alpha = 0.05f),
-                0.35f to lerp(primaryColor, Color.White, 0.45f).copy(alpha = (effectiveAlpha * 0.85f).coerceIn(0f, 1f)),
-                0.70f to secondaryColor.copy(alpha = (effectiveAlpha * 0.55f).coerceIn(0f, 1f)),
-                1.0f to primaryColor.copy(alpha = 0.05f),
-                center = center,
-            ),
-            startAngle = startAngleDeg,
-            sweepAngle = sweepDeg,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = (2.2f + beat * 1.4f).dp.toPx(), cap = StrokeCap.Round),
         )
     }
 }

@@ -239,12 +239,16 @@ fun computeV2StageLyricScale(
     return 1f + beatLevel.coerceIn(0f, 1f) * 0.032f
 }
 
+/** Converts a target playback position in seconds into a clamped `[0f, 1f]` seek fraction for `AppStore.seekTo`. */
+fun v2SecondsToSeekFraction(targetSec: Float, durationSec: Float): Float =
+    if (durationSec > 0f) (targetSec / durationSec).coerceIn(0f, 1f) else 0f
+
 /**
  * Ensures accent color has clear legibility on dark glass surfaces.
  */
 fun ensureV2ReadableAccent(accent: Color, lightMode: Boolean): Color {
     if (lightMode) {
-        return if (accent.luminance() > 0.58f) lerp(accent, Color(0xFF1D1D1F), 0.35f) else accent
+        return if (accent.luminance() > 0.58f) lerp(accent, Color(0xFF1A1A1A), 0.35f) else accent
     }
     return if (accent.luminance() < 0.38f) lerp(accent, Color.White, 0.55f) else accent
 }

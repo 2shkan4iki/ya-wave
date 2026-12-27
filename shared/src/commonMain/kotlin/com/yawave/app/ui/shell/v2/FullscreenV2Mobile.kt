@@ -62,13 +62,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -185,8 +183,13 @@ internal fun FullscreenV2MobileView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     val isDarkStage = artworkState.isDarkBackdrop || settings.stageStyle == FullscreenV2StageStyle.Cinematic
     val accentColor = artworkState.readableAccent
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.68f else 0.58f)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.68f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
+    val onSeekSec: (Float) -> Unit = { targetSec ->
+        if (player.durationSec > 0f) {
+            onSeek(v2SecondsToSeekFraction(targetSec, player.durationSec))
+        }
+    }
 
     // Overlay & sheet states
     var showStudioPopover by remember { mutableStateOf(false) }
@@ -597,7 +600,7 @@ internal fun FullscreenV2MobileView(
                                 Text(
                                     text = player.formatLabel,
                                     color = inkPrimary.copy(alpha = 0.86f),
-                                    fontSize = 11.sp,
+                                    fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -621,7 +624,7 @@ internal fun FullscreenV2MobileView(
                         Text(
                             text = strings.fsV2StudioTitle,
                             color = inkPrimary.copy(alpha = 0.92f),
-                            fontSize = 11.sp,
+                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -743,7 +746,7 @@ internal fun FullscreenV2MobileView(
                             beatLevelProvider = beatLevelProvider,
                             isDarkStage = isDarkStage,
                             positionSecFlow = positionSecFlow,
-                            onSeekSec = onSeek,
+                            onSeekSec = onSeekSec,
                             swipeModifier = sharedInteractiveSwipeModifier,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -904,7 +907,7 @@ internal fun FullscreenV2MobileView(
                     onSelectQueueIndex(idx)
                     closeGlassSheet()
                 },
-                onSeekSec = onSeek,
+                onSeekSec = onSeekSec,
                 onStartTrackWave = { t ->
                     onStartTrackWave(t)
                     closeGlassSheet()
@@ -1045,7 +1048,7 @@ private fun V2MobileHeroStage(
                         cameraDistance = 12f * this.density
                         alpha = if (slot.visible) slot.alpha else 0f
                         val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = if (isCinematic) maxOf(18f, swipeCorner) else maxOf(22f, swipeCorner)
+                        val cornerDp = maxOf(16f, swipeCorner)
                         shape = RoundedCornerShape(cornerDp.dp)
                         clip = true
                     },
@@ -1093,16 +1096,11 @@ private fun V2MobileHeroStage(
                             cameraDistance = 12f * this.density
                             alpha = slot.alpha
                             val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                            val cornerDp = maxOf(22f, swipeCorner)
+                            val cornerDp = maxOf(16f, swipeCorner)
                             shape = RoundedCornerShape(cornerDp.dp)
                             clip = true
                             shadowElevation = 18.dp.toPx()
-                        }
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(22.dp),
-                        ),
+                        },
                 ) {
                     V2HeroCoverCard(
                         bitmap = heroBitmap,
@@ -1162,7 +1160,7 @@ private fun V2MobileHeroStage(
                         cameraDistance = 12f * this.density
                         alpha = if (slot.visible) slot.alpha else 0f
                         val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = if (isCinematic) maxOf(18f, swipeCorner) else maxOf(22f, swipeCorner)
+                        val cornerDp = maxOf(16f, swipeCorner)
                         shape = RoundedCornerShape(cornerDp.dp)
                         clip = true
                     },
@@ -1389,6 +1387,7 @@ private fun V2MobileTrackMetadataRow(
                     active = isDisliked,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
+                    showBackground = false,
                 )
                 V2GlassIconButton(
                     onClick = { track?.let(onShareTrack) },
@@ -1399,6 +1398,7 @@ private fun V2MobileTrackMetadataRow(
                     enabled = track != null,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
+                    showBackground = false,
                 )
             }
 
@@ -1413,6 +1413,7 @@ private fun V2MobileTrackMetadataRow(
                 isDarkStage = isDarkStage,
                 accentColor = accentColor,
                 tint = if (isLiked) Color(0xFFFF3B30) else inkPrimary.copy(alpha = 0.90f),
+                showBackground = false,
             )
         }
     }
@@ -1521,9 +1522,12 @@ private fun V2MobileFloatingDock(
     onShareTrack: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val dockShape = RoundedCornerShape(28.dp)
+    val dockShape = RoundedCornerShape(20.dp)
     val density = settings.dockDensity
     val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
+    val dockSurfaceBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
+        alpha = if (isDarkStage) 0.78f else 0.90f,
+    )
 
     V2GlassSurface(
         shape = dockShape,
@@ -1533,7 +1537,7 @@ private fun V2MobileFloatingDock(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                color = if (isDarkStage) Color(0x88101218) else Color(0xB8FFFFFF),
+                color = dockSurfaceBg,
                 shape = dockShape,
             )
             .animateContentSize(
@@ -1581,6 +1585,7 @@ private fun V2MobileFloatingDock(
                         active = player.shuffle,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
+                        showBackground = false,
                     )
                 }
 
@@ -1593,6 +1598,7 @@ private fun V2MobileFloatingDock(
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     tint = inkPrimary,
+                    showBackground = false,
                 )
 
                 // Prominent Play / Pause button
@@ -1603,6 +1609,8 @@ private fun V2MobileFloatingDock(
                     animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
                     label = "v2MobilePlayScale",
                 )
+                val playBg = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
+                val onPlayTint = YaWaveTheme.colors.controlsColorPrimaryOnDefaultEnabled
                 Box(
                     modifier = Modifier
                         .size(if (density == FullscreenV2DockDensity.Minimal) 62.dp else 64.dp)
@@ -1610,9 +1618,8 @@ private fun V2MobileFloatingDock(
                             scaleX = playScale
                             scaleY = playScale
                         }
-                        .shadow(14.dp, CircleShape, ambientColor = accentColor, spotColor = accentColor)
                         .clip(CircleShape)
-                        .background(accentColor, CircleShape)
+                        .background(playBg, CircleShape)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(
                             interactionSource = playInteraction,
@@ -1621,7 +1628,6 @@ private fun V2MobileFloatingDock(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val onPlayTint = if (accentColor.luminanceForOnColor() > 0.55f) Color(0xFF141519) else Color.White
                     AnimatedContent(
                         targetState = player.isPlaying,
                         transitionSpec = {
@@ -1647,6 +1653,7 @@ private fun V2MobileFloatingDock(
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     tint = inkPrimary,
+                    showBackground = false,
                 )
 
                 if (density != FullscreenV2DockDensity.Minimal) {
@@ -1659,6 +1666,7 @@ private fun V2MobileFloatingDock(
                         active = player.repeatMode != RepeatMode.Off,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
+                        showBackground = false,
                     )
                 }
             }
@@ -1742,7 +1750,7 @@ private fun V2MobileFloatingDock(
                         Text(
                             text = strings.equalizer,
                             color = inkPrimary.copy(alpha = 0.90f),
-                            fontSize = 11.sp,
+                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -1770,7 +1778,7 @@ private fun V2MobileFloatingDock(
                         Text(
                             text = sleepTimerLabel,
                             color = if (isSleepTimerActive) accentColor else inkPrimary.copy(alpha = 0.90f),
-                            fontSize = 11.sp,
+                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1788,7 +1796,7 @@ private fun V2MobileFloatingDock(
                         Text(
                             text = strings.fsV2TrackWave,
                             color = inkPrimary.copy(alpha = 0.92f),
-                            fontSize = 11.sp,
+                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -1805,7 +1813,7 @@ private fun V2MobileFloatingDock(
                         Text(
                             text = strings.share,
                             color = inkPrimary.copy(alpha = 0.90f),
-                            fontSize = 11.sp,
+                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -1815,9 +1823,6 @@ private fun V2MobileFloatingDock(
         }
     }
 }
-
-private fun Color.luminanceForOnColor(): Float =
-    0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 // ---------------------------------------------------------------------------
 // Frosted-Glass Bottom Sheet (V2MobileGlassSheet)
@@ -1876,12 +1881,10 @@ private fun V2MobileGlassSheet(
                         translationY = dragOffsetY.value.coerceAtLeast(0f)
                     },
             ) {
-                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                val sheetBg = if (isDarkStage) {
-                    lerp(Color(0xEE12141B), accentColor, 0.08f)
-                } else {
-                    Color(0xF5F6F7FB)
-                }
+                val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                val sheetBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
+                    alpha = if (isDarkStage) 0.92f else 0.90f,
+                )
                 val borderBrush = Brush.verticalGradient(
                     listOf(
                         if (isDarkStage) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.12f),
@@ -2040,8 +2043,8 @@ private fun V2MobileSleepTimerSheet(
     onDismiss: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.66f else 0.56f)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.66f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
     val isActive = endOfTrackActive || remainingSec != null
 
     AnimatedVisibility(
@@ -2072,12 +2075,10 @@ private fun V2MobileSleepTimerSheet(
                         exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it },
                     ),
             ) {
-                val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                val sheetBg = if (isDarkStage) {
-                    lerp(Color(0xF013151D), accentColor, 0.08f)
-                } else {
-                    Color(0xF5F6F7FB)
-                }
+                val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                val sheetBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
+                    alpha = if (isDarkStage) 0.92f else 0.90f,
+                )
 
                 Column(
                     modifier = Modifier
@@ -2110,6 +2111,7 @@ private fun V2MobileSleepTimerSheet(
                             V2StopwatchIcon(tint = accentColor, size = 20.dp)
                             Text(
                                 text = strings.sleepTimer,
+                                fontFamily = YaWaveTheme.typography.headlineFontFamily,
                                 color = inkPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
@@ -2154,6 +2156,7 @@ private fun V2MobileSleepTimerSheet(
                             ) {
                                 Text(
                                     text = activeText,
+                                    fontFamily = YaWaveTheme.typography.headlineFontFamily,
                                     color = accentColor,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,

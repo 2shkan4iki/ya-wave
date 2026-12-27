@@ -2,10 +2,8 @@ package com.yawave.app.ui.shell.v2
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -122,52 +120,83 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
-// 1. Frosted-Glass Primitives
+// 1. Native Matte-Translucent Primitives
 // ---------------------------------------------------------------------------
 
+@Composable
+private fun v2PopoverSurfaceBase(isDarkStage: Boolean): Color {
+    val colors = YaWaveTheme.colors
+    return if (isDarkStage) {
+        if (YaWaveTheme.isDark) colors.backgroundColorPrimaryEnabledPopover else Color(0xFF1A1A1A)
+    } else {
+        if (!YaWaveTheme.isDark) colors.backgroundColorPrimaryEnabledPopover else Color(0xFFF5F5F5)
+    }
+}
+
+@Composable
+private fun v2PrimaryInk(isDarkStage: Boolean): Color {
+    val colors = YaWaveTheme.colors
+    return if (isDarkStage) {
+        Color.White
+    } else if (!YaWaveTheme.isDark) {
+        colors.controlsColorPrimaryTextEnabledVariant
+    } else {
+        Color(0xFF1A1A1A)
+    }
+}
+
+@Composable
+private fun v2MutedInk(isDarkStage: Boolean): Color {
+    val colors = YaWaveTheme.colors
+    return if (isDarkStage) {
+        Color.White.copy(alpha = 0.62f)
+    } else if (!YaWaveTheme.isDark) {
+        colors.controlsColorPrimaryTextEnabled
+    } else {
+        Color(0xFF666666)
+    }
+}
+
 /**
- * Adaptive frosted-glass container with a 1dp vertical highlight gradient border
- * (brighter at top edge for tactile glass depth).
+ * Adaptive matte-translucent neutral charcoal surface matching native `ya-wave` styling,
+ * with a quiet flat 1dp hairline border.
  */
 @Composable
 fun V2GlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(YaWaveTheme.sizes.radiusSizeXl),
     isDarkStage: Boolean = true,
     highlighted: Boolean = false,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedAccent = accentColor
+    val base = v2PopoverSurfaceBase(isDarkStage)
     val fillColor = when {
-        highlighted && isDarkStage -> lerp(Color.White.copy(alpha = 0.14f), accentColor.copy(alpha = 0.28f), 0.55f)
-        highlighted -> lerp(Color.Black.copy(alpha = 0.08f), accentColor.copy(alpha = 0.20f), 0.55f)
-        isDarkStage -> Color.White.copy(alpha = 0.11f)
-        else -> Color.Black.copy(alpha = 0.06f)
+        highlighted && isDarkStage -> base.copy(alpha = 0.86f)
+        highlighted -> base.copy(alpha = 0.94f)
+        isDarkStage -> base.copy(alpha = 0.80f)
+        else -> base.copy(alpha = 0.90f)
     }
-    val borderBrush = remember(isDarkStage, highlighted, accentColor) {
-        if (isDarkStage) {
-            val top = if (highlighted) accentColor.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.26f)
-            val bot = if (highlighted) accentColor.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f)
-            Brush.verticalGradient(listOf(top, bot))
-        } else {
-            val top = if (highlighted) accentColor.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.14f)
-            val bot = if (highlighted) accentColor.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.04f)
-            Brush.verticalGradient(listOf(top, bot))
-        }
+    val borderColor = if (isDarkStage) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
     }
     Box(
         modifier = modifier
             .clip(shape)
             .background(fillColor)
-            .border(width = 1.dp, brush = borderBrush, shape = shape),
+            .border(width = 1.dp, color = borderColor, shape = shape),
         contentAlignment = contentAlignment,
         content = content,
     )
 }
 
 /**
- * Frosted-glass capsule button with press-scale spring (`0.94f`) and hover highlight.
+ * Flat borderless translucent capsule button with subtle hover lift and crisp press scale (`0.95f`).
  */
 @Composable
 fun V2GlassPillButton(
@@ -180,32 +209,38 @@ fun V2GlassPillButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedAccent = accentColor
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isHovered by interactionSource.collectIsHoveredAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "v2PillScale",
     )
-    val hoverOverlayAlpha by animateFloatAsState(
-        targetValue = if (isHovered && enabled) 0.08f else 0f,
+    val hoverBoost by animateFloatAsState(
+        targetValue = if (isHovered && enabled) 0.05f else 0f,
         animationSpec = tween(durationMillis = 140),
         label = "v2PillHover",
     )
+    val baseAlpha = if (isDarkStage) {
+        if (active) 0.16f else 0.08f
+    } else {
+        if (active) 0.11f else 0.06f
+    }
+    val fillColor = (if (isDarkStage) Color.White else Color.Black).copy(alpha = baseAlpha + hoverBoost)
     val shape = RoundedCornerShape(999.dp)
 
-    V2GlassSurface(
-        shape = shape,
-        isDarkStage = isDarkStage,
-        highlighted = active,
-        accentColor = accentColor,
+    Box(
         modifier = modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.45f
             }
+            .clip(shape)
+            .background(fillColor)
             .hoverable(interactionSource)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .clickable(
@@ -214,14 +249,8 @@ fun V2GlassPillButton(
                 enabled = enabled,
                 onClick = onClick,
             ),
+        contentAlignment = Alignment.Center,
     ) {
-        if (hoverOverlayAlpha > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background((if (isDarkStage) Color.White else Color.Black).copy(alpha = hoverOverlayAlpha)),
-            )
-        }
         Row(
             modifier = Modifier.padding(contentPadding),
             verticalAlignment = Alignment.CenterVertically,
@@ -232,7 +261,8 @@ fun V2GlassPillButton(
 }
 
 /**
- * Circular frosted-glass icon button using [YaIconId] with press-scale spring (`0.94f`).
+ * Circular flat icon button using [YaIconId] with crisp press scale (`0.95f`) and no border.
+ * Set [showBackground] to `false` for dock transport icons with transparent idle fill.
  */
 @Composable
 fun V2GlassIconButton(
@@ -251,8 +281,9 @@ fun V2GlassIconButton(
     } else if (isDarkStage) {
         Color.White.copy(alpha = 0.92f)
     } else {
-        Color(0xFF1D1D1F)
+        v2PrimaryInk(isDarkStage = false)
     },
+    showBackground: Boolean = true,
 ) {
     V2GlassIconButton(
         onClick = onClick,
@@ -262,6 +293,7 @@ fun V2GlassIconButton(
         active = active,
         isDarkStage = isDarkStage,
         accentColor = accentColor,
+        showBackground = showBackground,
     ) {
         YaIcon(
             icon = icon,
@@ -273,7 +305,8 @@ fun V2GlassIconButton(
 }
 
 /**
- * Slot-based circular frosted-glass icon button for custom vector icons.
+ * Slot-based circular flat icon button for custom vector icons.
+ * Set [showBackground] to `false` for dock transport icons with transparent idle fill.
  */
 @Composable
 fun V2GlassIconButton(
@@ -284,27 +317,56 @@ fun V2GlassIconButton(
     active: Boolean = false,
     isDarkStage: Boolean = true,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
+    showBackground: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedAccent = accentColor
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isHovered by interactionSource.collectIsHoveredAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "v2IconBtnScale",
     )
-    val hoverOverlayAlpha by animateFloatAsState(
-        targetValue = if (isHovered && enabled) 0.09f else 0f,
+    val engaged = (isHovered || isPressed) && enabled
+    val targetBg = if (showBackground) {
+        if (isDarkStage) {
+            when {
+                engaged -> Color.White.copy(alpha = if (active) 0.20f else 0.16f)
+                active -> Color.White.copy(alpha = 0.16f)
+                else -> Color.White.copy(alpha = 0.10f)
+            }
+        } else {
+            when {
+                engaged -> Color.Black.copy(alpha = if (active) 0.15f else 0.12f)
+                active -> Color.Black.copy(alpha = 0.11f)
+                else -> Color.Black.copy(alpha = 0.07f)
+            }
+        }
+    } else {
+        if (isDarkStage) {
+            when {
+                engaged -> Color.White.copy(alpha = 0.12f)
+                active -> Color.White.copy(alpha = 0.08f)
+                else -> Color.Transparent
+            }
+        } else {
+            when {
+                engaged -> Color.Black.copy(alpha = 0.08f)
+                active -> Color.Black.copy(alpha = 0.05f)
+                else -> Color.Transparent
+            }
+        }
+    }
+    val bgColor by animateColorAsState(
+        targetValue = targetBg,
         animationSpec = tween(durationMillis = 140),
-        label = "v2IconBtnHover",
+        label = "v2IconBtnBg",
     )
 
-    V2GlassSurface(
-        shape = CircleShape,
-        isDarkStage = isDarkStage,
-        highlighted = active,
-        accentColor = accentColor,
+    Box(
         modifier = modifier
             .size(size)
             .graphicsLayer {
@@ -312,6 +374,8 @@ fun V2GlassIconButton(
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.42f
             }
+            .clip(CircleShape)
+            .background(bgColor)
             .hoverable(interactionSource)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .clickable(
@@ -320,16 +384,9 @@ fun V2GlassIconButton(
                 enabled = enabled,
                 onClick = onClick,
             ),
-    ) {
-        if (hoverOverlayAlpha > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background((if (isDarkStage) Color.White else Color.Black).copy(alpha = hoverOverlayAlpha)),
-            )
-        }
-        content()
-    }
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -338,11 +395,15 @@ fun V2GlassIconButton(
 
 /**
  * Adaptive V2 seekbar:
- * - [FullscreenV2FxMode.Calm]: sleek minimal capsule track (`4.dp` -> `8.dp` on hover/drag)
- *   with glowing accent fill, hover/drag thumb dot, and DJ transition marker dot.
+ * - [FullscreenV2FxMode.Calm]: sleek minimal capsule track (`4.dp` -> `6.dp` on hover/drag)
+ *   matching native `FullscreenSeekBar`, with clean matte fill transitioning to [accentColor]
+ *   on hover/scrub, hover/drag thumb dot, and crisp DJ transition cue tick.
  * - [FullscreenV2FxMode.Wave] & [FullscreenV2FxMode.Stage]: interactive [barCount]-bar
- *   waveform sampled from [TrackAudioProfile] via [sampleV2WaveformBars], with floating
- *   frosted time preview pill during scrub and vertical DJ transition cue line.
+ *   waveform sampled from [TrackAudioProfile] via [sampleV2WaveformBars], with matte played
+ *   bars, subtle [accentColor] playhead accent, floating matte time preview bubble during scrub,
+ *   and vertical DJ transition cue tick.
+ *
+ * @param onSeek Callback receiving the committed seek fraction in `[0f, 1f]` (for `AppStore.seekTo`).
  */
 @Composable
 fun V2WaveformSeekBar(
@@ -355,13 +416,14 @@ fun V2WaveformSeekBar(
     transitionStartFraction: Float? = null,
     isPlaying: Boolean = false,
     beatLevel: Float = 0f,
-    onSeek: (Float) -> Unit,
+    onSeek: (fraction: Float) -> Unit,
     modifier: Modifier = Modifier,
     barCount: Int = 56,
     isDarkStage: Boolean = true,
     showRemainingTime: Boolean = true,
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
+    val typo = YaWaveTheme.typography
     val safeDuration = durationSec.coerceAtLeast(0f)
     val liveFraction = if (safeDuration > 0f) (positionSec / safeDuration).coerceIn(0f, 1f) else 0f
 
@@ -372,7 +434,6 @@ fun V2WaveformSeekBar(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentSafeDuration by rememberUpdatedState(safeDuration)
 
     val displayFraction = if (isScrubbing) scrubFraction else liveFraction
     val displaySec = displayFraction * safeDuration
@@ -387,20 +448,31 @@ fun V2WaveformSeekBar(
     }
 
     val isWaveform = fxMode != FullscreenV2FxMode.Calm
+    val isEngaged = isHovered || isScrubbing
     val capsuleHeight by animateDpAsState(
-        targetValue = if (isHovered || isScrubbing) 8.dp else 4.dp,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        targetValue = if (isEngaged) 6.dp else 4.dp,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "v2CapsuleHeight",
     )
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (isHovered || isScrubbing) 1f else 0f,
+        targetValue = if (isEngaged) 1f else 0f,
         animationSpec = tween(durationMillis = 140),
         label = "v2ThumbAlpha",
     )
 
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.66f else 0.58f)
-    val trackUnplayedColor = inkPrimary.copy(alpha = if (isDarkStage) 0.24f else 0.18f)
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
+    val calmTrackColor = if (isDarkStage) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
+    val waveUnplayedColor = if (isDarkStage) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
+    val wavePlayedColor = if (isDarkStage) Color.White.copy(alpha = 0.88f) else inkPrimary.copy(alpha = 0.85f)
+    val calmIdleFillColor = if (isDarkStage) Color.White.copy(alpha = 0.85f) else inkPrimary.copy(alpha = 0.85f)
+    val calmFillColor by animateColorAsState(
+        targetValue = if (isEngaged) accentColor else calmIdleFillColor,
+        animationSpec = tween(durationMillis = 140),
+        label = "v2CalmFillColor",
+    )
+    val bubbleFill = v2PopoverSurfaceBase(isDarkStage).copy(alpha = 0.92f)
+    val bubbleBorder = if (isDarkStage) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
     val density = LocalDensity.current
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -435,8 +507,7 @@ fun V2WaveformSeekBar(
                         } finally {
                             isScrubbing = false
                         }
-                        val targetSec = scrubFraction * currentSafeDuration
-                        currentOnSeek(targetSec)
+                        currentOnSeek(scrubFraction.coerceIn(0f, 1f))
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -473,9 +544,10 @@ fun V2WaveformSeekBar(
                         val top = (h - barH) * 0.5f
                         val isPlayed = barCenterX <= playheadX
                         val barColor = when {
-                            i == activeBarIndex && isScrubbing -> lerp(accentColor, Color.White, 0.35f)
-                            isPlayed -> accentColor
-                            else -> trackUnplayedColor
+                            i == activeBarIndex -> accentColor
+                            isPlayed && isEngaged -> lerp(wavePlayedColor, accentColor, 0.35f)
+                            isPlayed -> wavePlayedColor
+                            else -> waveUnplayedColor
                         }
                         drawRoundRect(
                             color = barColor,
@@ -485,22 +557,23 @@ fun V2WaveformSeekBar(
                         )
                     }
 
-                    // DJ transition vertical cue line
+                    // DJ transition vertical cue tick (dark halo + crisp white tick)
                     val cueFrac = transitionStartFraction?.takeIf { it.isFinite() && it in 0.01f..0.99f }
                     if (cueFrac != null) {
-                        val cueX = w * cueFrac
-                        val cueColor = lerp(accentColor, Color.White, 0.45f)
+                        val cueX = (w * cueFrac).coerceIn(2.dp.toPx(), (w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
                         drawLine(
-                            color = cueColor.copy(alpha = 0.85f),
-                            start = Offset(cueX, 0f),
-                            end = Offset(cueX, h),
-                            strokeWidth = 1.6.dp.toPx(),
+                            color = Color.Black.copy(alpha = 0.45f),
+                            start = Offset(cueX, 1.dp.toPx()),
+                            end = Offset(cueX, h - 1.dp.toPx()),
+                            strokeWidth = 3.5.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
-                        drawCircle(
-                            color = cueColor,
-                            radius = 2.6.dp.toPx(),
-                            center = Offset(cueX, 2.dp.toPx()),
+                        drawLine(
+                            color = if (isDarkStage) Color.White.copy(alpha = 0.92f) else inkPrimary.copy(alpha = 0.92f),
+                            start = Offset(cueX, 1.dp.toPx()),
+                            end = Offset(cueX, h - 1.dp.toPx()),
+                            strokeWidth = 1.5.dp.toPx(),
+                            cap = StrokeCap.Round,
                         )
                     }
                 }
@@ -514,77 +587,79 @@ fun V2WaveformSeekBar(
 
                     // Background track
                     drawRoundRect(
-                        color = trackUnplayedColor,
+                        color = calmTrackColor,
                         topLeft = Offset(0f, cy - halfH),
                         size = Size(w, trackH),
                         cornerRadius = corner,
                     )
 
-                    // Active glowing fill
+                    // Clean matte fill (transitions to accent on hover/scrub, no fuzzy bloom glow)
                     val activeW = (w * displayFraction).coerceIn(0f, w)
                     if (activeW > 0.5f) {
                         drawRoundRect(
-                            color = accentColor.copy(alpha = 0.28f),
-                            topLeft = Offset(0f, cy - halfH - 2.dp.toPx()),
-                            size = Size(activeW, trackH + 4.dp.toPx()),
-                            cornerRadius = CornerRadius(halfH + 2.dp.toPx(), halfH + 2.dp.toPx()),
-                        )
-                        drawRoundRect(
-                            color = accentColor,
+                            color = calmFillColor,
                             topLeft = Offset(0f, cy - halfH),
                             size = Size(activeW, trackH),
                             cornerRadius = corner,
                         )
                     }
 
-                    // DJ transition marker dot
+                    // DJ transition cue (dark halo + crisp white vertical tick)
                     val cueFrac = transitionStartFraction?.takeIf { it.isFinite() && it in 0.01f..0.99f }
                     if (cueFrac != null) {
-                        drawCircle(
-                            color = lerp(accentColor, Color.White, 0.55f),
-                            radius = (trackH * 0.58f).coerceAtLeast(3.dp.toPx()),
-                            center = Offset(w * cueFrac, cy),
+                        val cueX = (w * cueFrac).coerceIn(2.dp.toPx(), (w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                        val halfTick = 5.dp.toPx()
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            start = Offset(cueX, cy - halfTick),
+                            end = Offset(cueX, cy + halfTick),
+                            strokeWidth = 3.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = if (isDarkStage) Color.White.copy(alpha = 0.92f) else inkPrimary.copy(alpha = 0.92f),
+                            start = Offset(cueX, cy - halfTick),
+                            end = Offset(cueX, cy + halfTick),
+                            strokeWidth = 1.5.dp.toPx(),
+                            cap = StrokeCap.Round,
                         )
                     }
 
                     // Thumb dot on hover/drag
                     if (thumbAlpha > 0.01f) {
-                        val thumbColor = if (isDarkStage) Color.White else Color(0xFF141416)
+                        val thumbColor = if (isDarkStage) Color.White else inkPrimary
                         drawCircle(
                             color = thumbColor.copy(alpha = thumbAlpha),
-                            radius = 6.dp.toPx(),
-                            center = Offset(activeW.coerceIn(6.dp.toPx(), (w - 6.dp.toPx()).coerceAtLeast(6.dp.toPx())), cy),
+                            radius = 5.5.dp.toPx(),
+                            center = Offset(activeW.coerceIn(5.5.dp.toPx(), (w - 5.5.dp.toPx()).coerceAtLeast(5.5.dp.toPx())), cy),
                         )
                     }
                 }
             }
 
-            // Floating frosted time preview pill above cursor/finger while scrubbing
+            // Floating matte time preview bubble above cursor/finger while scrubbing
             if (isScrubbing && trackWidthPx > 0) {
                 val pillHalfWidthPx = with(density) { 28.dp.toPx() }
                 val rawX = trackWidthPx * scrubFraction
                 val clampedX = (rawX - pillHalfWidthPx).coerceIn(0f, (trackWidthPx - pillHalfWidthPx * 2f).coerceAtLeast(0f))
                 val liftPx = with(density) { (if (isWaveform) -36.dp else -28.dp).toPx() }
+                val bubbleShape = RoundedCornerShape(999.dp)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .offset { IntOffset(clampedX.roundToInt(), liftPx.roundToInt()) },
+                        .offset { IntOffset(clampedX.roundToInt(), liftPx.roundToInt()) }
+                        .clip(bubbleShape)
+                        .background(bubbleFill)
+                        .border(width = 1.dp, color = bubbleBorder, shape = bubbleShape),
                 ) {
-                    V2GlassSurface(
-                        shape = RoundedCornerShape(999.dp),
-                        isDarkStage = isDarkStage,
-                        highlighted = true,
-                        accentColor = accentColor,
-                    ) {
-                        Text(
-                            text = Fmt.mmss(displaySec),
-                            color = inkPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
+                    Text(
+                        text = Fmt.mmss(displaySec),
+                        color = inkPrimary,
+                        fontSize = typo.fontSizeLabelXs,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
                 }
             }
         }
@@ -598,7 +673,7 @@ fun V2WaveformSeekBar(
             Text(
                 text = Fmt.mmss(displaySec),
                 color = inkMuted,
-                fontSize = 11.sp,
+                fontSize = typo.fontSizeLabelXs,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
@@ -609,7 +684,7 @@ fun V2WaveformSeekBar(
                     Fmt.mmss(safeDuration)
                 },
                 color = inkMuted,
-                fontSize = 11.sp,
+                fontSize = typo.fontSizeLabelXs,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
@@ -622,7 +697,7 @@ fun V2WaveformSeekBar(
 // ---------------------------------------------------------------------------
 
 /**
- * Frosted glass customization popover with segmented pills for all 5 V2 settings.
+ * Matte-translucent customization popover with segmented pills for all 5 V2 settings.
  */
 @Composable
 fun V2StudioCustomizationPopover(
@@ -634,19 +709,19 @@ fun V2StudioCustomizationPopover(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val popoverShape = RoundedCornerShape(16.dp)
+    val popoverBg = v2PopoverSurfaceBase(isDarkStage).copy(alpha = 0.94f)
+    val borderColor = if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
-    V2GlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        isDarkStage = isDarkStage,
-        accentColor = accentColor,
-        contentAlignment = Alignment.TopStart,
+    Box(
         modifier = modifier
             .widthIn(min = 276.dp, max = 340.dp)
-            .background(
-                color = if (isDarkStage) Color(0xCC12141A) else Color(0xE6F7F8FC),
-                shape = RoundedCornerShape(22.dp),
-            ),
+            .clip(popoverShape)
+            .background(popoverBg)
+            .border(width = 1.dp, color = borderColor, shape = popoverShape),
+        contentAlignment = Alignment.TopStart,
     ) {
         Column(
             modifier = Modifier
@@ -661,8 +736,9 @@ fun V2StudioCustomizationPopover(
             ) {
                 Text(
                     text = strings.fsV2StudioTitle,
+                    fontFamily = typo.headlineFontFamily,
                     color = inkPrimary,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -686,7 +762,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.stageStyle,
                 onSelect = { onSettingsChange(settings.copy(stageStyle = it)) },
-                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
 
@@ -699,7 +774,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.fxMode,
                 onSelect = { onSettingsChange(settings.copy(fxMode = it)) },
-                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
 
@@ -712,7 +786,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.dockDensity,
                 onSelect = { onSettingsChange(settings.copy(dockDensity = it)) },
-                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
 
@@ -725,7 +798,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.panelLayout,
                 onSelect = { onSettingsChange(settings.copy(panelLayout = it)) },
-                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
 
@@ -737,7 +809,6 @@ fun V2StudioCustomizationPopover(
                 ),
                 selected = settings.switcherStyle,
                 onSelect = { onSettingsChange(settings.copy(switcherStyle = it)) },
-                accentColor = accentColor,
                 isDarkStage = isDarkStage,
             )
         }
@@ -750,25 +821,25 @@ private fun <T> V2SegmentedSettingRow(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    accentColor: Color,
     isDarkStage: Boolean,
 ) {
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.65f else 0.56f)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
             color = inkMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(if (isDarkStage) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -777,34 +848,23 @@ private fun <T> V2SegmentedSettingRow(
                 val isSelected = value == selected
                 val bgColor by animateColorAsState(
                     targetValue = if (isSelected) {
-                        accentColor.copy(alpha = if (isDarkStage) 0.34f else 0.22f)
+                        if (isDarkStage) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
                     } else {
                         Color.Transparent
                     },
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = tween(durationMillis = 160),
                     label = "v2SegmentBg",
                 )
                 val textColor by animateColorAsState(
                     targetValue = if (isSelected) inkPrimary else inkMuted,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = tween(durationMillis = 160),
                     label = "v2SegmentText",
                 )
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(bgColor)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = accentColor.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(9.dp),
-                                )
-                            } else {
-                                Modifier
-                            },
-                        )
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { onSelect(value) }
                         .padding(horizontal = 6.dp, vertical = 7.dp),
@@ -813,7 +873,7 @@ private fun <T> V2SegmentedSettingRow(
                     Text(
                         text = title,
                         color = textColor,
-                        fontSize = 11.sp,
+                        fontSize = typo.fontSizeLabelXs,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -825,7 +885,7 @@ private fun <T> V2SegmentedSettingRow(
 }
 
 /**
- * Ultra-compact inline frosted glass chips showing current StageStyle, FxMode,
+ * Ultra-compact inline flat chips showing current StageStyle, FxMode,
  * DockDensity, and PanelLayout (1 tap cycles each mode), plus a compact button
  * to switch back to the Popover style.
  */
@@ -838,7 +898,7 @@ fun V2TopModeChipsRow(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val inkPrimary = v2PrimaryInk(isDarkStage)
 
     val stageLabel = when (settings.stageStyle) {
         FullscreenV2StageStyle.FluidGlass -> strings.fsV2StageFluidGlass
@@ -920,6 +980,7 @@ private fun V2CompactModeChip(
     inkPrimary: Color,
     onClick: () -> Unit,
 ) {
+    val typo = YaWaveTheme.typography
     V2GlassPillButton(
         onClick = onClick,
         active = active,
@@ -929,9 +990,9 @@ private fun V2CompactModeChip(
     ) {
         Text(
             text = text,
-            color = inkPrimary.copy(alpha = if (active) 1f else 0.86f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = inkPrimary.copy(alpha = if (active) 1f else 0.84f),
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -942,8 +1003,8 @@ private fun V2CompactModeChip(
 // ---------------------------------------------------------------------------
 
 /**
- * Compact frosted glass pill displaying mini rounded cover, "Up Next" label,
- * and next track title/artist. Clicking opens the Queue drawer/sheet.
+ * Clean compact translucent pill displaying mini rounded cover, muted "Далее:" label,
+ * and next track title. Clicking opens the Queue drawer/sheet.
  */
 @Composable
 fun V2UpNextPill(
@@ -955,47 +1016,39 @@ fun V2UpNextPill(
 ) {
     if (nextTrack == null) return
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.68f else 0.60f)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
 
     V2GlassPillButton(
         onClick = onClick,
         isDarkStage = isDarkStage,
         accentColor = accentColor,
-        contentPadding = PaddingValues(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+        contentPadding = PaddingValues(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
         modifier = modifier,
     ) {
         CoverImage(
             url = nextTrack.cover,
-            size = 28.dp,
-            cornerRadius = 7.dp,
+            size = 24.dp,
+            cornerRadius = 6.dp,
             requestPx = 100,
         )
-        Column(
-            modifier = Modifier.widthIn(max = 180.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = strings.fsV2UpNext.uppercase(),
-                color = accentColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
-                maxLines = 1,
-            )
-            Text(
-                text = if (nextTrack.artists.isNotBlank()) {
-                    "${nextTrack.title} • ${nextTrack.artists}"
-                } else {
-                    nextTrack.title
-                },
-                color = inkPrimary.copy(alpha = 0.92f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = "${strings.fsV2UpNext}:",
+            color = inkMuted,
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Text(
+            text = nextTrack.title,
+            color = inkPrimary.copy(alpha = 0.92f),
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 160.dp),
+        )
         YaIcon(
             icon = YaIconId.ArrowRightSmall,
             size = 12.dp,
@@ -1010,7 +1063,7 @@ fun V2UpNextPill(
 
 /**
  * Observes [DjTelemetryBus] at ~15fps only while [visible] is true.
- * Renders a frosted live BPM pill, beat-phase pulsing dot, and active DJ transition label.
+ * Renders a quiet neutral BPM pill, subtle beat dot, and active DJ transition label.
  */
 @Composable
 fun V2BpmTelemetryBadge(
@@ -1023,6 +1076,7 @@ fun V2BpmTelemetryBadge(
 ) {
     if (!visible) return
     val lightMode = LocalLightMode.current
+    val typo = YaWaveTheme.typography
 
     var detectedBpm by remember { mutableFloatStateOf(0f) }
     var beatPhase by remember { mutableFloatStateOf(0f) }
@@ -1052,42 +1106,38 @@ fun V2BpmTelemetryBadge(
     }
     if (effectiveBpm == null && !transitionActive) return
 
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val inkPrimary = v2PrimaryInk(isDarkStage)
     val pulse = if (isPlaying && !lightMode) {
         (1f - abs(beatPhase.coerceIn(0f, 1f) * 2f - 1f)).coerceIn(0f, 1f)
     } else {
-        0.35f
+        0.30f
     }
+    val pillFill = if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
 
-    V2GlassSurface(
-        shape = RoundedCornerShape(999.dp),
-        isDarkStage = isDarkStage,
-        highlighted = transitionActive,
-        accentColor = accentColor,
-        modifier = modifier,
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(pillFill),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Canvas(modifier = Modifier.size(8.dp)) {
-                val r = (2.6f + pulse * 1.4f).dp.toPx()
+            Canvas(modifier = Modifier.size(6.dp)) {
+                val r = (2.2f + pulse * 0.7f).dp.toPx()
                 drawCircle(
-                    color = accentColor.copy(alpha = 0.28f * pulse),
-                    radius = r * 1.65f,
-                )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.65f + 0.35f * pulse),
+                    color = accentColor.copy(alpha = 0.50f + 0.35f * pulse),
                     radius = r,
                 )
             }
             if (effectiveBpm != null) {
                 Text(
                     text = "$effectiveBpm BPM",
-                    color = inkPrimary.copy(alpha = 0.92f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = inkPrimary.copy(alpha = 0.88f),
+                    fontSize = typo.fontSizeLabelXs,
+                    fontWeight = FontWeight.Medium,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
@@ -1096,8 +1146,8 @@ fun V2BpmTelemetryBadge(
                 Text(
                     text = "• $styleLabel",
                     color = accentColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = typo.fontSizeLabelXs,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
@@ -1182,7 +1232,7 @@ fun V2LyricsCanvas(
         }
     }
 
-    val inkPrimary = if (isDarkStage) Color(0xFFF6F6F8) else Color(0xFF161618)
+    val inkPrimary = v2PrimaryInk(isDarkStage)
     val textAlign = if (centered) TextAlign.Center else TextAlign.Start
     val columnAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
 
@@ -1557,8 +1607,9 @@ fun V2UnifiedPanelContent(
     beatLevelProvider: () -> Float = { beatLevel },
 ) {
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.64f else 0.56f)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -1568,8 +1619,8 @@ fun V2UnifiedPanelContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isDarkStage) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -1582,25 +1633,18 @@ fun V2UnifiedPanelContent(
                     }
                     val tabBg by animateColorAsState(
                         targetValue = if (isSelected) {
-                            accentColor.copy(alpha = if (isDarkStage) 0.30f else 0.20f)
+                            if (isDarkStage) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
                         } else {
                             Color.Transparent
                         },
-                        animationSpec = tween(durationMillis = 180),
+                        animationSpec = tween(durationMillis = 160),
                         label = "v2TabBg",
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(tabBg)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(1.dp, accentColor.copy(alpha = 0.42f), RoundedCornerShape(11.dp))
-                                } else {
-                                    Modifier
-                                },
-                            )
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onSelectTab(tab) }
                             .padding(vertical = 8.dp),
@@ -1609,7 +1653,7 @@ fun V2UnifiedPanelContent(
                         Text(
                             text = label,
                             color = if (isSelected) inkPrimary else inkMuted,
-                            fontSize = 12.sp,
+                            fontSize = typo.fontSizeLabelXs,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1686,8 +1730,9 @@ private fun V2GlassQueueTab(
     onSelectQueueIndex: (Int) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.64f else 0.56f)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
     val current = player.currentTrack
 
     val hideSlopless = LocalSloplessHideFromLists.current
@@ -1717,13 +1762,14 @@ private fun V2GlassQueueTab(
         Text(
             text = headerPrefix,
             color = inkMuted,
-            fontSize = 11.sp,
+            fontSize = typo.fontSizeLabelXs,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = headline,
+            fontFamily = typo.headlineFontFamily,
             color = inkPrimary,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
@@ -1749,8 +1795,9 @@ private fun V2GlassQueueTab(
             Spacer(Modifier.height(14.dp))
             Text(
                 text = strings.nextInQueue,
+                fontFamily = typo.headlineFontFamily,
                 color = inkMuted,
-                fontSize = 12.sp,
+                fontSize = typo.fontSizeLabelS,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(6.dp))
@@ -1786,12 +1833,13 @@ private fun V2QueueTrackRow(
     onClick: () -> Unit,
     onLike: () -> Unit,
 ) {
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.66f else 0.56f)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
     val shape = RoundedCornerShape(12.dp)
     val rowBg = when {
-        isCurrent && isDarkStage -> accentColor.copy(alpha = 0.20f)
-        isCurrent -> accentColor.copy(alpha = 0.14f)
+        isCurrent && isDarkStage -> Color.White.copy(alpha = 0.10f)
+        isCurrent -> Color.Black.copy(alpha = 0.07f)
         else -> Color.Transparent
     }
 
@@ -1800,13 +1848,6 @@ private fun V2QueueTrackRow(
             .fillMaxWidth()
             .clip(shape)
             .background(rowBg)
-            .then(
-                if (isCurrent) {
-                    Modifier.border(1.dp, accentColor.copy(alpha = 0.35f), shape)
-                } else {
-                    Modifier
-                },
-            )
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
@@ -1845,14 +1886,14 @@ private fun V2QueueTrackRow(
                 text = track.title,
                 color = if (isCurrent) accentColor else inkPrimary,
                 fontSize = 13.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = track.artists,
                 color = inkMuted,
-                fontSize = 12.sp,
+                fontSize = typo.fontSizeLabelXs,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1862,7 +1903,7 @@ private fun V2QueueTrackRow(
             Text(
                 text = Fmt.mmSs(track.durationMs),
                 color = inkMuted,
-                fontSize = 11.sp,
+                fontSize = typo.fontSizeLabelXs,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
@@ -1902,9 +1943,10 @@ private fun V2TrackInfoTab(
     onAddToPlaylist: (Track) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val typo = YaWaveTheme.typography
     val track = player.currentTrack ?: return
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.66f else 0.56f)
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val inkMuted = v2MutedInk(isDarkStage)
 
     val artists = remember(track.id, track.artistList) { track.allArtists() }
     val artistCache = remember(track.id) { mutableStateMapOf<String, ArtistFull>() }
@@ -1935,7 +1977,7 @@ private fun V2TrackInfoTab(
     ) {
         // 1. Mini Track Summary Card
         V2GlassSurface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(12.dp),
             isDarkStage = isDarkStage,
             accentColor = accentColor,
             contentAlignment = Alignment.CenterStart,
@@ -1949,7 +1991,7 @@ private fun V2TrackInfoTab(
                 CoverImage(
                     url = track.cover,
                     size = 56.dp,
-                    cornerRadius = 11.dp,
+                    cornerRadius = 10.dp,
                     requestPx = 200,
                 )
                 Column(
@@ -1958,6 +2000,7 @@ private fun V2TrackInfoTab(
                 ) {
                     Text(
                         text = track.title,
+                        fontFamily = typo.headlineFontFamily,
                         color = inkPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
@@ -1983,8 +2026,8 @@ private fun V2TrackInfoTab(
                     if (albumLine.isNotBlank()) {
                         Text(
                             text = albumLine,
-                            color = inkMuted.copy(alpha = 0.78f),
-                            fontSize = 11.sp,
+                            color = inkMuted,
+                            fontSize = typo.fontSizeLabelXs,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2022,24 +2065,16 @@ private fun V2TrackInfoTab(
             }
         }
 
-        // 3. "My Wave by Track" vibrant glass action card
+        // 3. "My Wave by Track" native matte card (matching TrackWaveBannerCard tone)
+        val waveCardShape = RoundedCornerShape(12.dp)
+        val waveCardBg = if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+        val waveCardBorder = if (isDarkStage) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            accentColor.copy(alpha = if (isDarkStage) 0.42f else 0.26f),
-                            lerp(accentColor, Color(0xFF7B61FF), 0.45f).copy(alpha = if (isDarkStage) 0.30f else 0.18f),
-                        ),
-                    ),
-                )
-                .border(
-                    width = 1.dp,
-                    color = accentColor.copy(alpha = 0.50f),
-                    shape = RoundedCornerShape(16.dp),
-                )
+                .clip(waveCardShape)
+                .background(waveCardBg)
+                .border(width = 1.dp, color = waveCardBorder, shape = waveCardShape)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable { onStartTrackWave(track) }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -2053,18 +2088,19 @@ private fun V2TrackInfoTab(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.30f)),
+                        .background(if (isDarkStage) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     YaIcon(
                         icon = YaIconId.Vibe,
                         size = 18.dp,
-                        tint = if (isDarkStage) Color.White else Color(0xFF1D1D1F),
+                        tint = inkPrimary,
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.fsV2TrackWave,
+                        fontFamily = typo.headlineFontFamily,
                         color = inkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -2074,7 +2110,7 @@ private fun V2TrackInfoTab(
                     Text(
                         text = track.title,
                         color = inkMuted,
-                        fontSize = 11.sp,
+                        fontSize = typo.fontSizeLabelXs,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2082,7 +2118,7 @@ private fun V2TrackInfoTab(
                 YaIcon(
                     icon = YaIconId.ArrowRightSmall,
                     size = 16.dp,
-                    tint = inkPrimary.copy(alpha = 0.8f),
+                    tint = inkMuted,
                 )
             }
         }
@@ -2092,15 +2128,16 @@ private fun V2TrackInfoTab(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = strings.fsV2ArtistsSection,
+                    fontFamily = typo.headlineFontFamily,
                     color = inkMuted,
-                    fontSize = 12.sp,
+                    fontSize = typo.fontSizeLabelS,
                     fontWeight = FontWeight.SemiBold,
                 )
                 artists.forEach { artist ->
                     val brief = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
                     val isArtistLiked = artist.id.isNotBlank() && artist.id in likedArtistIds
                     V2GlassSurface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
                         contentAlignment = Alignment.CenterStart,
@@ -2134,7 +2171,7 @@ private fun V2TrackInfoTab(
                                     Text(
                                         text = Fmt.listenersWord(listeners),
                                         color = inkMuted,
-                                        fontSize = 11.sp,
+                                        fontSize = typo.fontSizeLabelXs,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -2162,8 +2199,9 @@ private fun V2TrackInfoTab(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = strings.fsV2QuickActions,
+                fontFamily = typo.headlineFontFamily,
                 color = inkMuted,
-                fontSize = 12.sp,
+                fontSize = typo.fontSizeLabelS,
                 fontWeight = FontWeight.SemiBold,
             )
             Row(
@@ -2233,18 +2271,20 @@ private fun V2InfoMetaChip(
     isDarkStage: Boolean,
     highlighted: Boolean = false,
 ) {
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    V2GlassSurface(
-        shape = RoundedCornerShape(999.dp),
-        isDarkStage = isDarkStage,
-        highlighted = highlighted,
-        accentColor = accentColor,
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
+    val fill = if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(fill),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = if (highlighted) accentColor else inkPrimary.copy(alpha = 0.85f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = typo.fontSizeLabelXs,
+            fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
@@ -2260,9 +2300,10 @@ private fun V2QuickActionTile(
     modifier: Modifier = Modifier,
     icon: @Composable () -> Unit,
 ) {
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val typo = YaWaveTheme.typography
+    val inkPrimary = v2PrimaryInk(isDarkStage)
     V2GlassSurface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         isDarkStage = isDarkStage,
         highlighted = active,
         accentColor = accentColor,
@@ -2279,7 +2320,7 @@ private fun V2QuickActionTile(
             Text(
                 text = label,
                 color = inkPrimary.copy(alpha = 0.92f),
-                fontSize = 12.sp,
+                fontSize = typo.fontSizeLabelXs,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

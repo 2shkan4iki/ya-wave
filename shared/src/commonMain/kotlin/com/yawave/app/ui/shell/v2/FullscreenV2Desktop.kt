@@ -2,7 +2,6 @@ package com.yawave.app.ui.shell.v2
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -20,7 +19,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -65,12 +63,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -185,7 +181,15 @@ internal fun FullscreenV2DesktopView(
     val track = player.currentTrack
     val isDarkStage = artworkState.isDarkBackdrop || settings.stageStyle == FullscreenV2StageStyle.Cinematic
     val accent = artworkState.readableAccent
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val surfaceBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
+        alpha = if (isDarkStage) 0.82f else 0.90f,
+    )
+    val onSeekSec: (Float) -> Unit = { targetSec ->
+        if (player.durationSec > 0f) {
+            onSeek(v2SecondsToSeekFraction(targetSec, player.durationSec))
+        }
+    }
 
     // Overlay & panel states
     var showStudioPopover by remember { mutableStateOf(false) }
@@ -482,7 +486,7 @@ internal fun FullscreenV2DesktopView(
                                 beatLevelProvider = beatLevelProvider,
                                 centered = true,
                                 isDarkStage = isDarkStage,
-                                onSeekSec = onSeek,
+                                onSeekSec = onSeekSec,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = 900.dp),
@@ -547,6 +551,7 @@ internal fun FullscreenV2DesktopView(
                                         isDarkStage = isDarkStage,
                                         maxCoverSize = 350.dp,
                                         minCoverSize = 220.dp,
+                                        coverCornerRadius = 12.dp,
                                         onOpenAlbum = onOpenAlbum,
                                         onArtistClick = onArtistClick,
                                     )
@@ -569,22 +574,23 @@ internal fun FullscreenV2DesktopView(
                                             beatLevelProvider = beatLevelProvider,
                                             centered = false,
                                             isDarkStage = isDarkStage,
-                                            onSeekSec = onSeek,
+                                            onSeekSec = onSeekSec,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     } else {
                                         var splitPanelTab by remember { mutableStateOf(FullscreenV2SheetTab.Queue) }
                                         val splitPositionSecState = positionSecFlow.collectAsState()
+                                        val splitPanelShape = RoundedCornerShape(YaWaveTheme.sizes.radiusSizeXl)
                                         V2GlassSurface(
-                                            shape = RoundedCornerShape(24.dp),
+                                            shape = splitPanelShape,
                                             isDarkStage = isDarkStage,
                                             accentColor = accent,
                                             contentAlignment = Alignment.TopStart,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .background(
-                                                    color = if (isDarkStage) Color(0x9E101218) else Color(0xCCF4F5FA),
-                                                    shape = RoundedCornerShape(24.dp),
+                                                    color = surfaceBg,
+                                                    shape = splitPanelShape,
                                                 ),
                                         ) {
                                             V2UnifiedPanelContent(
@@ -607,7 +613,7 @@ internal fun FullscreenV2DesktopView(
                                                 onToggleLikeTrack = onToggleLike,
                                                 onToggleLikeArtist = onToggleLikeArtist,
                                                 onSelectQueueIndex = onSelectQueueIndex,
-                                                onSeekSec = onSeek,
+                                                onSeekSec = onSeekSec,
                                                 onStartTrackWave = onStartTrackWave,
                                                 onOpenArtist = onArtistClick,
                                                 onGetCachedArtistBrief = onGetCachedArtistBrief,
@@ -698,8 +704,9 @@ internal fun FullscreenV2DesktopView(
                 .align(Alignment.CenterEnd)
                 .padding(top = 74.dp, bottom = dockReservedBottom + 6.dp, end = 20.dp),
         ) {
+            val drawerShape = RoundedCornerShape(YaWaveTheme.sizes.radiusSizeXl)
             V2GlassSurface(
-                shape = RoundedCornerShape(24.dp),
+                shape = drawerShape,
                 isDarkStage = isDarkStage,
                 accentColor = accent,
                 contentAlignment = Alignment.TopStart,
@@ -707,8 +714,8 @@ internal fun FullscreenV2DesktopView(
                     .width(drawerWidth)
                     .fillMaxHeight()
                     .background(
-                        color = if (isDarkStage) Color(0xCC101218) else Color(0xE6F4F6FA),
-                        shape = RoundedCornerShape(24.dp),
+                        color = surfaceBg,
+                        shape = drawerShape,
                     ),
             ) {
                 Column(
@@ -729,6 +736,7 @@ internal fun FullscreenV2DesktopView(
                         }
                         Text(
                             text = drawerTitle,
+                            fontFamily = YaWaveTheme.typography.headlineFontFamily,
                             color = inkPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -789,7 +797,7 @@ internal fun FullscreenV2DesktopView(
                         onToggleLikeTrack = onToggleLike,
                         onToggleLikeArtist = onToggleLikeArtist,
                         onSelectQueueIndex = onSelectQueueIndex,
-                        onSeekSec = onSeek,
+                        onSeekSec = onSeekSec,
                         onStartTrackWave = onStartTrackWave,
                         onOpenArtist = onArtistClick,
                         onGetCachedArtistBrief = onGetCachedArtistBrief,
@@ -1129,6 +1137,7 @@ private fun V2DesktopStageHero(
                     isDarkStage = isDarkStage,
                     maxCoverSize = if (compact) 360.dp else 440.dp,
                     minCoverSize = if (compact) 220.dp else 300.dp,
+                    coverCornerRadius = if (compact) 12.dp else 16.dp,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
                     modifier = Modifier.fillMaxSize(),
@@ -1173,13 +1182,14 @@ private fun V2DesktopCoverHero(
     isDarkStage: Boolean,
     maxCoverSize: Dp,
     minCoverSize: Dp,
+    coverCornerRadius: Dp = 16.dp,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lightMode = LocalLightMode.current
     val accent = artworkState.readableAccent
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -1242,7 +1252,7 @@ private fun V2DesktopCoverHero(
                     },
                     label = "v2DesktopCoverTransition",
                 ) { _ ->
-                    val coverShape = RoundedCornerShape(24.dp)
+                    val coverShape = RoundedCornerShape(coverCornerRadius)
                     val pausedScale by animateFloatAsState(
                         targetValue = if (player.isPlaying) 1f else 0.95f,
                         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow),
@@ -1267,23 +1277,13 @@ private fun V2DesktopCoverHero(
                                 scaleY = s
                             }
                             .shadow(
-                                elevation = if (isDarkStage) 32.dp else 18.dp,
+                                elevation = 20.dp,
                                 shape = coverShape,
-                                ambientColor = artworkState.dominantColor.copy(alpha = 0.55f),
-                                spotColor = Color.Black.copy(alpha = 0.65f),
+                                ambientColor = Color.Black.copy(alpha = 0.45f),
+                                spotColor = Color.Black.copy(alpha = 0.55f),
                             )
                             .clip(coverShape)
-                            .background(if (isDarkStage) Color(0xFF1A1C24) else Color(0xFFE7E9F0))
-                            .border(
-                                width = 1.dp,
-                                brush = Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (isDarkStage) 0.28f else 0.55f),
-                                        Color.White.copy(alpha = 0.06f),
-                                    ),
-                                ),
-                                shape = coverShape,
-                            ),
+                            .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover),
                     ) {
                         val heroBitmap = artworkState.heroBitmap
                         if (heroBitmap != null) {
@@ -1298,7 +1298,7 @@ private fun V2DesktopCoverHero(
                             CoverImage(
                                 url = track?.cover,
                                 size = coverSize,
-                                cornerRadius = 24.dp,
+                                cornerRadius = coverCornerRadius,
                                 requestPx = 800,
                             )
                         }
@@ -1676,13 +1676,16 @@ private fun V2DesktopBottomDock(
 ) {
     val strings = LocalStrings.current
     val accent = artworkState.readableAccent
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val inkMuted = inkPrimary.copy(alpha = if (isDarkStage) 0.66f else 0.56f)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.66f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
 
     val dockMaxWidth = if (settings.dockDensity == FullscreenV2DockDensity.Minimal) 560.dp else 880.dp
-    val dockShape = RoundedCornerShape(28.dp)
+    val dockShape = RoundedCornerShape(20.dp)
+    val dockSurfaceBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover.copy(
+        alpha = if (isDarkStage) 0.82f else 0.90f,
+    )
     val showMiniTrackIdentity = track != null && (
         isLyricsCentered ||
             (settings.stageStyle == FullscreenV2StageStyle.Cinematic && settings.dockDensity != FullscreenV2DockDensity.Minimal)
@@ -1696,7 +1699,7 @@ private fun V2DesktopBottomDock(
             .widthIn(max = dockMaxWidth)
             .fillMaxWidth()
             .background(
-                color = if (isDarkStage) Color(0xB8101218) else Color(0xDCF6F7FB),
+                color = dockSurfaceBg,
                 shape = dockShape,
             )
             .animateContentSize(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)),
@@ -1724,8 +1727,9 @@ private fun V2DesktopBottomDock(
                     )
                     Text(
                         text = if (track.artists.isNotBlank()) "${track.title} — ${track.artists}" else track.title,
+                        fontFamily = YaWaveTheme.typography.headlineFontFamily,
                         color = inkPrimary.copy(alpha = 0.90f),
-                        fontSize = 12.sp,
+                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1770,11 +1774,10 @@ private fun V2DesktopBottomDock(
                                 iconSize = 18.dp,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                             V2DockPlayPauseButton(
                                 isPlaying = player.isPlaying,
-                                accentColor = accent,
-                                isDarkStage = isDarkStage,
                                 onClick = onTogglePlay,
                             )
                             V2GlassIconButton(
@@ -1785,6 +1788,7 @@ private fun V2DesktopBottomDock(
                                 iconSize = 18.dp,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                         }
                         Box(
@@ -1801,6 +1805,7 @@ private fun V2DesktopBottomDock(
                                 active = isLiked,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                         }
                     }
@@ -1849,8 +1854,9 @@ private fun V2DesktopBottomDock(
                                     ) {
                                         Text(
                                             text = track.title,
+                                            fontFamily = YaWaveTheme.typography.headlineFontFamily,
                                             color = inkPrimary,
-                                            fontSize = 12.sp,
+                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -1859,7 +1865,7 @@ private fun V2DesktopBottomDock(
                                             Text(
                                                 text = track.artists,
                                                 color = inkMuted,
-                                                fontSize = 11.sp,
+                                                fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -1891,6 +1897,7 @@ private fun V2DesktopBottomDock(
                                     active = isDisliked,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
+                                    showBackground = false,
                                 )
                             }
                             if (player.queue.size > 1 && !player.isWaveQueue) {
@@ -1903,6 +1910,7 @@ private fun V2DesktopBottomDock(
                                     active = player.shuffle,
                                     isDarkStage = isDarkStage,
                                     accentColor = accent,
+                                    showBackground = false,
                                 )
                             }
                             V2GlassIconButton(
@@ -1913,11 +1921,10 @@ private fun V2DesktopBottomDock(
                                 iconSize = 18.dp,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                             V2DockPlayPauseButton(
                                 isPlaying = player.isPlaying,
-                                accentColor = accent,
-                                isDarkStage = isDarkStage,
                                 onClick = onTogglePlay,
                             )
                             V2GlassIconButton(
@@ -1928,6 +1935,7 @@ private fun V2DesktopBottomDock(
                                 iconSize = 18.dp,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                             V2GlassIconButton(
                                 onClick = onCycleRepeat,
@@ -1938,6 +1946,7 @@ private fun V2DesktopBottomDock(
                                 active = player.repeatMode != RepeatMode.Off,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                             V2GlassIconButton(
                                 onClick = { if (track != null) onToggleLike(track) },
@@ -1949,6 +1958,7 @@ private fun V2DesktopBottomDock(
                                 active = isLiked,
                                 isDarkStage = isDarkStage,
                                 accentColor = accent,
+                                showBackground = false,
                             )
                         }
 
@@ -2027,7 +2037,7 @@ private fun V2DesktopBottomDock(
                                         Text(
                                             text = strings.fsV2TrackWave,
                                             color = inkPrimary,
-                                            fontSize = 11.sp,
+                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                         )
@@ -2051,7 +2061,7 @@ private fun V2DesktopBottomDock(
                                     Text(
                                         text = strings.equalizer,
                                         color = inkPrimary.copy(alpha = 0.90f),
-                                        fontSize = 11.sp,
+                                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                     )
@@ -2077,7 +2087,7 @@ private fun V2DesktopBottomDock(
                                     Text(
                                         text = sleepLabel,
                                         color = if (sleepActive) accent else inkPrimary.copy(alpha = 0.90f),
-                                        fontSize = 11.sp,
+                                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                         fontWeight = if (sleepActive) FontWeight.SemiBold else FontWeight.Medium,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                         maxLines = 1,
@@ -2099,7 +2109,7 @@ private fun V2DesktopBottomDock(
                                     Text(
                                         text = strings.share,
                                         color = inkPrimary.copy(alpha = 0.90f),
-                                        fontSize = 11.sp,
+                                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                     )
@@ -2117,8 +2127,6 @@ private fun V2DesktopBottomDock(
 @Composable
 private fun V2DockPlayPauseButton(
     isPlaying: Boolean,
-    accentColor: Color,
-    isDarkStage: Boolean,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -2126,19 +2134,15 @@ private fun V2DockPlayPauseButton(
     val isHovered by interactionSource.collectIsHoveredAsState()
     val scale by animateFloatAsState(
         targetValue = when {
-            isPressed -> 0.91f
+            isPressed -> 0.92f
             isHovered -> 1.05f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "v2PlayBtnScale",
     )
-    val bgColor by animateColorAsState(
-        targetValue = if (isDarkStage) Color.White else accentColor,
-        animationSpec = tween(durationMillis = 220),
-        label = "v2PlayBtnBg",
-    )
-    val iconTint = if (bgColor.luminance() > 0.52f) Color(0xFF121318) else Color.White
+    val bgColor = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
+    val iconTint = YaWaveTheme.colors.controlsColorPrimaryOnDefaultEnabled
 
     Box(
         modifier = Modifier
@@ -2147,12 +2151,6 @@ private fun V2DockPlayPauseButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(
-                elevation = 12.dp,
-                shape = CircleShape,
-                ambientColor = accentColor.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.45f),
-            )
             .clip(CircleShape)
             .background(bgColor)
             .hoverable(interactionSource)
@@ -2193,17 +2191,18 @@ private fun V2DesktopVolumeControl(
 ) {
     val strings = LocalStrings.current
     val effectiveVol = if (muted) 0f else volume.coerceIn(0f, 1f)
-    val inkPrimary = if (isDarkStage) Color.White else Color(0xFF1D1D1F)
-    val trackUnfilled = inkPrimary.copy(alpha = if (isDarkStage) 0.22f else 0.16f)
+    val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val trackUnfilled = if (isDarkStage) Color.White.copy(alpha = 0.22f) else inkPrimary.copy(alpha = 0.18f)
     val sliderInteraction = remember { MutableInteractionSource() }
     val isHovered by sliderInteraction.collectIsHoveredAsState()
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
-
-    val trackHeight by animateDpAsState(
-        targetValue = if (isHovered) 6.dp else 4.dp,
-        animationSpec = tween(durationMillis = 140),
-        label = "v2VolTrackH",
-    )
+    val fillColor = if (isHovered) {
+        accentColor
+    } else if (isDarkStage) {
+        Color.White.copy(alpha = 0.85f)
+    } else {
+        inkPrimary.copy(alpha = 0.85f)
+    }
 
     Row(
         modifier = modifier,
@@ -2219,6 +2218,7 @@ private fun V2DesktopVolumeControl(
             active = muted,
             isDarkStage = isDarkStage,
             accentColor = accentColor,
+            showBackground = false,
         )
 
         Box(
@@ -2252,7 +2252,7 @@ private fun V2DesktopVolumeControl(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val cy = size.height * 0.5f
-                val h = trackHeight.toPx()
+                val h = 4.dp.toPx()
                 val halfH = h * 0.5f
                 val corner = CornerRadius(halfH, halfH)
 
@@ -2266,7 +2266,7 @@ private fun V2DesktopVolumeControl(
                 val activeW = (w * effectiveVol).coerceIn(0f, w)
                 if (activeW > 0.5f) {
                     drawRoundRect(
-                        color = accentColor,
+                        color = fillColor,
                         topLeft = Offset(0f, cy - halfH),
                         size = Size(activeW, h),
                         cornerRadius = corner,
@@ -2275,7 +2275,7 @@ private fun V2DesktopVolumeControl(
 
                 if (isHovered) {
                     drawCircle(
-                        color = if (isDarkStage) Color.White else Color(0xFF141416),
+                        color = inkPrimary,
                         radius = 5.dp.toPx(),
                         center = Offset(
                             activeW.coerceIn(5.dp.toPx(), (w - 5.dp.toPx()).coerceAtLeast(5.dp.toPx())),
@@ -2305,7 +2305,7 @@ private fun V2FormatBadgePill(
         Text(
             text = label,
             color = accentColor,
-            fontSize = 10.sp,
+            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.4.sp,
             maxLines = 1,
