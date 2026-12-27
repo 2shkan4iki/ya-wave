@@ -459,10 +459,10 @@ internal fun FullscreenV2DesktopView(
 
             val reservedMetaHeight = 112.dp
             val maxCoverH = (stageH - reservedMetaHeight).coerceAtLeast(96.dp)
-            val centeredMaxCover = (520.dp * uiScale).coerceIn(360.dp, 640.dp)
+            val centeredMaxCover = 520.dp
             val centeredTargetCover = minOf((stageW - 96.dp).coerceAtLeast(96.dp), maxCoverH)
                 .coerceIn(96.dp, centeredMaxCover)
-            val splitMaxCover = (420.dp * uiScale).coerceIn(300.dp, 520.dp)
+            val splitMaxCover = 420.dp
             val splitTargetCover = minOf((splitLeftW - 36.dp).coerceAtLeast(96.dp), maxCoverH)
                 .coerceIn(96.dp, splitMaxCover)
 
@@ -524,7 +524,7 @@ internal fun FullscreenV2DesktopView(
                 coverCornerRadius = heroCoverCorner,
                 maxMetaWidth = heroMaxWidth,
                 isSplit = isSplitLyrics,
-                uiScale = uiScale,
+                uiScale = 1f,
                 interactive = showCoverHero,
                 onOpenAlbum = onOpenAlbum,
                 onArtistClick = onArtistClick,
@@ -552,7 +552,7 @@ internal fun FullscreenV2DesktopView(
                     player = player,
                     track = track,
                     accentColor = accent,
-                    uiScale = uiScale,
+                    uiScale = 1f,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
                 )
@@ -576,7 +576,7 @@ internal fun FullscreenV2DesktopView(
                     beatLevelProvider = beatLevelProvider,
                     centered = false,
                     isDarkStage = isDarkStage,
-                    textScale = uiScale,
+                    textScale = 1f,
                     onSeekSec = onSeekSec,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -600,7 +600,7 @@ internal fun FullscreenV2DesktopView(
                         beatLevelProvider = beatLevelProvider,
                         centered = true,
                         isDarkStage = isDarkStage,
-                        textScale = uiScale,
+                        textScale = 1f,
                         onSeekSec = onSeekSec,
                         modifier = Modifier
                             .fillMaxSize()

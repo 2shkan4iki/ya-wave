@@ -1438,8 +1438,16 @@ fun V2LyricsCanvas(
     val textAlign = if (centered) TextAlign.Center else TextAlign.Start
     val columnAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
 
+    val lyricsBlockBg = when {
+        !hasContent && !lyricsLoading -> Color.Transparent
+        isDarkStage -> Color.Black.copy(alpha = 0.40f)
+        else -> Color.White.copy(alpha = 0.36f)
+    }
+
     BoxWithConstraints(
         modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(lyricsBlockBg)
             .then(swipeModifier)
             .pointerInput(trackId, hasSynced) {
                 if (hasSynced) {

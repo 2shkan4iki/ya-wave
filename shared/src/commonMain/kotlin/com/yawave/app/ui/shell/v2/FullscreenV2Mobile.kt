@@ -727,7 +727,7 @@ internal fun FullscreenV2MobileView(
                         artworkState = artworkState,
                         coverSwipeController = coverSwipeController,
                         stageWidthPx = stageWidthPx,
-                        uiScale = uiScale,
+                        uiScale = 1f,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.FluidGlass
@@ -787,7 +787,7 @@ internal fun FullscreenV2MobileView(
                         accentColor = accentColor,
                         beatLevelProvider = effectiveBeatLevelProvider,
                         isDarkStage = isDarkStage,
-                        textScale = uiScale,
+                        textScale = 1f,
                         positionSecFlow = positionSecFlow,
                         onSeekSec = onSeekSec,
                         swipeModifier = sharedInteractiveSwipeModifier,
@@ -809,7 +809,7 @@ internal fun FullscreenV2MobileView(
                 isDarkStage = isDarkStage,
                 inkPrimary = inkPrimary,
                 inkMuted = inkMuted,
-                uiScale = uiScale,
+                uiScale = 1f,
                 onArtistClick = onArtistClick,
                 onOpenAlbum = onOpenAlbum,
                 onToggleLike = onToggleLike,
