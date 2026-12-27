@@ -279,10 +279,10 @@ fun FullscreenPlayerV2(
 
     val backdropBlurModifier = if (settings.controlsProgressiveBlur && !lightMode && hudBlurFactor > 0.01f) {
         Modifier.progressiveEdgeBlur(
-            topHeight = if (narrow) 96.dp else 88.dp,
-            bottomHeight = if (narrow) 220.dp else 140.dp,
-            topMaxRadius = 22.dp * hudBlurFactor,
-            bottomMaxRadius = 28.dp * hudBlurFactor,
+            topHeight = 0.dp,
+            bottomHeight = if (narrow) 240.dp else 156.dp,
+            topMaxRadius = 0.dp,
+            bottomMaxRadius = 32.dp * hudBlurFactor,
             enabled = true,
         )
     } else {

@@ -1079,6 +1079,7 @@ fun AppShell(
                         if (updated.autoHideHud != cur.autoHideHud) store.setFullscreenV2AutoHideHud(updated.autoHideHud)
                         if (updated.hideControlsBackdrop != cur.hideControlsBackdrop) store.setFullscreenV2HideControlsBackdrop(updated.hideControlsBackdrop)
                         if (updated.controlsProgressiveBlur != cur.controlsProgressiveBlur) store.setFullscreenV2ControlsProgressiveBlur(updated.controlsProgressiveBlur)
+                        if (updated.playerScalePercent != cur.playerScalePercent) store.setFullscreenV2PlayerScalePercent(updated.playerScalePercent)
                     },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,

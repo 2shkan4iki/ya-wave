@@ -134,6 +134,7 @@ import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.CoverColorSampler
 import com.yawave.app.ui.theme.isNewYearSeasonNow
 import kotlin.concurrent.Volatile
@@ -374,6 +375,7 @@ class AppStore(
                 autoHideHud = initialSettings.fullscreenV2AutoHideHud,
                 hideControlsBackdrop = initialSettings.fullscreenV2HideControlsBackdrop,
                 controlsProgressiveBlur = initialSettings.fullscreenV2ControlsProgressiveBlur,
+                playerScalePercent = normalizeV2PlayerScalePercent(initialSettings.fullscreenV2PlayerScalePercent),
             ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1086,6 +1088,7 @@ class AppStore(
             fullscreenV2AutoHideHud = st.fullscreenV2Settings.autoHideHud,
             fullscreenV2HideControlsBackdrop = st.fullscreenV2Settings.hideControlsBackdrop,
             fullscreenV2ControlsProgressiveBlur = st.fullscreenV2Settings.controlsProgressiveBlur,
+            fullscreenV2PlayerScalePercent = st.fullscreenV2Settings.playerScalePercent,
         )
     }
 
@@ -2099,6 +2102,7 @@ class AppStore(
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
     fun setFullscreenV2HideControlsBackdrop(enabled: Boolean) = settingsController.setFullscreenV2HideControlsBackdrop(enabled)
     fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) = settingsController.setFullscreenV2ControlsProgressiveBlur(enabled)
+    fun setFullscreenV2PlayerScalePercent(percent: Int) = settingsController.setFullscreenV2PlayerScalePercent(percent)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()

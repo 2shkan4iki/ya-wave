@@ -950,11 +950,11 @@ internal fun V2BackdropLayer(
             ) {
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.00f to Color.Black.copy(alpha = 0.52f),
-                        0.24f to Color.Black.copy(alpha = 0.14f),
-                        0.52f to Color.Transparent,
-                        0.76f to Color.Black.copy(alpha = 0.28f),
-                        1.00f to Color.Black.copy(alpha = 0.62f),
+                        0.00f to Color.Black.copy(alpha = 0.58f),
+                        0.24f to Color.Black.copy(alpha = 0.18f),
+                        0.52f to Color.Black.copy(alpha = 0.04f),
+                        0.76f to Color.Black.copy(alpha = 0.40f),
+                        1.00f to Color.Black.copy(alpha = 0.72f),
                     ),
                 )
             }
@@ -964,9 +964,9 @@ internal fun V2BackdropLayer(
         val clampedLyricsDim = lyricsDimProgress.coerceIn(0f, 1f)
         if (clampedLyricsDim > 0.005f) {
             val dimColor = if (artworkState.isDarkBackdrop) {
-                Color.Black.copy(alpha = 0.38f * clampedLyricsDim)
+                Color.Black.copy(alpha = 0.52f * clampedLyricsDim)
             } else {
-                Color.White.copy(alpha = 0.28f * clampedLyricsDim)
+                Color.White.copy(alpha = 0.36f * clampedLyricsDim)
             }
             Box(modifier = Modifier.fillMaxSize().background(dimColor))
         }

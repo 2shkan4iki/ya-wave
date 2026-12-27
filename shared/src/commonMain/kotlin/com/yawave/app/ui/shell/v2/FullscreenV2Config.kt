@@ -32,6 +32,17 @@ enum class FullscreenV2SheetTab {
     Info,
 }
 
+const val V2_PLAYER_SCALE_MIN_PERCENT = 75
+const val V2_PLAYER_SCALE_MAX_PERCENT = 130
+const val V2_PLAYER_SCALE_DEFAULT_PERCENT = 100
+const val V2_PLAYER_SCALE_STEP_PERCENT = 5
+
+fun normalizeV2PlayerScalePercent(percent: Int): Int {
+    val clamped = percent.coerceIn(V2_PLAYER_SCALE_MIN_PERCENT, V2_PLAYER_SCALE_MAX_PERCENT)
+    val stepped = ((clamped - V2_PLAYER_SCALE_MIN_PERCENT + V2_PLAYER_SCALE_STEP_PERCENT / 2) / V2_PLAYER_SCALE_STEP_PERCENT) * V2_PLAYER_SCALE_STEP_PERCENT + V2_PLAYER_SCALE_MIN_PERCENT
+    return stepped.coerceIn(V2_PLAYER_SCALE_MIN_PERCENT, V2_PLAYER_SCALE_MAX_PERCENT)
+}
+
 /** Bundled persisted customization state for Fullscreen Player V2. */
 data class FullscreenV2Settings(
     val stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
@@ -39,6 +50,7 @@ data class FullscreenV2Settings(
     val autoHideHud: Boolean = true,
     val hideControlsBackdrop: Boolean = false,
     val controlsProgressiveBlur: Boolean = false,
+    val playerScalePercent: Int = V2_PLAYER_SCALE_DEFAULT_PERCENT,
 )
 
 /**

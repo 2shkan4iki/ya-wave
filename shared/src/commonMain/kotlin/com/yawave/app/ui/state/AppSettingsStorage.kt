@@ -11,6 +11,8 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_DEFAULT_PERCENT
+import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -191,6 +193,7 @@ data class PersistedSettings(
     val fullscreenV2AutoHideHud: Boolean = true,
     val fullscreenV2HideControlsBackdrop: Boolean = false,
     val fullscreenV2ControlsProgressiveBlur: Boolean = false,
+    val fullscreenV2PlayerScalePercent: Int = V2_PLAYER_SCALE_DEFAULT_PERCENT,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -230,6 +233,7 @@ data class PersistedSettings(
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
+        fullscreenV2PlayerScalePercent = normalizeV2PlayerScalePercent(fullscreenV2PlayerScalePercent),
     )
 
     fun parsedRepeatMode(): RepeatMode =

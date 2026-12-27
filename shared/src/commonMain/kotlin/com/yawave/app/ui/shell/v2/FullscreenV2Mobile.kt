@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -66,10 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -185,6 +188,7 @@ internal fun FullscreenV2MobileView(
     val isLiked = track != null && track.id in likedTrackIds
     val isDisliked = track != null && track.id in dislikedTrackIds
     val isDarkStage = artworkState.isDarkBackdrop || settings.stageStyle == FullscreenV2StageStyle.Cinematic
+    val uiScale = (settings.playerScalePercent / 100f).coerceIn(0.75f, 1.30f)
     val accentColor = artworkState.readableAccent
     val inkPrimary = if (isDarkStage) Color.White else YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
     val inkMuted = if (isDarkStage) Color.White.copy(alpha = 0.68f) else YaWaveTheme.colors.controlsColorPrimaryTextEnabled
@@ -515,6 +519,43 @@ internal fun FullscreenV2MobileView(
                 scaleY = sc
             },
     ) {
+        // Protective darkening gradient veils (keeps text & controls crisp over bright covers)
+        if (isDarkStage && settings.hideControlsBackdrop) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.46f),
+                                Color.Black.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+        }
+        if (isDarkStage) {
+            val hideBg = settings.hideControlsBackdrop || settings.controlsProgressiveBlur
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height((270.dp * uiScale).coerceIn(230.dp, 340.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = if (hideBg) 0.42f else 0.24f),
+                                Color.Black.copy(alpha = if (hideBg) 0.72f else 0.46f),
+                            ),
+                        ),
+                    ),
+            )
+        }
+
         // Main foreground layout
         Column(
             modifier = Modifier
@@ -667,10 +708,10 @@ internal fun FullscreenV2MobileView(
                     .weight(1f)
                     .fillMaxWidth()
                     .progressiveEdgeBlur(
-                        topHeight = 48.dp,
-                        bottomHeight = 64.dp,
-                        topMaxRadius = 18.dp,
-                        bottomMaxRadius = 22.dp,
+                        topHeight = 0.dp,
+                        bottomHeight = 80.dp,
+                        topMaxRadius = 0.dp,
+                        bottomMaxRadius = 24.dp,
                         enabled = settings.controlsProgressiveBlur && !lightMode,
                     )
                     .then(verticalDismissModifier),
@@ -686,6 +727,7 @@ internal fun FullscreenV2MobileView(
                         artworkState = artworkState,
                         coverSwipeController = coverSwipeController,
                         stageWidthPx = stageWidthPx,
+                        uiScale = uiScale,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.FluidGlass
@@ -745,6 +787,7 @@ internal fun FullscreenV2MobileView(
                         accentColor = accentColor,
                         beatLevelProvider = effectiveBeatLevelProvider,
                         isDarkStage = isDarkStage,
+                        textScale = uiScale,
                         positionSecFlow = positionSecFlow,
                         onSeekSec = onSeekSec,
                         swipeModifier = sharedInteractiveSwipeModifier,
@@ -766,6 +809,7 @@ internal fun FullscreenV2MobileView(
                 isDarkStage = isDarkStage,
                 inkPrimary = inkPrimary,
                 inkMuted = inkMuted,
+                uiScale = uiScale,
                 onArtistClick = onArtistClick,
                 onOpenAlbum = onOpenAlbum,
                 onToggleLike = onToggleLike,
@@ -779,6 +823,7 @@ internal fun FullscreenV2MobileView(
                 track = track,
                 dominantColor = artworkState.dominantColor,
                 audioProfile = audioProfile,
+                controlsProgressiveBlur = settings.controlsProgressiveBlur,
                 beatLevelProvider = effectiveBeatLevelProvider,
                 transitionStartFraction = transitionStartFraction,
                 positionSecFlow = positionSecFlow,
@@ -786,6 +831,7 @@ internal fun FullscreenV2MobileView(
                 isDarkStage = isDarkStage,
                 inkPrimary = inkPrimary,
                 inkMuted = inkMuted,
+                uiScale = uiScale,
                 isLyricsActive = lyricsOverlayActive,
                 lyricsEnabled = lyricsButtonEnabled,
                 isQueueSheetOpen = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Queue,
@@ -939,6 +985,7 @@ private fun V2MobileHeroStage(
     coverSwipeController: InteractiveTrackSwipeController,
     stageWidthPx: Float,
     swipeModifier: Modifier,
+    uiScale: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
@@ -963,7 +1010,8 @@ private fun V2MobileHeroStage(
             .then(swipeModifier),
         contentAlignment = Alignment.Center,
     ) {
-        val cardSize = minOf(maxWidth - 8.dp, maxHeight - 8.dp).coerceIn(110.dp, 420.dp)
+        val maxCardSize = minOf(maxWidth - 4.dp, maxHeight - 4.dp).coerceAtLeast(110.dp)
+        val cardSize = (minOf(maxWidth - 8.dp, maxHeight - 8.dp) * uiScale).coerceIn(110.dp, maxCardSize)
 
         // Prev slot (-1)
         if (showPrevSlot && prevTrack != null) {
@@ -1097,6 +1145,7 @@ private fun V2MobileLyricsOverlaySlot(
     accentColor: Color,
     beatLevelProvider: () -> Float,
     isDarkStage: Boolean,
+    textScale: Float = 1f,
     positionSecFlow: StateFlow<Float>,
     onSeekSec: (Float) -> Unit,
     swipeModifier: Modifier,
@@ -1113,6 +1162,7 @@ private fun V2MobileLyricsOverlaySlot(
         beatLevelProvider = beatLevelProvider,
         centered = centered,
         isDarkStage = isDarkStage,
+        textScale = textScale,
         onSeekSec = onSeekSec,
         positionSecProvider = { positionSecState.value },
         swipeModifier = swipeModifier,
@@ -1167,6 +1217,7 @@ private fun V2MobileTrackMetadataRow(
     isDarkStage: Boolean,
     inkPrimary: Color,
     inkMuted: Color,
+    uiScale: Float = 1f,
     onArtistClick: (String) -> Unit,
     onOpenAlbum: (String, String) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -1207,6 +1258,8 @@ private fun V2MobileTrackMetadataRow(
                     inkPrimary = inkPrimary,
                     inkMuted = inkMuted,
                     interactive = false,
+                    uiScale = uiScale,
+                    isDarkStage = isDarkStage,
                     onArtistClick = onArtistClick,
                     onOpenAlbum = onOpenAlbum,
                     modifier = Modifier
@@ -1226,6 +1279,8 @@ private fun V2MobileTrackMetadataRow(
                     inkPrimary = inkPrimary,
                     inkMuted = inkMuted,
                     interactive = true,
+                    uiScale = uiScale,
+                    isDarkStage = isDarkStage,
                     onArtistClick = onArtistClick,
                     onOpenAlbum = onOpenAlbum,
                     modifier = Modifier
@@ -1245,6 +1300,8 @@ private fun V2MobileTrackMetadataRow(
                     inkPrimary = inkPrimary,
                     inkMuted = inkMuted,
                     interactive = false,
+                    uiScale = uiScale,
+                    isDarkStage = isDarkStage,
                     onArtistClick = onArtistClick,
                     onOpenAlbum = onOpenAlbum,
                     modifier = Modifier
@@ -1260,6 +1317,8 @@ private fun V2MobileTrackMetadataRow(
         }
 
         // Right pinned action buttons (OUTSIDE translating container)
+        val metaActionBtnSize = (36.dp * uiScale).coerceIn(30.dp, 46.dp)
+        val metaActionIconSize = (18.dp * uiScale).coerceIn(15.dp, 23.dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1268,8 +1327,8 @@ private fun V2MobileTrackMetadataRow(
                 onClick = { track?.let(onToggleLike) },
                 icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                 contentDescription = if (isLiked) strings.unlike else strings.like,
-                size = 36.dp,
-                iconSize = 19.dp,
+                size = metaActionBtnSize,
+                iconSize = metaActionIconSize,
                 enabled = track != null,
                 active = isLiked,
                 isDarkStage = isDarkStage,
@@ -1281,8 +1340,8 @@ private fun V2MobileTrackMetadataRow(
                 onClick = { track?.let(onToggleDislike) },
                 icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
                 contentDescription = strings.dislike,
-                size = 36.dp,
-                iconSize = 18.dp,
+                size = metaActionBtnSize,
+                iconSize = metaActionIconSize,
                 enabled = track != null,
                 active = isDisliked,
                 isDarkStage = isDarkStage,
@@ -1293,8 +1352,8 @@ private fun V2MobileTrackMetadataRow(
                 onClick = { track?.let(onShareTrack) },
                 icon = YaIconId.Share,
                 contentDescription = strings.share,
-                size = 36.dp,
-                iconSize = 17.dp,
+                size = metaActionBtnSize,
+                iconSize = metaActionIconSize,
                 enabled = track != null,
                 isDarkStage = isDarkStage,
                 accentColor = accentColor,
@@ -1310,11 +1369,25 @@ private fun V2TrackMetaTextBlock(
     inkPrimary: Color,
     inkMuted: Color,
     interactive: Boolean,
+    uiScale: Float = 1f,
+    isDarkStage: Boolean = true,
     onArtistClick: (String) -> Unit,
     onOpenAlbum: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typo = YaWaveTheme.typography
+    val lightMode = LocalLightMode.current
+    val textShadowStyle = if (isDarkStage && !lightMode) {
+        TextStyle(
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = 0.55f),
+                offset = Offset(0f, 1.5f),
+                blurRadius = 10f,
+            ),
+        )
+    } else {
+        TextStyle.Default
+    }
     val firstArtistId = remember(track.id, track.artistList) {
         track.allArtists().firstOrNull { it.id.isNotBlank() }?.id
     }
@@ -1332,8 +1405,9 @@ private fun V2TrackMetaTextBlock(
                 text = track.title,
                 fontFamily = typo.headlineFontFamily,
                 color = inkPrimary,
-                fontSize = 24.sp,
+                fontSize = (24f * uiScale).coerceIn(18f, 32f).sp,
                 fontWeight = FontWeight.Bold,
+                style = textShadowStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1356,8 +1430,9 @@ private fun V2TrackMetaTextBlock(
             Text(
                 text = track.artists,
                 color = inkMuted,
-                fontSize = 16.sp,
+                fontSize = (16f * uiScale).coerceIn(13f, 21f).sp,
                 fontWeight = FontWeight.Medium,
+                style = textShadowStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (interactive && firstArtistId != null) {
@@ -1382,6 +1457,7 @@ private fun V2MobileFloatingDock(
     track: Track?,
     dominantColor: Color,
     audioProfile: TrackAudioProfile?,
+    controlsProgressiveBlur: Boolean = false,
     beatLevelProvider: () -> Float,
     transitionStartFraction: Float?,
     positionSecFlow: StateFlow<Float>,
@@ -1389,6 +1465,7 @@ private fun V2MobileFloatingDock(
     isDarkStage: Boolean,
     inkPrimary: Color,
     inkMuted: Color,
+    uiScale: Float = 1f,
     isLyricsActive: Boolean,
     lyricsEnabled: Boolean,
     isQueueSheetOpen: Boolean,
@@ -1408,7 +1485,7 @@ private fun V2MobileFloatingDock(
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
     val colors = YaWaveTheme.colors
-    val hideBackdrop = LocalV2HideControlsBackdrop.current
+    val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
         targetValue = if (hideBackdrop) {
@@ -1442,10 +1519,21 @@ private fun V2MobileFloatingDock(
                 },
             ),
     ) {
+        val dockPadH = (16.dp * uiScale).coerceIn(12.dp, 20.dp)
+        val dockPadV = (10.dp * uiScale).coerceIn(6.dp, 14.dp)
+        val playBtnSize = (56.dp * uiScale).coerceIn(44.dp, 72.dp)
+        val playIconSize = (28.dp * uiScale).coerceIn(22.dp, 36.dp)
+        val navBtnSize = (40.dp * uiScale).coerceIn(32.dp, 50.dp)
+        val navIconSize = (22.dp * uiScale).coerceIn(18.dp, 28.dp)
+        val modeBtnSize = (36.dp * uiScale).coerceIn(30.dp, 46.dp)
+        val modeIconSize = (19.dp * uiScale).coerceIn(15.dp, 24.dp)
+        val actionBtnSize = (38.dp * uiScale).coerceIn(32.dp, 48.dp)
+        val actionIconSize = (18.dp * uiScale).coerceIn(15.dp, 23.dp)
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = dockPadH, vertical = dockPadV),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Seekbar (isolated position collector)
@@ -1474,23 +1562,23 @@ private fun V2MobileFloatingDock(
                         onClick = onToggleShuffle,
                         icon = YaIconId.Shuffle,
                         contentDescription = strings.shuffle,
-                        size = 36.dp,
-                        iconSize = 19.dp,
+                        size = modeBtnSize,
+                        iconSize = modeIconSize,
                         active = player.shuffle,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
                         showBackground = false,
                     )
                 } else {
-                    Spacer(Modifier.size(36.dp))
+                    Spacer(Modifier.size(modeBtnSize))
                 }
 
                 V2GlassIconButton(
                     onClick = onPrev,
                     icon = YaIconId.PrevSmall,
                     contentDescription = null,
-                    size = 40.dp,
-                    iconSize = 22.dp,
+                    size = navBtnSize,
+                    iconSize = navIconSize,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     tint = inkPrimary,
@@ -1509,7 +1597,7 @@ private fun V2MobileFloatingDock(
                 val onPlayTint = YaWaveTheme.colors.controlsColorPrimaryOnDefaultEnabled
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(playBtnSize)
                         .graphicsLayer {
                             scaleX = playScale
                             scaleY = playScale
@@ -1534,7 +1622,7 @@ private fun V2MobileFloatingDock(
                     ) { playing ->
                         YaIcon(
                             icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                            size = 28.dp,
+                            size = playIconSize,
                             tint = onPlayTint,
                         )
                     }
@@ -1544,8 +1632,8 @@ private fun V2MobileFloatingDock(
                     onClick = onNext,
                     icon = YaIconId.NextSmall,
                     contentDescription = null,
-                    size = 40.dp,
-                    iconSize = 22.dp,
+                    size = navBtnSize,
+                    iconSize = navIconSize,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     tint = inkPrimary,
@@ -1556,8 +1644,8 @@ private fun V2MobileFloatingDock(
                     onClick = onCycleRepeat,
                     icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
                     contentDescription = strings.repeat,
-                    size = 36.dp,
-                    iconSize = 19.dp,
+                    size = modeBtnSize,
+                    iconSize = modeIconSize,
                     active = player.repeatMode != RepeatMode.Off,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1573,20 +1661,20 @@ private fun V2MobileFloatingDock(
             ) {
                 V2GlassIconButton(
                     onClick = onOpenEqualizer,
-                    size = 38.dp,
+                    size = actionBtnSize,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
                     showBackground = false,
                 ) {
-                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 17.dp)
+                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = actionIconSize)
                 }
 
                 V2GlassIconButton(
                     onClick = onOpenQueueSheet,
                     icon = YaIconId.Queue,
                     contentDescription = strings.queue,
-                    size = 38.dp,
-                    iconSize = 18.dp,
+                    size = actionBtnSize,
+                    iconSize = actionIconSize,
                     active = isQueueSheetOpen,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1597,8 +1685,8 @@ private fun V2MobileFloatingDock(
                     onClick = onToggleLyrics,
                     icon = YaIconId.Lyrics,
                     contentDescription = strings.lyrics,
-                    size = 38.dp,
-                    iconSize = 18.dp,
+                    size = actionBtnSize,
+                    iconSize = actionIconSize,
                     enabled = lyricsEnabled,
                     active = isLyricsActive,
                     isDarkStage = isDarkStage,
@@ -1616,8 +1704,8 @@ private fun V2MobileFloatingDock(
                     onClick = onStartTrackWave,
                     icon = YaIconId.Vibe,
                     contentDescription = strings.fsV2TrackWave,
-                    size = 38.dp,
-                    iconSize = 18.dp,
+                    size = actionBtnSize,
+                    iconSize = actionIconSize,
                     enabled = track != null,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,
@@ -1628,8 +1716,8 @@ private fun V2MobileFloatingDock(
                     onClick = onOpenInfoSheet,
                     icon = YaIconId.Info,
                     contentDescription = strings.fsV2TabInfo,
-                    size = 38.dp,
-                    iconSize = 18.dp,
+                    size = actionBtnSize,
+                    iconSize = actionIconSize,
                     active = isInfoSheetOpen,
                     isDarkStage = isDarkStage,
                     accentColor = accentColor,

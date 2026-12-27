@@ -327,6 +327,48 @@ class FullscreenPlayerV2LogicTest {
         assertEquals(readableLightModeAccent, ensureV2ReadableAccent(readableLightModeAccent, lightMode = true))
     }
 
+    @Test
+    fun normalizeV2PlayerScalePercentClampsAndRoundsToStep() {
+        assertEquals(V2_PLAYER_SCALE_DEFAULT_PERCENT, FullscreenV2Settings().playerScalePercent)
+        assertEquals(100, V2_PLAYER_SCALE_DEFAULT_PERCENT)
+        assertEquals(75, normalizeV2PlayerScalePercent(Int.MIN_VALUE))
+        assertEquals(75, normalizeV2PlayerScalePercent(50))
+        assertEquals(75, normalizeV2PlayerScalePercent(75))
+        assertEquals(75, normalizeV2PlayerScalePercent(77))
+        assertEquals(80, normalizeV2PlayerScalePercent(78))
+        assertEquals(95, normalizeV2PlayerScalePercent(97))
+        assertEquals(100, normalizeV2PlayerScalePercent(98))
+        assertEquals(100, normalizeV2PlayerScalePercent(100))
+        assertEquals(100, normalizeV2PlayerScalePercent(102))
+        assertEquals(105, normalizeV2PlayerScalePercent(103))
+        assertEquals(125, normalizeV2PlayerScalePercent(127))
+        assertEquals(130, normalizeV2PlayerScalePercent(128))
+        assertEquals(130, normalizeV2PlayerScalePercent(130))
+        assertEquals(130, normalizeV2PlayerScalePercent(200))
+        assertEquals(130, normalizeV2PlayerScalePercent(Int.MAX_VALUE))
+    }
+
+    @Test
+    fun persistedSettingsNormalizesAndRoundTripsV2PlayerScalePercent() {
+        val defaultDecoded = PersistedSettings.decodeOrDefault("{}")
+        assertEquals(V2_PLAYER_SCALE_DEFAULT_PERCENT, defaultDecoded.fullscreenV2PlayerScalePercent)
+
+        val valid = PersistedSettings(fullscreenV2PlayerScalePercent = 115)
+        assertEquals(115, valid.normalized().fullscreenV2PlayerScalePercent)
+        val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(valid))
+        assertEquals(115, roundTripped.fullscreenV2PlayerScalePercent)
+
+        assertEquals(75, PersistedSettings(fullscreenV2PlayerScalePercent = 40).normalized().fullscreenV2PlayerScalePercent)
+        assertEquals(130, PersistedSettings(fullscreenV2PlayerScalePercent = 180).normalized().fullscreenV2PlayerScalePercent)
+        assertEquals(105, PersistedSettings(fullscreenV2PlayerScalePercent = 103).normalized().fullscreenV2PlayerScalePercent)
+        assertEquals(100, PersistedSettings(fullscreenV2PlayerScalePercent = 102).normalized().fullscreenV2PlayerScalePercent)
+
+        val outOfRangeDecoded = PersistedSettings.decodeOrDefault(
+            PersistedSettings.encode(PersistedSettings(fullscreenV2PlayerScalePercent = 107)),
+        )
+        assertEquals(105, outOfRangeDecoded.normalized().fullscreenV2PlayerScalePercent)
+    }
+
     private fun <T : Enum<T>> assertEnumBehavior(
         entries: List<T>,
         defaultValue: T,

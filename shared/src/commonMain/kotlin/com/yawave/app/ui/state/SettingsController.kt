@@ -25,6 +25,7 @@ import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1305,6 +1306,12 @@ internal class SettingsController(
 
     fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(controlsProgressiveBlur = enabled)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2PlayerScalePercent(percent: Int) {
+        val normalized = normalizeV2PlayerScalePercent(percent)
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(playerScalePercent = normalized)) }
         store.persistSettingsNow()
     }
 
