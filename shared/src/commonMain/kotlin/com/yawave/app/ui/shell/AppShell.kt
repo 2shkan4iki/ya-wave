@@ -1077,6 +1077,8 @@ fun AppShell(
                         if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
                         if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
                         if (updated.autoHideHud != cur.autoHideHud) store.setFullscreenV2AutoHideHud(updated.autoHideHud)
+                        if (updated.hideControlsBackdrop != cur.hideControlsBackdrop) store.setFullscreenV2HideControlsBackdrop(updated.hideControlsBackdrop)
+                        if (updated.controlsProgressiveBlur != cur.controlsProgressiveBlur) store.setFullscreenV2ControlsProgressiveBlur(updated.controlsProgressiveBlur)
                     },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,

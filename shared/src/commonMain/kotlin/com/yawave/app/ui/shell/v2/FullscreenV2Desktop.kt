@@ -52,6 +52,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -109,6 +111,7 @@ import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
@@ -187,6 +190,7 @@ internal fun FullscreenV2DesktopView(
     onToggleSimultaneousPlayback: (Boolean) -> Unit,
     onSwitchToClassicPlayer: (() -> Unit)? = null,
     externalOverlayOpen: Boolean = false,
+    onHudHiddenChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -354,6 +358,12 @@ internal fun FullscreenV2DesktopView(
         hasOpenOverlay = hasOpenOverlay,
         isPointerOverHud = isPointerOverHud,
     )
+    LaunchedEffect(shouldHideHud) {
+        onHudHiddenChanged(shouldHideHud)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onHudHiddenChanged(false) }
+    }
 
     val hudAlpha by animateFloatAsState(
         targetValue = if (shouldHideHud) 0f else 1f,
@@ -420,6 +430,19 @@ internal fun FullscreenV2DesktopView(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (settings.controlsProgressiveBlur && !lightMode && hudAlpha > 0.01f) {
+                        Modifier.progressiveEdgeBlur(
+                            topHeight = 72.dp,
+                            bottomHeight = 112.dp,
+                            topMaxRadius = 20.dp * hudAlpha,
+                            bottomMaxRadius = 26.dp * hudAlpha,
+                            enabled = true,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(
                     top = stageTopPad,
                     bottom = stageBottomPad,
@@ -622,22 +645,23 @@ internal fun FullscreenV2DesktopView(
                 .padding(top = 74.dp, bottom = dockReservedBottom + 6.dp, end = 20.dp),
         ) {
             val drawerShape = RoundedCornerShape(YaWaveTheme.sizes.radiusSizeXl)
-            V2GlassSurface(
-                shape = drawerShape,
-                isDarkStage = isDarkStage,
-                accentColor = accent,
-                tintColor = surfaceBg,
-                contentAlignment = Alignment.TopStart,
-                modifier = Modifier
-                    .width(drawerWidth)
-                    .fillMaxHeight()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
-                Column(
+            CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+                V2GlassSurface(
+                    shape = drawerShape,
+                    isDarkStage = isDarkStage,
+                    accentColor = accent,
+                    tintColor = surfaceBg,
+                    contentAlignment = Alignment.TopStart,
+                    modifier = Modifier
+                        .width(drawerWidth)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(16.dp),
@@ -702,6 +726,7 @@ internal fun FullscreenV2DesktopView(
                         onAddToPlaylist = { showTrackMenu = true },
                         modifier = Modifier.weight(1f),
                     )
+                }
                 }
             }
         }
@@ -1010,22 +1035,24 @@ internal fun FullscreenV2DesktopView(
                         onClick = { showStudioPopover = false },
                     ),
             ) {
-                V2StudioCustomizationPopover(
-                    settings = settings,
-                    onSettingsChange = onSettingsChange,
-                    onDismiss = { showStudioPopover = false },
-                    accentColor = accent,
-                    isDarkStage = isDarkStage,
-                    showAutoHideToggle = true,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 68.dp, end = 24.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                )
+                CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+                    V2StudioCustomizationPopover(
+                        settings = settings,
+                        onSettingsChange = onSettingsChange,
+                        onDismiss = { showStudioPopover = false },
+                        accentColor = accent,
+                        isDarkStage = isDarkStage,
+                        showAutoHideToggle = true,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 68.dp, end = 24.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                }
             }
         }
     }
@@ -1557,15 +1584,20 @@ private fun V2DesktopBottomDock(
 
     val showMiniOutgoing by remember { derivedStateOf { miniSpinAnim.value < 0.5f } }
 
+    val hideBackdrop = LocalV2HideControlsBackdrop.current
     val dockMaxWidth = 880.dp
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
-        targetValue = computeV2HarmonizedDockColor(
-            dominantColor = artworkState.dominantColor,
-            trackRgbColor = track?.color,
-            isDarkStage = isDarkStage,
-            fallbackBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPlayer,
-        ),
+        targetValue = if (hideBackdrop) {
+            Color.Transparent
+        } else {
+            computeV2HarmonizedDockColor(
+                dominantColor = artworkState.dominantColor,
+                trackRgbColor = track?.color,
+                isDarkStage = isDarkStage,
+                fallbackBg = YaWaveTheme.colors.backgroundColorPrimaryEnabledPlayer,
+            )
+        },
         animationSpec = if (lightMode) snap() else tween(durationMillis = 350, easing = FastOutSlowInEasing),
         label = "v2HarmonizedDockColor",
     )
@@ -1575,6 +1607,7 @@ private fun V2DesktopBottomDock(
         isDarkStage = isDarkStage,
         accentColor = accent,
         tintColor = harmonizedDockColor,
+        showBorder = !hideBackdrop,
         modifier = modifier
             .widthIn(max = dockMaxWidth)
             .fillMaxWidth()

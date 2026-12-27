@@ -372,6 +372,8 @@ class AppStore(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
                 autoHideHud = initialSettings.fullscreenV2AutoHideHud,
+                hideControlsBackdrop = initialSettings.fullscreenV2HideControlsBackdrop,
+                controlsProgressiveBlur = initialSettings.fullscreenV2ControlsProgressiveBlur,
             ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1082,6 +1084,8 @@ class AppStore(
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
             fullscreenV2AutoHideHud = st.fullscreenV2Settings.autoHideHud,
+            fullscreenV2HideControlsBackdrop = st.fullscreenV2Settings.hideControlsBackdrop,
+            fullscreenV2ControlsProgressiveBlur = st.fullscreenV2Settings.controlsProgressiveBlur,
         )
     }
 
@@ -2093,6 +2097,8 @@ class AppStore(
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
+    fun setFullscreenV2HideControlsBackdrop(enabled: Boolean) = settingsController.setFullscreenV2HideControlsBackdrop(enabled)
+    fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) = settingsController.setFullscreenV2ControlsProgressiveBlur(enabled)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()

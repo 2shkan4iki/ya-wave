@@ -973,6 +973,10 @@ interface AppStrings {
     val fsV2LyricsFullscreenDesc: String
     val fsV2AutoHideHud: String
     val fsV2AutoHideHudDesc: String
+    val fsV2HideControlsBackdrop: String
+    val fsV2HideControlsBackdropDesc: String
+    val fsV2ControlsProgressiveBlur: String
+    val fsV2ControlsProgressiveBlurDesc: String
     val fsV2UpNext: String
     val fsV2TabQueue: String
     val fsV2TabInfo: String

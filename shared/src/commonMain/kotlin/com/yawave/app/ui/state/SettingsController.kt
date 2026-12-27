@@ -1298,6 +1298,16 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setFullscreenV2HideControlsBackdrop(enabled: Boolean) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(hideControlsBackdrop = enabled)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(controlsProgressiveBlur = enabled)) }
+        store.persistSettingsNow()
+    }
+
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(lyricsFullscreen = enabled)) }
         store.persistSettingsNow()

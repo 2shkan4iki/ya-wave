@@ -32,12 +32,16 @@ class FullscreenPlayerV2LogicTest {
             fullscreenV2StageStyle = FullscreenV2StageStyle.Cinematic.storageKey,
             fullscreenV2LyricsFullscreen = true,
             fullscreenV2AutoHideHud = false,
+            fullscreenV2HideControlsBackdrop = true,
+            fullscreenV2ControlsProgressiveBlur = true,
         ).normalized()
 
         assertTrue(valid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, valid.fullscreenV2StageStyle)
         assertTrue(valid.fullscreenV2LyricsFullscreen)
         assertFalse(valid.fullscreenV2AutoHideHud)
+        assertTrue(valid.fullscreenV2HideControlsBackdrop)
+        assertTrue(valid.fullscreenV2ControlsProgressiveBlur)
 
         val invalid = PersistedSettings(
             devNewFullscreenPlayer = true,
@@ -49,23 +53,31 @@ class FullscreenPlayerV2LogicTest {
         assertEquals(FullscreenV2StageStyle.FluidGlass.storageKey, invalid.fullscreenV2StageStyle)
         assertFalse(invalid.fullscreenV2LyricsFullscreen)
         assertTrue(invalid.fullscreenV2AutoHideHud)
+        assertFalse(invalid.fullscreenV2HideControlsBackdrop)
+        assertFalse(invalid.fullscreenV2ControlsProgressiveBlur)
 
         val mixedCase = PersistedSettings(
             devNewFullscreenPlayer = false,
             fullscreenV2StageStyle = "CiNeMaTiC",
             fullscreenV2LyricsFullscreen = true,
             fullscreenV2AutoHideHud = false,
+            fullscreenV2HideControlsBackdrop = true,
+            fullscreenV2ControlsProgressiveBlur = true,
         ).normalized()
 
         assertFalse(mixedCase.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, mixedCase.fullscreenV2StageStyle)
         assertTrue(mixedCase.fullscreenV2LyricsFullscreen)
         assertFalse(mixedCase.fullscreenV2AutoHideHud)
+        assertTrue(mixedCase.fullscreenV2HideControlsBackdrop)
+        assertTrue(mixedCase.fullscreenV2ControlsProgressiveBlur)
 
         val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(mixedCase))
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, roundTripped.fullscreenV2StageStyle)
         assertTrue(roundTripped.fullscreenV2LyricsFullscreen)
         assertFalse(roundTripped.fullscreenV2AutoHideHud)
+        assertTrue(roundTripped.fullscreenV2HideControlsBackdrop)
+        assertTrue(roundTripped.fullscreenV2ControlsProgressiveBlur)
     }
 
     @Test
@@ -125,6 +137,8 @@ class FullscreenPlayerV2LogicTest {
         assertFalse(legacyDefaults.devFullscreenCoverSpin)
         assertFalse(legacyDefaults.devFullscreenCoverSpinAttachedControls)
         assertFalse(legacyDefaults.devNewFullscreenPlayer)
+        assertFalse(legacyDefaults.fullscreenV2HideControlsBackdrop)
+        assertFalse(legacyDefaults.fullscreenV2ControlsProgressiveBlur)
     }
 
     @Test

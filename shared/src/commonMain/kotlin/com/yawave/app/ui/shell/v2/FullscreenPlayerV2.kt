@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -54,6 +55,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.rememberAuraClockState
 import com.yawave.app.ui.components.rememberBeatLevelState
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.rememberInteractiveTrackSwipeController
@@ -267,7 +269,25 @@ fun FullscreenPlayerV2(
     )
 
     var showDesktopSleepTimerDialog by remember { mutableStateOf(false) }
+    var desktopHudHidden by remember { mutableStateOf(false) }
+    val hudBlurFactor by animateFloatAsState(
+        targetValue = if (!narrow && desktopHudHidden) 0f else 1f,
+        animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "v2ControlsBlurFactor",
+    )
     var rootWidthPx by remember { mutableFloatStateOf(0f) }
+
+    val backdropBlurModifier = if (settings.controlsProgressiveBlur && !lightMode && hudBlurFactor > 0.01f) {
+        Modifier.progressiveEdgeBlur(
+            topHeight = if (narrow) 96.dp else 88.dp,
+            bottomHeight = if (narrow) 220.dp else 140.dp,
+            topMaxRadius = 22.dp * hudBlurFactor,
+            bottomMaxRadius = 28.dp * hudBlurFactor,
+            enabled = true,
+        )
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -302,10 +322,11 @@ fun FullscreenPlayerV2(
             prevTrackCoverUrl = prevCoverUrl,
             nextTrackCoverUrl = nextCoverUrl,
             swipePageWidthPx = rootWidthPx,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(backdropBlurModifier),
         )
 
-        if (narrow) {
+        CompositionLocalProvider(LocalV2HideControlsBackdrop provides settings.hideControlsBackdrop) {
+            if (narrow) {
             FullscreenV2MobileView(
                 player = player,
                 settings = settings,
@@ -414,8 +435,10 @@ fun FullscreenPlayerV2(
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 onSwitchToClassicPlayer = onSwitchToClassicPlayer,
                 externalOverlayOpen = showDesktopSleepTimerDialog || externalOverlayOpen,
+                onHudHiddenChanged = { desktopHudHidden = it },
                 modifier = Modifier.fillMaxSize(),
             )
+            }
         }
 
         // Frosted-glass Sleep Timer dialog for Desktop V2
@@ -425,25 +448,27 @@ fun FullscreenPlayerV2(
             exit = if (lightMode) ExitTransition.None else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.96f),
             modifier = Modifier.fillMaxSize(),
         ) {
-            V2DesktopSleepTimerOverlay(
-                remainingSec = player.sleepTimerRemainingSec,
-                endOfTrackActive = player.sleepTimerEndOfTrack,
-                accentColor = artworkState.readableAccent,
-                isDarkStage = artworkState.isDarkBackdrop,
-                onSelectMinutes = { mins ->
-                    onStartSleepTimer(mins, false)
-                    showDesktopSleepTimerDialog = false
-                },
-                onSelectEndOfTrack = {
-                    onStartSleepTimer(0, true)
-                    showDesktopSleepTimerDialog = false
-                },
-                onCancelTimer = {
-                    onCancelSleepTimer()
-                    showDesktopSleepTimerDialog = false
-                },
-                onDismiss = { showDesktopSleepTimerDialog = false },
-            )
+            CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+                V2DesktopSleepTimerOverlay(
+                    remainingSec = player.sleepTimerRemainingSec,
+                    endOfTrackActive = player.sleepTimerEndOfTrack,
+                    accentColor = artworkState.readableAccent,
+                    isDarkStage = artworkState.isDarkBackdrop,
+                    onSelectMinutes = { mins ->
+                        onStartSleepTimer(mins, false)
+                        showDesktopSleepTimerDialog = false
+                    },
+                    onSelectEndOfTrack = {
+                        onStartSleepTimer(0, true)
+                        showDesktopSleepTimerDialog = false
+                    },
+                    onCancelTimer = {
+                        onCancelSleepTimer()
+                        showDesktopSleepTimerDialog = false
+                    },
+                    onDismiss = { showDesktopSleepTimerDialog = false },
+                )
+            }
         }
     }
 }

@@ -44,7 +44,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -127,6 +129,13 @@ import kotlinx.coroutines.delay
 // ---------------------------------------------------------------------------
 // 1. Native Matte-Translucent Primitives
 // ---------------------------------------------------------------------------
+
+/**
+ * When `true`, suppresses idle translucent backdrops and hairline borders on V2 HUD controls
+ * (pills, icon buttons, and floating docks) while keeping subtle hover/press/active feedback.
+ * Popovers, drawers, and sheets override this back to `false`.
+ */
+val LocalV2HideControlsBackdrop = compositionLocalOf { false }
 
 @Composable
 private fun v2PopoverSurfaceBase(isDarkStage: Boolean): Color {
@@ -235,16 +244,22 @@ fun V2GlassPillButton(
         label = "v2PillScale",
     )
     val hoverBoost by animateFloatAsState(
-        targetValue = if (isHovered && enabled) 0.05f else 0f,
+        targetValue = if ((isHovered || isPressed) && enabled) 0.05f else 0f,
         animationSpec = tween(durationMillis = 140),
         label = "v2PillHover",
     )
-    val baseAlpha = if (isDarkStage) {
-        if (active) 0.16f else 0.08f
-    } else {
-        if (active) 0.11f else 0.06f
+    val hideBackdrop = LocalV2HideControlsBackdrop.current
+    val baseAlpha = when {
+        hideBackdrop -> if (active) 0.12f else 0f
+        isDarkStage -> if (active) 0.16f else 0.08f
+        else -> if (active) 0.11f else 0.06f
     }
-    val fillColor = (if (isDarkStage) Color.White else Color.Black).copy(alpha = baseAlpha + hoverBoost)
+    val fillAlpha = baseAlpha + hoverBoost
+    val fillColor = if (fillAlpha <= 0f) {
+        Color.Transparent
+    } else {
+        (if (isDarkStage) Color.White else Color.Black).copy(alpha = fillAlpha)
+    }
     val shape = RoundedCornerShape(999.dp)
 
     Box(
@@ -346,7 +361,8 @@ fun V2GlassIconButton(
         label = "v2IconBtnScale",
     )
     val engaged = (isHovered || isPressed) && enabled
-    val targetBg = if (showBackground) {
+    val effectiveShowBackground = showBackground && !LocalV2HideControlsBackdrop.current
+    val targetBg = if (effectiveShowBackground) {
         if (isDarkStage) {
             when {
                 engaged -> Color.White.copy(alpha = if (active) 0.20f else 0.16f)
@@ -677,71 +693,91 @@ fun V2StudioCustomizationPopover(
     val popoverBg = v2PopoverSurfaceBase(isDarkStage).copy(alpha = 0.94f)
     val borderColor = if (isDarkStage) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
-    Box(
-        modifier = modifier
-            .widthIn(min = 276.dp, max = 340.dp)
-            .clip(popoverShape)
-            .background(popoverBg)
-            .border(width = 1.dp, color = borderColor, shape = popoverShape),
-        contentAlignment = Alignment.TopStart,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+        Box(
+            modifier = modifier
+                .widthIn(min = 276.dp, max = 340.dp)
+                .clip(popoverShape)
+                .background(popoverBg)
+                .border(width = 1.dp, color = borderColor, shape = popoverShape),
+            contentAlignment = Alignment.TopStart,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = strings.fsV2StudioTitle,
-                    fontFamily = typo.headlineFontFamily,
-                    color = inkPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                V2GlassIconButton(
-                    onClick = onDismiss,
-                    icon = YaIconId.CloseSmall,
-                    contentDescription = strings.close,
-                    size = 30.dp,
-                    iconSize = 14.dp,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.fsV2StudioTitle,
+                        fontFamily = typo.headlineFontFamily,
+                        color = inkPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    V2GlassIconButton(
+                        onClick = onDismiss,
+                        icon = YaIconId.CloseSmall,
+                        contentDescription = strings.close,
+                        size = 30.dp,
+                        iconSize = 14.dp,
+                        isDarkStage = isDarkStage,
+                        accentColor = accentColor,
+                    )
+                }
+
+                V2SegmentedSettingRow(
+                    label = strings.fsV2StageStyle,
+                    options = listOf(
+                        FullscreenV2StageStyle.FluidGlass to strings.fsV2StageFluidGlass,
+                        FullscreenV2StageStyle.Cinematic to strings.fsV2StageCinematic,
+                    ),
+                    selected = settings.stageStyle,
+                    onSelect = { onSettingsChange(settings.copy(stageStyle = it)) },
                     isDarkStage = isDarkStage,
-                    accentColor = accentColor,
                 )
-            }
 
-            V2SegmentedSettingRow(
-                label = strings.fsV2StageStyle,
-                options = listOf(
-                    FullscreenV2StageStyle.FluidGlass to strings.fsV2StageFluidGlass,
-                    FullscreenV2StageStyle.Cinematic to strings.fsV2StageCinematic,
-                ),
-                selected = settings.stageStyle,
-                onSelect = { onSettingsChange(settings.copy(stageStyle = it)) },
-                isDarkStage = isDarkStage,
-            )
-
-            V2ToggleSettingRow(
-                label = strings.fsV2LyricsFullscreen,
-                description = strings.fsV2LyricsFullscreenDesc,
-                checked = settings.lyricsFullscreen,
-                onCheckedChange = { onSettingsChange(settings.copy(lyricsFullscreen = it)) },
-                accentColor = accentColor,
-                isDarkStage = isDarkStage,
-            )
-
-            if (showAutoHideToggle) {
                 V2ToggleSettingRow(
-                    label = strings.fsV2AutoHideHud,
-                    description = strings.fsV2AutoHideHudDesc,
-                    checked = settings.autoHideHud,
-                    onCheckedChange = { onSettingsChange(settings.copy(autoHideHud = it)) },
+                    label = strings.fsV2LyricsFullscreen,
+                    description = strings.fsV2LyricsFullscreenDesc,
+                    checked = settings.lyricsFullscreen,
+                    onCheckedChange = { onSettingsChange(settings.copy(lyricsFullscreen = it)) },
+                    accentColor = accentColor,
+                    isDarkStage = isDarkStage,
+                )
+
+                if (showAutoHideToggle) {
+                    V2ToggleSettingRow(
+                        label = strings.fsV2AutoHideHud,
+                        description = strings.fsV2AutoHideHudDesc,
+                        checked = settings.autoHideHud,
+                        onCheckedChange = { onSettingsChange(settings.copy(autoHideHud = it)) },
+                        accentColor = accentColor,
+                        isDarkStage = isDarkStage,
+                    )
+                }
+
+                V2ToggleSettingRow(
+                    label = strings.fsV2HideControlsBackdrop,
+                    description = strings.fsV2HideControlsBackdropDesc,
+                    checked = settings.hideControlsBackdrop,
+                    onCheckedChange = { onSettingsChange(settings.copy(hideControlsBackdrop = it)) },
+                    accentColor = accentColor,
+                    isDarkStage = isDarkStage,
+                )
+
+                V2ToggleSettingRow(
+                    label = strings.fsV2ControlsProgressiveBlur,
+                    description = strings.fsV2ControlsProgressiveBlurDesc,
+                    checked = settings.controlsProgressiveBlur,
+                    onCheckedChange = { onSettingsChange(settings.copy(controlsProgressiveBlur = it)) },
                     accentColor = accentColor,
                     isDarkStage = isDarkStage,
                 )

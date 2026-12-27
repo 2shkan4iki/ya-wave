@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -98,6 +99,7 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.TrackSwipeDirection
@@ -664,6 +666,13 @@ internal fun FullscreenV2MobileView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .progressiveEdgeBlur(
+                        topHeight = 48.dp,
+                        bottomHeight = 64.dp,
+                        topMaxRadius = 18.dp,
+                        bottomMaxRadius = 22.dp,
+                        enabled = settings.controlsProgressiveBlur && !lightMode,
+                    )
                     .then(verticalDismissModifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -822,90 +831,96 @@ internal fun FullscreenV2MobileView(
                         onClick = {},
                     ),
                 ) {
-                    V2StudioCustomizationPopover(
-                        settings = settings,
-                        onSettingsChange = onSettingsChange,
-                        onDismiss = { showStudioPopover = false },
-                        accentColor = accentColor,
-                        isDarkStage = isDarkStage,
-                        showAutoHideToggle = false,
-                    )
+                    CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+                        V2StudioCustomizationPopover(
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
+                            onDismiss = { showStudioPopover = false },
+                            accentColor = accentColor,
+                            isDarkStage = isDarkStage,
+                            showAutoHideToggle = false,
+                        )
+                    }
                 }
             }
         }
 
         // 6. Frosted-Glass Bottom Sheet (Queue / Lyrics / Track Info)
-        V2MobileGlassSheet(
-            visible = showGlassSheet,
-            isDarkStage = isDarkStage,
-            accentColor = accentColor,
-            onDismiss = closeGlassSheet,
-        ) {
-            V2MobileUnifiedSheetBody(
-                player = player,
-                activeTab = activeSheetTab,
-                availableTabs = sheetAvailableTabs,
-                onSelectTab = { tab ->
-                    activeSheetTab = tab
-                },
-                likedTrackIds = likedTrackIds,
-                likedArtistIds = likedArtistIds,
-                audioProfile = audioProfile,
-                accentColor = accentColor,
-                beatLevelProvider = effectiveBeatLevelProvider,
+        CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+            V2MobileGlassSheet(
+                visible = showGlassSheet,
                 isDarkStage = isDarkStage,
-                positionSecFlow = positionSecFlow,
-                onTogglePlay = onTogglePlay,
-                onToggleLikeTrack = onToggleLike,
-                onToggleLikeArtist = onToggleLikeArtist,
-                onSelectQueueIndex = { idx ->
-                    onSelectQueueIndex(idx)
-                    closeGlassSheet()
-                },
-                onSeekSec = onSeekSec,
-                onStartTrackWave = { t ->
-                    onStartTrackWave(t)
-                    closeGlassSheet()
-                },
-                onOpenArtist = { id ->
-                    closeGlassSheet()
-                    onArtistClick(id)
-                },
-                onGetCachedArtistBrief = onGetCachedArtistBrief,
-                onFetchArtistBrief = onFetchArtistBrief,
-                onOpenEqualizer = {
-                    closeGlassSheet()
-                    onOpenSoundSettings()
-                },
-                onOpenSleepTimer = {
-                    closeGlassSheet()
-                    showSleepTimerSheet = true
-                },
-                onShareTrack = onShareTrack,
-                onAddToPlaylist = {
-                    closeGlassSheet()
-                    showTrackMenu = true
-                },
-            )
+                accentColor = accentColor,
+                onDismiss = closeGlassSheet,
+            ) {
+                V2MobileUnifiedSheetBody(
+                    player = player,
+                    activeTab = activeSheetTab,
+                    availableTabs = sheetAvailableTabs,
+                    onSelectTab = { tab ->
+                        activeSheetTab = tab
+                    },
+                    likedTrackIds = likedTrackIds,
+                    likedArtistIds = likedArtistIds,
+                    audioProfile = audioProfile,
+                    accentColor = accentColor,
+                    beatLevelProvider = effectiveBeatLevelProvider,
+                    isDarkStage = isDarkStage,
+                    positionSecFlow = positionSecFlow,
+                    onTogglePlay = onTogglePlay,
+                    onToggleLikeTrack = onToggleLike,
+                    onToggleLikeArtist = onToggleLikeArtist,
+                    onSelectQueueIndex = { idx ->
+                        onSelectQueueIndex(idx)
+                        closeGlassSheet()
+                    },
+                    onSeekSec = onSeekSec,
+                    onStartTrackWave = { t ->
+                        onStartTrackWave(t)
+                        closeGlassSheet()
+                    },
+                    onOpenArtist = { id ->
+                        closeGlassSheet()
+                        onArtistClick(id)
+                    },
+                    onGetCachedArtistBrief = onGetCachedArtistBrief,
+                    onFetchArtistBrief = onFetchArtistBrief,
+                    onOpenEqualizer = {
+                        closeGlassSheet()
+                        onOpenSoundSettings()
+                    },
+                    onOpenSleepTimer = {
+                        closeGlassSheet()
+                        showSleepTimerSheet = true
+                    },
+                    onShareTrack = onShareTrack,
+                    onAddToPlaylist = {
+                        closeGlassSheet()
+                        showTrackMenu = true
+                    },
+                )
+            }
         }
 
         // 7. In-Player Glass Sleep Timer Sheet
-        V2MobileSleepTimerSheet(
-            visible = showSleepTimerSheet,
-            endOfTrackActive = player.sleepTimerEndOfTrack,
-            remainingSec = player.sleepTimerRemainingSec,
-            isDarkStage = isDarkStage,
-            accentColor = accentColor,
-            onStartMinutes = { minutes ->
-                onStartSleepTimer(minutes, false)
-                showSleepTimerSheet = false
-            },
-            onCancelTimer = {
-                onCancelSleepTimer()
-                showSleepTimerSheet = false
-            },
-            onDismiss = { showSleepTimerSheet = false },
-        )
+        CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
+            V2MobileSleepTimerSheet(
+                visible = showSleepTimerSheet,
+                endOfTrackActive = player.sleepTimerEndOfTrack,
+                remainingSec = player.sleepTimerRemainingSec,
+                isDarkStage = isDarkStage,
+                accentColor = accentColor,
+                onStartMinutes = { minutes ->
+                    onStartSleepTimer(minutes, false)
+                    showSleepTimerSheet = false
+                },
+                onCancelTimer = {
+                    onCancelSleepTimer()
+                    showSleepTimerSheet = false
+                },
+                onDismiss = { showSleepTimerSheet = false },
+            )
+        }
     }
 }
 
@@ -1393,14 +1408,19 @@ private fun V2MobileFloatingDock(
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
     val colors = YaWaveTheme.colors
+    val hideBackdrop = LocalV2HideControlsBackdrop.current
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
-        targetValue = computeV2HarmonizedDockColor(
-            dominantColor = dominantColor,
-            trackRgbColor = track?.color,
-            isDarkStage = isDarkStage,
-            fallbackBg = colors.backgroundColorPrimaryEnabledPlayer,
-        ),
+        targetValue = if (hideBackdrop) {
+            Color.Transparent
+        } else {
+            computeV2HarmonizedDockColor(
+                dominantColor = dominantColor,
+                trackRgbColor = track?.color,
+                isDarkStage = isDarkStage,
+                fallbackBg = colors.backgroundColorPrimaryEnabledPlayer,
+            )
+        },
         animationSpec = if (lightMode) snap() else tween(durationMillis = 350, easing = FastOutSlowInEasing),
         label = "v2MobileHarmonizedDockColor",
     )
@@ -1410,6 +1430,7 @@ private fun V2MobileFloatingDock(
         isDarkStage = isDarkStage,
         accentColor = accentColor,
         tintColor = harmonizedDockColor,
+        showBorder = !hideBackdrop,
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
@@ -1544,12 +1565,34 @@ private fun V2MobileFloatingDock(
                 )
             }
 
-            // Bottom Compact Action Row: Lyrics | Queue | Equalizer | Track Wave | Info
+            // Bottom Compact Action Row: Equalizer | Queue | Lyrics | Track Wave | Info
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                V2GlassIconButton(
+                    onClick = onOpenEqualizer,
+                    size = 38.dp,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                ) {
+                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 17.dp)
+                }
+
+                V2GlassIconButton(
+                    onClick = onOpenQueueSheet,
+                    icon = YaIconId.Queue,
+                    contentDescription = strings.queue,
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    active = isQueueSheetOpen,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    showBackground = false,
+                )
+
                 V2GlassIconButton(
                     onClick = onToggleLyrics,
                     icon = YaIconId.Lyrics,
@@ -1568,28 +1611,6 @@ private fun V2MobileFloatingDock(
                     },
                     showBackground = false,
                 )
-
-                V2GlassIconButton(
-                    onClick = onOpenQueueSheet,
-                    icon = YaIconId.Queue,
-                    contentDescription = strings.queue,
-                    size = 38.dp,
-                    iconSize = 18.dp,
-                    active = isQueueSheetOpen,
-                    isDarkStage = isDarkStage,
-                    accentColor = accentColor,
-                    showBackground = false,
-                )
-
-                V2GlassIconButton(
-                    onClick = onOpenEqualizer,
-                    size = 38.dp,
-                    isDarkStage = isDarkStage,
-                    accentColor = accentColor,
-                    showBackground = false,
-                ) {
-                    V2EqualizerIcon(tint = inkPrimary.copy(alpha = 0.88f), size = 17.dp)
-                }
 
                 V2GlassIconButton(
                     onClick = onStartTrackWave,

@@ -189,6 +189,8 @@ data class PersistedSettings(
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
     val fullscreenV2AutoHideHud: Boolean = true,
+    val fullscreenV2HideControlsBackdrop: Boolean = false,
+    val fullscreenV2ControlsProgressiveBlur: Boolean = false,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,

@@ -37,6 +37,8 @@ data class FullscreenV2Settings(
     val stageStyle: FullscreenV2StageStyle = FullscreenV2StageStyle.FluidGlass,
     val lyricsFullscreen: Boolean = false,
     val autoHideHud: Boolean = true,
+    val hideControlsBackdrop: Boolean = false,
+    val controlsProgressiveBlur: Boolean = false,
 )
 
 /**

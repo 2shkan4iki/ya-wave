@@ -2602,6 +2602,22 @@ internal fun DevToolsSettingsContent(
                 checked = fsV2.autoHideHud,
                 onClick = { store.setFullscreenV2AutoHideHud(!fsV2.autoHideHud) },
             )
+
+            SettingItemRow(
+                title = strings.fsV2HideControlsBackdrop,
+                description = strings.fsV2HideControlsBackdropDesc,
+                toggle = true,
+                checked = fsV2.hideControlsBackdrop,
+                onClick = { store.setFullscreenV2HideControlsBackdrop(!fsV2.hideControlsBackdrop) },
+            )
+
+            SettingItemRow(
+                title = strings.fsV2ControlsProgressiveBlur,
+                description = strings.fsV2ControlsProgressiveBlurDesc,
+                toggle = true,
+                checked = fsV2.controlsProgressiveBlur,
+                onClick = { store.setFullscreenV2ControlsProgressiveBlur(!fsV2.controlsProgressiveBlur) },
+            )
         }
 
         SettingItemRow(
