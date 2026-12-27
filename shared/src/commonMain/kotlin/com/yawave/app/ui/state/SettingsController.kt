@@ -442,6 +442,12 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setPlayerControlsBelowCover(enabled: Boolean) {
+        val effectiveEnabled = if (getPlatform().isMobile) false else enabled
+        store._state.update { it.copy(playerControlsBelowCover = effectiveEnabled) }
+        store.persistSettingsNow()
+    }
+
     fun setPlayerPulseSharpness(value: Int) {
         val clamped = value.coerceIn(0, 100)
         if (store._state.value.playerPulseSharpness == clamped) return

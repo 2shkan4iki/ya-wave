@@ -1370,6 +1370,13 @@ internal fun AppearanceSettingsContent(
                 enabled = state.playerBeatPulse,
                 onClick = { store.setPlayerCoverShake(!state.playerCoverShake) },
             )
+            SettingItemRow(
+                title = strings.settingsPlayerControlsBelowCover,
+                description = strings.settingsPlayerControlsBelowCoverDesc,
+                toggle = true,
+                checked = state.playerControlsBelowCover,
+                onClick = { store.setPlayerControlsBelowCover(!state.playerControlsBelowCover) },
+            )
         }
 
         AnimatedVisibility(

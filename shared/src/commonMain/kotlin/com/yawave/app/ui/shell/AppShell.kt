@@ -1154,6 +1154,7 @@ fun AppShell(
                 blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
                 beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
                 coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
+                controlsBelowCover = state.playerControlsBelowCover,
                 pulseSharpness = state.playerPulseSharpness,
                 waveFps = state.waveFps,
                 activeMixVisual = state.activeMixVisual,
@@ -1172,6 +1173,8 @@ fun AppShell(
                 onToggleLikeArtist = store::toggleLikeArtist,
                 onToggleShuffle = store::toggleShuffle,
                 onCycleRepeat = store::cycleRepeat,
+                onVolumeChange = { vol -> store.setVolume(vol) },
+                onToggleMute = store::toggleMute,
                 onSelectSidePanel = { panel ->
                     store.toggleSidePanel(panel)
                 },

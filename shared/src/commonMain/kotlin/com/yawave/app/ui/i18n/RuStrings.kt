@@ -568,6 +568,8 @@ object RuStrings : AppStrings {
     override val settingsPlayerBeatPulseDesc: String = "Аура и обложка полноэкранного плеера реагируют на бас композиции"
     override val settingsPlayerCoverShake: String = "Тряска обложки"
     override val settingsPlayerCoverShakeDesc: String = "Обложка плавно пульсирует в такт биту"
+    override val settingsPlayerControlsBelowCover: String = "Кнопки управления под обложкой"
+    override val settingsPlayerControlsBelowCoverDesc: String = "Вынести кнопки плеера с обложки вниз в полноэкранном режиме"
     override val settingsPlayerPulseSharpness: String = "Резкость пульсации"
     override val settingsMixTransitionAnimation: String = "Анимация сведения"
     override val settingsMixTransitionAnimationDesc: String = "Плавное сияние и волны в цветах обоих треков во время перехода"

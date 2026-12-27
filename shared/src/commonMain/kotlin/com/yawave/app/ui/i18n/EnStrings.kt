@@ -568,6 +568,8 @@ object EnStrings : AppStrings {
     override val settingsPlayerBeatPulseDesc: String = "Fullscreen player aura and cover react to the track's bass"
     override val settingsPlayerCoverShake: String = "Cover shake"
     override val settingsPlayerCoverShakeDesc: String = "Cover smoothly pulses to the beat"
+    override val settingsPlayerControlsBelowCover: String = "Controls below cover"
+    override val settingsPlayerControlsBelowCoverDesc: String = "Place fullscreen player controls underneath the cover art instead of overlaying it"
     override val settingsPlayerPulseSharpness: String = "Pulse sharpness"
     override val settingsMixTransitionAnimation: String = "Mix transition animation"
     override val settingsMixTransitionAnimationDesc: String = "Smooth dual-color glow and waves blending both tracks during transitions"

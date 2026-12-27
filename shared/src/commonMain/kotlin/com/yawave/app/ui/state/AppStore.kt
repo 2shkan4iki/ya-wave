@@ -308,6 +308,7 @@ class AppStore(
             playerBlurredBg = if (getPlatform().isMobile) true else initialSettings.playerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else initialSettings.playerCoverShake,
+            playerControlsBelowCover = if (getPlatform().isMobile) false else initialSettings.playerControlsBelowCover,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
             playerVideoClips = initialSettings.playerVideoClips,
             mixTransitionAnimation = initialSettings.mixTransitionAnimation,
@@ -1009,6 +1010,7 @@ class AppStore(
             playerBlurredBg = if (getPlatform().isMobile) true else st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
+            playerControlsBelowCover = if (getPlatform().isMobile) false else st.playerControlsBelowCover,
             playerPulseSharpness = st.playerPulseSharpness,
             playerVideoClips = st.playerVideoClips,
             mixTransitionAnimation = st.mixTransitionAnimation,
@@ -2061,6 +2063,7 @@ class AppStore(
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)
+    fun setPlayerControlsBelowCover(enabled: Boolean) = settingsController.setPlayerControlsBelowCover(enabled)
     fun setPlayerPulseSharpness(value: Int) = settingsController.setPlayerPulseSharpness(value)
     fun setMixTransitionAnimation(enabled: Boolean) = settingsController.setMixTransitionAnimation(enabled)
     fun setWaveLiveAura(enabled: Boolean) = settingsController.setWaveLiveAura(enabled)

@@ -612,6 +612,7 @@ fun FullscreenPlayer(
     blurredBg: Boolean = true,
     beatPulse: Boolean = true,
     coverShake: Boolean = false,
+    controlsBelowCover: Boolean = false,
     pulseSharpness: Int = 25,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -625,6 +626,8 @@ fun FullscreenPlayer(
     onToggleLikeArtist: (String, String) -> Unit = { _, _ -> },
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onVolumeChange: (Float) -> Unit = {},
+    onToggleMute: () -> Unit = {},
     onSelectSidePanel: (PlayerSidePanel) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onPlaySimilar: (List<Track>, Int) -> Unit,
@@ -1836,6 +1839,8 @@ fun FullscreenPlayer(
                     onToggleLike = onToggleLike,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
+                    onVolumeChange = onVolumeChange,
+                    onToggleMute = onToggleMute,
                     onSelectSidePanel = onSelectSidePanel,
                     onSelectQueueIndex = onSelectQueueIndex,
                     onOpenAlbum = onOpenAlbum,
@@ -1850,6 +1855,7 @@ fun FullscreenPlayer(
                     onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
+                    controlsBelowCover = controlsBelowCover,
                 )
             }
         }
@@ -1880,6 +1886,8 @@ private fun DesktopFullscreenContent(
     onToggleLike: (Track) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onVolumeChange: (Float) -> Unit = {},
+    onToggleMute: () -> Unit = {},
     onSelectSidePanel: (PlayerSidePanel) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onOpenAlbum: (String, String) -> Unit,
@@ -1894,6 +1902,7 @@ private fun DesktopFullscreenContent(
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
+    controlsBelowCover: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1908,11 +1917,16 @@ private fun DesktopFullscreenContent(
     }
     val showDesktopLyricsSide = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
     val hasSide = player.sidePanel == PlayerSidePanel.Queue || showDesktopLyricsSide
-    val posterSize = if (maxWidth < 960.dp) 340.dp else 400.dp
-    val posterTotalHeight = posterSize + 108.dp
+    val extraBelow = if (controlsBelowCover) 216.dp else 148.dp
+    val basePosterSize = if (maxWidth < 960.dp) 340.dp else 400.dp
+    val posterSize = minOf(basePosterSize, (maxHeight - extraBelow - 48.dp).coerceAtLeast(220.dp))
+    val posterTotalHeight = posterSize + extraBelow
     val posterY = ((maxHeight - posterTotalHeight) / 2).coerceAtLeast(24.dp)
     val centeredX = ((maxWidth - posterSize) / 2).coerceAtLeast(24.dp)
     val sideX = ((maxWidth / 4) - (posterSize / 2)).coerceAtLeast(32.dp)
+    val isRemoteVolume = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
+    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice!!.volume else player.volume
+    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice!!.volume <= 0f else player.muted
 
     val posterX by animateDpAsState(
         targetValue = if (hasSide) sideX else centeredX,
@@ -1927,6 +1941,9 @@ private fun DesktopFullscreenContent(
             posterSize = posterSize,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
+            controlsBelowCover = controlsBelowCover,
+            volume = effectiveVolume,
+            muted = effectiveMuted,
             lightMode = LocalLightMode.current,
             coverScaleProvider = coverScaleProvider,
             displayProgressProvider = displayProgressProvider,
@@ -1942,6 +1959,8 @@ private fun DesktopFullscreenContent(
             onToggleLike = { track?.let(onToggleLike) },
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
+            onVolumeChange = onVolumeChange,
+            onToggleMute = onToggleMute,
             onToggleQueue = { onSelectSidePanel(PlayerSidePanel.Queue) },
             onToggleLyrics = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
             onOpenAlbum = {
@@ -2130,6 +2149,9 @@ private fun DesktopPoster(
     posterSize: Dp,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
+    controlsBelowCover: Boolean = false,
+    volume: Float = player.volume,
+    muted: Boolean = player.muted,
     lightMode: Boolean = false,
     coverScaleProvider: () -> Float = { 1f },
     displayProgressProvider: () -> Float,
@@ -2145,6 +2167,8 @@ private fun DesktopPoster(
     onToggleLike: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onVolumeChange: (Float) -> Unit = {},
+    onToggleMute: () -> Unit = {},
     onToggleQueue: () -> Unit,
     onToggleLyrics: () -> Unit,
     onOpenAlbum: () -> Unit,
@@ -2156,7 +2180,7 @@ private fun DesktopPoster(
     val coverInteraction = remember { MutableInteractionSource() }
     val coverHovered by coverInteraction.collectIsHoveredAsState()
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
-    val showOverlay = coverHovered || trackMenuOpen
+    val showOverlay = !controlsBelowCover && (coverHovered || trackMenuOpen)
 
     val overlayAlpha by animateFloatAsState(
         targetValue = if (showOverlay) 1f else 0f,
@@ -2236,7 +2260,20 @@ private fun DesktopPoster(
         Box(
             modifier = Modifier
                 .size(posterSize)
-                .hoverable(coverInteraction),
+                .hoverable(coverInteraction)
+                .then(
+                    if (controlsBelowCover) {
+                        Modifier
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = coverInteraction,
+                                indication = null,
+                                onClick = onTogglePlay,
+                            )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             // Layer A — Spinning Cover + Hover Scrim
             Box(
@@ -2276,7 +2313,7 @@ private fun DesktopPoster(
                         requestPx = 600,
                     )
                 }
-                if (overlayAlpha > 0.01f) {
+                if (!controlsBelowCover && overlayAlpha > 0.01f) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2286,7 +2323,7 @@ private fun DesktopPoster(
             }
 
             // Layer B — Floating or Cover-Attached Overlay Buttons
-            if (overlayAlpha > 0.01f) {
+            if (!controlsBelowCover && overlayAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2346,55 +2383,12 @@ private fun DesktopPoster(
                             },
                         )
                         // Play/Pause primary circle
-                        val playInteraction = remember { MutableInteractionSource() }
-                        val playHovered by playInteraction.collectIsHoveredAsState()
-                        val playPressed by playInteraction.collectIsPressedAsState()
-
-                        val playBg by animateColorAsState(
-                            targetValue = if (playHovered) {
-                                colors.controlsColorPrimaryDefaultHovered
-                            } else {
-                                colors.controlsColorPrimaryDefaultEnabled
-                            },
-                            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                        FullscreenPlayPauseButton(
+                            isPlaying = player.isPlaying,
+                            size = 68.dp,
+                            iconSize = 32.dp,
+                            onClick = onTogglePlay,
                         )
-
-                        val playScale by animateFloatAsState(
-                            targetValue = when {
-                                playPressed -> 0.92f
-                                playHovered -> 1.05f
-                                else -> 1f
-                            },
-                            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .scale(playScale)
-                                .clip(CircleShape)
-                                .background(playBg)
-                                .hoverable(playInteraction)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(interactionSource = playInteraction, indication = null, onClick = onTogglePlay),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AnimatedContent(
-                                targetState = player.isPlaying,
-                                transitionSpec = {
-                                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                                        .togetherWith(
-                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                                        )
-                                },
-                                label = "fullscreenPlayPauseIcon",
-                            ) { playing ->
-                                YaIcon(
-                                    icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                    size = 32.dp,
-                                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                )
-                            }
-                        }
                         PosterRoundButton(
                             icon = YaIconId.NextSmall,
                             size = 44.dp,
@@ -2579,6 +2573,326 @@ private fun DesktopPoster(
             transitionStartFraction = transitionStartFraction,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        if (controlsBelowCover) {
+            Spacer(Modifier.height(14.dp))
+
+            // Row 1 — Symmetric Main Transport (Play centered, 2 buttons on each side)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            ) {
+                if (player.queue.size > 1 && !player.isWaveQueue) {
+                    PosterRoundButton(
+                        icon = YaIconId.ShuffleSmall,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        tint = if (player.shuffle) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                        onClick = onToggleShuffle,
+                        showBackground = false,
+                    )
+                } else {
+                    Spacer(Modifier.size(40.dp))
+                }
+                PosterRoundButton(
+                    icon = YaIconId.PrevSmall,
+                    size = 44.dp,
+                    iconSize = 20.dp,
+                    tint = Color.White,
+                    onClick = {
+                        pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
+                        onPrev()
+                    },
+                    showBackground = false,
+                )
+                FullscreenPlayPauseButton(
+                    isPlaying = player.isPlaying,
+                    size = 56.dp,
+                    iconSize = 26.dp,
+                    onClick = onTogglePlay,
+                )
+                PosterRoundButton(
+                    icon = YaIconId.NextSmall,
+                    size = 44.dp,
+                    iconSize = 20.dp,
+                    tint = Color.White,
+                    onClick = {
+                        pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
+                        onNext()
+                    },
+                    showBackground = false,
+                )
+                PosterRoundButton(
+                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    tint = if (player.repeatMode != RepeatMode.Off) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                    onClick = onCycleRepeat,
+                    showBackground = false,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Row 2 — Secondary Actions & Compact Volume
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box {
+                    PosterRoundButton(
+                        icon = YaIconId.More,
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        tint = if (trackMenuOpen) Color.White else Color.White.copy(alpha = 0.72f),
+                        onClick = { if (track != null) trackMenuOpen = true },
+                        showBackground = false,
+                    )
+                    if (track != null && trackMenuCallbacks != null) {
+                        TrackDropdownMenu(
+                            track = track,
+                            expanded = trackMenuOpen,
+                            onDismiss = { trackMenuOpen = false },
+                            callbacks = trackMenuCallbacks,
+                            preferAbove = true,
+                            horizontalAlignment = Alignment.Start,
+                        )
+                    }
+                }
+                PosterRoundButton(
+                    icon = YaIconId.Lyrics,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    tint = if (player.sidePanel == PlayerSidePanel.Lyrics) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                    onClick = onToggleLyrics,
+                    showBackground = false,
+                )
+                PosterRoundButton(
+                    icon = YaIconId.Queue,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    tint = if (player.sidePanel == PlayerSidePanel.Queue) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                    onClick = onToggleQueue,
+                    showBackground = false,
+                )
+                PosterRoundButton(
+                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    tint = if (isLiked) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
+                    onClick = onToggleLike,
+                    showBackground = false,
+                )
+                Spacer(Modifier.width(8.dp))
+                FullscreenVolumeBar(
+                    volume = volume,
+                    muted = muted,
+                    onVolumeChange = onVolumeChange,
+                    onToggleMute = onToggleMute,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            Spacer(Modifier.height(10.dp))
+
+            FullscreenVolumeBar(
+                volume = volume,
+                muted = muted,
+                onVolumeChange = onVolumeChange,
+                onToggleMute = onToggleMute,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullscreenPlayPauseButton(
+    isPlaying: Boolean,
+    size: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val playInteraction = remember { MutableInteractionSource() }
+    val playHovered by playInteraction.collectIsHoveredAsState()
+    val playPressed by playInteraction.collectIsPressedAsState()
+
+    val playBg by animateColorAsState(
+        targetValue = if (playHovered) {
+            colors.controlsColorPrimaryDefaultHovered
+        } else {
+            colors.controlsColorPrimaryDefaultEnabled
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+    )
+
+    val playScale by animateFloatAsState(
+        targetValue = when {
+            playPressed -> 0.92f
+            playHovered -> 1.05f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .scale(playScale)
+            .clip(CircleShape)
+            .background(playBg)
+            .hoverable(playInteraction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = playInteraction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = isPlaying,
+            transitionSpec = {
+                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                    .togetherWith(
+                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                    )
+            },
+            label = "fullscreenPlayPauseIcon",
+        ) { playing ->
+            YaIcon(
+                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                size = iconSize,
+                tint = colors.controlsColorPrimaryOnDefaultEnabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullscreenVolumeBar(
+    volume: Float,
+    muted: Boolean,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accentColor = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var dragging by remember { mutableStateOf(false) }
+    var dragVolume by remember { mutableStateOf<Float?>(null) }
+    var barWidthPx by remember { mutableFloatStateOf(1f) }
+    val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+    val active = hovered || dragging
+    val displayVolume = (dragVolume ?: if (muted) 0f else volume).coerceIn(0f, 1f)
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (active) 6.dp else 4.dp,
+        animationSpec = tween(durationMillis = 140),
+    )
+
+    val fillColorState = animateColorAsState(
+        targetValue = if (active) accentColor else Color.White.copy(alpha = 0.85f),
+        animationSpec = tween(durationMillis = 140),
+    )
+
+    val muteInteraction = remember { MutableInteractionSource() }
+    val muteHovered by muteInteraction.collectIsHoveredAsState()
+    val muteBg by animateColorAsState(
+        targetValue = if (muteHovered) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 140),
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(muteBg)
+                .hoverable(muteInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = muteInteraction,
+                    indication = null,
+                    onClick = onToggleMute,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = if (muted || displayVolume <= 0.001f) YaIconId.VolumeOff else YaIconId.Volume,
+                size = 18.dp,
+                tint = if (muteHovered) Color.White else Color.White.copy(alpha = 0.72f),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(20.dp)
+                .hoverable(interaction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        currentOnVolumeChange((offset.x / barWidthPx).coerceIn(0f, 1f))
+                    }
+                }
+                .pointerInput(Unit) {
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                dragVolume = frac
+                                currentOnVolumeChange(frac)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val frac = (change.position.x / barWidthPx).coerceIn(0f, 1f)
+                                dragVolume = frac
+                                currentOnVolumeChange(frac)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                dragVolume = null
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                dragVolume = null
+                            },
+                        )
+                    } finally {
+                        dragging = false
+                        dragVolume = null
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.22f)),
+            ) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            if (displayVolume > 0f) {
+                                drawRect(
+                                    color = fillColorState.value,
+                                    size = Size(size.width * displayVolume, size.height),
+                                )
+                            }
+                        },
+                )
+            }
+        }
     }
 }
 
