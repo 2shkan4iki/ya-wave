@@ -1480,20 +1480,6 @@ fun V2LyricsCanvas(
                 (maxWidth.value * 0.098f).coerceIn(38f, 52f)
             } * clampedTextScale).coerceIn(28f, 72f)
         }
-        val legibilityShadow = if (isDarkStage && !lightMode) {
-            Shadow(
-                color = Color.Black.copy(alpha = 0.45f),
-                offset = Offset(0f, 1.5f),
-                blurRadius = 10f,
-            )
-        } else {
-            null
-        }
-        val plainLyricStyle = if (legibilityShadow != null) {
-            lyricTextStyle.copy(shadow = legibilityShadow)
-        } else {
-            lyricTextStyle
-        }
         val fallbackLinePx = with(density) { (baseFontSizeSp * lineHeightMultiplier).sp.toPx() }.toInt().coerceAtLeast(24)
 
         LaunchedEffect(syncState.phase, syncState.targetIndex, userScrolled, trackId, synced.size, fallbackLinePx) {
@@ -1621,7 +1607,7 @@ fun V2LyricsCanvas(
                                     fontWeight = FontWeight.Bold,
                                     color = inkPrimary.copy(alpha = 0.88f),
                                     textAlign = textAlign,
-                                    style = plainLyricStyle,
+                                    style = lyricTextStyle,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -1676,7 +1662,7 @@ fun V2LyricsCanvas(
                                     ),
                                 )
                             } else {
-                                plainLyricStyle
+                                lyricTextStyle
                             }
 
                             Text(

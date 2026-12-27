@@ -1018,13 +1018,14 @@ fun FullscreenPlayer(
             .background(bgColor)
             .clipToBounds()
             .pointerInput(player.sidePanel) {
-                if (player.sidePanel == PlayerSidePanel.Lyrics) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type == PointerEventType.Move) {
-                                mouseMoveEpoch++
-                            }
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        if (player.sidePanel == PlayerSidePanel.Lyrics && event.type == PointerEventType.Move) {
+                            mouseMoveEpoch++
+                        }
+                        event.changes.forEach { change ->
+                            if (!change.isConsumed) change.consume()
                         }
                     }
                 }
