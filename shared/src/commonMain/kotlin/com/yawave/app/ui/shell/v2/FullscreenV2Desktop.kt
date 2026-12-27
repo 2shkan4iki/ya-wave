@@ -1374,7 +1374,6 @@ private fun V2DesktopCoverHero(
                             sharpnessPercent = pulseSharpness,
                         )
                     },
-                    beatLevelProvider = { if (beatPulseEnabled && !lightMode) beatLevelProvider() else 0f },
                     shadowElevation = 20.dp,
                     compact = false,
                     modifier = Modifier.fillMaxSize(),

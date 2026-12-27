@@ -85,22 +85,7 @@ class DepthDissolveEffectTest {
         val darkAlpha = alphaChannel(bytes, x = 8, y = 16)
         val brightAlpha = alphaChannel(bytes, x = 56, y = 16)
         assertTrue(darkAlpha in 40..130, "Expected attenuated dark alpha, got $darkAlpha")
-        assertTrue(brightAlpha > darkAlpha + 40, "Expected bright contours to linger longer: dark=$darkAlpha, bright=$brightAlpha")
-    }
-
-    @Test
-    fun highlightBloomShaderCompilesAndEmergesBrightHighlightsFirst() {
-        val bytes = renderSplitLuminanceTest(
-            shaderSource = DEPTH_DISSOLVE_HIGHLIGHT_BLOOM_SHADER,
-            configureUniforms = {
-                it.uniform("progress", 0.25f)
-                it.uniform("intensity", 0.50f)
-            },
-            blurSigma = 2.0f,
-        )
-        val darkAlpha = alphaChannel(bytes, x = 8, y = 16)
-        val brightAlpha = alphaChannel(bytes, x = 56, y = 16)
-        assertTrue(darkAlpha <= 5, "Expected dark region suppressed early in bloom, got $darkAlpha")
-        assertTrue(brightAlpha >= 90, "Expected bright highlights to bloom through first, got $brightAlpha")
+        assertTrue(brightAlpha <= 135, "Expected bright alpha not boosted above overallAlpha (~128), got $brightAlpha")
+        assertTrue(brightAlpha > darkAlpha + 12, "Expected bright contours to gently outlast dark regions: dark=$darkAlpha, bright=$brightAlpha")
     }
 }

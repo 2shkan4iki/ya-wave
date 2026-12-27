@@ -24,9 +24,7 @@ class CoverTransitionEngineTest {
         assertEquals(0f, start.outgoingDissolve, 0.0001f)
         assertEquals(0f, start.incomingAlpha, 0.0001f)
         assertEquals(0.94f, start.incomingScale, 0.0001f)
-        assertEquals(12f, start.incomingBlurDp, 0.0001f)
-        assertEquals(0f, start.highlightBloomIntensity, 0.0001f)
-        assertEquals(0f, start.highlightBloomProgress, 0.0001f)
+        assertEquals(4.0f, start.incomingBlurDp, 0.0001f)
 
         val mid = evaluateDepthDissolveCoverTransition(0.5f)
         assertTrue(mid.outgoingScale > 1f, "Outgoing cover should expand slightly forward at midpoint")
@@ -34,9 +32,7 @@ class CoverTransitionEngineTest {
         assertTrue(mid.outgoingAlpha in 0.35f..0.70f, "Expected smooth outgoing midpoint fade, got ${mid.outgoingAlpha}")
         assertTrue(mid.incomingAlpha >= 0.7f, "Incoming cover should rise near full opacity by midpoint, got ${mid.incomingAlpha}")
         assertTrue(mid.incomingScale in 0.94f..1f)
-        assertTrue(mid.incomingBlurDp > 0f && mid.incomingBlurDp < 12f)
-        assertTrue(mid.highlightBloomIntensity > 0.3f, "Highlight bloom should be active at midpoint")
-        assertEquals(0.5f, mid.highlightBloomProgress, 0.0001f)
+        assertTrue(mid.incomingBlurDp > 0f && mid.incomingBlurDp < 4.0f)
 
         val late = evaluateDepthDissolveCoverTransition(0.75f)
         assertTrue(
@@ -51,8 +47,7 @@ class CoverTransitionEngineTest {
         assertEquals(1f, end.incomingAlpha, 0.0001f)
         assertEquals(1f, end.incomingScale, 0.0001f)
         assertEquals(0f, end.incomingBlurDp, 0.0001f)
-        assertEquals(0f, end.highlightBloomIntensity, 0.0001f)
-        assertEquals(1f, end.highlightBloomProgress, 0.0001f)
+        assertEquals(5.0f, end.outgoingBlurDp, 0.0001f)
 
         // Clamping beyond [0, 1]
         assertEquals(start, evaluateDepthDissolveCoverTransition(-0.25f))
@@ -60,40 +55,20 @@ class CoverTransitionEngineTest {
     }
 
     @Test
-    fun depthDissolveCompactModeReducesDeltasAndDisablesBloom() {
+    fun depthDissolveCompactModeReducesDeltas() {
         val fullStart = evaluateDepthDissolveCoverTransition(0f, compact = false)
         val compactStart = evaluateDepthDissolveCoverTransition(0f, compact = true)
-        assertTrue(compactStart.incomingBlurDp < fullStart.incomingBlurDp)
+        assertEquals(4.0f, fullStart.incomingBlurDp, 0.0001f)
+        assertEquals(1.8f, compactStart.incomingBlurDp, 0.0001f)
         assertTrue(compactStart.incomingScale > fullStart.incomingScale)
 
         val fullMid = evaluateDepthDissolveCoverTransition(0.5f, compact = false)
         val compactMid = evaluateDepthDissolveCoverTransition(0.5f, compact = true)
         assertTrue(compactMid.outgoingBlurDp < fullMid.outgoingBlurDp)
         assertTrue(compactMid.outgoingScale < fullMid.outgoingScale)
-        assertEquals(0f, compactMid.highlightBloomIntensity, 0.0001f)
-        assertEquals(0f, compactMid.highlightBloomBlurDp, 0.0001f)
-    }
 
-    @Test
-    fun depthDissolveBeatReactivityOnlyAffectsMidTransition() {
-        val startCalm = evaluateDepthDissolveCoverTransition(0f, beatLevel = 0f)
-        val startBeat = evaluateDepthDissolveCoverTransition(0f, beatLevel = 1f)
-        assertEquals(startCalm, startBeat)
-
-        val endCalm = evaluateDepthDissolveCoverTransition(1f, beatLevel = 0f)
-        val endBeat = evaluateDepthDissolveCoverTransition(1f, beatLevel = 1f)
-        assertEquals(endCalm.incomingScale, endBeat.incomingScale, 0.0001f)
-        assertEquals(endCalm.outgoingScale, endBeat.outgoingScale, 0.0001f)
-        assertEquals(endCalm.highlightBloomIntensity, endBeat.highlightBloomIntensity, 0.0001f)
-
-        val midCalm = evaluateDepthDissolveCoverTransition(0.5f, beatLevel = 0f)
-        val midBeat = evaluateDepthDissolveCoverTransition(0.5f, beatLevel = 1f)
-        assertTrue(midBeat.incomingScale > midCalm.incomingScale, "Beat should boost incoming scale at midpoint")
-        assertTrue(midBeat.outgoingScale < midCalm.outgoingScale, "Beat should subtly contract outgoing cover at midpoint")
-        assertTrue(
-            midBeat.highlightBloomIntensity > midCalm.highlightBloomIntensity,
-            "Beat should boost highlight bloom intensity at midpoint",
-        )
+        val compactEnd = evaluateDepthDissolveCoverTransition(1f, compact = true)
+        assertEquals(2.2f, compactEnd.outgoingBlurDp, 0.0001f)
     }
 
     @Test

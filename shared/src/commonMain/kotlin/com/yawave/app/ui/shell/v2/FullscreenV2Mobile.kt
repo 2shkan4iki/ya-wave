@@ -745,7 +745,6 @@ internal fun FullscreenV2MobileView(
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
-                        beatLevelProvider = effectiveBeatLevelProvider,
                         swipeModifier = if (
                             !lyricsOverlayActive &&
                             settings.stageStyle == FullscreenV2StageStyle.FluidGlass
@@ -1008,7 +1007,6 @@ private fun V2MobileHeroStage(
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
-    beatLevelProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
@@ -1102,7 +1100,6 @@ private fun V2MobileHeroStage(
                     outgoingBitmap = previousRawBitmap,
                     incomingBitmap = heroBitmap,
                     fallbackIncomingUrl = track?.cover,
-                    beatLevelProvider = beatLevelProvider,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (canCrossfade && mixSyncProgress != null) {

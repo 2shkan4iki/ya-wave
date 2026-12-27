@@ -22,10 +22,6 @@ private val cachedOutgoingEffect: RuntimeEffect? by lazy {
     runCatching { RuntimeEffect.makeForShader(DEPTH_DISSOLVE_OUTGOING_SHADER) }.getOrNull()
 }
 
-private val cachedHighlightBloomEffect: RuntimeEffect? by lazy {
-    runCatching { RuntimeEffect.makeForShader(DEPTH_DISSOLVE_HIGHLIGHT_BLOOM_SHADER) }.getOrNull()
-}
-
 private fun sanitizeUnit(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
 
@@ -128,75 +124,6 @@ private class DepthDissolveOutgoingCache(
     }
 }
 
-private class DepthDissolveHighlightBloomCache(
-    effect: RuntimeEffect,
-) {
-    private val builder = RuntimeShaderBuilder(effect)
-    private var closed: Boolean = false
-    private var cachedSigmaQ: Int = -1
-    private var cachedProgressQ: Int = -1
-    private var cachedIntensityQ: Int = -1
-    private var cachedRenderEffect: RenderEffect? = null
-
-    fun resolve(
-        sigma: Float,
-        progress: Float,
-        intensity: Float,
-    ): RenderEffect? {
-        if (closed) return null
-        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 4f).roundToInt().coerceAtLeast(1) else 0
-        val progressQ = (progress * 120f).roundToInt().coerceIn(0, 120)
-        val intensityQ = (intensity * 120f).roundToInt().coerceIn(0, 120)
-
-        if (
-            cachedRenderEffect != null &&
-            cachedSigmaQ == sigmaQ &&
-            cachedProgressQ == progressQ &&
-            cachedIntensityQ == intensityQ
-        ) {
-            return cachedRenderEffect
-        }
-
-        val next = runCatching {
-            val blur = if (sigmaQ > 0) {
-                val qSigma = sigmaQ / 4f
-                ImageFilter.makeBlur(qSigma, qSigma, FilterTileMode.CLAMP, null, null)
-            } else {
-                null
-            }
-            try {
-                builder.uniform("progress", progressQ / 120f)
-                builder.uniform("intensity", intensityQ / 120f)
-                ImageFilter
-                    .makeRuntimeShader(
-                        runtimeShaderBuilder = builder,
-                        shaderNames = SINGLE_CONTENT_SHADER_NAMES,
-                        inputs = arrayOf<ImageFilter?>(blur),
-                    )
-                    .asComposeRenderEffect()
-            } finally {
-                blur?.close()
-            }
-        }.getOrNull()
-
-        cachedSigmaQ = sigmaQ
-        cachedProgressQ = progressQ
-        cachedIntensityQ = intensityQ
-        cachedRenderEffect = next
-        return next
-    }
-
-    fun close() {
-        if (closed) return
-        closed = true
-        cachedSigmaQ = -1
-        cachedProgressQ = -1
-        cachedIntensityQ = -1
-        cachedRenderEffect = null
-        runCatching { builder.close() }
-    }
-}
-
 actual fun Modifier.depthDissolveOutgoingLayer(
     blurRadiusPxProvider: () -> Float,
     dissolveProvider: () -> Float,
@@ -265,44 +192,6 @@ actual fun Modifier.depthDissolveIncomingLayer(
             blurCache?.resolve(sanitizeSigma(blurRadiusPxProvider()))
         } else {
             null
-        }
-    }
-}
-
-actual fun Modifier.depthDissolveHighlightBloomLayer(
-    blurRadiusPxProvider: () -> Float,
-    progressProvider: () -> Float,
-    intensityProvider: () -> Float,
-    scaleProvider: () -> Float,
-    enabled: Boolean,
-): Modifier = composed {
-    val effect = if (enabled) cachedHighlightBloomEffect else null
-    val shaderCache = remember(effect) { effect?.let { DepthDissolveHighlightBloomCache(it) } }
-    DisposableEffect(shaderCache) {
-        onDispose { shaderCache?.close() }
-    }
-
-    this.graphicsLayer {
-        val s = sanitizeScale(scaleProvider())
-        scaleX = s
-        scaleY = s
-
-        val intensity = sanitizeUnit(intensityProvider())
-        if (!enabled || shaderCache == null || intensity <= 0.002f) {
-            alpha = 0f
-            renderEffect = null
-            return@graphicsLayer
-        }
-
-        val sigma = sanitizeSigma(blurRadiusPxProvider())
-        val progress = sanitizeUnit(progressProvider())
-        val shaderEffect = shaderCache.resolve(sigma, progress, intensity)
-        if (shaderEffect != null) {
-            alpha = 1f
-            renderEffect = shaderEffect
-        } else {
-            alpha = 0f
-            renderEffect = null
         }
     }
 }
