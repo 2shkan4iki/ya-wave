@@ -1375,11 +1375,21 @@ private fun V2DesktopCoverHero(
                     requestPx = 1000,
                     accentColor = accent,
                     baseScaleProvider = {
-                        pausedScale * computeBeatCoverScale(
+                        val rawBeatScale = computeBeatCoverScale(
                             enabled = beatPulseEnabled && coverShake,
                             isPlaying = player.isPlaying,
                             bassLevel = beatLevelProvider(),
                             sharpnessPercent = pulseSharpness,
+                        )
+                        val transitionProgress = if (spinController.isInteracting) {
+                            spinController.dragProgress
+                        } else {
+                            posterSpinAnim.value
+                        }
+                        pausedScale * dampBeatCoverScale(
+                            beatScale = rawBeatScale,
+                            style = coverTransitionStyle,
+                            progress = transitionProgress,
                         )
                     },
                     shadowElevation = 20.dp,

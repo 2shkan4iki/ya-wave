@@ -41,11 +41,11 @@ private class DepthBlurCache {
             cachedRenderEffect = null
             return null
         }
-        val sigmaQ = (sigma * 4f).roundToInt().coerceAtLeast(1)
+        val sigmaQ = (sigma * 8f).roundToInt().coerceAtLeast(1)
         if (cachedRenderEffect != null && cachedSigmaQ == sigmaQ) {
             return cachedRenderEffect
         }
-        val qSigma = sigmaQ / 4f
+        val qSigma = sigmaQ / 8f
         val next = runCatching {
             ImageFilter.makeBlur(qSigma, qSigma, FilterTileMode.CLAMP, null, null).asComposeRenderEffect()
         }.getOrNull()
@@ -71,7 +71,7 @@ private class DepthDissolveOutgoingCache(
         overallAlpha: Float,
     ): RenderEffect? {
         if (closed) return null
-        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 4f).roundToInt().coerceAtLeast(1) else 0
+        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 8f).roundToInt().coerceAtLeast(1) else 0
         val dissolveQ = (dissolve * 120f).roundToInt().coerceIn(0, 120)
         val alphaQ = (overallAlpha * 120f).roundToInt().coerceIn(0, 120)
 
@@ -86,7 +86,7 @@ private class DepthDissolveOutgoingCache(
 
         val next = runCatching {
             val blur = if (sigmaQ > 0) {
-                val qSigma = sigmaQ / 4f
+                val qSigma = sigmaQ / 8f
                 ImageFilter.makeBlur(qSigma, qSigma, FilterTileMode.CLAMP, null, null)
             } else {
                 null

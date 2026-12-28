@@ -2673,7 +2673,19 @@ private fun DesktopPoster(
                 size = posterSize,
                 cornerRadius = 12.dp,
                 requestPx = 600,
-                baseScaleProvider = coverScaleProvider,
+                baseScaleProvider = {
+                    val mixP = mixSyncProgressState.value
+                    val transitionProgress = when {
+                        coverSpinController.isInteracting -> coverSpinController.dragProgress
+                        isMixDrivenSpin && mixP != null -> mixP
+                        else -> posterSpinAnim.value
+                    }
+                    dampBeatCoverScale(
+                        beatScale = coverScaleProvider(),
+                        style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
+                        progress = transitionProgress,
+                    )
+                },
                 shadowElevation = 24.dp,
                 compact = false,
                 modifier = Modifier.fillMaxSize(),

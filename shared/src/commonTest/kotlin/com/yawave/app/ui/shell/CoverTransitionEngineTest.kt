@@ -72,6 +72,18 @@ class CoverTransitionEngineTest {
     }
 
     @Test
+    fun depthDissolveBeatScaleDampingSuppressesJitterOnlyDuringDissolve() {
+        assertEquals(1f, depthDissolveBeatScaleWeight(0f), 0.0001f)
+        assertEquals(1f, depthDissolveBeatScaleWeight(1f), 0.0001f)
+        assertEquals(0f, depthDissolveBeatScaleWeight(0.5f), 0.0001f)
+        assertEquals(0f, depthDissolveBeatScaleWeight(0.25f), 0.0001f)
+        assertEquals(1.03f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 0f), 0.0001f)
+        assertEquals(1.0f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 0.5f), 0.0001f)
+        assertEquals(1.03f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 1f), 0.0001f)
+        assertEquals(1.03f, dampBeatCoverScale(1.03f, CoverTransitionStyle.Spin, 0.5f), 0.0001f)
+    }
+
+    @Test
     fun deckPeelRestStatesMidpointAndDirectionStacking() {
         val leftStart = evaluateDeckPeelCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
         assertFalse(leftStart.incomingOnTop)

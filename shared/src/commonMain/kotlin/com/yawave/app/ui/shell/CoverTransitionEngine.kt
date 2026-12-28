@@ -103,6 +103,27 @@ internal fun evaluateDepthDissolveCoverTransition(
     )
 }
 
+/**
+ * Smoothly attenuates beat-driven cover shake to zero while a [CoverTransitionStyle.DepthDissolve]
+ * transition is actively playing so the blurred/zooming depth layers never tremble on the beat,
+ * while seamlessly preserving beat shake at rest (`progress <= 0f` or `progress >= 1f`).
+ */
+internal fun depthDissolveBeatScaleWeight(progress: Float): Float {
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= 0.001f || t >= 0.999f) return 1f
+    val suppress = smoothstep(0f, 0.10f, t) * (1f - smoothstep(0.84f, 1f, t))
+    return (1f - suppress).coerceIn(0f, 1f)
+}
+
+internal fun dampBeatCoverScale(
+    beatScale: Float,
+    style: CoverTransitionStyle,
+    progress: Float,
+): Float {
+    if (style != CoverTransitionStyle.DepthDissolve) return beatScale
+    return 1f + (beatScale - 1f) * depthDissolveBeatScaleWeight(progress)
+}
+
 internal data class DeckPeelCoverFrame(
     val incomingOnTop: Boolean,
     val outgoingTxFraction: Float,

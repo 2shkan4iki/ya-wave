@@ -36,11 +36,11 @@ private class AndroidDepthBlurCache {
             cachedRenderEffect = null
             return null
         }
-        val sigmaQ = (sigma * 4f).roundToInt().coerceAtLeast(1)
+        val sigmaQ = (sigma * 8f).roundToInt().coerceAtLeast(1)
         if (cachedRenderEffect != null && cachedSigmaQ == sigmaQ) {
             return cachedRenderEffect
         }
-        val qSigma = sigmaQ / 4f
+        val qSigma = sigmaQ / 8f
         val next = runCatching {
             RenderEffect
                 .createBlurEffect(qSigma, qSigma, Shader.TileMode.CLAMP)
@@ -71,7 +71,7 @@ private class AndroidDepthDissolveOutgoingCache {
         val activeShader = shader ?: return null
         if (failed) return null
 
-        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 4f).roundToInt().coerceAtLeast(1) else 0
+        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 8f).roundToInt().coerceAtLeast(1) else 0
         val dissolveQ = (dissolve * 120f).roundToInt().coerceIn(0, 120)
         val alphaQ = (overallAlpha * 120f).roundToInt().coerceIn(0, 120)
 
@@ -89,7 +89,7 @@ private class AndroidDepthDissolveOutgoingCache {
             activeShader.setFloatUniform("overallAlpha", alphaQ / 120f)
             val shaderEffect = RenderEffect.createRuntimeShaderEffect(activeShader, "content")
             val combined = if (sigmaQ > 0) {
-                val qSigma = sigmaQ / 4f
+                val qSigma = sigmaQ / 8f
                 val blurEffect = RenderEffect.createBlurEffect(qSigma, qSigma, Shader.TileMode.CLAMP)
                 RenderEffect.createChainEffect(shaderEffect, blurEffect)
             } else {
