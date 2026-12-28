@@ -238,6 +238,7 @@ fun rememberV2ArtworkState(
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
+    val latestStageStyle by rememberUpdatedState(stageStyle)
     val latestSwipeCommittedUrl by rememberUpdatedState(swipeCommittedCoverUrl)
     val latestOnConsumeSwipeUrl by rememberUpdatedState(onConsumeSwipeCommittedCoverUrl)
     val mixSyncProgressState = rememberMixSyncedTransitionProgress(
@@ -416,7 +417,8 @@ fun rememberV2ArtworkState(
 
             if (prev != null && prev.coverUrl != coverUrl && !latestLightMode && !wasCommittedSwipe) {
                 val mix = latestActiveMixVisual
-                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
+                val isDepthDissolve = latestStageStyle == FullscreenV2StageStyle.FluidGlass &&
+                    latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 crossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
                     if (isDepthDissolve) {
                         (mix.durationMs * 0.70).toInt().coerceIn(950, 1800)
@@ -475,7 +477,10 @@ fun rememberV2ArtworkState(
                         targetValue = 1f,
                         animationSpec = tween(
                             durationMillis = duration,
-                            easing = if (latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
+                            easing = if (
+                                latestStageStyle == FullscreenV2StageStyle.FluidGlass &&
+                                latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
+                            ) {
                                 DepthDissolveBackdropEasing
                             } else {
                                 FastOutSlowInEasing
@@ -613,7 +618,8 @@ internal fun V2BackdropLayer(
             else -> artworkState.dominantColor
         }
     }
-    val isDepthDissolve = coverTransitionStyle == CoverTransitionStyle.DepthDissolve
+    val isDepthDissolve = stageStyle == FullscreenV2StageStyle.FluidGlass &&
+        coverTransitionStyle == CoverTransitionStyle.DepthDissolve
     val animatedBaseWashColor by animateColorAsState(
         targetValue = baseWashTarget,
         animationSpec = if (lightMode) {

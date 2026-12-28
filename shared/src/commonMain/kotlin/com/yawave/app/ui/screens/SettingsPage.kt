@@ -1420,7 +1420,7 @@ internal fun AppearanceSettingsContent(
             onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
         )
 
-        if (state.devNewFullscreenPlayer) {
+        if (state.devNewFullscreenPlayer && state.fullscreenV2Settings.stageStyle == FullscreenV2StageStyle.FluidGlass) {
             val availableCoverStyles = remember(state.devFullscreenCoverSpin) {
                 CoverTransitionStyle.entries.filter {
                     it != CoverTransitionStyle.Spin || state.devFullscreenCoverSpin

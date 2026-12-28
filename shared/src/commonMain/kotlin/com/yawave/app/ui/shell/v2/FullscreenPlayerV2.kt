@@ -3,6 +3,7 @@ package com.yawave.app.ui.shell.v2
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -43,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -312,10 +315,34 @@ fun FullscreenPlayerV2(
 
     var showDesktopSleepTimerDialog by remember { mutableStateOf(false) }
     var rootWidthPx by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val mobileDismissOffsetY = remember { Animatable(0f) }
+    val maxMobileDismissDragPx = with(density) { 360.dp.toPx() }
+    LaunchedEffect(player.fullscreenOpen) {
+        if (player.fullscreenOpen && mobileDismissOffsetY.value != 0f) {
+            mobileDismissOffsetY.snapTo(0f)
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                if (narrow) {
+                    val dy = mobileDismissOffsetY.value.coerceAtLeast(0f)
+                    val progress = (dy / maxMobileDismissDragPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    translationY = dy
+                    val sc = 1f - 0.06f * progress
+                    scaleX = sc
+                    scaleY = sc
+                    if (dy > 0.5f) {
+                        shape = RoundedCornerShape((24f * progress).dp)
+                        clip = true
+                    } else {
+                        clip = false
+                    }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -374,6 +401,7 @@ fun FullscreenPlayerV2(
                 prevTrack = prevTrack,
                 nextTrack = nextTrack,
                 coverSwipeController = coverSwipeController,
+                dismissOffsetY = mobileDismissOffsetY,
                 onSwipeCommitCoverUrl = { swipeCommittedCoverUrl = it },
                 transitionStartFraction = transitionStartFraction,
                 positionSecFlow = positionSecFlow,

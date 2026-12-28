@@ -151,6 +151,7 @@ internal fun FullscreenV2MobileView(
     prevTrack: Track?,
     nextTrack: Track?,
     coverSwipeController: InteractiveTrackSwipeController,
+    dismissOffsetY: Animatable<Float, *> = remember { Animatable(0f) },
     onSwipeCommitCoverUrl: (String?) -> Unit,
     transitionStartFraction: Float?,
     positionSecFlow: StateFlow<Float>,
@@ -422,7 +423,6 @@ internal fun FullscreenV2MobileView(
     }
 
     // Vertical drag-to-dismiss state
-    val dismissOffsetY = remember { Animatable(0f) }
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
     val maxDismissDragPx = with(density) { 360.dp.toPx() }
     val currentOnClose by rememberUpdatedState(onClose)
@@ -430,7 +430,7 @@ internal fun FullscreenV2MobileView(
 
     val verticalDismissModifier = Modifier.pointerInput(dismissOffsetY, dismissThresholdPx, maxDismissDragPx) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true)
+            val down = awaitFirstDown(requireUnconsumed = false)
             if (!canDragDismiss) return@awaitEachGesture
 
             val touchSlop = viewConfiguration.touchSlop
@@ -548,15 +548,7 @@ internal fun FullscreenV2MobileView(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onSizeChanged { stageWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .graphicsLayer {
-                val dy = dismissOffsetY.value.coerceAtLeast(0f)
-                val progress = (dy / maxDismissDragPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                translationY = dy
-                val sc = 1f - 0.06f * progress
-                scaleX = sc
-                scaleY = sc
-            },
+            .onSizeChanged { stageWidthPx = it.width.toFloat().coerceAtLeast(1f) },
     ) {
         // Protective darkening gradient veils (keeps text & controls crisp over bright covers)
         if (isDarkStage) {
@@ -742,6 +734,7 @@ internal fun FullscreenV2MobileView(
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
+                        transitionsEnabled = settings.stageStyle == FullscreenV2StageStyle.FluidGlass,
                         interactive = heroInteractive,
                         lightModeSwipeModifier = if (lightMode && heroInteractive) {
                             sharedInteractiveSwipeModifier
@@ -972,6 +965,7 @@ private fun V2MobileHeroStage(
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    transitionsEnabled: Boolean = true,
     interactive: Boolean = true,
     lightModeSwipeModifier: Modifier = Modifier,
     onPrevSwipe: () -> Unit,
@@ -983,7 +977,8 @@ private fun V2MobileHeroStage(
     val lightMode = LocalLightMode.current
     val density = LocalDensity.current
     val accentColor = artworkState.readableAccent
-    val useMultiTrackCoverFlow = coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
+    val useMultiTrackCoverFlow = transitionsEnabled &&
+        coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
         player.queue.size > 1 &&
         !player.trailerMode
 
@@ -1001,13 +996,13 @@ private fun V2MobileHeroStage(
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
-    LaunchedEffect(interactive, lightMode) {
-        if (!interactive || lightMode) {
+    LaunchedEffect(interactive, lightMode, transitionsEnabled) {
+        if (!interactive || !transitionsEnabled || lightMode) {
             mobileSpinController.resetImmediate()
         }
     }
 
-    LaunchedEffect(track?.id, lightMode, useMultiTrackCoverFlow) {
+    LaunchedEffect(track?.id, lightMode, useMultiTrackCoverFlow, transitionsEnabled) {
         val newId = track?.id
         val newCover = track?.cover
         val newIndex = player.index
@@ -1016,7 +1011,7 @@ private fun V2MobileHeroStage(
         if (pendingDir != null) {
             latestOnConsumePendingDir()
         }
-        if (useMultiTrackCoverFlow) {
+        if (useMultiTrackCoverFlow || !transitionsEnabled) {
             lastTrackId = newId
             lastTrackIndex = newIndex
             outgoingCover = newCover
@@ -1075,8 +1070,8 @@ private fun V2MobileHeroStage(
     }
 
     val mixSyncValue = mixSyncProgressState.value
-    LaunchedEffect(mixSyncValue, lightMode, useMultiTrackCoverFlow) {
-        if (lightMode || useMultiTrackCoverFlow) {
+    LaunchedEffect(mixSyncValue, lightMode, useMultiTrackCoverFlow, transitionsEnabled) {
+        if (lightMode || useMultiTrackCoverFlow || !transitionsEnabled) {
             transitionAnim.snapTo(1f)
             outgoingCover = incomingCover
             isMixDriven = false
@@ -1160,7 +1155,7 @@ private fun V2MobileHeroStage(
             modifier = Modifier
                 .size(cardSize)
                 .interactiveCoverSpin(
-                    enabled = interactive && !lightMode && track != null,
+                    enabled = interactive && transitionsEnabled && !lightMode && track != null,
                     controller = mobileSpinController,
                     currentTrackId = track?.id,
                     currentCoverUrl = track?.cover,
@@ -1174,7 +1169,7 @@ private fun V2MobileHeroStage(
                     allowMultiTurn = false,
                 ),
         ) {
-            if (!lightMode) {
+            if (!lightMode && transitionsEnabled) {
                 AnimatedCoverStage(
                     style = coverTransitionStyle,
                     progressProvider = {

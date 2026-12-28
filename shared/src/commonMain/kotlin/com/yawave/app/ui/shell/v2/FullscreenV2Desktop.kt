@@ -506,7 +506,8 @@ internal fun FullscreenV2DesktopView(
                 label = "v2HeroScale",
             )
 
-            val expandForCoverFlow = !isSplitLyrics &&
+            val expandForCoverFlow = !isCinematic &&
+                !isSplitLyrics &&
                 coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
                 fullscreenCoverSpinEnabled &&
                 !lightMode &&
@@ -523,7 +524,7 @@ internal fun FullscreenV2DesktopView(
                 coverShake = coverShake,
                 beatPulseEnabled = beatPulseEnabled,
                 coverTransitionStyle = coverTransitionStyle,
-                fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+                fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled && !isCinematic,
                 pulseSharpness = pulseSharpness,
                 beatLevelProvider = beatLevelProvider,
                 pendingSpinDir = pendingPosterSpinDir,
