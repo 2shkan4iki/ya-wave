@@ -34,34 +34,49 @@ std::string ff_err_str(int errnum) {
     return std::string(buf);
 }
 
+void normalize_channel_layout(
+    AVChannelLayout& dst,
+    const AVChannelLayout* primary,
+    const AVChannelLayout* fallback
+) {
+    dst = AVChannelLayout{};
+    const AVChannelLayout* src = nullptr;
+    if (primary && primary->nb_channels > 0) {
+        src = primary;
+    } else if (fallback && fallback->nb_channels > 0) {
+        src = fallback;
+    }
+    if (src && src->order != AV_CHANNEL_ORDER_UNSPEC) {
+        if (av_channel_layout_copy(&dst, src) >= 0) {
+            return;
+        }
+        av_channel_layout_uninit(&dst);
+    }
+    const int ch = (src && src->nb_channels > 0) ? src->nb_channels : 2;
+    av_channel_layout_default(&dst, ch);
+}
+
 bool init_swr(
     SwrContext*& swr,
-    const AVCodecContext* codec_ctx,
+    int32_t in_sample_rate,
+    AVSampleFormat in_sample_fmt,
+    const AVChannelLayout& in_layout,
     int32_t out_sample_rate
 ) {
     swr_free(&swr);
 
     AVChannelLayout out_layout = AV_CHANNEL_LAYOUT_STEREO;
-    AVChannelLayout in_layout{};
-    int ret = av_channel_layout_copy(&in_layout, &codec_ctx->ch_layout);
-    if (ret < 0 || in_layout.order == AV_CHANNEL_ORDER_UNSPEC || in_layout.nb_channels <= 0) {
-        av_channel_layout_uninit(&in_layout);
-        const int ch = (codec_ctx->ch_layout.nb_channels > 0) ? codec_ctx->ch_layout.nb_channels : 2;
-        av_channel_layout_default(&in_layout, ch);
-    }
-
-    ret = swr_alloc_set_opts2(
+    const int ret = swr_alloc_set_opts2(
         &swr,
         &out_layout,
         AV_SAMPLE_FMT_FLT,
         out_sample_rate,
         &in_layout,
-        codec_ctx->sample_fmt,
-        codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sample_rate,
+        in_sample_fmt,
+        in_sample_rate > 0 ? in_sample_rate : out_sample_rate,
         0,
         nullptr
     );
-    av_channel_layout_uninit(&in_layout);
 
     if (ret < 0 || !swr) {
         swr_free(&swr);
@@ -194,8 +209,12 @@ void Deck::set_consuming(bool consuming) {
 }
 
 void Deck::set_normalization_db(float gain_db) noexcept {
-    normalization_db_.store(std::isfinite(gain_db) ? std::clamp(gain_db, -24.0f, 12.0f) : 0.0f,
-                            std::memory_order_release);
+    const float clamped = std::isfinite(gain_db) ? std::clamp(gain_db, -24.0f, 12.0f) : 0.0f;
+    normalization_db_.store(clamped, std::memory_order_release);
+    normalization_linear_.store(
+        static_cast<float>(std::pow(10.0, static_cast<double>(clamped) / 20.0)),
+        std::memory_order_release
+    );
 }
 
 void Deck::set_dsp_frame(const yw_deck_dsp_frame_t& frame) noexcept {
@@ -266,8 +285,7 @@ void Deck::flush_ring_and_reset_rt(double new_pos_frames) {
     rate_processor_.reset();
     const int32_t sr = std::max(8000, active_sample_rate_.load(std::memory_order_acquire));
     const int32_t fade_in_samples = std::max(1, sr * 8 / 1000);
-    fade_ramp_.reset(0.0f);
-    fade_ramp_.set_target(1.0f, fade_in_samples);
+    pending_fade_in_samples_.store(fade_in_samples, std::memory_order_release);
     set_played_source_frames(new_pos_frames);
     eof_reached_.store(false, std::memory_order_release);
     flush_pending_.store(0, std::memory_order_seq_cst);
@@ -305,6 +323,7 @@ void Deck::close_and_join() {
 
     flush_ring_and_reset_rt(0.0);
     dj_dsp_.reset();
+    pending_fade_in_samples_.store(0, std::memory_order_release);
     fade_ramp_.reset(1.0f);
     retire_fade_.reset();
     dsp_frame_tb_.write(DjDspProcessor::neutral_frame());
@@ -333,10 +352,7 @@ void Deck::open_async(
     const int32_t sr = std::clamp(output_sample_rate, 8000, 192000);
     target_sample_rate_.store(sr, std::memory_order_release);
     active_sample_rate_.store(sr, std::memory_order_release);
-    normalization_db_.store(
-        std::isfinite(spec.normalization_db) ? std::clamp(spec.normalization_db, -24.0f, 12.0f) : 0.0f,
-        std::memory_order_release
-    );
+    set_normalization_db(spec.normalization_db);
     stop_requested_.store(false, std::memory_order_release);
     eof_reached_.store(false, std::memory_order_release);
     seek_pending_.store(false, std::memory_order_release);
@@ -362,6 +378,9 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
     AVFormatContext* fmt_ctx = nullptr;
     AVCodecContext* codec_ctx = nullptr;
     SwrContext* swr_ctx = nullptr;
+    int32_t swr_in_sr = 0;
+    AVSampleFormat swr_in_fmt = AV_SAMPLE_FMT_NONE;
+    AVChannelLayout swr_in_ch_layout{};
     AVPacket* pkt = nullptr;
     AVFrame* frame = nullptr;
     AvioBridge avio_bridge;
@@ -370,6 +389,7 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
         if (frame) av_frame_free(&frame);
         if (pkt) av_packet_free(&pkt);
         if (swr_ctx) swr_free(&swr_ctx);
+        av_channel_layout_uninit(&swr_in_ch_layout);
         if (codec_ctx) avcodec_free_context(&codec_ctx);
         if (fmt_ctx) {
             fmt_ctx->pb = nullptr; /* owned by AvioBridge */
@@ -527,7 +547,62 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
     if (out_sr <= 0) out_sr = initial_sr;
     active_sample_rate_.store(out_sr, std::memory_order_release);
 
-    if (!init_swr(swr_ctx, codec_ctx, out_sr)) {
+    auto reset_swr_from_codec = [&]() -> bool {
+        if (codec_ctx->sample_fmt == AV_SAMPLE_FMT_NONE) {
+            swr_free(&swr_ctx);
+            av_channel_layout_uninit(&swr_in_ch_layout);
+            swr_in_sr = 0;
+            swr_in_fmt = AV_SAMPLE_FMT_NONE;
+            return true;
+        }
+        const int32_t init_sr = codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr;
+        AVChannelLayout init_layout{};
+        normalize_channel_layout(init_layout, &codec_ctx->ch_layout, nullptr);
+        if (!init_swr(swr_ctx, init_sr, codec_ctx->sample_fmt, init_layout, out_sr)) {
+            av_channel_layout_uninit(&init_layout);
+            return false;
+        }
+        swr_in_sr = init_sr;
+        swr_in_fmt = codec_ctx->sample_fmt;
+        av_channel_layout_uninit(&swr_in_ch_layout);
+        swr_in_ch_layout = init_layout;
+        return true;
+    };
+
+    auto ensure_swr_for_frame = [&](const AVFrame* f) -> bool {
+        const int32_t f_sr = (f->sample_rate > 0)
+            ? f->sample_rate
+            : (codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr);
+        const AVSampleFormat f_fmt = (f->format != AV_SAMPLE_FMT_NONE)
+            ? static_cast<AVSampleFormat>(f->format)
+            : codec_ctx->sample_fmt;
+        AVChannelLayout f_layout{};
+        normalize_channel_layout(f_layout, &f->ch_layout, &codec_ctx->ch_layout);
+
+        const bool changed = (swr_ctx == nullptr) ||
+                             (f_sr != swr_in_sr) ||
+                             (f_fmt != swr_in_fmt) ||
+                             (av_channel_layout_compare(&f_layout, &swr_in_ch_layout) != 0);
+        if (!changed) {
+            av_channel_layout_uninit(&f_layout);
+            return true;
+        }
+
+        if (!init_swr(swr_ctx, f_sr, f_fmt, f_layout, out_sr)) {
+            av_channel_layout_uninit(&f_layout);
+            set_error("Failed to reinitialize SwrContext for frame format");
+            state_.store(DeckState::Failed, std::memory_order_release);
+            return false;
+        }
+
+        swr_in_sr = f_sr;
+        swr_in_fmt = f_fmt;
+        av_channel_layout_uninit(&swr_in_ch_layout);
+        swr_in_ch_layout = f_layout;
+        return true;
+    };
+
+    if (!reset_swr_from_codec()) {
         set_error("Failed to initialize SwrContext");
         state_.store(DeckState::Failed, std::memory_order_release);
         cleanup();
@@ -555,7 +630,7 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             }
         }
         avcodec_flush_buffers(codec_ctx);
-        if (!init_swr(swr_ctx, codec_ctx, out_sr)) {
+        if (!reset_swr_from_codec()) {
             set_error("Failed to reinitialize SwrContext");
             state_.store(DeckState::Failed, std::memory_order_release);
             return false;
@@ -574,6 +649,8 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
 
     std::vector<float> convert_buf(8192 * 2, 0.0f);
     bool demux_eof = false;
+    bool has_pending_pkt = false;
+    bool fatal_error = false;
     bool marked_ready = false;
     double running_pts_sec = (discard_before_sec >= 0.0) ? 0.0 : 0.0;
     bool have_running_pts = false;
@@ -639,6 +716,8 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             const double cur_sec = played_source_frames() / static_cast<double>(out_sr);
             out_sr = desired_sr;
             active_sample_rate_.store(out_sr, std::memory_order_release);
+            av_packet_unref(pkt);
+            has_pending_pkt = false;
             if (!perform_seek(cur_sec)) {
                 break;
             }
@@ -662,6 +741,8 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
                 }
             }
             if (do_seek) {
+                av_packet_unref(pkt);
+                has_pending_pkt = false;
                 if (!perform_seek(static_cast<double>(target))) {
                     break;
                 }
@@ -682,8 +763,8 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             continue;
         }
 
-        /* Read next audio packet */
-        if (!demux_eof) {
+        /* Read next audio packet (unless a previous packet returned EAGAIN) */
+        if (!demux_eof && !has_pending_pkt) {
             ret = av_read_frame(fmt_ctx, pkt);
             if (ret < 0) {
                 if (ret == AVERROR_EOF) {
@@ -706,9 +787,18 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
                     av_packet_unref(pkt);
                     continue;
                 }
-                ret = avcodec_send_packet(codec_ctx, pkt);
+                has_pending_pkt = true;
+            }
+        }
+
+        if (!demux_eof && has_pending_pkt) {
+            ret = avcodec_send_packet(codec_ctx, pkt);
+            if (ret == AVERROR(EAGAIN)) {
+                /* Decoder input queue is full; drain output frames and retry this packet. */
+            } else {
                 av_packet_unref(pkt);
-                if (ret < 0 && ret != AVERROR(EAGAIN)) {
+                has_pending_pkt = false;
+                if (ret < 0) {
                     continue;
                 }
             }
@@ -723,7 +813,7 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             }
             if (ret == AVERROR_EOF) {
                 /* Flush remaining resampler delay */
-                const int64_t delay = swr_get_delay(swr_ctx, out_sr);
+                const int64_t delay = swr_ctx ? swr_get_delay(swr_ctx, out_sr) : 0;
                 if (delay > 0) {
                     const int max_out = static_cast<int>(delay) + 64;
                     if (static_cast<size_t>(max_out) * 2 > convert_buf.size()) {
@@ -768,6 +858,12 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
                     have_running_pts = true;
                 }
                 running_pts_sec = frame_pts_sec + frame_dur_sec;
+            }
+
+            if (!ensure_swr_for_frame(frame)) {
+                av_frame_unref(frame);
+                fatal_error = true;
+                break;
             }
 
             /* Resample to stereo interleaved Float32 at out_sr */
@@ -820,6 +916,9 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
                     break;
                 }
             }
+        }
+        if (fatal_error) {
+            break;
         }
     }
 

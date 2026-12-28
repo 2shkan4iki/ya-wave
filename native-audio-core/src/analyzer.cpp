@@ -397,35 +397,44 @@ int32_t analyze_audio_mono_s16le(
     };
 
     /* 3. Demux & decode loop */
+    bool has_pending_pkt = false;
     while (!is_cancelled()) {
-        ret = av_read_frame(fmt_ctx, pkt);
-        if (ret == AVERROR_EOF) {
-            break;
-        }
-        if (ret < 0) {
-            if (is_cancelled() || ret == AVERROR_EXIT) {
-                cleanup();
-                return 1;
+        if (!has_pending_pkt) {
+            ret = av_read_frame(fmt_ctx, pkt);
+            if (ret == AVERROR_EOF) {
+                break;
             }
-            write_error(out_error, out_error_size, "av_read_frame failed: " + ff_err_str(ret));
-            cleanup();
-            return -18;
-        }
+            if (ret < 0) {
+                if (is_cancelled() || ret == AVERROR_EXIT) {
+                    cleanup();
+                    return 1;
+                }
+                write_error(out_error, out_error_size, "av_read_frame failed: " + ff_err_str(ret));
+                cleanup();
+                return -18;
+            }
 
-        if (pkt->stream_index != stream_idx) {
-            av_packet_unref(pkt);
-            continue;
+            if (pkt->stream_index != stream_idx) {
+                av_packet_unref(pkt);
+                continue;
+            }
+            has_pending_pkt = true;
         }
 
         ret = avcodec_send_packet(codec_ctx, pkt);
-        av_packet_unref(pkt);
-        if (ret < 0 && ret != AVERROR(EAGAIN)) {
-            if (ret == AVERROR_INVALIDDATA) {
-                continue;
+        if (ret == AVERROR(EAGAIN)) {
+            /* Decoder input queue is full; drain output frames and retry this packet. */
+        } else {
+            av_packet_unref(pkt);
+            has_pending_pkt = false;
+            if (ret < 0) {
+                if (ret == AVERROR_INVALIDDATA) {
+                    continue;
+                }
+                write_error(out_error, out_error_size, "avcodec_send_packet failed: " + ff_err_str(ret));
+                cleanup();
+                return -19;
             }
-            write_error(out_error, out_error_size, "avcodec_send_packet failed: " + ff_err_str(ret));
-            cleanup();
-            return -19;
         }
 
         while (!is_cancelled()) {

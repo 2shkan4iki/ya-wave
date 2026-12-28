@@ -83,8 +83,16 @@ void EqProcessor::update(const yw_eq_settings_t& settings) noexcept {
 }
 
 void EqProcessor::recompute_filters() noexcept {
+    active_count_ = 0;
     for (int i = 0; i < kBandCount; ++i) {
-        filters_[i] = Biquad::peaking(kFreqs[i], settings_.gains_db[i], sample_rate_);
+        if (std::abs(settings_.gains_db[i]) > 1e-6f) {
+            filters_[i] = Biquad::peaking(kFreqs[i], settings_.gains_db[i], sample_rate_);
+            active_bands_[active_count_++] = i;
+        } else {
+            filters_[i] = Biquad{};
+            std::memset(state_[0][i], 0, sizeof(state_[0][i]));
+            std::memset(state_[1][i], 0, sizeof(state_[1][i]));
+        }
     }
 }
 
@@ -103,7 +111,8 @@ float EqProcessor::process_sample(float sample, int channel) noexcept {
     if (!settings_.enabled) return sample;
     const int ch = (channel & 1);
     float y = (std::isfinite(sample) ? sample : 0.0f) * settings_.preamp;
-    for (int i = 0; i < kBandCount; ++i) {
+    for (int k = 0; k < active_count_; ++k) {
+        const int i = active_bands_[k];
         const Biquad& f = filters_[i];
         float* s = state_[ch][i];
         const float out = f.b0 * y + f.b1 * s[0] + f.b2 * s[1] - f.a1 * s[2] - f.a2 * s[3];
@@ -113,7 +122,7 @@ float EqProcessor::process_sample(float sample, int channel) noexcept {
         s[2] = out;
         y = out;
     }
-    return soft_limit(y);
+    return y;
 }
 
 void EqProcessor::process_stereo_pair(float& left, float& right) noexcept {

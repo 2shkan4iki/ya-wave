@@ -102,11 +102,32 @@ private:
     size_t seq_offset_{0};
     bool seq_eof_{false};
 
+    struct InFlightRange {
+        int64_t start = -1;
+        int64_t count = 0;
+    };
+
+    static bool is_page_in_flight_locked(const InFlightRange& r, int64_t page_index) noexcept {
+        return r.count > 0 && page_index >= r.start && page_index < r.start + r.count;
+    }
+
+    static bool overlaps_in_flight_locked(
+        const InFlightRange& r,
+        int64_t start_page,
+        int64_t page_count
+    ) noexcept {
+        if (r.count <= 0 || page_count <= 0) return false;
+        return start_page < r.start + r.count && r.start < start_page + page_count;
+    }
+
     /* Page cache */
     mutable std::mutex cache_mutex_;
     LruList lru_;
     PageMap page_map_;
     std::string error_msg_;
+    InFlightRange main_in_flight_{};
+    InFlightRange prefetch_in_flight_{};
+    std::condition_variable in_flight_cv_;
 
     /* Prefetch worker */
     std::thread prefetch_thread_;

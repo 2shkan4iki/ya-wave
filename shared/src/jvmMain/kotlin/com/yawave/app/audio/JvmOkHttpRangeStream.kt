@@ -33,11 +33,42 @@ object JvmOkHttpRangeStream {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private const val CANCEL_TOMBSTONE_CAPACITY = 256
+
     private val activeCalls = ConcurrentHashMap<Long, Call>()
+    private val cancelLock = Any()
+    private val cancelledTokensRing = LongArray(CANCEL_TOMBSTONE_CAPACITY)
+    private val cancelledTokensSet = HashSet<Long>(CANCEL_TOMBSTONE_CAPACITY * 2)
+    private var cancelledRingPos = 0
 
     @JvmStatic
     fun cancelRequest(cancelTokenId: Long) {
-        activeCalls.remove(cancelTokenId)?.cancel()
+        val call = synchronized(cancelLock) {
+            recordCancelledLocked(cancelTokenId)
+            activeCalls.remove(cancelTokenId)
+        }
+        call?.cancel()
+    }
+
+    private fun recordCancelledLocked(cancelTokenId: Long) {
+        if (cancelTokenId == 0L || cancelledTokensSet.contains(cancelTokenId)) return
+        val evicted = cancelledTokensRing[cancelledRingPos]
+        if (evicted != 0L) {
+            cancelledTokensSet.remove(evicted)
+        }
+        cancelledTokensRing[cancelledRingPos] = cancelTokenId
+        cancelledTokensSet.add(cancelTokenId)
+        cancelledRingPos = (cancelledRingPos + 1) % CANCEL_TOMBSTONE_CAPACITY
+    }
+
+    private fun registerCall(cancelTokenId: Long, call: Call): Boolean {
+        synchronized(cancelLock) {
+            if (cancelTokenId != 0L && cancelledTokensSet.contains(cancelTokenId)) {
+                return false
+            }
+            activeCalls[cancelTokenId] = call
+            return true
+        }
     }
 
     @JvmStatic
@@ -80,7 +111,16 @@ object JvmOkHttpRangeStream {
         }
 
         val call = client.newCall(requestBuilder.build())
-        activeCalls[cancelTokenId] = call
+        if (!registerCall(cancelTokenId, call)) {
+            return RangeResult(
+                httpStatus = 0,
+                totalLength = -1L,
+                bytesRead = 0L,
+                acceptRanges = false,
+                errorCode = HTTP_CANCELLED,
+                data = null,
+            )
+        }
         try {
             call.execute().use { response ->
                 val status = response.code

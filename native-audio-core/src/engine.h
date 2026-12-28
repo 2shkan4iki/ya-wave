@@ -140,7 +140,6 @@ private:
     void retire_or_close_slot_locked(int slot, float fade_ms);
     void publish_master_params_locked();
 
-    static float db_to_linear(float db) noexcept;
     static float volume_to_gain(float volume_0_to_1) noexcept;
 
     yw_http_callbacks_t http_cb_{};

@@ -103,9 +103,9 @@ void DjDspProcessor::process_interleaved(
     if (!frame.enabled || !interleaved_stereo || frame_count <= 0) return;
     ensure_crossover_coeffs(frame);
     sync_smoothing_on_first_frame(frame);
+    const float delay_samples = compute_delay_samples(frame.echo_delay_ms);
     for (int32_t f = 0; f < frame_count; ++f) {
         step_control_and_smoothing(frame);
-        const float delay_samples = compute_delay_samples(frame.echo_delay_ms);
         float& l = interleaved_stereo[f * 2];
         float& r = interleaved_stereo[f * 2 + 1];
         l = process_sample_internal(l, 0, frame, delay_samples, apply_deck_limiter);

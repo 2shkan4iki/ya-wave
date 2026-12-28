@@ -40,11 +40,6 @@ AudioEngine::~AudioEngine() {
     }
 }
 
-float AudioEngine::db_to_linear(float db) noexcept {
-    if (!std::isfinite(db)) return 1.0f;
-    return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0));
-}
-
 float AudioEngine::volume_to_gain(float volume_0_to_1) noexcept {
     const float v = std::isfinite(volume_0_to_1) ? std::clamp(volume_0_to_1, 0.0f, 1.0f) : 0.0f;
     return v * v;
@@ -273,8 +268,7 @@ void AudioEngine::load(
         preload_purpose_ = PreloadPurpose::None;
         decks_[pre].set_normalization_db(normalization_db);
         decks_[pre].set_dsp_frame(DjDspProcessor::neutral_frame());
-        decks_[pre].fade_ramp().reset(0.0f);
-        decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+        decks_[pre].trigger_fade_in(fade_in_samples);
 
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
@@ -287,8 +281,7 @@ void AudioEngine::load(
         preload_purpose_ = PreloadPurpose::None;
         decks_[pre].set_normalization_db(normalization_db);
         decks_[pre].set_dsp_frame(DjDspProcessor::neutral_frame());
-        decks_[pre].fade_ramp().reset(0.0f);
-        decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+        decks_[pre].trigger_fade_in(fade_in_samples);
 
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
@@ -309,8 +302,7 @@ void AudioEngine::load(
         spec.start_position_sec = start_position_sec;
 
         decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
-        decks_[slot].fade_ramp().reset(0.0f);
-        decks_[slot].fade_ramp().set_target(1.0f, fade_in_samples);
+        decks_[slot].trigger_fade_in(fade_in_samples);
 
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
@@ -437,8 +429,7 @@ bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
     preload_purpose_ = PreloadPurpose::None;
 
     const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
-    decks_[pre].fade_ramp().reset(0.0f);
-    decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+    decks_[pre].trigger_fade_in(fade_in_samples);
 
     /* Atomically swap roles: prev_active -> outgoing, pre -> active.
      * Preserve staged DSP frame on pre and preserve current playing_requested (do not unpause!). */
@@ -788,7 +779,6 @@ void AudioEngine::render_block_rt(
 
                 if (r.frames_produced > 0) {
                     deck.advance_played_source_frames(r.source_frames_consumed);
-                    deck.notify_space_available();
                     block_audible = true;
 
                     /* Feed BassTap from Active deck DRY signal (post-Rate, pre-DjDsp, pre-Master) */
@@ -813,7 +803,8 @@ void AudioEngine::render_block_rt(
                         );
                     }
 
-                    const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                    deck.apply_pending_fade_in_rt();
+                    const float norm_gain = mp.normalize_enabled ? deck.normalization_linear() : 1.0f;
                     for (int32_t i = 0; i < r.frames_produced; ++i) {
                         const float env = norm_gain *
                                           headroom_env_scratch_[static_cast<size_t>(i)] *
@@ -918,7 +909,6 @@ void AudioEngine::render_block_rt(
 
             if (r.frames_produced > 0) {
                 deck.advance_played_source_frames(r.source_frames_consumed);
-                deck.notify_space_available();
                 block_audible = true;
 
                 if (dsp.enabled) {
@@ -931,7 +921,8 @@ void AudioEngine::render_block_rt(
                     );
                 }
 
-                const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                deck.apply_pending_fade_in_rt();
+                const float norm_gain = mp.normalize_enabled ? deck.normalization_linear() : 1.0f;
                 for (int32_t i = 0; i < r.frames_produced; ++i) {
                     const float env = norm_gain *
                                       headroom_env_scratch_[static_cast<size_t>(i)] *
@@ -959,9 +950,8 @@ void AudioEngine::render_block_rt(
                 eof
             );
             if (r.frames_produced > 0) {
-                deck.notify_space_available();
                 block_audible = true;
-                const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                const float norm_gain = mp.normalize_enabled ? deck.normalization_linear() : 1.0f;
                 for (int32_t i = 0; i < r.frames_produced; ++i) {
                     const float env = norm_gain *
                                       headroom_env_scratch_[static_cast<size_t>(i)] *

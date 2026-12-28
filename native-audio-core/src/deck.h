@@ -86,6 +86,7 @@ public:
     bool seek_in_flight() const noexcept { return seek_pending_.load(std::memory_order_acquire); }
     int64_t duration_ms() const noexcept { return duration_ms_.load(std::memory_order_acquire); }
     float normalization_db() const noexcept { return normalization_db_.load(std::memory_order_acquire); }
+    float normalization_linear() const noexcept { return normalization_linear_.load(std::memory_order_acquire); }
     void copy_codec(char out[16]) const noexcept;
     void copy_error(char out[256]) const noexcept;
 
@@ -117,14 +118,20 @@ public:
     DjDspProcessor& dj_dsp() noexcept { return dj_dsp_; }
     const yw_deck_dsp_frame_t& read_dsp_frame_rt() noexcept { return dsp_frame_tb_.read(); }
 
-    /* RT-owned envelopes (touched only by RT thread, reset under Dekker fence) */
+    /* RT-owned envelopes (touched only by RT thread, reset via atomic pending request or after join) */
     LinearRamp& fade_ramp() noexcept { return fade_ramp_; }
     CosineFadeOut& retire_fade() noexcept { return retire_fade_; }
 
-    /* Wake decode worker when RT thread consumes ring buffer space */
-    void notify_space_available() noexcept {
-        /* Note: decode worker uses timed wait + atomic check so RT never touches a mutex! */
-        space_signal_.fetch_add(1, std::memory_order_release);
+    /* Thread-safe fade-in request consumed on RT thread before reading fade_ramp() */
+    void trigger_fade_in(int32_t fade_in_samples) noexcept {
+        pending_fade_in_samples_.store(std::max(1, fade_in_samples), std::memory_order_release);
+    }
+    void apply_pending_fade_in_rt() noexcept {
+        const int32_t s = pending_fade_in_samples_.exchange(0, std::memory_order_acq_rel);
+        if (s > 0) {
+            fade_ramp_.reset(0.0f);
+            fade_ramp_.set_target(1.0f, s);
+        }
     }
 
     static std::string normalize_codec_name(int codec_id);
@@ -168,8 +175,9 @@ private:
     std::atomic<int32_t> target_sample_rate_{48000};
     std::atomic<int32_t> active_sample_rate_{48000};
     std::atomic<float> normalization_db_{0.0f};
+    std::atomic<float> normalization_linear_{1.0f};
     std::atomic<uint64_t> played_source_frames_bits_{0};
-    std::atomic<uint64_t> space_signal_{0};
+    std::atomic<int32_t> pending_fade_in_samples_{0};
 
     /* Pending seek */
     std::atomic<bool> seek_pending_{false};

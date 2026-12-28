@@ -90,7 +90,7 @@ public:
     size_t available_read() const noexcept {
         const uint64_t w = write_idx_.load(std::memory_order_acquire);
         const uint64_t r = read_idx_.load(std::memory_order_acquire);
-        return static_cast<size_t>(w - r);
+        return (w >= r) ? static_cast<size_t>(w - r) : 0;
     }
 
     size_t available_write() const noexcept {
