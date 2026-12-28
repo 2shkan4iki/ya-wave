@@ -7,6 +7,7 @@ import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.components.resolveCoverDecodePx
 import com.yawave.app.ui.components.resolveEffectiveCoverPx
 import com.yawave.app.ui.screens.computeWaveDesktopLayout
 import com.yawave.app.ui.screens.newReleaseCardWidth
@@ -148,6 +149,27 @@ class FifteenFeatureFixesTest {
         assertEquals(200, resolveEffectiveCoverPx(size = 48.dp, density = 3f, requestPx = 200))
         assertEquals(480, resolveEffectiveCoverPx(size = 160.dp, density = 3f, requestPx = 200))
         assertEquals(1000, resolveEffectiveCoverPx(size = 400.dp, density = 3f, requestPx = 600))
+    }
+
+    @Test
+    fun coverDecodePxPreservesSharpResolutionAcrossSizesAndDensities() {
+        // Small track rows (40.dp, requestPx = 100) must not downscale below 200px
+        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 1f, requestPx = 100))
+        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 2f, requestPx = 100))
+        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 3f, requestPx = 100))
+
+        // Artist rows (62.dp, requestPx = 200) must stay >= 200px across densities
+        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 1f, requestPx = 200))
+        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 2f, requestPx = 200))
+        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 3f, requestPx = 200))
+
+        // Album cards (186.dp, requestPx = 300) respect requestPx floor and HiDPI scaling
+        assertEquals(300, resolveCoverDecodePx(size = 186.dp, density = 1f, requestPx = 300))
+        assertEquals(372, resolveCoverDecodePx(size = 186.dp, density = 2f, requestPx = 300))
+        assertEquals(558, resolveCoverDecodePx(size = 186.dp, density = 3f, requestPx = 300))
+
+        // Caps at 1000px for large HiDPI covers
+        assertEquals(1000, resolveCoverDecodePx(size = 400.dp, density = 3f, requestPx = 600))
     }
 
     @Test

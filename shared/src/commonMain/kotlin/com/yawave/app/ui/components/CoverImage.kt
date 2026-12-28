@@ -52,12 +52,8 @@ internal fun resolveEffectiveCoverPx(size: Dp?, density: Float, requestPx: Int):
     return maxOf(requestPx, fromSize, 200).coerceAtMost(1000)
 }
 
-internal fun resolveCoverDecodePx(size: Dp?, density: Float, requestPx: Int): Int {
-    if (size == null) return resolveEffectiveCoverPx(null, density, requestPx)
-    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-    val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
-    return (size.value * safeDensity * oversample).roundToInt().coerceIn(64, 1000)
-}
+internal fun resolveCoverDecodePx(size: Dp?, density: Float, requestPx: Int): Int =
+    resolveEffectiveCoverPx(size, density, requestPx)
 
 fun resolveCoverUrl(url: String?, requestPx: Int = 200): String? = url?.let { raw ->
     val trimmed = raw.trim()
@@ -159,10 +155,7 @@ fun LikesCover(
     val strings = LocalStrings.current
     val density = LocalDensity.current.density
     val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
-    val decodePx = run {
-        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        (size.value * safeDensity).roundToInt().coerceIn(48, 800)
-    }
+    val decodePx = resolveCoverDecodePx(size, density, requestPx)
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val platformContext = LocalPlatformContext.current
     val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
@@ -197,7 +190,7 @@ fun LikesCover(
                 contentDescription = strings.likesTitle,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.Medium,
+                filterQuality = FilterQuality.High,
             )
         }
     }
