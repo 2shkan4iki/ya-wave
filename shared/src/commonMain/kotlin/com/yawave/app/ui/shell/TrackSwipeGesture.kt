@@ -333,7 +333,7 @@ internal fun Modifier.interactiveTrackSwipe(
 
     return this.pointerInput(controller, rubberBandMaxPx, minDistPx, maxDistPx, velThresholdPx) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true)
+            val down = awaitFirstDown(requireUnconsumed = false)
             if (!currentEnabled.value || controller.isCommitting) return@awaitEachGesture
 
             val touchSlop = viewConfiguration.touchSlop

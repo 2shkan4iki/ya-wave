@@ -312,23 +312,6 @@ internal fun FullscreenV2MobileView(
     // Stage width measurement for 1:1 swipe carousel
     var stageWidthPx by remember { mutableFloatStateOf(0f) }
 
-    val hasAnyModalOpen = showGlassSheet || showDevicesPopup || showSleepTimerSheet || showTrackMenu
-    val sharedInteractiveSwipeModifier = Modifier.interactiveTrackSwipe(
-        enabled = !hasAnyModalOpen,
-        controller = coverSwipeController,
-        pageWidthPxProvider = { stageWidthPx },
-        canPrev = prevTrack != null,
-        canNext = nextTrack != null,
-        onPrev = {
-            onSwipeCommitCoverUrl(prevCoverUrl)
-            onPrevForce()
-        },
-        onNext = {
-            onSwipeCommitCoverUrl(nextCoverUrl)
-            onNext()
-        },
-    )
-
     // Programmatic cover transition direction hint for FluidGlass V2 stage
     var pendingMobileTransitionDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
     LaunchedEffect(pendingMobileTransitionDir) {
@@ -337,6 +320,25 @@ internal fun FullscreenV2MobileView(
             pendingMobileTransitionDir = null
         }
     }
+
+    val hasAnyModalOpen = showGlassSheet || showDevicesPopup || showSleepTimerSheet || showTrackMenu
+    val sharedInteractiveSwipeModifier = Modifier.interactiveTrackSwipe(
+        enabled = !hasAnyModalOpen && track != null,
+        controller = coverSwipeController,
+        pageWidthPxProvider = { stageWidthPx },
+        canPrev = prevTrack != null,
+        canNext = nextTrack != null,
+        onPrev = {
+            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
+            onSwipeCommitCoverUrl(prevCoverUrl)
+            onPrevForce()
+        },
+        onNext = {
+            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Left
+            onSwipeCommitCoverUrl(nextCoverUrl)
+            onNext()
+        },
+    )
 
     // Programmatic Prev / Next with rapid-tap safety & cover commit handoff
     val handleProgrammaticPrev: () -> Unit = {
@@ -838,6 +840,7 @@ internal fun FullscreenV2MobileView(
                 onToggleLike = onToggleLike,
                 onToggleDislike = onToggleDislike,
                 onShareTrack = onShareTrack,
+                swipeModifier = if (lyricsOverlayActive) sharedInteractiveSwipeModifier else Modifier,
             )
 
             // 4. Bottom Frosted Floating Dock
@@ -1347,9 +1350,11 @@ private fun V2MobileTrackMetadataRow(
     onToggleLike: (Track) -> Unit,
     onToggleDislike: (Track) -> Unit,
     onShareTrack: (Track) -> Unit,
+    swipeModifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
+    var metaTextWidthPx by remember { mutableFloatStateOf(0f) }
 
     val showPrevText by remember(prevTrack?.id, track?.id) {
         derivedStateOf {
@@ -1372,6 +1377,7 @@ private fun V2MobileTrackMetadataRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(swipeModifier)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1380,7 +1386,8 @@ private fun V2MobileTrackMetadataRow(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .clipToBounds(),
+                .clipToBounds()
+                .onSizeChanged { metaTextWidthPx = it.width.toFloat() },
             contentAlignment = Alignment.CenterStart,
         ) {
             if (showPrevText && prevTrack != null) {
@@ -1397,8 +1404,10 @@ private fun V2MobileTrackMetadataRow(
                         .fillMaxWidth()
                         .graphicsLayer {
                             val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                            val slideSpan = metaTextWidthPx.takeIf { it > 1f } ?: effectivePageWidth
+                            val mappedOffset = (offset / effectivePageWidth) * slideSpan
                             val p = (abs(offset) / effectivePageWidth).coerceIn(0f, 1f)
-                            translationX = -effectivePageWidth + offset
+                            translationX = -slideSpan + mappedOffset
                             alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
                         },
                 )
@@ -1415,8 +1424,10 @@ private fun V2MobileTrackMetadataRow(
                         .fillMaxWidth()
                         .graphicsLayer {
                             val offset = coverSwipeController.effectiveOffsetX(track.id)
+                            val slideSpan = metaTextWidthPx.takeIf { it > 1f } ?: effectivePageWidth
+                            val mappedOffset = (offset / effectivePageWidth) * slideSpan
                             val p = (abs(offset) / effectivePageWidth).coerceIn(0f, 1f)
-                            translationX = offset
+                            translationX = mappedOffset
                             alpha = (1f - 0.65f * p).coerceIn(0f, 1f)
                         },
                 ) { displayTrack, layerInteractive ->
@@ -1450,8 +1461,10 @@ private fun V2MobileTrackMetadataRow(
                         .fillMaxWidth()
                         .graphicsLayer {
                             val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                            val slideSpan = metaTextWidthPx.takeIf { it > 1f } ?: effectivePageWidth
+                            val mappedOffset = (offset / effectivePageWidth) * slideSpan
                             val p = (abs(offset) / effectivePageWidth).coerceIn(0f, 1f)
-                            translationX = effectivePageWidth + offset
+                            translationX = slideSpan + mappedOffset
                             alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
                         },
                 )
