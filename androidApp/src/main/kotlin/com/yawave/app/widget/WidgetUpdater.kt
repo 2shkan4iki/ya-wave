@@ -78,6 +78,12 @@ object WidgetUpdater {
 
     fun updateAllWidgets(context: Context) {
         val appCtx = context.applicationContext
+        ioExecutor.execute {
+            updateAllWidgetsNow(appCtx)
+        }
+    }
+
+    private fun updateAllWidgetsNow(appCtx: Context) {
         val manager = AppWidgetManager.getInstance(appCtx)
         val largeIds = manager.getAppWidgetIds(ComponentName(appCtx, YaWaveWidgetLargeProvider::class.java))
         val mediumIds = manager.getAppWidgetIds(ComponentName(appCtx, YaWaveWidgetMediumProvider::class.java))
@@ -88,13 +94,13 @@ object WidgetUpdater {
         }
 
         if (largeIds.isNotEmpty()) {
-            updateProvider(appCtx, manager, largeIds, WidgetSize.Large)
+            updateProviderNow(appCtx, manager, largeIds, WidgetSize.Large)
         }
         if (mediumIds.isNotEmpty()) {
-            updateProvider(appCtx, manager, mediumIds, WidgetSize.Medium)
+            updateProviderNow(appCtx, manager, mediumIds, WidgetSize.Medium)
         }
         if (smallIds.isNotEmpty()) {
-            updateProvider(appCtx, manager, smallIds, WidgetSize.Small)
+            updateProviderNow(appCtx, manager, smallIds, WidgetSize.Small)
         }
     }
 
@@ -106,6 +112,18 @@ object WidgetUpdater {
     ) {
         if (appWidgetIds.isEmpty()) return
         val appCtx = context.applicationContext
+        val idsCopy = appWidgetIds.copyOf()
+        ioExecutor.execute {
+            updateProviderNow(appCtx, appWidgetManager, idsCopy, size)
+        }
+    }
+
+    private fun updateProviderNow(
+        appCtx: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        size: WidgetSize,
+    ) {
         val playback = WidgetStateStore.loadPlayback(appCtx)
         val quickItems = resolveQuickItems(appCtx)
 
@@ -290,7 +308,7 @@ object WidgetUpdater {
             try {
                 val downloaded = WidgetStateStore.fetchAndCacheBitmap(appCtx, url, sizePx, cornerRadiusRatio)
                 if (downloaded != null) {
-                    updateAllWidgets(appCtx)
+                    updateAllWidgetsNow(appCtx)
                 }
             } finally {
                 inFlightFetches.remove(fetchKey)

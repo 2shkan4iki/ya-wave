@@ -8,7 +8,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Typeface as ComposeTypeface
 import coil3.ComponentRegistry
 import java.io.File
-import java.util.zip.Inflater
 import java.util.zip.ZipFile
 
 actual object PlatformAssetStorage {
@@ -125,26 +124,6 @@ actual object PlatformAssetStorage {
         }
     }
 }
-
-actual fun inflateZlib(compressed: ByteArray, expectedSize: Int): ByteArray? = runCatching {
-    val inflater = Inflater()
-    try {
-        inflater.setInput(compressed)
-        val out = ByteArray(expectedSize)
-        var total = 0
-        while (total < expectedSize && !inflater.finished()) {
-            val read = inflater.inflate(out, total, expectedSize - total)
-            if (read == 0) {
-                if (inflater.needsInput() || inflater.needsDictionary()) break
-            } else {
-                total += read
-            }
-        }
-        if (total == expectedSize) out else null
-    } finally {
-        inflater.end()
-    }
-}.getOrNull()
 
 actual fun createFontFamilyFromSfnt(
     familyName: String,

@@ -9,15 +9,23 @@ import com.yawave.app.notifications.PlatformLocalNotifications
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.assets.trimAndroidMemoryCaches
 import com.yawave.app.offline.OfflineReserveBackgroundScheduler
+import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.widget.WidgetBridge
 import com.yawave.app.widget.WidgetUpdater
+import java.util.concurrent.atomic.AtomicReference
 
 class YaWaveApplication : Application() {
+    private val initialSettingsRef = AtomicReference<PersistedSettings?>(null)
+
+    internal fun consumeInitialSettings(): PersistedSettings? =
+        initialSettingsRef.getAndSet(null)
+
     override fun onCreate() {
         super.onCreate()
         PlatformAssetStorage.init(this)
         val initialSettings = createAppSettingsStorage().load()
+        initialSettingsRef.set(initialSettings)
         applyPlatformTheme(initialSettings.parsedThemeMode())
         val appCtx = applicationContext
         MediaPlaybackBridge.registerWidgetListener { snapshot ->

@@ -204,8 +204,11 @@ class MainActivity : AppCompatActivity() {
             requester = multiPermsRequester,
             rationaleChecker = { perm -> shouldShowRequestPermissionRationale(perm) },
         )
-        PlatformAssetStorage.init(applicationContext)
-        val initialSettings = createAppSettingsStorage().load()
+        val initialSettings = (application as? YaWaveApplication)?.consumeInitialSettings()
+            ?: run {
+                PlatformAssetStorage.init(applicationContext)
+                createAppSettingsStorage().load()
+            }
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val initialDark = when (initialSettings.parsedThemeMode()) {
             ThemeMode.Dark -> true
