@@ -107,6 +107,7 @@ import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.DepthDissolveBitmapStage
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
+import com.yawave.app.ui.shell.MultiTrackCoverFlowStage
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.TrackSwipeDirection
 import com.yawave.app.ui.shell.YnisonDevicesPopup
@@ -223,6 +224,7 @@ internal fun FullscreenV2MobileView(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showGlassSheet by remember { mutableStateOf(false) }
     var activeSheetTab by remember { mutableStateOf(FullscreenV2SheetTab.Queue) }
+    var coverFlowPreviewTrack by remember(track?.id, coverTransitionStyle) { mutableStateOf<Track?>(null) }
 
     val sheetAvailableTabs = remember {
         listOf(FullscreenV2SheetTab.Queue, FullscreenV2SheetTab.Info)
@@ -723,7 +725,12 @@ internal fun FullscreenV2MobileView(
                 contentAlignment = Alignment.Center,
             ) {
                 if (fluidStageWeight > 0.005f && heroDimAlpha > 0.005f) {
+                    val useMultiTrackCoverFlow = coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
+                        player.queue.size > 1 &&
+                        !player.trailerMode &&
+                        settings.stageStyle == FullscreenV2StageStyle.FluidGlass
                     V2MobileHeroStage(
+                        player = player,
                         track = track,
                         prevTrack = prevTrack,
                         nextTrack = nextTrack,
@@ -735,9 +742,12 @@ internal fun FullscreenV2MobileView(
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        onCoverFlowPreviewTrackChanged = { coverFlowPreviewTrack = it },
                         swipeModifier = if (
                             !lyricsOverlayActive &&
-                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass
+                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass &&
+                            !useMultiTrackCoverFlow
                         ) {
                             sharedInteractiveSwipeModifier
                         } else {
@@ -806,7 +816,7 @@ internal fun FullscreenV2MobileView(
             // 3. Synchronized Track Metadata Row (Left translates & clips, Right stays pinned!)
             V2MobileTrackMetadataRow(
                 player = player,
-                track = track,
+                track = coverFlowPreviewTrack ?: track,
                 prevTrack = prevTrack,
                 nextTrack = nextTrack,
                 coverSwipeController = coverSwipeController,
@@ -990,6 +1000,7 @@ internal fun FullscreenV2MobileView(
 
 @Composable
 private fun V2MobileHeroStage(
+    player: PlayerUiState,
     track: Track?,
     prevTrack: Track?,
     nextTrack: Track?,
@@ -1002,9 +1013,14 @@ private fun V2MobileHeroStage(
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    onSelectQueueIndex: (Int) -> Unit,
+    onCoverFlowPreviewTrackChanged: (Track?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
+    val useMultiTrackCoverFlow = coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
+        player.queue.size > 1 &&
+        !player.trailerMode
 
     val showPrevSlot by remember(prevTrack?.id, track?.id) {
         derivedStateOf {
@@ -1028,6 +1044,26 @@ private fun V2MobileHeroStage(
     ) {
         val maxCardSize = minOf(maxWidth - 4.dp, maxHeight - 4.dp).coerceAtLeast(110.dp)
         val cardSize = (minOf(maxWidth - 8.dp, maxHeight - 8.dp) * uiScale).coerceIn(110.dp, maxCardSize)
+
+        if (useMultiTrackCoverFlow) {
+            MultiTrackCoverFlowStage(
+                queue = player.queue,
+                currentIndex = player.index,
+                repeatAll = player.repeatMode == RepeatMode.All,
+                isWaveQueue = player.isWaveQueue,
+                trailerMode = player.trailerMode,
+                coverSize = cardSize,
+                cornerRadius = 16.dp,
+                requestPx = 1000,
+                shadowElevation = 18.dp,
+                compact = false,
+                interactive = true,
+                onSelectQueueIndex = onSelectQueueIndex,
+                onFocusedTrackChanged = onCoverFlowPreviewTrackChanged,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            return@BoxWithConstraints
+        }
 
         // Prev slot (-1)
         if (showPrevSlot && prevTrack != null) {

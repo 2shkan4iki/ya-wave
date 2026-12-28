@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CoverTransitionEngineTest {
@@ -213,5 +214,119 @@ class CoverTransitionEngineTest {
         // Clamping beyond [0, 1]
         assertEquals(referenceStart, evaluateTrackTextTransition(CoverTransitionStyle.Spin, -0.5f))
         assertEquals(referenceEnd, evaluateTrackTextTransition(CoverTransitionStyle.Spin, 1.5f))
+    }
+
+    @Test
+    fun resolveCoverFlowQueueIndexHandlesBoundsWrapWaveAndSingleTrack() {
+        // Empty / invalid index
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 0, currentIndex = 0, delta = 0, repeatAll = true, isWaveQueue = false))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = -1, delta = 0, repeatAll = false, isWaveQueue = false))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 5, delta = 0, repeatAll = false, isWaveQueue = false))
+
+        // Single-track queue
+        assertEquals(0, resolveCoverFlowQueueIndex(queueSize = 1, currentIndex = 0, delta = 0, repeatAll = true, isWaveQueue = false))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 1, currentIndex = 0, delta = 1, repeatAll = true, isWaveQueue = false))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 1, currentIndex = 0, delta = -1, repeatAll = true, isWaveQueue = false))
+
+        // In-bounds navigation
+        assertEquals(2, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 2, delta = 0, repeatAll = false, isWaveQueue = false))
+        assertEquals(4, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 2, delta = 2, repeatAll = false, isWaveQueue = false))
+        assertEquals(0, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 2, delta = -2, repeatAll = false, isWaveQueue = false))
+
+        // Out-of-bounds without repeatAll
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 4, delta = 1, repeatAll = false, isWaveQueue = false))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 0, delta = -1, repeatAll = false, isWaveQueue = false))
+
+        // Wrap-around with repeatAll (non-wave)
+        assertEquals(0, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 4, delta = 1, repeatAll = true, isWaveQueue = false))
+        assertEquals(2, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 4, delta = 3, repeatAll = true, isWaveQueue = false))
+        assertEquals(4, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 0, delta = -1, repeatAll = true, isWaveQueue = false))
+        assertEquals(2, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 0, delta = -3, repeatAll = true, isWaveQueue = false))
+
+        // Wave queue: backward wraps under repeatAll, forward stops at queue end
+        assertEquals(4, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 0, delta = -1, repeatAll = true, isWaveQueue = true))
+        assertEquals(4, resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 3, delta = 1, repeatAll = true, isWaveQueue = true))
+        assertNull(resolveCoverFlowQueueIndex(queueSize = 5, currentIndex = 4, delta = 1, repeatAll = true, isWaveQueue = true))
+    }
+
+    @Test
+    fun evaluateCoverFlowSlotCenterSymmetryZOrderFalloffAndCompact() {
+        val center = evaluateCoverFlowSlot(0f, compact = false)
+        assertEquals(0f, center.txFraction, 0.0001f)
+        assertEquals(0f, center.rotationYDeg, 0.0001f)
+        assertEquals(1f, center.scale, 0.0001f)
+        assertEquals(1f, center.alpha, 0.0001f)
+        assertEquals(0f, center.scrimAlpha, 0.0001f)
+        assertEquals(10f, center.zIndex, 0.0001f)
+
+        val left1 = evaluateCoverFlowSlot(-1f, compact = false)
+        val right1 = evaluateCoverFlowSlot(1f, compact = false)
+        assertEquals(-left1.txFraction, right1.txFraction, 0.0001f)
+        assertEquals(-left1.rotationYDeg, right1.rotationYDeg, 0.0001f)
+        assertEquals(left1.scale, right1.scale, 0.0001f)
+        assertEquals(left1.alpha, right1.alpha, 0.0001f)
+        assertEquals(left1.scrimAlpha, right1.scrimAlpha, 0.0001f)
+        assertEquals(left1.zIndex, right1.zIndex, 0.0001f)
+        assertEquals(0.68f, right1.txFraction, 0.0001f)
+        assertEquals(-52f, right1.rotationYDeg, 0.0001f)
+        assertEquals(0.76f, right1.scale, 0.0001f)
+        assertEquals(0.90f, right1.alpha, 0.0001f)
+
+        val left2 = evaluateCoverFlowSlot(-2f, compact = false)
+        val right2 = evaluateCoverFlowSlot(2f, compact = false)
+        assertEquals(-left2.txFraction, right2.txFraction, 0.0001f)
+        assertEquals(-left2.rotationYDeg, right2.rotationYDeg, 0.0001f)
+        assertEquals(left2.scale, right2.scale, 0.0001f)
+        assertEquals(left2.alpha, right2.alpha, 0.0001f)
+        assertEquals(0.54f, right2.alpha, 0.0001f)
+
+        // Monotonic zIndex
+        val right3 = evaluateCoverFlowSlot(3f, compact = false)
+        assertTrue(center.zIndex > right1.zIndex)
+        assertTrue(right1.zIndex > right2.zIndex)
+        assertTrue(right2.zIndex > right3.zIndex)
+
+        // Smooth alpha falloff past 2.0f
+        val right24 = evaluateCoverFlowSlot(2.4f, compact = false)
+        assertTrue(right24.alpha in 0.01f..0.53f, "Expected smooth alpha falloff at 2.4f, got ${right24.alpha}")
+        assertEquals(0f, evaluateCoverFlowSlot(2.75f, compact = false).alpha, 0.0001f)
+        assertEquals(0f, right3.alpha, 0.0001f)
+
+        // Compact mode hides resting wings at ±1f while keeping center visible
+        val compactCenter = evaluateCoverFlowSlot(0f, compact = true)
+        val compactLeft1 = evaluateCoverFlowSlot(-1f, compact = true)
+        val compactRight1 = evaluateCoverFlowSlot(1f, compact = true)
+        val compactMid = evaluateCoverFlowSlot(0.5f, compact = true)
+        assertEquals(1f, compactCenter.alpha, 0.0001f)
+        assertEquals(0f, compactLeft1.alpha, 0.0001f)
+        assertEquals(0f, compactRight1.alpha, 0.0001f)
+        assertTrue(compactMid.alpha in 0.1f..0.9f, "Expected smooth compact mid-drag alpha, got ${compactMid.alpha}")
+    }
+
+    @Test
+    fun computeCoverFlowCommitDeltaMultiTrackFlickThresholdsAndBounds() {
+        // Multi-track drag without velocity
+        assertEquals(2, computeCoverFlowCommitDelta(currentOffset = 2.1f, velocityTracksPerSec = 0f, minDelta = -5, maxDelta = 5))
+        assertEquals(-3, computeCoverFlowCommitDelta(currentOffset = -2.8f, velocityTracksPerSec = 0f, minDelta = -5, maxDelta = 5))
+
+        // Velocity flick projection
+        assertEquals(2, computeCoverFlowCommitDelta(currentOffset = 0.4f, velocityTracksPerSec = 10f, minDelta = -8, maxDelta = 8))
+        assertEquals(-2, computeCoverFlowCommitDelta(currentOffset = -0.4f, velocityTracksPerSec = -10f, minDelta = -8, maxDelta = 8))
+
+        // Light flick and drag threshold when rounded projection is 0
+        assertEquals(1, computeCoverFlowCommitDelta(currentOffset = 0.28f, velocityTracksPerSec = 0f, minDelta = -5, maxDelta = 5))
+        assertEquals(-1, computeCoverFlowCommitDelta(currentOffset = -0.28f, velocityTracksPerSec = 0f, minDelta = -5, maxDelta = 5))
+        assertEquals(1, computeCoverFlowCommitDelta(currentOffset = 0.08f, velocityTracksPerSec = 1.6f, minDelta = -5, maxDelta = 5))
+        assertEquals(-1, computeCoverFlowCommitDelta(currentOffset = -0.08f, velocityTracksPerSec = -1.6f, minDelta = -5, maxDelta = 5))
+        assertEquals(0, computeCoverFlowCommitDelta(currentOffset = 0.15f, velocityTracksPerSec = 0f, minDelta = -5, maxDelta = 5))
+        assertEquals(0, computeCoverFlowCommitDelta(currentOffset = -0.04f, velocityTracksPerSec = -2.0f, minDelta = -5, maxDelta = 5))
+
+        // Queue boundary clamping
+        assertEquals(-1, computeCoverFlowCommitDelta(currentOffset = -4.2f, velocityTracksPerSec = -5f, minDelta = -1, maxDelta = 2))
+        assertEquals(2, computeCoverFlowCommitDelta(currentOffset = 4.2f, velocityTracksPerSec = 5f, minDelta = -1, maxDelta = 2))
+
+        // maxFlickTracks cap
+        assertEquals(4, computeCoverFlowCommitDelta(currentOffset = 1.0f, velocityTracksPerSec = 50f, minDelta = -12, maxDelta = 12, maxFlickTracks = 4))
+        assertEquals(-4, computeCoverFlowCommitDelta(currentOffset = -1.0f, velocityTracksPerSec = -50f, minDelta = -12, maxDelta = 12, maxFlickTracks = 4))
     }
 }

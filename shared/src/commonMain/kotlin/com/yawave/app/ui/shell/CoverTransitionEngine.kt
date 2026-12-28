@@ -6,17 +6,27 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,6 +41,12 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -45,7 +61,11 @@ import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): AnimationSpec<Float> =
     when (style) {
@@ -230,6 +250,100 @@ internal fun evaluateCoverFlowCoverTransition(
         wing = wing,
         wingUsesNextNeighbor = direction == MiniPlayerCoverSpinDirection.Left,
     )
+}
+
+internal fun resolveCoverFlowQueueIndex(
+    queueSize: Int,
+    currentIndex: Int,
+    delta: Int,
+    repeatAll: Boolean,
+    isWaveQueue: Boolean,
+): Int? {
+    if (queueSize <= 0 || currentIndex !in 0 until queueSize) return null
+    if (delta == 0) return currentIndex
+    if (queueSize == 1) return null
+    val candidate = currentIndex + delta
+    return when {
+        candidate in 0 until queueSize -> candidate
+        repeatAll && (delta < 0 || !isWaveQueue) -> candidate.mod(queueSize)
+        else -> null
+    }
+}
+
+internal fun evaluateCoverFlowSlot(
+    offsetFromCenter: Float,
+    compact: Boolean = false,
+): CoverFlowCardState {
+    val absOff = abs(offsetFromCenter)
+    val sign = when {
+        offsetFromCenter < -0.0001f -> -1f
+        offsetFromCenter > 0.0001f -> 1f
+        else -> 0f
+    }
+    if (compact) {
+        return CoverFlowCardState(
+            txFraction = sign * minOf(absOff, 1.4f) * 0.48f,
+            rotationYDeg = -sign * minOf(absOff, 1f) * 48f,
+            scale = (1f - 0.24f * minOf(absOff, 1.4f)).coerceAtLeast(0.62f),
+            alpha = (1f - smoothstep(0.12f, 1.0f, absOff)).coerceIn(0f, 1f),
+            scrimAlpha = (0.44f * minOf(absOff, 1f)).coerceIn(0f, 0.55f),
+            zIndex = 10f - absOff,
+        )
+    }
+    val txFraction: Float
+    val rotationYDeg: Float
+    val scale: Float
+    val scrimAlpha: Float
+    if (absOff <= 1f) {
+        val u = absOff
+        txFraction = sign * (0.68f * u)
+        rotationYDeg = -sign * (52f * u)
+        scale = 1f - 0.24f * u
+        scrimAlpha = 0.28f * u
+    } else {
+        val extra = absOff - 1f
+        txFraction = sign * (0.68f + 0.34f * extra)
+        rotationYDeg = -sign * (52f + 10f * extra.coerceAtMost(1f))
+        scale = (0.76f - 0.09f * extra).coerceAtLeast(0.54f)
+        scrimAlpha = (0.28f + 0.18f * extra).coerceAtMost(0.66f)
+    }
+    val alpha = when {
+        absOff <= 1.0f -> 1f - 0.10f * absOff
+        absOff <= 2.0f -> 0.90f - 0.36f * (absOff - 1f)
+        else -> (0.54f * (1f - smoothstep(2.0f, 2.75f, absOff))).coerceIn(0f, 1f)
+    }
+    return CoverFlowCardState(
+        txFraction = txFraction,
+        rotationYDeg = rotationYDeg,
+        scale = scale,
+        alpha = alpha,
+        scrimAlpha = scrimAlpha,
+        zIndex = 10f - absOff,
+    )
+}
+
+internal fun computeCoverFlowCommitDelta(
+    currentOffset: Float,
+    velocityTracksPerSec: Float,
+    minDelta: Int,
+    maxDelta: Int,
+    maxFlickTracks: Int = 8,
+): Int {
+    val clampedMin = minDelta.coerceAtMost(0)
+    val clampedMax = maxDelta.coerceAtLeast(0)
+    val projected = currentOffset + velocityTracksPerSec * 0.16f
+    val rawTarget = round(projected).toInt()
+    val delta = if (rawTarget == 0) {
+        when {
+            currentOffset >= 0.28f || (velocityTracksPerSec >= 1.5f && currentOffset >= 0.06f) -> 1
+            currentOffset <= -0.28f || (velocityTracksPerSec <= -1.5f && currentOffset <= -0.06f) -> -1
+            else -> 0
+        }
+    } else {
+        rawTarget
+    }
+    val cap = maxFlickTracks.coerceAtLeast(0)
+    return delta.coerceIn(maxOf(clampedMin, -cap), minOf(clampedMax, cap))
 }
 
 @Composable
@@ -974,6 +1088,464 @@ private fun CoverFlowCoverStage(
         if (overlayContent != null) {
             Box(modifier = Modifier.fillMaxSize().zIndex(3f).clip(shape)) {
                 overlayContent()
+            }
+        }
+    }
+}
+
+private fun computeCoverFlowDeltaBounds(
+    anchorIndex: Int,
+    queueSize: Int,
+    repeatAll: Boolean,
+    isWaveQueue: Boolean,
+    trailerMode: Boolean,
+): Pair<Int, Int> {
+    if (trailerMode || queueSize <= 1 || anchorIndex !in 0 until queueSize) return 0 to 0
+    val maxForward = (queueSize - 1 - anchorIndex).coerceAtLeast(0)
+    return when {
+        repeatAll && !isWaveQueue -> -12 to 12
+        repeatAll && isWaveQueue -> -12 to maxForward
+        else -> -anchorIndex to maxForward
+    }
+}
+
+@Composable
+internal fun MultiTrackCoverFlowStage(
+    queue: List<Track>,
+    currentIndex: Int,
+    repeatAll: Boolean,
+    isWaveQueue: Boolean,
+    trailerMode: Boolean,
+    coverSize: Dp,
+    cornerRadius: Dp,
+    requestPx: Int,
+    baseScaleProvider: () -> Float = { 1f },
+    shadowElevation: Dp = 20.dp,
+    compact: Boolean = false,
+    interactive: Boolean = true,
+    onSelectQueueIndex: (Int) -> Unit,
+    onFocusedTrackChanged: (Track?) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val lightMode = LocalLightMode.current
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val scrollOffsetAnim = remember { Animatable(0f) }
+    var anchorIndex by remember { mutableIntStateOf(currentIndex) }
+    var isDragging by remember { mutableStateOf(false) }
+    var isSettlingCommit by remember { mutableStateOf(false) }
+    var pendingCommitTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var activeSettleTargetDelta by remember { mutableStateOf<Int?>(null) }
+    var activeSettleTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    var wheelCommitJob by remember { mutableStateOf<Job?>(null) }
+    var wheelTargetDelta by remember { mutableIntStateOf(0) }
+    var isWheelScrolling by remember { mutableStateOf(false) }
+
+    val latestQueue by rememberUpdatedState(queue)
+    val latestCurrentIndex by rememberUpdatedState(currentIndex)
+    val latestRepeatAll by rememberUpdatedState(repeatAll)
+    val latestIsWaveQueue by rememberUpdatedState(isWaveQueue)
+    val latestTrailerMode by rememberUpdatedState(trailerMode)
+    val latestInteractive by rememberUpdatedState(interactive)
+    val latestOnSelectQueueIndex by rememberUpdatedState(onSelectQueueIndex)
+    val latestOnFocusedTrackChanged by rememberUpdatedState(onFocusedTrackChanged)
+    val latestLightMode by rememberUpdatedState(lightMode)
+
+    suspend fun interruptSettleAndRebase() {
+        val job = settleJob
+        settleJob = null
+        job?.cancel()
+        val td = activeSettleTargetDelta
+        val ti = activeSettleTargetIndex
+        activeSettleTargetDelta = null
+        activeSettleTargetIndex = null
+        pendingCommitTargetIndex = null
+        isSettlingCommit = false
+        if (td != null && ti != null) {
+            val rebased = scrollOffsetAnim.value - td.toFloat()
+            anchorIndex = ti
+            scrollOffsetAnim.snapTo(rebased)
+        }
+    }
+
+    fun commitToDelta(targetDelta: Int) {
+        wheelCommitJob?.cancel()
+        wheelCommitJob = null
+        settleJob?.cancel()
+        settleJob = null
+        activeSettleTargetDelta = null
+        activeSettleTargetIndex = null
+
+        val q = latestQueue
+        val targetIdx = resolveCoverFlowQueueIndex(
+            queueSize = q.size,
+            currentIndex = anchorIndex,
+            delta = targetDelta,
+            repeatAll = latestRepeatAll,
+            isWaveQueue = latestIsWaveQueue,
+        )
+
+        if (targetDelta == 0 || targetIdx == null || targetIdx == latestCurrentIndex) {
+            pendingCommitTargetIndex = null
+            isSettlingCommit = false
+            isWheelScrolling = false
+            wheelTargetDelta = 0
+            settleJob = coroutineScope.launch {
+                try {
+                    if (latestLightMode) {
+                        scrollOffsetAnim.snapTo(0f)
+                    } else {
+                        scrollOffsetAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+                        )
+                    }
+                } finally {
+                    latestOnFocusedTrackChanged(null)
+                }
+            }
+            return
+        }
+
+        pendingCommitTargetIndex = targetIdx
+        isSettlingCommit = true
+        activeSettleTargetDelta = targetDelta
+        activeSettleTargetIndex = targetIdx
+        latestOnSelectQueueIndex(targetIdx)
+
+        settleJob = coroutineScope.launch {
+            var completed = false
+            try {
+                if (latestLightMode) {
+                    scrollOffsetAnim.snapTo(targetDelta.toFloat())
+                } else {
+                    scrollOffsetAnim.animateTo(
+                        targetValue = targetDelta.toFloat(),
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+                    )
+                }
+                completed = true
+            } finally {
+                if (completed) {
+                    anchorIndex = targetIdx
+                    scrollOffsetAnim.snapTo(0f)
+                    pendingCommitTargetIndex = null
+                    activeSettleTargetDelta = null
+                    activeSettleTargetIndex = null
+                    isSettlingCommit = false
+                    isWheelScrolling = false
+                    wheelTargetDelta = 0
+                    latestOnFocusedTrackChanged(null)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentIndex, queue.size) {
+        if (currentIndex == pendingCommitTargetIndex) {
+            if (!isSettlingCommit) {
+                anchorIndex = currentIndex
+                scrollOffsetAnim.snapTo(0f)
+                pendingCommitTargetIndex = null
+                latestOnFocusedTrackChanged(null)
+            }
+            return@LaunchedEffect
+        }
+        if (!isDragging && currentIndex != anchorIndex && !lightMode && queue.isNotEmpty() && currentIndex in queue.indices) {
+            wheelCommitJob?.cancel()
+            wheelCommitJob = null
+            settleJob?.cancel()
+            settleJob = null
+            activeSettleTargetDelta = null
+            activeSettleTargetIndex = null
+            pendingCommitTargetIndex = null
+            isSettlingCommit = false
+            isWheelScrolling = false
+            wheelTargetDelta = 0
+
+            var rawDelta = currentIndex - anchorIndex
+            if (repeatAll && !isWaveQueue && queue.size > 2) {
+                val wrapForward = rawDelta + queue.size
+                val wrapBackward = rawDelta - queue.size
+                if (abs(wrapForward) < abs(rawDelta)) rawDelta = wrapForward
+                if (abs(wrapBackward) < abs(rawDelta)) rawDelta = wrapBackward
+            }
+            val visualDelta = rawDelta.coerceIn(-4, 4)
+            anchorIndex = currentIndex
+            if (visualDelta != 0) {
+                scrollOffsetAnim.snapTo(-visualDelta.toFloat())
+                scrollOffsetAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 210f),
+                )
+            } else {
+                scrollOffsetAnim.snapTo(0f)
+            }
+        } else if (!isDragging) {
+            anchorIndex = currentIndex
+            scrollOffsetAnim.snapTo(0f)
+            pendingCommitTargetIndex = null
+        }
+    }
+
+    val focusedPreviewTrack by remember(queue, repeatAll, isWaveQueue) {
+        derivedStateOf {
+            val offset = scrollOffsetAnim.value
+            val active = isDragging || isWheelScrolling || isSettlingCommit || abs(offset) > 0.05f
+            if (!active) {
+                null
+            } else {
+                val focusedDelta = round(offset).toInt()
+                val focusedIdx = resolveCoverFlowQueueIndex(
+                    queueSize = queue.size,
+                    currentIndex = anchorIndex,
+                    delta = focusedDelta,
+                    repeatAll = repeatAll,
+                    isWaveQueue = isWaveQueue,
+                )
+                focusedIdx?.let { queue.getOrNull(it) }
+            }
+        }
+    }
+
+    LaunchedEffect(focusedPreviewTrack?.id) {
+        latestOnFocusedTrackChanged(focusedPreviewTrack)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            latestOnFocusedTrackChanged(null)
+        }
+    }
+
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shadowPx = with(density) { shadowElevation.toPx() }
+    val coverSizePx = with(density) { coverSize.toPx() }
+    val stepPx = with(density) { (coverSize * 0.58f).coerceAtLeast(120.dp).toPx() }
+    val centerSlot by remember { derivedStateOf { round(scrollOffsetAnim.value).toInt() } }
+
+    val stageSizeModifier = if (compact) {
+        Modifier.size(coverSize)
+    } else {
+        Modifier.fillMaxWidth().height(coverSize)
+    }
+
+    Box(
+        modifier = modifier
+            .then(stageSizeModifier)
+            .pointerInput(stepPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestInteractive || latestTrailerMode || latestQueue.size <= 1) {
+                        return@awaitEachGesture
+                    }
+                    val pointerId = down.id
+                    val startPos = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val velocityTracker = VelocityTracker()
+                    var dragStarted = false
+                    var rawOffset = 0f
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) break
+
+                            if (!dragStarted) {
+                                val totalDx = change.position.x - startPos.x
+                                val totalDy = change.position.y - startPos.y
+                                if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.15f) {
+                                    return@awaitEachGesture
+                                }
+                                if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                    dragStarted = true
+                                    wheelCommitJob?.cancel()
+                                    wheelCommitJob = null
+                                    isWheelScrolling = false
+                                    wheelTargetDelta = 0
+                                    interruptSettleAndRebase()
+                                    isDragging = true
+                                    velocityTracker.resetTracking()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    rawOffset = scrollOffsetAnim.value
+                                    change.consume()
+                                }
+                            }
+
+                            if (dragStarted) {
+                                val dx = change.positionChange().x
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                rawOffset += -dx / stepPx
+                                val (minD, maxD) = computeCoverFlowDeltaBounds(
+                                    anchorIndex = anchorIndex,
+                                    queueSize = latestQueue.size,
+                                    repeatAll = latestRepeatAll,
+                                    isWaveQueue = latestIsWaveQueue,
+                                    trailerMode = latestTrailerMode,
+                                )
+                                val visualOffset = when {
+                                    rawOffset < minD -> minD + ((rawOffset - minD) * 0.22f).coerceAtLeast(-0.32f)
+                                    rawOffset > maxD -> maxD + ((rawOffset - maxD) * 0.22f).coerceAtMost(0.32f)
+                                    else -> rawOffset
+                                }
+                                scrollOffsetAnim.snapTo(visualOffset)
+                            }
+                        }
+
+                        if (dragStarted) {
+                            isDragging = false
+                            val velocityX = velocityTracker.calculateVelocity().x
+                            val velocityTracksPerSec = -velocityX / stepPx
+                            val (minD, maxD) = computeCoverFlowDeltaBounds(
+                                anchorIndex = anchorIndex,
+                                queueSize = latestQueue.size,
+                                repeatAll = latestRepeatAll,
+                                isWaveQueue = latestIsWaveQueue,
+                                trailerMode = latestTrailerMode,
+                            )
+                            val commitDelta = computeCoverFlowCommitDelta(
+                                currentOffset = scrollOffsetAnim.value,
+                                velocityTracksPerSec = velocityTracksPerSec,
+                                minDelta = minD,
+                                maxDelta = maxD,
+                            )
+                            commitToDelta(commitDelta)
+                        }
+                    } finally {
+                        if (isDragging) {
+                            isDragging = false
+                        }
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type != PointerEventType.Scroll) continue
+                        if (!latestInteractive || latestTrailerMode || latestQueue.size <= 1) continue
+                        val delta = event.changes.fold(Offset.Zero) { acc, c -> acc + c.scrollDelta }
+                        val dominant = if (abs(delta.x) > abs(delta.y)) delta.x else delta.y
+                        if (abs(dominant) < 0.01f) continue
+                        event.changes.forEach { it.consume() }
+                        val step = if (dominant > 0f) 1 else -1
+                        coroutineScope.launch {
+                            interruptSettleAndRebase()
+                            val (minD, maxD) = computeCoverFlowDeltaBounds(
+                                anchorIndex = anchorIndex,
+                                queueSize = latestQueue.size,
+                                repeatAll = latestRepeatAll,
+                                isWaveQueue = latestIsWaveQueue,
+                                trailerMode = latestTrailerMode,
+                            )
+                            val baseDelta = if (isWheelScrolling) wheelTargetDelta else round(scrollOffsetAnim.value).toInt()
+                            val nextTarget = (baseDelta + step).coerceIn(minD, maxD)
+                            wheelTargetDelta = nextTarget
+                            isWheelScrolling = true
+                            wheelCommitJob?.cancel()
+                            wheelCommitJob = coroutineScope.launch {
+                                if (latestLightMode) {
+                                    scrollOffsetAnim.snapTo(nextTarget.toFloat())
+                                } else {
+                                    scrollOffsetAnim.animateTo(
+                                        targetValue = nextTarget.toFloat(),
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
+                                    )
+                                }
+                                delay(220L)
+                                commitToDelta(wheelTargetDelta)
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        for (slot in (centerSlot - 3)..(centerSlot + 3)) {
+            val trackIdx = resolveCoverFlowQueueIndex(
+                queueSize = queue.size,
+                currentIndex = anchorIndex,
+                delta = slot,
+                repeatAll = repeatAll,
+                isWaveQueue = isWaveQueue,
+            ) ?: continue
+            val slotTrack = queue.getOrNull(trackIdx) ?: continue
+
+            key(slot) {
+                val cardZIndex by remember(slot, compact) {
+                    derivedStateOf {
+                        evaluateCoverFlowSlot(slot.toFloat() - scrollOffsetAnim.value, compact = compact).zIndex
+                    }
+                }
+                val isSideClickable by remember(slot, compact, interactive) {
+                    derivedStateOf {
+                        if (compact || !interactive || isDragging) return@derivedStateOf false
+                        val offset = slot.toFloat() - scrollOffsetAnim.value
+                        abs(offset) >= 0.45f && evaluateCoverFlowSlot(offset, compact = false).alpha > 0.15f
+                    }
+                }
+                val interactionSource = remember { MutableInteractionSource() }
+
+                Box(
+                    modifier = Modifier
+                        .zIndex(cardZIndex)
+                        .size(coverSize)
+                        .graphicsLayer {
+                            val offset = slot.toFloat() - scrollOffsetAnim.value
+                            val card = evaluateCoverFlowSlot(offset, compact = compact)
+                            val centerWeight = (1f - abs(offset).coerceIn(0f, 1f))
+                            val beatScale = 1f + (baseScaleProvider() - 1f) * centerWeight
+                            val finalScale = card.scale * beatScale
+                            translationX = coverSizePx * card.txFraction
+                            rotationY = card.rotationYDeg
+                            scaleX = finalScale
+                            scaleY = finalScale
+                            alpha = if (card.alpha <= 0.005f) 0f else card.alpha
+                            cameraDistance = 11f * this.density
+                            this.shape = shape
+                            clip = true
+                            if (shadowPx > 0f && card.alpha > 0.05f) {
+                                this.shadowElevation = shadowPx * card.scale
+                            }
+                        }
+                        .then(
+                            if (isSideClickable) {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                    ) {
+                                        if (!isDragging) {
+                                            commitToDelta(slot)
+                                        }
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .drawWithContent {
+                            drawContent()
+                            val card = evaluateCoverFlowSlot(
+                                slot.toFloat() - scrollOffsetAnim.value,
+                                compact = compact,
+                            )
+                            if (card.alpha > 0.005f && card.scrimAlpha > 0.002f) {
+                                drawRect(Color.Black.copy(alpha = card.scrimAlpha))
+                            }
+                        },
+                ) {
+                    CoverImage(
+                        url = slotTrack.cover,
+                        size = coverSize,
+                        cornerRadius = 0.dp,
+                        requestPx = requestPx,
+                    )
+                }
             }
         }
     }
