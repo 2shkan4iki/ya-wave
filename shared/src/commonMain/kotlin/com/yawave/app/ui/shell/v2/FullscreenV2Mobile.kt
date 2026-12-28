@@ -340,13 +340,15 @@ internal fun FullscreenV2MobileView(
 
     // Programmatic Prev / Next with rapid-tap safety & cover commit handoff
     val handleProgrammaticPrev: () -> Unit = {
+        val canSwitchToPrevTrack = prevTrack != null &&
+            prevTrack.id != track?.id &&
+            positionSecFlow.value <= 3f
         if (settings.stageStyle == FullscreenV2StageStyle.FluidGlass && !lyricsOverlayActive) {
-            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
+            if (canSwitchToPrevTrack) {
+                pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
+            }
             onPrev()
         } else {
-            val canSwitchToPrevTrack = prevTrack != null &&
-                prevTrack.id != track?.id &&
-                positionSecFlow.value <= 3f
             if (coverSwipeController.isCommitting) {
                 coverSwipeController.interruptCommit()
                 coroutineScope.launch {
@@ -722,6 +724,9 @@ internal fun FullscreenV2MobileView(
                 contentAlignment = Alignment.Center,
             ) {
                 if (fluidStageWeight > 0.005f && heroDimAlpha > 0.005f) {
+                    val heroInteractive = !lyricsOverlayActive &&
+                        !hasAnyModalOpen &&
+                        settings.stageStyle == FullscreenV2StageStyle.FluidGlass
                     V2MobileHeroStage(
                         player = player,
                         track = track,
@@ -729,14 +734,18 @@ internal fun FullscreenV2MobileView(
                         nextTrack = nextTrack,
                         artworkState = artworkState,
                         pendingTransitionDir = pendingMobileTransitionDir,
+                        onConsumePendingDir = { pendingMobileTransitionDir = null },
                         activeMixVisual = activeMixVisual,
                         mixTransitionAnimation = mixTransitionAnimation,
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
-                        interactive = !lyricsOverlayActive &&
-                            !hasAnyModalOpen &&
-                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass,
+                        interactive = heroInteractive,
+                        lightModeSwipeModifier = if (lightMode && heroInteractive) {
+                            sharedInteractiveSwipeModifier
+                        } else {
+                            Modifier
+                        },
                         onPrevSwipe = {
                             pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
                             onPrevForce()
@@ -954,12 +963,14 @@ private fun V2MobileHeroStage(
     nextTrack: Track?,
     artworkState: V2ArtworkState,
     pendingTransitionDir: MiniPlayerCoverSpinDirection?,
+    onConsumePendingDir: () -> Unit = {},
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     interactive: Boolean = true,
+    lightModeSwipeModifier: Modifier = Modifier,
     onPrevSwipe: () -> Unit,
     onNextSwipe: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
@@ -982,6 +993,7 @@ private fun V2MobileHeroStage(
     var activeDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     var isMixDriven by remember { mutableStateOf(false) }
     val latestPendingDir by rememberUpdatedState(pendingTransitionDir)
+    val latestOnConsumePendingDir by rememberUpdatedState(onConsumePendingDir)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
@@ -992,11 +1004,24 @@ private fun V2MobileHeroStage(
         }
     }
 
-    LaunchedEffect(track?.id, lightMode) {
+    LaunchedEffect(track?.id, lightMode, useMultiTrackCoverFlow) {
         val newId = track?.id
         val newCover = track?.cover
         val newIndex = player.index
         val prevId = lastTrackId
+        val pendingDir = latestPendingDir
+        if (pendingDir != null) {
+            latestOnConsumePendingDir()
+        }
+        if (useMultiTrackCoverFlow) {
+            lastTrackId = newId
+            lastTrackIndex = newIndex
+            outgoingCover = newCover
+            incomingCover = newCover
+            isMixDriven = false
+            transitionAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
         val committedFromInteractive = prevId != newId && mobileSpinController.consumeCommittedFromTrackId(prevId)
         val dir = resolveMiniPlayerCoverSpinDirection(
             prevTrackId = prevId,
@@ -1004,7 +1029,7 @@ private fun V2MobileHeroStage(
             prevIndex = lastTrackIndex,
             nextIndex = newIndex,
             queueIds = player.queue.map { it.id },
-            explicitSwipeDir = latestPendingDir,
+            explicitSwipeDir = pendingDir,
         )
         val prevCover = if (transitionAnim.value >= 0.5f) incomingCover else outgoingCover
         val mix = latestActiveMixVisual
@@ -1047,8 +1072,8 @@ private fun V2MobileHeroStage(
     }
 
     val mixSyncValue = mixSyncProgressState.value
-    LaunchedEffect(mixSyncValue, lightMode) {
-        if (lightMode) {
+    LaunchedEffect(mixSyncValue, lightMode, useMultiTrackCoverFlow) {
+        if (lightMode || useMultiTrackCoverFlow) {
             transitionAnim.snapTo(1f)
             outgoingCover = incomingCover
             isMixDriven = false
@@ -1190,7 +1215,8 @@ private fun V2MobileHeroStage(
                     fallbackUrl = track?.cover,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp)),
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(lightModeSwipeModifier),
                 )
             }
         }
