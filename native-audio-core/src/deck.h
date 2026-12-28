@@ -39,7 +39,7 @@ struct DeckLoadSpec {
 /**
  * Single audio deck owning:
  * - Pre-allocated SPSC PCM ring buffer (262,144 stereo frames = ~5.46s @ 48 kHz)
- * - Pre-allocated RateProcessor and DjDspProcessor
+ * - Pre-allocated RateProcessor
  * - Triple-buffered yw_deck_dsp_frame_t
  * - Deadlock-free Dekker flush synchronization between decode worker and RT thread
  * - Dedicated FFmpeg decode worker thread
@@ -115,8 +115,8 @@ public:
     PcmRingBuffer& ring() noexcept { return ring_; }
     const PcmRingBuffer& ring() const noexcept { return ring_; }
     RateProcessor& rate_processor() noexcept { return rate_processor_; }
-    DjDspProcessor& dj_dsp() noexcept { return dj_dsp_; }
     const yw_deck_dsp_frame_t& read_dsp_frame_rt() noexcept { return dsp_frame_tb_.read(); }
+    uint64_t open_generation() const noexcept { return open_generation_.load(std::memory_order_acquire); }
 
     /* RT-owned envelopes (touched only by RT thread, reset via atomic pending request or after join) */
     LinearRamp& fade_ramp() noexcept { return fade_ramp_; }
@@ -154,10 +154,9 @@ private:
     void set_error(const std::string& msg);
     void set_codec(const std::string& codec);
 
-    /* Pre-allocated RT buffers & DSP */
+    /* Pre-allocated RT buffers & envelopes */
     PcmRingBuffer ring_;
     RateProcessor rate_processor_;
-    DjDspProcessor dj_dsp_;
     TripleBuffer<yw_deck_dsp_frame_t> dsp_frame_tb_;
     LinearRamp fade_ramp_{1.0f};
     CosineFadeOut retire_fade_{};
@@ -177,6 +176,7 @@ private:
     std::atomic<float> normalization_db_{0.0f};
     std::atomic<float> normalization_linear_{1.0f};
     std::atomic<uint64_t> played_source_frames_bits_{0};
+    std::atomic<uint64_t> open_generation_{0};
     std::atomic<int32_t> pending_fade_in_samples_{0};
 
     /* Pending seek */

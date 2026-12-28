@@ -322,7 +322,6 @@ void Deck::close_and_join() {
     }
 
     flush_ring_and_reset_rt(0.0);
-    dj_dsp_.reset();
     pending_fade_in_samples_.store(0, std::memory_order_release);
     fade_ramp_.reset(1.0f);
     retire_fade_.reset();
@@ -349,6 +348,7 @@ void Deck::open_async(
 ) {
     close_and_join();
 
+    open_generation_.fetch_add(1, std::memory_order_acq_rel);
     const int32_t sr = std::clamp(output_sample_rate, 8000, 192000);
     target_sample_rate_.store(sr, std::memory_order_release);
     active_sample_rate_.store(sr, std::memory_order_release);

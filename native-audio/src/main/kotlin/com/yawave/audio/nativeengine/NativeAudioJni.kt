@@ -7,6 +7,14 @@ import kotlin.concurrent.withLock
 import kotlin.concurrent.write
 
 /**
+ * Callback invoked by `libyawave_audio.so` (`jni_bridge.cpp`) during
+ * in-process mono PCM16 track analysis. Returning `false` cancels decoding immediately.
+ */
+fun interface NativePcmCallback {
+    fun onPcmChunk(samples: ShortArray, count: Int): Boolean
+}
+
+/**
  * Snapshot carrier populated by [NativeAudioJni.getSnapshot].
  */
 data class NativeSnapshotRaw(
@@ -334,6 +342,46 @@ class NativeAudioJni {
         init {
             System.loadLibrary("yawave_audio")
         }
+
+        fun createCancelToken(): Long = nativeCreateCancelToken()
+
+        fun cancelToken(token: Long) {
+            if (token != 0L) {
+                nativeTriggerCancelToken(token)
+            }
+        }
+
+        fun destroyCancelToken(token: Long) {
+            if (token != 0L) {
+                nativeDestroyCancelToken(token)
+            }
+        }
+
+        fun analyzeAudioMonoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long = 0L,
+        ): Int = nativeAnalyzeAudioMonoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
+
+        @JvmStatic
+        private external fun nativeCreateCancelToken(): Long
+
+        @JvmStatic
+        private external fun nativeTriggerCancelToken(token: Long)
+
+        @JvmStatic
+        private external fun nativeDestroyCancelToken(token: Long)
+
+        @JvmStatic
+        private external fun nativeAnalyzeAudioMonoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long,
+        ): Int
 
         private val EMPTY_SNAPSHOT = NativeSnapshotRaw(
             statusCode = 0,

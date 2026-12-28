@@ -139,6 +139,7 @@ private:
     int allocate_free_slot_locked();
     void retire_or_close_slot_locked(int slot, float fade_ms);
     void publish_master_params_locked();
+    DjDspProcessor& acquire_dj_dsp_rt(int deck_slot, uint64_t deck_gen, int other_deck_slot) noexcept;
 
     static float volume_to_gain(float volume_0_to_1) noexcept;
 
@@ -184,8 +185,14 @@ private:
     bool reaper_stop_{false};
     std::thread reaper_thread_;
 
-    /* RT-owned master bus processors & envelopes */
+    /* RT-owned master bus & per-active/outgoing DJ DSP processors & envelopes */
+    struct DspSlotBinding {
+        int deck_slot = -1;
+        uint64_t deck_gen = 0;
+    };
     int32_t rt_sample_rate_{48000};
+    std::array<DjDspProcessor, 2> dj_dsp_pool_{};
+    std::array<DspSlotBinding, 2> dj_dsp_bindings_{};
     EqProcessor eq_processor_;
     BassTap bass_tap_;
     BassTapRing bass_ring_;

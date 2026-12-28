@@ -29,6 +29,9 @@ jfieldID g_rr_accept_ranges_fid = nullptr;
 jfieldID g_rr_error_code_fid = nullptr;
 jfieldID g_rr_data_fid = nullptr;
 
+jclass g_pcm_callback_cls = nullptr;
+jmethodID g_pcm_on_chunk_mid = nullptr;
+
 void detach_thread_on_exit(void* value) {
     auto* vm = static_cast<JavaVM*>(value);
     if (vm != nullptr && g_vm.load(std::memory_order_acquire) == vm) {
@@ -198,6 +201,78 @@ void jni_http_cancel_request(void* /*user_data*/, uint64_t cancel_token_id) {
     env->PopLocalFrame(nullptr);
 }
 
+struct AnalyzePcmContext {
+    JNIEnv* env = nullptr;
+    jobject callback = nullptr;
+    jmethodID on_pcm_mid = nullptr;
+    jshortArray reusable_buf = nullptr;
+    jsize reusable_cap = 0;
+};
+
+bool jni_analyze_pcm_callback(
+    void* user_data,
+    const int16_t* samples,
+    int32_t sample_count
+) {
+    auto* ctx = static_cast<AnalyzePcmContext*>(user_data);
+    if (!ctx || !ctx->env || !ctx->callback || !ctx->on_pcm_mid) {
+        return false;
+    }
+    if (samples == nullptr || sample_count <= 0) {
+        return true;
+    }
+
+    JNIEnv* env = ctx->env;
+    if (ctx->reusable_buf == nullptr || static_cast<jsize>(sample_count) > ctx->reusable_cap) {
+        if (ctx->reusable_buf != nullptr) {
+            env->DeleteLocalRef(ctx->reusable_buf);
+            ctx->reusable_buf = nullptr;
+            ctx->reusable_cap = 0;
+        }
+        ctx->reusable_buf = env->NewShortArray(static_cast<jsize>(sample_count));
+        if (env->ExceptionCheck() || ctx->reusable_buf == nullptr) {
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            return false;
+        }
+        ctx->reusable_cap = static_cast<jsize>(sample_count);
+    }
+
+    env->SetShortArrayRegion(
+        ctx->reusable_buf,
+        0,
+        static_cast<jsize>(sample_count),
+        reinterpret_cast<const jshort*>(samples)
+    );
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+
+    if (env->PushLocalFrame(8) != JNI_OK) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return false;
+    }
+
+    const jboolean cont = env->CallBooleanMethod(
+        ctx->callback,
+        ctx->on_pcm_mid,
+        ctx->reusable_buf,
+        static_cast<jint>(sample_count)
+    );
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+
+    env->PopLocalFrame(nullptr);
+    return cont == JNI_TRUE;
+}
+
 void set_string_element_if_non_empty(JNIEnv* env, jobjectArray arr, jsize idx, const char* cstr) {
     if (cstr != nullptr && cstr[0] != '\0') {
         jstring jstr = env->NewStringUTF(cstr);
@@ -248,6 +323,11 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
             env->DeleteGlobalRef(g_range_result_cls);
             g_range_result_cls = nullptr;
         }
+        if (g_pcm_callback_cls != nullptr) {
+            env->DeleteGlobalRef(g_pcm_callback_cls);
+            g_pcm_callback_cls = nullptr;
+        }
+        g_pcm_on_chunk_mid = nullptr;
         if (g_jni_detach_key_created) {
             pthread_key_delete(g_jni_detach_key);
             g_jni_detach_key_created = false;
@@ -311,6 +391,27 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
         return clear_and_fail();
     }
 
+    jclass local_pcm_cls = env->FindClass("com/yawave/audio/nativeengine/NativePcmCallback");
+    if (env->ExceptionCheck() || local_pcm_cls == nullptr) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    } else {
+        g_pcm_callback_cls = static_cast<jclass>(env->NewGlobalRef(local_pcm_cls));
+        env->DeleteLocalRef(local_pcm_cls);
+        if (g_pcm_callback_cls != nullptr) {
+            g_pcm_on_chunk_mid = env->GetMethodID(g_pcm_callback_cls, "onPcmChunk", "([SI)Z");
+            if (env->ExceptionCheck() || g_pcm_on_chunk_mid == nullptr) {
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                env->DeleteGlobalRef(g_pcm_callback_cls);
+                g_pcm_callback_cls = nullptr;
+                g_pcm_on_chunk_mid = nullptr;
+            }
+        }
+    }
+
     return JNI_VERSION_1_6;
 }
 
@@ -325,6 +426,11 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void* /*reserved*/) {
             env->DeleteGlobalRef(g_range_result_cls);
             g_range_result_cls = nullptr;
         }
+        if (g_pcm_callback_cls != nullptr) {
+            env->DeleteGlobalRef(g_pcm_callback_cls);
+            g_pcm_callback_cls = nullptr;
+        }
+        g_pcm_on_chunk_mid = nullptr;
     }
     if (g_jni_detach_key_created) {
         pthread_key_delete(g_jni_detach_key);
@@ -851,6 +957,90 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeEstimatedOutputLatencyMs
     auto* eng = from_handle(handle);
     if (!eng) return 0;
     return static_cast<jlong>(eng->estimatedLatencyMs());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeCreateCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(yw_cancel_token_create()));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeTriggerCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_cancel(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeDestroyCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_destroy(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeAnalyzeAudioMonoS16le(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jstring url,
+    jstring userAgent,
+    jint targetSampleRate,
+    jobject callback,
+    jlong cancelToken
+) {
+    if (env == nullptr || url == nullptr || callback == nullptr || targetSampleRate <= 0 ||
+        g_pcm_on_chunk_mid == nullptr) {
+        return -1;
+    }
+
+    const std::string url_str = jstring_to_utf8(env, url);
+    if (url_str.empty()) {
+        return -1;
+    }
+    const std::string ua_str = jstring_to_utf8(env, userAgent);
+
+    yw_http_callbacks_t cb{};
+    cb.user_data = nullptr;
+    cb.read_range = jni_http_read_range;
+    cb.cancel_request = jni_http_cancel_request;
+
+    AnalyzePcmContext ctx{};
+    ctx.env = env;
+    ctx.callback = callback;
+    ctx.on_pcm_mid = g_pcm_on_chunk_mid;
+
+    auto* token_ptr = cancelToken != 0
+        ? reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(cancelToken))
+        : nullptr;
+
+    char err_buf[256] = {};
+    const int32_t rc = yw_analyze_audio_mono_s16le(
+        url_str.c_str(),
+        ua_str.c_str(),
+        static_cast<int32_t>(targetSampleRate),
+        &cb,
+        jni_analyze_pcm_callback,
+        &ctx,
+        token_ptr,
+        err_buf,
+        sizeof(err_buf)
+    );
+
+    if (ctx.reusable_buf != nullptr) {
+        env->DeleteLocalRef(ctx.reusable_buf);
+        ctx.reusable_buf = nullptr;
+    }
+
+    return static_cast<jint>(rc);
 }
 
 }  // extern "C"

@@ -595,6 +595,28 @@ void AudioEngine::set_bass_tap_enabled(bool enabled) {
     publish_master_params_locked();
 }
 
+DjDspProcessor& AudioEngine::acquire_dj_dsp_rt(
+    int deck_slot,
+    uint64_t deck_gen,
+    int other_deck_slot
+) noexcept {
+    /* Fast path: already bound to this exact (deck_slot, deck_gen) -> preserves echo tail */
+    for (int i = 0; i < 2; ++i) {
+        if (dj_dsp_bindings_[static_cast<size_t>(i)].deck_slot == deck_slot &&
+            dj_dsp_bindings_[static_cast<size_t>(i)].deck_gen == deck_gen) {
+            return dj_dsp_pool_[static_cast<size_t>(i)];
+        }
+    }
+    /* Not bound yet: pick whichever pool instance is NOT bound to the other live deck */
+    int pick = 0;
+    if (other_deck_slot >= 0 && dj_dsp_bindings_[0].deck_slot == other_deck_slot) {
+        pick = 1;
+    }
+    dj_dsp_pool_[static_cast<size_t>(pick)].reset();
+    dj_dsp_bindings_[static_cast<size_t>(pick)] = {deck_slot, deck_gen};
+    return dj_dsp_pool_[static_cast<size_t>(pick)];
+}
+
 /* ============================================================================
  * REAL-TIME AUDIO RENDER (strictly lock-free, allocation-free, syscall-free)
  * ============================================================================ */
@@ -653,6 +675,10 @@ void AudioEngine::render_block_rt(
     if (reset_master_dsp_pending_.exchange(false, std::memory_order_acq_rel)) {
         eq_processor_.reset();
         bass_tap_.reset();
+        dj_dsp_pool_[0].reset();
+        dj_dsp_pool_[1].reset();
+        dj_dsp_bindings_[0] = {};
+        dj_dsp_bindings_[1] = {};
     }
 
     if (mp.sample_rate != rt_sample_rate_ && mp.sample_rate >= 8000 && mp.sample_rate <= 192000) {
@@ -794,8 +820,13 @@ void AudioEngine::render_block_rt(
 
                     /* Apply per-deck DJ DSP (without per-deck limiter; limiter runs once on Master Bus) */
                     if (dsp.enabled) {
-                        deck.dj_dsp().ensure_sample_rate(static_cast<double>(rt_sample_rate_));
-                        deck.dj_dsp().process_interleaved(
+                        DjDspProcessor& dj_dsp = acquire_dj_dsp_rt(
+                            active_idx,
+                            deck.open_generation(),
+                            outgoing_idx
+                        );
+                        dj_dsp.ensure_sample_rate(static_cast<double>(rt_sample_rate_));
+                        dj_dsp.process_interleaved(
                             scratch_active_.data(),
                             r.frames_produced,
                             dsp,
@@ -912,8 +943,13 @@ void AudioEngine::render_block_rt(
                 block_audible = true;
 
                 if (dsp.enabled) {
-                    deck.dj_dsp().ensure_sample_rate(static_cast<double>(rt_sample_rate_));
-                    deck.dj_dsp().process_interleaved(
+                    DjDspProcessor& dj_dsp = acquire_dj_dsp_rt(
+                        outgoing_idx,
+                        deck.open_generation(),
+                        active_idx
+                    );
+                    dj_dsp.ensure_sample_rate(static_cast<double>(rt_sample_rate_));
+                    dj_dsp.process_interleaved(
                         scratch_outgoing_.data(),
                         r.frames_produced,
                         dsp,
