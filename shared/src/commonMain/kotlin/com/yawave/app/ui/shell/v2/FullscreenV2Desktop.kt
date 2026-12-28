@@ -585,14 +585,22 @@ internal fun FullscreenV2DesktopView(
             }
 
             // Split Lyrics Panel (right ~58%)
+            // Expand the offscreen lyrics viewport by 22.dp on each side (matching the
+            // increased 44.dp horizontalPad in V2LyricsCanvas) so the text column stays in
+            // the exact same position while the active line's glow halo never clips.
+            val lyricsGlowBleed = 22.dp
             AnimatedVisibility(
                 visible = isSplitLyrics,
                 enter = if (lightMode) EnterTransition.None else fadeIn(tween(320)) + slideInHorizontally(tween(400, easing = FastOutSlowInEasing)) { it / 5 },
                 exit = if (lightMode) ExitTransition.None else fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 5 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = splitHorizontalPad, top = 8.dp, bottom = 8.dp)
-                    .width(splitRightW)
+                    .padding(
+                        end = (splitHorizontalPad - lyricsGlowBleed).coerceAtLeast(0.dp),
+                        top = 8.dp,
+                        bottom = 8.dp,
+                    )
+                    .width(splitRightW + lyricsGlowBleed * 2)
                     .fillMaxHeight(),
             ) {
                 V2DesktopLyricsSlot(
@@ -630,7 +638,7 @@ internal fun FullscreenV2DesktopView(
                         onSeekSec = onSeekSec,
                         modifier = Modifier
                             .fillMaxSize()
-                            .widthIn(max = 900.dp),
+                            .widthIn(max = 944.dp),
                     )
                 }
             }

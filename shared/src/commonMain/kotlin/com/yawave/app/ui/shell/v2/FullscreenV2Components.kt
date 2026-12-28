@@ -979,7 +979,10 @@ fun V2LyricsCanvas(
             hyphens = Hyphens.None,
         )
         val isCompact = maxWidth < 460.dp
-        val horizontalPad = if (isCompact) 18.dp else if (centered) 24.dp else 22.dp
+        // Leave enough horizontal room inside the Offscreen-composited LazyColumn so the
+        // active line's Gaussian glow halo (~3*sigma) never clips against the layer edges.
+        val horizontalPad = if (isCompact) 26.dp else 44.dp
+        val activeGlowBlurPx = with(density) { (if (isCompact) 12.dp else 16.dp).toPx() }
         val topInset = (maxHeight * if (centered) 0.44f else 0.42f).coerceAtLeast(56.dp)
         val bottomInset = (maxHeight * if (centered) 0.46f else 0.44f).coerceAtLeast(68.dp)
         val availLineWidthPx = with(density) { (maxWidth - horizontalPad * 2).toPx().coerceAtLeast(1f) }
@@ -1176,7 +1179,7 @@ fun V2LyricsCanvas(
                                     shadow = Shadow(
                                         color = accentColor.copy(alpha = 0.48f),
                                         offset = Offset.Zero,
-                                        blurRadius = 20f,
+                                        blurRadius = activeGlowBlurPx,
                                     ),
                                 )
                             } else {
