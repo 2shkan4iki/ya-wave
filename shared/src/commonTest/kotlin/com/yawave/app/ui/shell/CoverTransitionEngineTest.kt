@@ -142,31 +142,6 @@ class CoverTransitionEngineTest {
     }
 
     @Test
-    fun apertureRestStatesSmoothRadiusAndSymmetry() {
-        val leftStart = evaluateApertureCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
-        val rightStart = evaluateApertureCoverTransition(0f, MiniPlayerCoverSpinDirection.Right)
-        assertEquals(0.88f, leftStart.centerXFraction, 0.0001f)
-        assertEquals(0.12f, rightStart.centerXFraction, 0.0001f)
-        assertEquals(0.5f, leftStart.centerYFraction, 0.0001f)
-        assertEquals(0f, leftStart.radiusFraction, 0.0001f)
-        assertEquals(0f, leftStart.rimGlowAlpha, 0.0001f)
-        assertEquals(1.12f, leftStart.incomingScale, 0.0001f)
-
-        val leftMid = evaluateApertureCoverTransition(0.5f, MiniPlayerCoverSpinDirection.Left)
-        val rightMid = evaluateApertureCoverTransition(0.5f, MiniPlayerCoverSpinDirection.Right)
-        assertEquals(0.5f, leftMid.radiusFraction, 0.0001f)
-        assertEquals(0.78f, leftMid.rimGlowAlpha, 0.001f)
-        assertEquals(leftMid.centerXFraction, 1f - rightMid.centerXFraction, 0.0001f)
-        assertEquals(-leftMid.outgoingTxFraction, rightMid.outgoingTxFraction, 0.0001f)
-
-        val leftEnd = evaluateApertureCoverTransition(1f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(0.5f, leftEnd.centerXFraction, 0.0001f)
-        assertEquals(1f, leftEnd.radiusFraction, 0.0001f)
-        assertEquals(1f, leftEnd.incomingScale, 0.0001f)
-        assertEquals(0f, leftEnd.rimGlowAlpha, 0.0001f)
-    }
-
-    @Test
     fun coverFlowRestStatesZOrderCrossoverCompactAndSymmetry() {
         val leftStart = evaluateCoverFlowCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(0f, leftStart.outgoing.txFraction, 0.0001f)

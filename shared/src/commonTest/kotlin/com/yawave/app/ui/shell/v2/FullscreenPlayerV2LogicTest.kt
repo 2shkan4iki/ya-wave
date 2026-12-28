@@ -444,9 +444,14 @@ class FullscreenPlayerV2LogicTest {
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(""))
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey("unknown_style"))
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey("prism"))
+        assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey("aperture"))
         assertEquals(
             CoverTransitionStyle.DepthDissolve.storageKey,
             PersistedSettings(coverTransitionStyle = "prism").normalized().coverTransitionStyle,
+        )
+        assertEquals(
+            CoverTransitionStyle.DepthDissolve.storageKey,
+            PersistedSettings(coverTransitionStyle = "aperture").normalized().coverTransitionStyle,
         )
         assertEquals(
             CoverTransitionStyle.DepthDissolve.storageKey,

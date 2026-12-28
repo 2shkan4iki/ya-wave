@@ -1251,7 +1251,6 @@ private fun V2CoverTransitionStyleRow(
                                 CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
                                 CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
                                 CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
-                                CoverTransitionStyle.Aperture -> strings.coverTransitionAperture
                                 CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
                                 CoverTransitionStyle.Spin -> strings.coverTransitionSpin
                             }

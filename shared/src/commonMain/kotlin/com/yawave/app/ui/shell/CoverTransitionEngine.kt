@@ -19,15 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -42,7 +38,6 @@ import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -57,10 +52,6 @@ internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): Anim
         CoverTransitionStyle.CinemaWipe -> tween(
             durationMillis = 460,
             easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-        )
-        CoverTransitionStyle.Aperture -> tween(
-            durationMillis = 520,
-            easing = CubicBezierEasing(0.25f, 0.9f, 0.3f, 1f),
         )
         CoverTransitionStyle.CoverFlow -> spring(dampingRatio = 0.82f, stiffness = 200f)
     }
@@ -210,41 +201,6 @@ internal fun evaluateCinemaWipeCoverTransition(
         incomingTxFraction = -sign * 0.22f * (1f - t),
         incomingScale = 1.14f - 0.14f * t,
         edgeGlowAlpha = 0.45f * midArc,
-    )
-}
-
-internal data class ApertureCoverFrame(
-    val outgoingScale: Float,
-    val outgoingTxFraction: Float,
-    val outgoingScrimAlpha: Float,
-    val centerXFraction: Float,
-    val centerYFraction: Float,
-    val radiusFraction: Float,
-    val incomingScale: Float,
-    val rimGlowAlpha: Float,
-)
-
-internal fun evaluateApertureCoverTransition(
-    progress: Float,
-    direction: MiniPlayerCoverSpinDirection,
-): ApertureCoverFrame {
-    val t = progress.coerceIn(0f, 1f)
-    val sign = if (direction == MiniPlayerCoverSpinDirection.Left) -1f else 1f
-    val centerX = if (direction == MiniPlayerCoverSpinDirection.Left) {
-        0.88f - 0.38f * t
-    } else {
-        0.12f + 0.38f * t
-    }
-    val smoothRadius = t * t * (3f - 2f * t)
-    return ApertureCoverFrame(
-        outgoingScale = 1f - 0.08f * t,
-        outgoingTxFraction = sign * 0.06f * t,
-        outgoingScrimAlpha = 0.38f * t,
-        centerXFraction = centerX,
-        centerYFraction = 0.5f,
-        radiusFraction = smoothRadius,
-        incomingScale = 1.12f - 0.12f * t,
-        rimGlowAlpha = 0.78f * sin(t * PI).toFloat(),
     )
 }
 
@@ -430,23 +386,6 @@ internal fun AnimatedCoverStage(
                 requestPx = requestPx,
                 shape = shape,
                 density = density,
-                shadowPx = shadowPx,
-                baseScaleProvider = baseScaleProvider,
-                modifier = modifier,
-                overlayContent = overlayContent,
-            )
-        }
-
-        CoverTransitionStyle.Aperture -> {
-            ApertureCoverStage(
-                progressProvider = progressProvider,
-                directionProvider = directionProvider,
-                outgoingCoverUrl = outgoingCoverUrl,
-                incomingCoverUrl = incomingCoverUrl,
-                size = size,
-                requestPx = requestPx,
-                shape = shape,
-                accentColor = accentColor,
                 shadowPx = shadowPx,
                 baseScaleProvider = baseScaleProvider,
                 modifier = modifier,
@@ -1014,131 +953,6 @@ private fun CinemaWipeCoverStage(
                     .graphicsLayer {
                         val frame = evaluateCinemaWipeCoverTransition(progressProvider(), directionProvider())
                         translationX = this.size.width * frame.incomingTxFraction
-                        scaleX = frame.incomingScale
-                        scaleY = frame.incomingScale
-                    },
-            ) {
-                CoverImage(
-                    url = incomingCoverUrl,
-                    size = size,
-                    cornerRadius = 0.dp,
-                    requestPx = requestPx,
-                )
-            }
-        }
-
-        overlayContent?.invoke(this)
-    }
-}
-
-@Composable
-private fun ApertureCoverStage(
-    progressProvider: () -> Float,
-    directionProvider: () -> MiniPlayerCoverSpinDirection,
-    outgoingCoverUrl: String?,
-    incomingCoverUrl: String?,
-    size: Dp,
-    requestPx: Int,
-    shape: RoundedCornerShape,
-    accentColor: Color,
-    shadowPx: Float,
-    baseScaleProvider: () -> Float,
-    modifier: Modifier,
-    overlayContent: (@Composable BoxScope.() -> Unit)?,
-) {
-    val irisPath = remember { Path() }
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                val s = baseScaleProvider()
-                scaleX = s
-                scaleY = s
-                if (shadowPx > 0f) {
-                    this.shadowElevation = shadowPx
-                    this.shape = shape
-                    clip = true
-                }
-            }
-            .clip(shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val frame = evaluateApertureCoverTransition(progressProvider(), directionProvider())
-                    scaleX = frame.outgoingScale
-                    scaleY = frame.outgoingScale
-                    translationX = this.size.width * frame.outgoingTxFraction
-                }
-                .drawWithContent {
-                    drawContent()
-                    val frame = evaluateApertureCoverTransition(progressProvider(), directionProvider())
-                    if (frame.outgoingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.outgoingScrimAlpha))
-                    }
-                },
-        ) {
-            CoverImage(
-                url = outgoingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithContent {
-                    val frame = evaluateApertureCoverTransition(progressProvider(), directionProvider())
-                    val w = this.size.width
-                    val h = this.size.height
-                    val maxRadius = hypot(w, h) * 0.86f
-                    val radius = maxRadius * frame.radiusFraction
-                    val cx = w * frame.centerXFraction
-                    val cy = h * frame.centerYFraction
-                    val center = Offset(cx, cy)
-
-                    if (radius > 0.5f) {
-                        irisPath.reset()
-                        irisPath.addOval(
-                            Rect(
-                                left = cx - radius,
-                                top = cy - radius,
-                                right = cx + radius,
-                                bottom = cy + radius,
-                            ),
-                        )
-                        clipPath(irisPath) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-
-                    if (frame.rimGlowAlpha > 0.002f && radius > 0.5f) {
-                        val baseStroke = (w * 0.025f).coerceIn(2f, 10f)
-                        drawCircle(
-                            color = accentColor.copy(alpha = frame.rimGlowAlpha),
-                            radius = radius,
-                            center = center,
-                            style = Stroke(width = baseStroke),
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = frame.rimGlowAlpha * 0.85f),
-                            radius = radius,
-                            center = center,
-                            style = Stroke(width = (baseStroke * 0.38f).coerceAtLeast(1f)),
-                        )
-                    }
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val frame = evaluateApertureCoverTransition(progressProvider(), directionProvider())
                         scaleX = frame.incomingScale
                         scaleY = frame.incomingScale
                     },

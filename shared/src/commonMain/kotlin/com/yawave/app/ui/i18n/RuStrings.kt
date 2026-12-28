@@ -578,7 +578,6 @@ object RuStrings : AppStrings {
     override val coverTransitionDepthDissolve: String = "Глубина (AutoMix)"
     override val coverTransitionDeckPeel: String = "Стопка"
     override val coverTransitionCinemaWipe: String = "Кино-параллакс"
-    override val coverTransitionAperture: String = "Линза"
     override val coverTransitionCoverFlow: String = "Веер"
     override val coverTransitionSpin: String = "3D-вращение"
     override val settingsPlayerVideoClips: String = "Видеоклипы в полноэкранном плеере"

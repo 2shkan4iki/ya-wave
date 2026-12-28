@@ -578,7 +578,6 @@ object EnStrings : AppStrings {
     override val coverTransitionDepthDissolve: String = "Depth (AutoMix)"
     override val coverTransitionDeckPeel: String = "Deck Peel"
     override val coverTransitionCinemaWipe: String = "Cinema Wipe"
-    override val coverTransitionAperture: String = "Aperture"
     override val coverTransitionCoverFlow: String = "Cover Flow"
     override val coverTransitionSpin: String = "3D Spin"
     override val settingsPlayerVideoClips: String = "Video clips in fullscreen player"

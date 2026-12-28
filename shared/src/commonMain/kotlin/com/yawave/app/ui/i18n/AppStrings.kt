@@ -472,7 +472,6 @@ interface AppStrings {
     val coverTransitionDepthDissolve: String
     val coverTransitionDeckPeel: String
     val coverTransitionCinemaWipe: String
-    val coverTransitionAperture: String
     val coverTransitionCoverFlow: String
     val coverTransitionSpin: String
     val settingsPlayerVideoClips: String

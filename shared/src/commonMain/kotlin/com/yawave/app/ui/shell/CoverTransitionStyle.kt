@@ -14,9 +14,6 @@ enum class CoverTransitionStyle(val storageKey: String) {
     /** Clipped cinema shutter with counter-parallax, micro-zoom, and subtle 3D frame recoil. */
     CinemaWipe("cinema_wipe"),
 
-    /** Expanding circular liquid iris aperture with a glowing accent rim over receding artwork. */
-    Aperture("aperture"),
-
     /** 3D vinyl crate / Cover Flow fan showing angled neighboring covers gliding into center focus. */
     CoverFlow("cover_flow"),
 
