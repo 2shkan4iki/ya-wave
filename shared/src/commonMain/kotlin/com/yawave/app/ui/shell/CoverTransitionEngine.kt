@@ -362,7 +362,7 @@ internal fun computeCoverFlowCommitDelta(
 }
 
 internal class StageCoverPainterCache(
-    private val maxEntries: Int = 6,
+    private val maxEntries: Int = 3,
 ) {
     private val entries = LinkedHashMap<String, Painter>()
 
@@ -380,6 +380,10 @@ internal class StageCoverPainterCache(
             entries.remove(oldestKey)
         }
         entries[key] = painter
+    }
+
+    fun clear() {
+        entries.clear()
     }
 
     val size: Int
@@ -402,7 +406,7 @@ private fun StageCoverImage(
     val decodePx = run {
         val safeDensity = if (density.isFinite() && density > 0f) density else 1f
         val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
-        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
+        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 600)
     }
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val cacheKey = resolvedUrl?.let { "$it@$decodePx" }
@@ -486,7 +490,10 @@ internal fun AnimatedCoverStage(
     val density = LocalDensity.current.density
     val shadowPx = with(LocalDensity.current) { shadowElevation.toPx() }
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val painterCache = remember { StageCoverPainterCache(maxEntries = 6) }
+    val painterCache = remember { StageCoverPainterCache(maxEntries = 3) }
+    DisposableEffect(painterCache) {
+        onDispose { painterCache.clear() }
+    }
     val isIdleSameCover by rememberUpdatedState(outgoingCoverUrl == incomingCoverUrl && !isInteractive)
     val effectiveProgressProvider = remember(progressProvider) {
         { if (isIdleSameCover) 1f else progressProvider() }
@@ -595,7 +602,7 @@ internal fun DepthDissolveBitmapStage(
                     url = fallbackIncomingUrl,
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 0.dp,
-                    requestPx = 1000,
+                    requestPx = 600,
                 )
             }
         }
@@ -645,7 +652,7 @@ internal fun DepthDissolveBitmapStage(
                 url = fallbackIncomingUrl,
                 modifier = incomingModifier,
                 cornerRadius = 0.dp,
-                requestPx = 1000,
+                requestPx = 600,
             )
         }
 
@@ -1461,7 +1468,7 @@ internal fun MultiTrackCoverFlowStage(
         val safeDensity = if (densityVal.isFinite() && densityVal > 0f) densityVal else 1f
         val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
         val effectivePx = resolveEffectiveCoverPx(coverSize, densityVal, requestPx)
-        val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
+        val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 600)
         val imageLoader = SingletonImageLoader.get(platformContext)
         for (delta in -3..3) {
             val idx = resolveCoverFlowQueueIndex(

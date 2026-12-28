@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
@@ -81,12 +83,14 @@ import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.WaveClipVideoSurface
+import com.yawave.app.ui.wave.rememberWaveClipFrame
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.sin
 
-private const val V2_COVER_CACHE_LIMIT = 12
+private const val V2_COVER_CACHE_LIMIT = 3
 private val DepthDissolveBackdropEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 private data class V2LyricsZoneMetrics(
@@ -252,7 +256,7 @@ fun rememberV2ArtworkState(
         coverUrl?.let { url ->
             ImageRequest.Builder(platformContext)
                 .data(url)
-                .size(1000, 1000)
+                .size(600, 600)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -262,7 +266,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(1000, 1000)
+                .size(600, 600)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -274,7 +278,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(1000, 1000)
+                .size(600, 600)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -300,6 +304,12 @@ fun rememberV2ArtworkState(
 
     val coverBitmapCache = remember { mutableStateMapOf<String, ImageBitmap>() }
     val cacheOrder = remember { ArrayDeque<String>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            coverBitmapCache.clear()
+            cacheOrder.clear()
+        }
+    }
 
     fun putCachedBitmap(url: String, bitmap: ImageBitmap) {
         if (url in coverBitmapCache) {
@@ -576,9 +586,8 @@ internal fun V2BackdropLayer(
     auraClockProvider: () -> Float,
     trackRgbColor: RgbColor? = null,
     videoClipUrl: String? = null,
-    clipFrame: ImageBitmap? = null,
-    clipVisibleAlpha: Float = 0f,
-    onNativeClipReadyChanged: (Boolean) -> Unit = {},
+    isResolvingClip: Boolean = false,
+    clipPlaying: Boolean = isPlaying,
     playerVideoClips: Boolean = false,
     offlineMode: Boolean = false,
     beatPulseEnabled: Boolean = true,
@@ -677,9 +686,6 @@ internal fun V2BackdropLayer(
             },
     ) {
         val fluidAlpha = (1f - cinematicWeight).coerceIn(0f, 1f)
-        val videoClipActive = playerVideoClips && !offlineMode && !lightMode && (
-            !videoClipUrl.isNullOrBlank() || (clipFrame != null && clipVisibleAlpha > 0.005f)
-        )
         // 1. FluidGlass Layer — exact Player V1 blurred-bg drifting cover (sits behind video clip & V1 scrims/aura)
         if (fluidAlpha > 0.005f) {
             Box(
@@ -945,7 +951,7 @@ internal fun V2BackdropLayer(
                                     url = prevTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 1000,
+                                    requestPx = 600,
                                     modifier = cinematicImageModifier,
                                 )
                             }
@@ -1074,7 +1080,7 @@ internal fun V2BackdropLayer(
                                     url = nextTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 1000,
+                                    requestPx = 600,
                                     modifier = cinematicImageModifier,
                                 )
                             }
@@ -1097,64 +1103,17 @@ internal fun V2BackdropLayer(
             }
         }
 
-        // 3. Live Video Clip Layer (frosted under FluidGlass overlay; crisp under Cinematic scrim)
-        if (videoClipActive) {
-            val clipScale = 1f + 0.08f * fluidAlpha
-            val clipScaleModifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = clipScale
-                    scaleY = clipScale
-                }
-            val clipSurfaceModifier = clipScaleModifier
-            if (clipFrame != null) {
-                if (clipVisibleAlpha > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = clipVisibleAlpha },
-                    ) {
-                        if (fluidAlpha < 0.995f) {
-                            Image(
-                                bitmap = clipFrame,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.High,
-                                modifier = clipScaleModifier,
-                            )
-                        }
-                        if (fluidAlpha > 0.005f) {
-                            Image(
-                                bitmap = clipFrame,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.High,
-                                modifier = clipScaleModifier
-                                    .blur(28.dp)
-                                    .graphicsLayer {
-                                        alpha = if (fluidAlpha >= 0.995f) 1f else fluidAlpha
-                                    },
-                            )
-                        }
-                    }
-                }
-            } else if (!videoClipUrl.isNullOrBlank()) {
-                WaveClipVideoSurface(
-                    videoUrl = videoClipUrl,
-                    playing = isPlaying && !lightMode,
-                    onReadyChanged = onNativeClipReadyChanged,
-                    blurProgress = if (fluidAlpha > 0.01f) fluidAlpha else 0f,
-                    alpha = clipVisibleAlpha,
-                    modifier = clipSurfaceModifier,
-                )
-            }
-            if (clipVisibleAlpha > 0.005f && cinematicWeight > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.24f * clipVisibleAlpha * cinematicWeight)),
-                )
-            }
+        // 3. Live Video Clip Layer (isolated leaf so 24 FPS frames never recompose V2BackdropLayer / FullscreenPlayerV2)
+        if (playerVideoClips && !offlineMode && !lightMode) {
+            V2BackdropVideoClipLayer(
+                videoClipUrl = videoClipUrl,
+                isResolvingClip = isResolvingClip,
+                clipPlaying = clipPlaying,
+                isPlaying = isPlaying,
+                fluidAlpha = fluidAlpha,
+                cinematicWeight = cinematicWeight,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         // 3b. FluidGlass Overlay — exact Player V1 blurred-bg scrims + radial vignette + BeatAura
@@ -1164,14 +1123,6 @@ internal fun V2BackdropLayer(
                     .fillMaxSize()
                     .graphicsLayer { alpha = fluidAlpha },
             ) {
-                if (videoClipActive && clipVisibleAlpha > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.34f * clipVisibleAlpha)),
-                    )
-                }
-
                 // Player V1 smooth ease-in-out vertical scrim
                 Box(
                     modifier = Modifier
@@ -1264,6 +1215,136 @@ internal fun V2BackdropLayer(
                 isPlaying = isPlaying,
                 surface = MixVisualSurface.Fullscreen,
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun V2BackdropVideoClipLayer(
+    videoClipUrl: String?,
+    isResolvingClip: Boolean,
+    clipPlaying: Boolean,
+    isPlaying: Boolean,
+    fluidAlpha: Float,
+    cinematicWeight: Float,
+    modifier: Modifier = Modifier,
+) {
+    val lightMode = LocalLightMode.current
+    var nativeReadyClipUrl by remember { mutableStateOf<String?>(null) }
+    var hadNativeClipVisual by remember { mutableStateOf(false) }
+    val lastFrameHolder = remember { arrayOfNulls<ImageBitmap>(1) }
+
+    val liveClipFrame = rememberWaveClipFrame(
+        videoUrl = videoClipUrl,
+        playing = clipPlaying,
+    )
+    if (liveClipFrame != null) {
+        lastFrameHolder[0] = liveClipFrame
+    }
+    val effectiveClipFrame = liveClipFrame ?: lastFrameHolder[0]
+    val nativeClipReady = videoClipUrl != null && nativeReadyClipUrl == videoClipUrl
+    LaunchedEffect(nativeClipReady) {
+        if (nativeClipReady && !hadNativeClipVisual) {
+            hadNativeClipVisual = true
+        }
+    }
+    val clipPendingOrActive = videoClipUrl != null || isResolvingClip
+    val hasClipVisual = !lightMode && clipPendingOrActive && (
+        effectiveClipFrame != null || nativeClipReady || hadNativeClipVisual
+    )
+    val clipVisibleAlphaState = animateFloatAsState(
+        targetValue = if (hasClipVisual && isPlaying) 1f else 0f,
+        animationSpec = if (lightMode) {
+            snap()
+        } else {
+            tween(
+                durationMillis = if (isPlaying) 420 else 360,
+                easing = FastOutSlowInEasing,
+            )
+        },
+        label = "v2ClipVisibleAlpha",
+    )
+    val clipVisibleAlpha = clipVisibleAlphaState.value
+    LaunchedEffect(videoClipUrl, isResolvingClip) {
+        if (videoClipUrl == null && !isResolvingClip) {
+            snapshotFlow { clipVisibleAlphaState.value }.first { it <= 0.005f }
+            lastFrameHolder[0] = null
+            nativeReadyClipUrl = null
+            hadNativeClipVisual = false
+        }
+    }
+
+    val videoClipActive = !videoClipUrl.isNullOrBlank() || (effectiveClipFrame != null && clipVisibleAlpha > 0.005f)
+    if (!videoClipActive) return
+
+    val clipScale = 1f + 0.08f * fluidAlpha
+    val clipScaleModifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+            scaleX = clipScale
+            scaleY = clipScale
+        }
+    Box(modifier = modifier) {
+        if (effectiveClipFrame != null) {
+            if (clipVisibleAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = clipVisibleAlpha },
+                ) {
+                    if (fluidAlpha < 0.995f) {
+                        Image(
+                            bitmap = effectiveClipFrame,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Low,
+                            modifier = clipScaleModifier,
+                        )
+                    }
+                    if (fluidAlpha > 0.005f) {
+                        Image(
+                            bitmap = effectiveClipFrame,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Low,
+                            modifier = clipScaleModifier
+                                .blur(28.dp)
+                                .graphicsLayer {
+                                    alpha = if (fluidAlpha >= 0.995f) 1f else fluidAlpha
+                                },
+                        )
+                    }
+                }
+            }
+        } else if (!videoClipUrl.isNullOrBlank()) {
+            WaveClipVideoSurface(
+                videoUrl = videoClipUrl,
+                playing = isPlaying && !lightMode,
+                onReadyChanged = { ready ->
+                    nativeReadyClipUrl = when {
+                        ready -> videoClipUrl
+                        nativeReadyClipUrl == videoClipUrl -> null
+                        else -> nativeReadyClipUrl
+                    }
+                },
+                blurProgress = if (fluidAlpha > 0.01f) fluidAlpha else 0f,
+                alpha = clipVisibleAlpha,
+                modifier = clipScaleModifier,
+            )
+        }
+        if (clipVisibleAlpha > 0.005f && cinematicWeight > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.24f * clipVisibleAlpha * cinematicWeight)),
+            )
+        }
+        if (clipVisibleAlpha > 0.005f && fluidAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.34f * clipVisibleAlpha * fluidAlpha)),
             )
         }
     }

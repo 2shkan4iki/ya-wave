@@ -8,11 +8,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.LocalAwtWindow
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import com.yawave.app.audio.DesktopMediaTools
 import java.awt.Frame
 import java.awt.Window
@@ -24,10 +25,11 @@ import java.io.EOFException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 
 /** AWT delivers visibility events even when the Compose frame clock is suspended. */
@@ -51,16 +53,15 @@ internal class WaveClipVisibility(private val start: () -> AutoCloseable) : Auto
 internal fun resolveDesktopClipDecodeMaxPx(windowWidthPx: Int, windowHeightPx: Int): Int {
     val maxDim = maxOf(windowWidthPx, windowHeightPx)
     return when {
-        maxDim <= 0 -> 1280
+        maxDim <= 0 -> 960
         maxDim <= 720 -> 640
-        maxDim <= 1120 -> 960
-        maxDim <= 1600 -> 1280
-        else -> 1920
+        maxDim <= 1120 -> 720
+        else -> 960
     }
 }
 
 private fun windowPhysicalDecodeMaxPx(window: Window?): Int {
-    if (window == null) return 1280
+    if (window == null) return 960
     val transform = runCatching { window.graphicsConfiguration?.defaultTransform }.getOrNull()
     val scaleX = (transform?.scaleX ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
     val scaleY = (transform?.scaleY ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
@@ -104,13 +105,69 @@ actual fun rememberWaveClipFrame(
         }
     }
 
+    val pendingFrameRef = remember(videoUrl, window, decodeMaxPx) {
+        AtomicReference<Pair<ImageBitmap, Bitmap>?>(null)
+    }
+    val frameSignal = remember(videoUrl, window, decodeMaxPx) {
+        Channel<Unit>(Channel.CONFLATED)
+    }
+
+    // Consume frames strictly on the Compose UI thread and close retired Skia Bitmaps
+    // only after a Compose frame boundary (`withFrameNanos`) so Skia is never drawing them.
+    LaunchedEffect(videoUrl, window, decodeMaxPx) {
+        if (videoUrl.isNullOrBlank()) {
+            frame = null
+            return@LaunchedEffect
+        }
+        val retiredUiBitmaps = ArrayDeque<Bitmap>()
+        var activeSkiaBitmap: Bitmap? = null
+        try {
+            for (signal in frameSignal) {
+                val next = pendingFrameRef.getAndSet(null) ?: continue
+                activeSkiaBitmap?.let { retiredUiBitmaps.addLast(it) }
+                activeSkiaBitmap = next.second
+                frame = next.first
+                withFrameNanos { }
+                while (retiredUiBitmaps.size > 2) {
+                    runCatching { retiredUiBitmaps.removeFirst().close() }
+                }
+            }
+        } finally {
+            // Unconsumed pending frame was never exposed to Compose -> safe to close immediately.
+            pendingFrameRef.getAndSet(null)?.second?.let { runCatching { it.close() } }
+            // Keep activeSkiaBitmap and at most 1 most-recently-retired bitmap for GC so any
+            // outer fade-out layer holding the last recomposed frame cannot hit Bitmap-is-closed.
+            while (retiredUiBitmaps.size > 1) {
+                runCatching { retiredUiBitmaps.removeFirst().close() }
+            }
+        }
+    }
+
     DisposableEffect(videoUrl, window, decodeMaxPx) {
         if (videoUrl.isNullOrBlank()) {
             frame = null
             return@DisposableEffect onDispose {}
         }
 
-        val clip = WaveClipVisibility { startClipDecoder(videoUrl, decodeMaxPx, playingRef) { frame = it } }
+        val disposed = AtomicBoolean(false)
+        val clip = WaveClipVisibility {
+            startClipDecoder(videoUrl, decodeMaxPx, playingRef) { composeBitmap, skiaBitmap ->
+                if (disposed.get()) {
+                    runCatching { skiaBitmap.close() }
+                    return@startClipDecoder
+                }
+                // Any overwritten pending frame was never exposed to Compose -> safe to close now.
+                val dropped = pendingFrameRef.getAndSet(composeBitmap to skiaBitmap)
+                if (dropped != null) {
+                    runCatching { dropped.second.close() }
+                }
+                if (disposed.get()) {
+                    pendingFrameRef.getAndSet(null)?.second?.let { runCatching { it.close() } }
+                } else {
+                    frameSignal.trySend(Unit)
+                }
+            }
+        }
         fun refresh() = clip.update(window?.isShowing ?: true, (window as? Frame)?.extendedState ?: Frame.NORMAL)
         val visibility = object : ComponentAdapter() {
             override fun componentShown(event: ComponentEvent) = refresh()
@@ -121,9 +178,12 @@ actual fun rememberWaveClipFrame(
         window?.addWindowStateListener(placement)
         refresh()
         onDispose {
+            disposed.set(true)
             window?.removeComponentListener(visibility)
             window?.removeWindowStateListener(placement)
             clip.close()
+            frameSignal.close()
+            pendingFrameRef.getAndSet(null)?.second?.let { runCatching { it.close() } }
         }
     }
     return frame
@@ -134,18 +194,20 @@ private fun startClipDecoder(
     videoUrl: String,
     maxDimPx: Int,
     playingRef: AtomicBoolean,
-    onFrame: (ImageBitmap) -> Unit,
+    onFrame: (ImageBitmap, Bitmap) -> Unit,
 ): AutoCloseable {
     val stopped = AtomicBoolean(false)
     val process = AtomicReference<Process?>()
 
     val thread = Thread({
         try {
-            val safeMaxDim = maxDimPx.coerceIn(640, 1920)
+            val ffmpegPath = DesktopMediaTools().ffmpeg() ?: return@Thread
+            val safeMaxDim = maxDimPx.coerceIn(640, 960)
             val cmd = listOf(
-                DesktopMediaTools().ffmpeg() ?: return@Thread,
+                ffmpegPath,
                 "-nostdin",
                 "-loglevel", "error",
+                "-threads", "2",
                 "-stream_loop", "-1",
                 "-i", videoUrl,
                 "-an", "-sn", "-dn",
@@ -154,58 +216,92 @@ private fun startClipDecoder(
                 "-vcodec", "ppm",
                 "pipe:1",
             )
-            val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            process.set(proc)
-            if (stopped.get()) return@Thread
-            val input = BufferedInputStream(proc.inputStream, 1 shl 16)
-
-            var rgbBuf = ByteArray(0)
-            var rgbaBuf = ByteArray(0)
             val frameIntervalMs = 42L
-            var nextFrameAt = System.currentTimeMillis()
+            val idleTeardownMs = 2_000L
 
             while (!stopped.get()) {
-                if (!playingRef.get()) {
-                    Thread.sleep(60L)
-                    nextFrameAt = System.currentTimeMillis()
-                    continue
+                while (!stopped.get() && !playingRef.get()) {
+                    Thread.sleep(100L)
+                }
+                if (stopped.get()) break
+
+                var idleTeardown = false
+                var input: BufferedInputStream? = null
+                try {
+                    val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                    process.set(proc)
+                    if (stopped.get()) break
+                    input = BufferedInputStream(proc.inputStream, 1 shl 16)
+
+                    var rgbBuf = ByteArray(0)
+                    var rgbaBuf = ByteArray(0)
+                    var nextFrameAt = System.currentTimeMillis()
+                    var pausedSinceMs = 0L
+
+                    while (!stopped.get()) {
+                        if (!playingRef.get()) {
+                            val now = System.currentTimeMillis()
+                            if (pausedSinceMs == 0L) {
+                                pausedSinceMs = now
+                            } else if (now - pausedSinceMs >= idleTeardownMs) {
+                                idleTeardown = true
+                                break
+                            }
+                            Thread.sleep(60L)
+                            nextFrameAt = System.currentTimeMillis()
+                            continue
+                        }
+                        pausedSinceMs = 0L
+
+                        val header = readPpmHeader(input) ?: break
+                        val (w, h) = header
+                        val rgbLen = w * h * 3
+                        if (rgbLen <= 0 || w > 960 || h > 960) break
+                        if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
+                        val rgbaLen = w * h * 4
+                        if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)
+
+                        readFully(input, rgbBuf, rgbLen)
+
+                        var si = 0
+                        var di = 0
+                        while (si < rgbLen) {
+                            rgbaBuf[di] = rgbBuf[si]
+                            rgbaBuf[di + 1] = rgbBuf[si + 1]
+                            rgbaBuf[di + 2] = rgbBuf[si + 2]
+                            rgbaBuf[di + 3] = 0xFF.toByte()
+                            si += 3
+                            di += 4
+                        }
+
+                        val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+                        val skiaBitmap = Bitmap()
+                        if (!skiaBitmap.installPixels(info, rgbaBuf, w * 4)) {
+                            runCatching { skiaBitmap.close() }
+                            continue
+                        }
+                        skiaBitmap.setImmutable()
+                        val composeBitmap = skiaBitmap.asComposeImageBitmap()
+                        if (!stopped.get()) {
+                            onFrame(composeBitmap, skiaBitmap)
+                        } else {
+                            runCatching { skiaBitmap.close() }
+                        }
+
+                        nextFrameAt += frameIntervalMs
+                        val waitMs = nextFrameAt - System.currentTimeMillis()
+                        if (waitMs > 2L) {
+                            Thread.sleep(waitMs.coerceAtMost(80L))
+                        } else if (waitMs < -200L) {
+                            nextFrameAt = System.currentTimeMillis()
+                        }
+                    }
+                } finally {
+                    runCatching { input?.close() }
+                    runCatching { process.getAndSet(null)?.destroyForcibly() }
                 }
 
-                val header = readPpmHeader(input) ?: break
-                val (w, h) = header
-                val rgbLen = w * h * 3
-                if (rgbLen <= 0 || w > 1920 || h > 1920) break
-                if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
-                val rgbaLen = w * h * 4
-                if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)
-
-                readFully(input, rgbBuf, rgbLen)
-
-                var si = 0
-                var di = 0
-                while (si < rgbLen) {
-                    rgbaBuf[di] = rgbBuf[si]
-                    rgbaBuf[di + 1] = rgbBuf[si + 1]
-                    rgbaBuf[di + 2] = rgbBuf[si + 2]
-                    rgbaBuf[di + 3] = 0xFF.toByte()
-                    si += 3
-                    di += 4
-                }
-
-                val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-                val skiaImage = Image.makeRaster(info, rgbaBuf, w * 4)
-                val bitmap = skiaImage.toComposeImageBitmap()
-                if (!stopped.get()) {
-                    onFrame(bitmap)
-                }
-
-                nextFrameAt += frameIntervalMs
-                val waitMs = nextFrameAt - System.currentTimeMillis()
-                if (waitMs > 2L) {
-                    Thread.sleep(waitMs.coerceAtMost(80L))
-                } else if (waitMs < -200L) {
-                    nextFrameAt = System.currentTimeMillis()
-                }
+                if (!idleTeardown) break
             }
         } catch (_: Throwable) {
             // Clean exit when ffmpeg is unavailable or stream closes

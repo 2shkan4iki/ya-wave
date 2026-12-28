@@ -676,7 +676,7 @@ fun WavePage(
             resolvedClipUrl = runCatching { clipsApi.resolveVideoUrl(store.api, currentTrack) }.getOrNull()
         }
     }
-    val activeClipUrl = if (state.waveVideoClips && !offlineWave) resolvedClipUrl else null
+    val activeClipUrl = if (state.waveVideoClips && !offlineWave && !state.player.fullscreenOpen) resolvedClipUrl else null
     val clipPlaying = state.player.isPlaying && !state.player.fullscreenOpen
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
@@ -4146,6 +4146,9 @@ internal fun OriginalWaveVibeCanvas(
     }
 
     val gpuShader = remember { createOriginalVibeGpuShader() }
+    DisposableEffect(gpuShader) {
+        onDispose { gpuShader?.close() }
+    }
     val workerState = remember { VibeWorkerState() }
     val beatSmoother = remember { BeatEnvelopeSmoother() }
     val uniforms = remember { VibeUniforms() }

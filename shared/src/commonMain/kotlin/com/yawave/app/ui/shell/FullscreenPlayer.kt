@@ -681,15 +681,15 @@ fun FullscreenPlayer(
     val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
         resolveAdjacentTrack(player, +1)
     }
-    val heroCoverUrl = resolveCoverUrl(track?.cover, 1000)
-    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 1000)
-    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 1000)
+    val heroCoverUrl = resolveCoverUrl(track?.cover, 600)
+    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 600)
+    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 600)
     val mobileCoverSwipeController = rememberInteractiveTrackSwipeController(track?.id)
     val platformContext = LocalPlatformContext.current
     val heroRequest = remember(platformContext, heroCoverUrl) {
         ImageRequest.Builder(platformContext)
             .data(heroCoverUrl)
-            .size(1000, 1000)
+            .size(600, 600)
             .disableHardwareBitmaps()
             .precision(Precision.INEXACT)
             .build()
@@ -700,7 +700,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(1000, 1000)
+                .size(600, 600)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -712,7 +712,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(1000, 1000)
+                .size(600, 600)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -734,14 +734,22 @@ fun FullscreenPlayer(
 
     val coverBitmapCache = remember { androidx.compose.runtime.mutableStateMapOf<String, ImageBitmap>() }
     val coverBitmapCacheOrder = remember { ArrayDeque<String>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            coverBitmapCache.clear()
+            coverBitmapCacheOrder.clear()
+        }
+    }
     fun cacheCoverBitmap(url: String, bitmap: ImageBitmap) {
-        if (url !in coverBitmapCache) {
-            while (coverBitmapCacheOrder.size >= 12) {
+        if (url in coverBitmapCache) {
+            coverBitmapCacheOrder.remove(url)
+        } else {
+            while (coverBitmapCacheOrder.size >= 3) {
                 val oldest = coverBitmapCacheOrder.removeFirstOrNull() ?: break
                 coverBitmapCache.remove(oldest)
             }
-            coverBitmapCacheOrder.addLast(url)
         }
+        coverBitmapCacheOrder.addLast(url)
         coverBitmapCache[url] = bitmap
     }
 
@@ -798,7 +806,9 @@ fun FullscreenPlayer(
     var isResolvingClip by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
     var nativeClipReady by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
     var hadNativeClipVisual by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
-    var displayedClipFrame by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf<ImageBitmap?>(null) }
+    val clipFrameHolder = remember(playerVideoClips, offlineMode, lightMode) { FullscreenClipFrameHolder() }
+    var hasJvmClipFrame by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf(false) }
+    var jvmClipAspectRatio by remember(playerVideoClips, offlineMode, lightMode) { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(prevTrack?.id, nextTrack?.id, playerVideoClips, offlineMode, lightMode, clipsApi, api) {
         if (!playerVideoClips || offlineMode || lightMode || clipsApi == null || api == null) return@LaunchedEffect
@@ -837,24 +847,14 @@ fun FullscreenPlayer(
             hadNativeClipVisual = false
         }
     }
-    val liveClipFrame = rememberWaveClipFrame(
-        videoUrl = activeClipUrl,
-        playing = player.isPlaying && player.fullscreenOpen && !lightMode,
-    )
-    LaunchedEffect(liveClipFrame) {
-        if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
-            displayedClipFrame = liveClipFrame
-        }
-    }
     LaunchedEffect(nativeClipReady) {
         if (nativeClipReady && !hadNativeClipVisual) {
             hadNativeClipVisual = true
         }
     }
-    val clipFrame = liveClipFrame ?: displayedClipFrame
     val clipPendingOrActive = activeClipUrl != null || isResolvingClip
     val hasClipVisual = !lightMode && playerVideoClips && clipPendingOrActive && (
-        clipFrame != null || nativeClipReady || hadNativeClipVisual
+        hasJvmClipFrame || nativeClipReady || hadNativeClipVisual
     )
     val clipVisibleAlphaState = animateFloatAsState(
         targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
@@ -869,10 +869,24 @@ fun FullscreenPlayer(
         label = "fullscreenClipVisibleAlpha",
     )
     val clipVisibleAlpha = clipVisibleAlphaState.value
+    if (playerVideoClips && !offlineMode && !lightMode) {
+        FullscreenClipDecoderBridge(
+            videoUrl = activeClipUrl,
+            isResolvingClip = isResolvingClip,
+            playing = player.isPlaying && player.fullscreenOpen && !lightMode,
+            clipVisibleAlphaState = clipVisibleAlphaState,
+            frameHolder = clipFrameHolder,
+            onHasFrameChanged = { hasFrame ->
+                if (hasJvmClipFrame != hasFrame) hasJvmClipFrame = hasFrame
+            },
+            onAspectRatioChanged = { ratio ->
+                if (jvmClipAspectRatio != ratio) jvmClipAspectRatio = ratio
+            },
+        )
+    }
     LaunchedEffect(activeClipUrl, isResolvingClip) {
         if (activeClipUrl == null && !isResolvingClip) {
             snapshotFlow { clipVisibleAlphaState.value }.first { it <= 0.005f }
-            displayedClipFrame = null
             nativeClipReady = false
             hadNativeClipVisual = false
         }
@@ -1274,10 +1288,9 @@ fun FullscreenPlayer(
                                 )
                             }
                         }
-                        if (clipFrame != null && clipVisibleAlpha > 0.005f) {
-                            Image(
-                                bitmap = clipFrame,
-                                contentDescription = null,
+                        if (hasJvmClipFrame && clipVisibleAlpha > 0.005f) {
+                            FullscreenClipFrameImage(
+                                frameHolder = clipFrameHolder,
                                 contentScale = ContentScale.Crop,
                                 alpha = ambientAlpha * clipVisibleAlpha,
                                 modifier = Modifier
@@ -1293,8 +1306,7 @@ fun FullscreenPlayer(
                 val heroAspect = containerWidthPx / heroHeightPx.coerceAtLeast(1f)
                 val useHorizontalFit = heroAspect > 1.08f
                 val heroMediaAspect = when {
-                    clipFrame != null && clipFrame.height > 0 ->
-                        clipFrame.width.toFloat() / clipFrame.height.toFloat()
+                    jvmClipAspectRatio != null -> jvmClipAspectRatio!!
                     currSlot?.rawBitmap != null && currSlot.rawBitmap.height > 0 ->
                         currSlot.rawBitmap.width.toFloat() / currSlot.rawBitmap.height.toFloat()
                     else -> 1f
@@ -1520,11 +1532,10 @@ fun FullscreenPlayer(
                                 }
                             }
                         }
-                        if (clipFrame != null && clipVisibleAlpha > 0.005f) {
+                        if (hasJvmClipFrame && clipVisibleAlpha > 0.005f) {
                             CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
-                                Image(
-                                    bitmap = clipFrame,
-                                    contentDescription = null,
+                                FullscreenClipFrameImage(
+                                    frameHolder = clipFrameHolder,
                                     contentScale = heroContentScale,
                                     alpha = clipVisibleAlpha,
                                     modifier = heroImageModifier,
@@ -1580,7 +1591,7 @@ fun FullscreenPlayer(
                     }
                 }
                 if (
-                    clipFrame == null &&
+                    !hasJvmClipFrame &&
                     !activeClipUrl.isNullOrBlank() &&
                     player.sidePanel != PlayerSidePanel.Queue
                 ) {
@@ -1689,7 +1700,7 @@ fun FullscreenPlayer(
                 )
             }
         } else {
-            val showDesktopClipBg = !lightMode && playerVideoClips && clipFrame != null && clipVisibleAlpha > 0.005f
+            val showDesktopClipBg = !lightMode && playerVideoClips && hasJvmClipFrame && clipVisibleAlpha > 0.005f
             if (blurredBg && heroCoverUrl != null) {
                 val desktopDriftTimeState = rememberAuraClockState(
                     active = !lightMode,
@@ -1778,11 +1789,9 @@ fun FullscreenPlayer(
                 }
             }
             if (showDesktopClipBg) {
-                Image(
-                    bitmap = clipFrame,
-                    contentDescription = null,
+                FullscreenClipFrameImage(
+                    frameHolder = clipFrameHolder,
                     contentScale = ContentScale.Crop,
-                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                     alpha = clipVisibleAlpha,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -3969,4 +3978,77 @@ private fun FullscreenCloseButton(
             tint = Color.White,
         )
     }
+}
+
+@androidx.compose.runtime.Stable
+private class FullscreenClipFrameHolder {
+    var frame by mutableStateOf<ImageBitmap?>(null)
+}
+
+@Composable
+private fun FullscreenClipDecoderBridge(
+    videoUrl: String?,
+    isResolvingClip: Boolean,
+    playing: Boolean,
+    clipVisibleAlphaState: State<Float>,
+    frameHolder: FullscreenClipFrameHolder,
+    onHasFrameChanged: (Boolean) -> Unit,
+    onAspectRatioChanged: (Float?) -> Unit,
+) {
+    val latestOnHasFrameChanged by rememberUpdatedState(onHasFrameChanged)
+    val latestOnAspectRatioChanged by rememberUpdatedState(onAspectRatioChanged)
+    val lastFrameHolder = remember { arrayOfNulls<ImageBitmap>(1) }
+    val liveClipFrame = rememberWaveClipFrame(
+        videoUrl = videoUrl,
+        playing = playing,
+    )
+    if (liveClipFrame != null) {
+        lastFrameHolder[0] = liveClipFrame
+    }
+    val effectiveFrame = liveClipFrame ?: lastFrameHolder[0]
+    SideEffect {
+        if (frameHolder.frame !== effectiveFrame) {
+            frameHolder.frame = effectiveFrame
+        }
+        latestOnHasFrameChanged(effectiveFrame != null)
+        val aspect = effectiveFrame?.takeIf { it.height > 0 }?.let {
+            it.width.toFloat() / it.height.toFloat()
+        }
+        latestOnAspectRatioChanged(aspect)
+    }
+    LaunchedEffect(videoUrl, isResolvingClip) {
+        if (videoUrl == null && !isResolvingClip) {
+            snapshotFlow { clipVisibleAlphaState.value }.first { it <= 0.005f }
+            lastFrameHolder[0] = null
+            frameHolder.frame = null
+            latestOnHasFrameChanged(false)
+            latestOnAspectRatioChanged(null)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            lastFrameHolder[0] = null
+            frameHolder.frame = null
+            latestOnHasFrameChanged(false)
+            latestOnAspectRatioChanged(null)
+        }
+    }
+}
+
+@Composable
+private fun FullscreenClipFrameImage(
+    frameHolder: FullscreenClipFrameHolder,
+    contentScale: ContentScale,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val frame = frameHolder.frame ?: return
+    Image(
+        bitmap = frame,
+        contentDescription = null,
+        contentScale = contentScale,
+        filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+        alpha = alpha,
+        modifier = modifier,
+    )
 }
