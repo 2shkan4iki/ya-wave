@@ -1265,7 +1265,7 @@ private fun V2DesktopCoverHero(
                 trailerMode = player.trailerMode,
                 coverSize = coverSize,
                 cornerRadius = coverCornerRadius,
-                requestPx = 600,
+                requestPx = 1000,
                 baseScaleProvider = {
                     pausedScale * computeBeatCoverScale(
                         enabled = beatPulseEnabled && coverShake,
@@ -1339,7 +1339,7 @@ private fun V2DesktopCoverHero(
                         nextNeighborCoverUrl = nextTrack?.cover,
                         size = coverSize,
                         cornerRadius = coverCornerRadius,
-                        requestPx = 600,
+                        requestPx = 1000,
                         accentColor = accent,
                         baseScaleProvider = {
                             val rawBeatScale = computeBeatCoverScale(
@@ -1397,7 +1397,7 @@ private fun V2DesktopCoverHero(
                                 url = outgoingCover,
                                 size = null,
                                 cornerRadius = coverCornerRadius,
-                                requestPx = 600,
+                                requestPx = 1000,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer { alpha = 1f - p },
@@ -1406,7 +1406,7 @@ private fun V2DesktopCoverHero(
                                 url = incomingCover,
                                 size = null,
                                 cornerRadius = coverCornerRadius,
-                                requestPx = 600,
+                                requestPx = 1000,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
@@ -1426,7 +1426,7 @@ private fun V2DesktopCoverHero(
                                     url = targetCover,
                                     size = null,
                                     cornerRadius = coverCornerRadius,
-                                    requestPx = 600,
+                                    requestPx = 1000,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }

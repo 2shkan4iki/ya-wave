@@ -681,15 +681,15 @@ fun FullscreenPlayer(
     val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
         resolveAdjacentTrack(player, +1)
     }
-    val heroCoverUrl = resolveCoverUrl(track?.cover, 600)
-    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 600)
-    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 600)
+    val heroCoverUrl = resolveCoverUrl(track?.cover, 1000)
+    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 1000)
+    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 1000)
     val mobileCoverSwipeController = rememberInteractiveTrackSwipeController(track?.id)
     val platformContext = LocalPlatformContext.current
     val heroRequest = remember(platformContext, heroCoverUrl) {
         ImageRequest.Builder(platformContext)
             .data(heroCoverUrl)
-            .size(600, 600)
+            .size(1000, 1000)
             .disableHardwareBitmaps()
             .precision(Precision.INEXACT)
             .build()
@@ -700,7 +700,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(600, 600)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -712,7 +712,7 @@ fun FullscreenPlayer(
         if (narrow && player.fullscreenOpen && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(600, 600)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -2607,7 +2607,7 @@ private fun DesktopPoster(
                 nextNeighborCoverUrl = nextTrack?.cover,
                 size = posterSize,
                 cornerRadius = 12.dp,
-                requestPx = 600,
+                requestPx = 1000,
                 baseScaleProvider = coverScaleProvider,
                 shadowElevation = 24.dp,
                 compact = false,

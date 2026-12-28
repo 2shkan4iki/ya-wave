@@ -406,7 +406,7 @@ private fun StageCoverImage(
     val decodePx = run {
         val safeDensity = if (density.isFinite() && density > 0f) density else 1f
         val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
-        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 600)
+        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
     }
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val cacheKey = resolvedUrl?.let { "$it@$decodePx" }
@@ -602,7 +602,7 @@ internal fun DepthDissolveBitmapStage(
                     url = fallbackIncomingUrl,
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 0.dp,
-                    requestPx = 600,
+                    requestPx = 1000,
                 )
             }
         }
@@ -652,7 +652,7 @@ internal fun DepthDissolveBitmapStage(
                 url = fallbackIncomingUrl,
                 modifier = incomingModifier,
                 cornerRadius = 0.dp,
-                requestPx = 600,
+                requestPx = 1000,
             )
         }
 
@@ -1468,7 +1468,7 @@ internal fun MultiTrackCoverFlowStage(
         val safeDensity = if (densityVal.isFinite() && densityVal > 0f) densityVal else 1f
         val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
         val effectivePx = resolveEffectiveCoverPx(coverSize, densityVal, requestPx)
-        val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 600)
+        val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
         val imageLoader = SingletonImageLoader.get(platformContext)
         for (delta in -3..3) {
             val idx = resolveCoverFlowQueueIndex(

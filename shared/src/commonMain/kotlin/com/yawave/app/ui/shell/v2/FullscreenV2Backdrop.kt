@@ -256,7 +256,7 @@ fun rememberV2ArtworkState(
         coverUrl?.let { url ->
             ImageRequest.Builder(platformContext)
                 .data(url)
-                .size(600, 600)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -266,7 +266,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && prevCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(prevCoverUrl)
-                .size(600, 600)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -278,7 +278,7 @@ fun rememberV2ArtworkState(
         if (preloadAdjacent && nextCoverUrl != null) {
             ImageRequest.Builder(platformContext)
                 .data(nextCoverUrl)
-                .size(600, 600)
+                .size(1000, 1000)
                 .disableHardwareBitmaps()
                 .precision(Precision.INEXACT)
                 .build()
@@ -951,7 +951,7 @@ internal fun V2BackdropLayer(
                                     url = prevTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 600,
+                                    requestPx = 1000,
                                     modifier = cinematicImageModifier,
                                 )
                             }
@@ -1080,7 +1080,7 @@ internal fun V2BackdropLayer(
                                     url = nextTrackCoverUrl,
                                     size = null,
                                     cornerRadius = 0.dp,
-                                    requestPx = 600,
+                                    requestPx = 1000,
                                     modifier = cinematicImageModifier,
                                 )
                             }
