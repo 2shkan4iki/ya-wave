@@ -239,6 +239,25 @@ class YaMusicApiTest {
         )
         assertEquals("https://example.com/video.mp4", ClipsApi.extractMp4FromVh(vh))
 
+        // 1920x1080 landscape MP4 must beat 1280x720 and 1024x576 (short-side scoring)
+        val vh1080 = json.parseToJsonElement(
+            """{"content":{"streams":[
+                {"stream_type":"mp4","width":1024,"height":576,"url":"https://example.com/576p.mp4"},
+                {"stream_type":"mp4","width":1280,"height":720,"url":"https://example.com/720p.mp4"},
+                {"stream_type":"mp4","width":1920,"height":1080,"url":"https://example.com/1080p.mp4"}
+            ]}}""",
+        )
+        assertEquals("https://example.com/1080p.mp4", ClipsApi.extractMp4FromVh(vh1080))
+
+        // Prefer adaptive HLS over low-res (<720p) MP4
+        val vhLowMp4WithHls = json.parseToJsonElement(
+            """{"content":{"streams":[
+                {"stream_type":"mp4","width":640,"height":360,"url":"https://example.com/360p.mp4"},
+                {"stream_type":"hls","url":"https://example.com/master.m3u8"}
+            ]}}""",
+        )
+        assertEquals("https://example.com/master.m3u8", ClipsApi.extractMp4FromVh(vhLowMp4WithHls))
+
         assertTrue(WaveHelpers.stationLikable("genre:rock"))
         assertTrue(WaveHelpers.stationSharable("genre:rock"))
         assertFalse(WaveHelpers.stationLikable(WAVE))

@@ -4047,7 +4047,7 @@ private fun FullscreenClipFrameImage(
         bitmap = frame,
         contentDescription = null,
         contentScale = contentScale,
-        filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
         alpha = alpha,
         modifier = modifier,
     )

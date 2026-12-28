@@ -64,14 +64,25 @@ class ClipsApi(
         internal fun extractMp4FromVh(v: JsonElement): String? {
             val streams = (v.pointer("/content/streams") ?: v.asObj()?.get("streams")).asArr() ?: return null
 
+            fun shortSidePx(s: JsonElement): Long {
+                val h = s.asObj()?.get("height").asLong() ?: 0L
+                val w = s.asObj()?.get("width").asLong() ?: 0L
+                return if (h > 0L && w > 0L) minOf(h, w) else maxOf(h, w)
+            }
+
             fun score(s: JsonElement, idx: Int): Long {
                 val h = s.asObj()?.get("height").asLong() ?: 0L
                 val w = s.asObj()?.get("width").asLong() ?: 0L
                 val br = s.asObj()?.get("bitrate").asLong() ?: 0L
-                val res = maxOf(h, w)
+                val shortSide = shortSidePx(s)
+                val longSide = maxOf(h, w)
                 return when {
-                    res > 0L -> {
-                        val capped = if (res <= 1080L) res * 10_000L else 1080L * 10_000L - (res - 1080L)
+                    shortSide > 0L -> {
+                        val capped = if (shortSide <= 1080L) {
+                            shortSide * 100_000L + longSide.coerceAtMost(9_999L) * 10L
+                        } else {
+                            1080L * 100_000L - (shortSide - 1080L) * 100L
+                        }
                         capped + br.coerceAtMost(9_999L)
                     }
                     br > 0L -> br
@@ -79,8 +90,10 @@ class ClipsApi(
                 }
             }
 
-            fun bestMatch(predicate: (stype: String, url: String) -> Boolean): String? {
-                var best: Pair<Long, String>? = null
+            data class ScoredStream(val score: Long, val shortSide: Long, val url: String)
+
+            fun bestMatch(predicate: (stype: String, url: String) -> Boolean): ScoredStream? {
+                var best: ScoredStream? = null
                 streams.forEachIndexed { idx, s ->
                     val obj = s.asObj()
                     val stype = obj?.get("stream_type").asStr() ?: obj?.get("streamType").asStr() ?: ""
@@ -88,20 +101,25 @@ class ClipsApi(
                     if (isHttpUrl(u) && predicate(stype, u)) {
                         val sc = score(s, idx)
                         val cur = best
-                        if (cur == null || sc >= cur.first) {
-                            best = sc to u
+                        if (cur == null || sc >= cur.score) {
+                            best = ScoredStream(sc, shortSidePx(s), u)
                         }
                     }
                 }
-                return best?.second
+                return best
             }
 
-            return bestMatch { stype, _ -> stype.equals("mp4", ignoreCase = true) }
+            val bestMp4 = bestMatch { stype, _ -> stype.equals("mp4", ignoreCase = true) }
                 ?: bestMatch { _, url -> isMp4Url(url) }
-                ?: bestMatch { stype, url ->
-                    stype.equals("hls", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true)
-                }
-                ?: bestMatch { _, _ -> true }
+            val bestHls = bestMatch { stype, url ->
+                stype.equals("hls", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true)
+            }
+            if (bestMp4 != null && (bestMp4.shortSide == 0L || bestMp4.shortSide >= 720L || bestHls == null)) {
+                return bestMp4.url
+            }
+            return bestHls?.url
+                ?: bestMp4?.url
+                ?: bestMatch { _, _ -> true }?.url
         }
     }
 

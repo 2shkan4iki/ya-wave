@@ -53,15 +53,16 @@ internal class WaveClipVisibility(private val start: () -> AutoCloseable) : Auto
 internal fun resolveDesktopClipDecodeMaxPx(windowWidthPx: Int, windowHeightPx: Int): Int {
     val maxDim = maxOf(windowWidthPx, windowHeightPx)
     return when {
-        maxDim <= 0 -> 960
-        maxDim <= 720 -> 640
-        maxDim <= 1120 -> 720
-        else -> 960
+        maxDim <= 0 -> 1920
+        maxDim <= 720 -> 720
+        maxDim <= 1120 -> 1080
+        maxDim <= 1600 -> 1440
+        else -> 1920
     }
 }
 
 private fun windowPhysicalDecodeMaxPx(window: Window?): Int {
-    if (window == null) return 960
+    if (window == null) return 1920
     val transform = runCatching { window.graphicsConfiguration?.defaultTransform }.getOrNull()
     val scaleX = (transform?.scaleX ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
     val scaleY = (transform?.scaleY ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
@@ -98,10 +99,15 @@ actual fun rememberWaveClipFrame(
                 pendingDecodeMaxPx = windowPhysicalDecodeMaxPx(window)
             }
         }
+        val stateListener = WindowStateListener {
+            pendingDecodeMaxPx = windowPhysicalDecodeMaxPx(window)
+        }
         window.addComponentListener(resizeListener)
+        window.addWindowStateListener(stateListener)
         pendingDecodeMaxPx = windowPhysicalDecodeMaxPx(window)
         onDispose {
             window.removeComponentListener(resizeListener)
+            window.removeWindowStateListener(stateListener)
         }
     }
 
@@ -202,7 +208,7 @@ private fun startClipDecoder(
     val thread = Thread({
         try {
             val ffmpegPath = DesktopMediaTools().ffmpeg() ?: return@Thread
-            val safeMaxDim = maxDimPx.coerceIn(640, 960)
+            val safeMaxDim = maxDimPx.coerceIn(720, 1920)
             val cmd = listOf(
                 ffmpegPath,
                 "-nostdin",
@@ -256,7 +262,7 @@ private fun startClipDecoder(
                         val header = readPpmHeader(input) ?: break
                         val (w, h) = header
                         val rgbLen = w * h * 3
-                        if (rgbLen <= 0 || w > 960 || h > 960) break
+                        if (rgbLen <= 0 || w > 1920 || h > 1920) break
                         if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
                         val rgbaLen = w * h * 4
                         if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)

@@ -1298,7 +1298,7 @@ private fun V2BackdropVideoClipLayer(
                             bitmap = effectiveClipFrame,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Low,
+                            filterQuality = FilterQuality.High,
                             modifier = clipScaleModifier,
                         )
                     }
