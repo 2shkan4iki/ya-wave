@@ -57,7 +57,6 @@ internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): Anim
             easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
         )
         CoverTransitionStyle.Spin -> spring(dampingRatio = 0.52f, stiffness = 480f)
-        CoverTransitionStyle.DeckPeel -> spring(dampingRatio = 0.82f, stiffness = 220f)
         CoverTransitionStyle.CinemaWipe -> tween(
             durationMillis = 460,
             easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
@@ -70,10 +69,6 @@ internal fun trackTextAutoAnimationSpec(style: CoverTransitionStyle): AnimationS
         CoverTransitionStyle.DepthDissolve -> tween(
             durationMillis = 760,
             easing = CubicBezierEasing(0.35f, 0f, 0.2f, 1f),
-        )
-        CoverTransitionStyle.DeckPeel -> tween(
-            durationMillis = 440,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
         )
         CoverTransitionStyle.CinemaWipe -> tween(
             durationMillis = 440,
@@ -155,75 +150,6 @@ internal fun dampBeatCoverScale(
 ): Float {
     if (style != CoverTransitionStyle.DepthDissolve) return beatScale
     return 1f + (beatScale - 1f) * depthDissolveBeatScaleWeight(progress)
-}
-
-internal data class DeckPeelCoverFrame(
-    val incomingOnTop: Boolean,
-    val outgoingTxFraction: Float,
-    val outgoingTyFraction: Float,
-    val outgoingRotationZDeg: Float,
-    val outgoingRotationYDeg: Float,
-    val outgoingScale: Float,
-    val outgoingAlpha: Float,
-    val outgoingScrimAlpha: Float,
-    val outgoingBlurDp: Float,
-    val incomingTxFraction: Float,
-    val incomingTyFraction: Float,
-    val incomingRotationZDeg: Float,
-    val incomingRotationYDeg: Float,
-    val incomingScale: Float,
-    val incomingAlpha: Float,
-    val incomingScrimAlpha: Float,
-    val incomingBlurDp: Float,
-)
-
-internal fun evaluateDeckPeelCoverTransition(
-    progress: Float,
-    direction: MiniPlayerCoverSpinDirection,
-): DeckPeelCoverFrame {
-    val t = progress.coerceIn(0f, 1f)
-    return if (direction == MiniPlayerCoverSpinDirection.Left) {
-        DeckPeelCoverFrame(
-            incomingOnTop = false,
-            outgoingTxFraction = -1.08f * t,
-            outgoingTyFraction = -0.08f * sin(t * PI).toFloat() + 0.06f * t * t,
-            outgoingRotationZDeg = -14f * t,
-            outgoingRotationYDeg = -22f * t,
-            outgoingScale = 1f - 0.06f * t,
-            outgoingAlpha = 1f - ((t - 0.45f) / 0.55f).coerceIn(0f, 1f),
-            outgoingScrimAlpha = 0.12f * t,
-            outgoingBlurDp = 0f,
-            incomingTxFraction = 0f,
-            incomingTyFraction = 0.05f * (1f - t),
-            incomingRotationZDeg = 0f,
-            incomingRotationYDeg = 0f,
-            incomingScale = 0.85f + 0.15f * t,
-            incomingAlpha = 0.35f + 0.65f * t,
-            incomingScrimAlpha = 0.42f * (1f - t),
-            incomingBlurDp = 8f * (1f - t),
-        )
-    } else {
-        val u = 1f - t
-        DeckPeelCoverFrame(
-            incomingOnTop = true,
-            outgoingTxFraction = 0f,
-            outgoingTyFraction = 0.05f * t,
-            outgoingRotationZDeg = 0f,
-            outgoingRotationYDeg = 0f,
-            outgoingScale = 1f - 0.15f * t,
-            outgoingAlpha = 1f - 0.65f * t,
-            outgoingScrimAlpha = 0.42f * t,
-            outgoingBlurDp = 8f * t,
-            incomingTxFraction = -1.08f * u,
-            incomingTyFraction = -0.08f * sin(u * PI).toFloat() + 0.06f * u * u,
-            incomingRotationZDeg = -14f * u,
-            incomingRotationYDeg = -22f * u,
-            incomingScale = 1f - 0.06f * u,
-            incomingAlpha = (t / 0.35f).coerceIn(0f, 1f),
-            incomingScrimAlpha = 0.12f * u,
-            incomingBlurDp = 0f,
-        )
-    }
 }
 
 internal data class CinemaWipeCoverFrame(
@@ -403,23 +329,6 @@ internal fun AnimatedCoverStage(
                 incomingCoverUrl = incomingCoverUrl,
                 size = size,
                 cornerRadius = cornerRadius,
-                requestPx = requestPx,
-                shape = shape,
-                density = density,
-                shadowPx = shadowPx,
-                baseScaleProvider = baseScaleProvider,
-                modifier = modifier,
-                overlayContent = overlayContent,
-            )
-        }
-
-        CoverTransitionStyle.DeckPeel -> {
-            DeckPeelCoverStage(
-                progressProvider = progressProvider,
-                directionProvider = directionProvider,
-                outgoingCoverUrl = outgoingCoverUrl,
-                incomingCoverUrl = incomingCoverUrl,
-                size = size,
                 requestPx = requestPx,
                 shape = shape,
                 density = density,
@@ -781,117 +690,6 @@ private fun SpinCoverStage(
 }
 
 @Composable
-private fun DeckPeelCoverStage(
-    progressProvider: () -> Float,
-    directionProvider: () -> MiniPlayerCoverSpinDirection,
-    outgoingCoverUrl: String?,
-    incomingCoverUrl: String?,
-    size: Dp,
-    requestPx: Int,
-    shape: RoundedCornerShape,
-    density: Float,
-    shadowPx: Float,
-    baseScaleProvider: () -> Float,
-    modifier: Modifier,
-    overlayContent: (@Composable BoxScope.() -> Unit)?,
-) {
-    val incomingOnTop by remember(directionProvider) {
-        derivedStateOf { directionProvider() == MiniPlayerCoverSpinDirection.Right }
-    }
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                val s = baseScaleProvider()
-                scaleX = s
-                scaleY = s
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(if (incomingOnTop) 0f else 1f)
-                .graphicsLayer {
-                    val frame = evaluateDeckPeelCoverTransition(progressProvider(), directionProvider())
-                    translationX = this.size.width * frame.outgoingTxFraction
-                    translationY = this.size.height * frame.outgoingTyFraction
-                    rotationZ = frame.outgoingRotationZDeg
-                    rotationY = frame.outgoingRotationYDeg
-                    scaleX = frame.outgoingScale
-                    scaleY = frame.outgoingScale
-                    alpha = frame.outgoingAlpha
-                    cameraDistance = 10f * density
-                    if (shadowPx > 0f && frame.outgoingAlpha > 0f) {
-                        this.shadowElevation = shadowPx
-                        this.shape = shape
-                        clip = true
-                    }
-                }
-                .clip(shape)
-                .drawWithContent {
-                    drawContent()
-                    val frame = evaluateDeckPeelCoverTransition(progressProvider(), directionProvider())
-                    if (frame.outgoingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.outgoingScrimAlpha))
-                    }
-                },
-        ) {
-            CoverImage(
-                url = outgoingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(if (incomingOnTop) 1f else 0f)
-                .graphicsLayer {
-                    val frame = evaluateDeckPeelCoverTransition(progressProvider(), directionProvider())
-                    translationX = this.size.width * frame.incomingTxFraction
-                    translationY = this.size.height * frame.incomingTyFraction
-                    rotationZ = frame.incomingRotationZDeg
-                    rotationY = frame.incomingRotationYDeg
-                    scaleX = frame.incomingScale
-                    scaleY = frame.incomingScale
-                    alpha = frame.incomingAlpha
-                    cameraDistance = 10f * density
-                    if (shadowPx > 0f && frame.incomingAlpha > 0f) {
-                        this.shadowElevation = shadowPx
-                        this.shape = shape
-                        clip = true
-                    }
-                }
-                .clip(shape)
-                .drawWithContent {
-                    drawContent()
-                    val frame = evaluateDeckPeelCoverTransition(progressProvider(), directionProvider())
-                    if (frame.incomingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.incomingScrimAlpha))
-                    }
-                },
-        ) {
-            CoverImage(
-                url = incomingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-        }
-
-        if (overlayContent != null) {
-            Box(modifier = Modifier.fillMaxSize().zIndex(2f).clip(shape)) {
-                overlayContent()
-            }
-        }
-    }
-}
-
-@Composable
 private fun CinemaWipeCoverStage(
     progressProvider: () -> Float,
     directionProvider: () -> MiniPlayerCoverSpinDirection,
@@ -1240,23 +1038,6 @@ internal fun evaluateTrackTextTransition(
                 incomingTxDp = 0f,
                 incomingTyDp = 6f * k * (1f - t),
                 incomingScale = (1f - scaleDelta) + scaleDelta * t,
-                incomingRotationXDeg = 0f,
-            )
-        }
-
-        CoverTransitionStyle.DeckPeel -> {
-            val outAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0f, 0.56f, t))
-            val inAlpha = if (t <= 0.002f) 0f else smoothstep(0.22f, 0.92f, t)
-            TrackTextTransitionFrame(
-                outgoingAlpha = outAlpha,
-                outgoingTxDp = sign * 28f * k * t,
-                outgoingTyDp = -6f * k * sin(t * PI).toFloat(),
-                outgoingScale = 1f - 0.025f * t,
-                outgoingRotationXDeg = 0f,
-                incomingAlpha = inAlpha,
-                incomingTxDp = 0f,
-                incomingTyDp = 10f * k * (1f - t),
-                incomingScale = 0.96f + 0.04f * t,
                 incomingRotationXDeg = 0f,
             )
         }

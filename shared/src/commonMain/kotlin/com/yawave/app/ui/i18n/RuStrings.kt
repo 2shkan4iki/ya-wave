@@ -576,7 +576,6 @@ object RuStrings : AppStrings {
     override val settingsCoverTransitionStyle: String = "Анимация смены обложки"
     override val settingsCoverTransitionStyleDesc: String = "Стиль 3D-перехода обложки при переключении и перетаскивании трека"
     override val coverTransitionDepthDissolve: String = "Глубина (AutoMix)"
-    override val coverTransitionDeckPeel: String = "Стопка"
     override val coverTransitionCinemaWipe: String = "Кино-параллакс"
     override val coverTransitionCoverFlow: String = "Веер"
     override val coverTransitionSpin: String = "3D-вращение"

@@ -101,48 +101,6 @@ class CoverTransitionEngineTest {
     }
 
     @Test
-    fun deckPeelRestStatesMidpointAndDirectionStacking() {
-        val leftStart = evaluateDeckPeelCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
-        assertFalse(leftStart.incomingOnTop)
-        assertEquals(0f, leftStart.outgoingTxFraction, 0.0001f)
-        assertEquals(1f, leftStart.outgoingScale, 0.0001f)
-        assertEquals(1f, leftStart.outgoingAlpha, 0.0001f)
-        assertEquals(0.85f, leftStart.incomingScale, 0.0001f)
-        assertEquals(0.35f, leftStart.incomingAlpha, 0.0001f)
-        assertEquals(8f, leftStart.incomingBlurDp, 0.0001f)
-
-        val leftMid = evaluateDeckPeelCoverTransition(0.5f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(-0.54f, leftMid.outgoingTxFraction, 0.001f)
-        assertTrue(leftMid.outgoingTyFraction < 0f, "Outgoing card should lift upward on arc at midpoint")
-        assertEquals(-7f, leftMid.outgoingRotationZDeg, 0.001f)
-        assertEquals(-11f, leftMid.outgoingRotationYDeg, 0.001f)
-        assertTrue(leftMid.outgoingAlpha < 1f && leftMid.outgoingAlpha > 0f)
-
-        val leftEnd = evaluateDeckPeelCoverTransition(1f, MiniPlayerCoverSpinDirection.Left)
-        assertEquals(0f, leftEnd.outgoingAlpha, 0.0001f)
-        assertEquals(1f, leftEnd.incomingScale, 0.0001f)
-        assertEquals(1f, leftEnd.incomingAlpha, 0.0001f)
-        assertEquals(0f, leftEnd.incomingScrimAlpha, 0.0001f)
-        assertEquals(0f, leftEnd.incomingBlurDp, 0.0001f)
-
-        val rightStart = evaluateDeckPeelCoverTransition(0f, MiniPlayerCoverSpinDirection.Right)
-        assertTrue(rightStart.incomingOnTop)
-        assertEquals(0f, rightStart.incomingAlpha, 0.0001f)
-        assertEquals(1f, rightStart.outgoingAlpha, 0.0001f)
-        assertEquals(1f, rightStart.outgoingScale, 0.0001f)
-
-        val rightEnd = evaluateDeckPeelCoverTransition(1f, MiniPlayerCoverSpinDirection.Right)
-        assertTrue(rightEnd.incomingOnTop)
-        assertEquals(0f, rightEnd.incomingTxFraction, 0.0001f)
-        assertEquals(0f, rightEnd.incomingTyFraction, 0.0001f)
-        assertEquals(0f, rightEnd.incomingRotationZDeg, 0.0001f)
-        assertEquals(1f, rightEnd.incomingScale, 0.0001f)
-        assertEquals(1f, rightEnd.incomingAlpha, 0.0001f)
-        assertEquals(0.85f, rightEnd.outgoingScale, 0.0001f)
-        assertEquals(8f, rightEnd.outgoingBlurDp, 0.0001f)
-    }
-
-    @Test
     fun cinemaWipeRestStatesMidpointAndSymmetry() {
         val leftStart = evaluateCinemaWipeCoverTransition(0f, MiniPlayerCoverSpinDirection.Left)
         assertEquals(0f, leftStart.frameRotationYDeg, 0.0001f)

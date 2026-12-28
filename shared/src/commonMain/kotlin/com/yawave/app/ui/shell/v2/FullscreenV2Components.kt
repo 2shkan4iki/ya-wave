@@ -975,7 +975,6 @@ private fun V2CoverTransitionStyleRow(
                         rowEntries.forEach { style ->
                             val chipTitle = when (style) {
                                 CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
-                                CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
                                 CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
                                 CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
                                 CoverTransitionStyle.Spin -> strings.coverTransitionSpin

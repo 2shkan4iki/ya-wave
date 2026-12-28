@@ -1435,7 +1435,6 @@ internal fun AppearanceSettingsContent(
                 options = CoverTransitionStyle.entries.map { style ->
                     when (style) {
                         CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
-                        CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
                         CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
                         CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
                         CoverTransitionStyle.Spin -> strings.coverTransitionSpin
