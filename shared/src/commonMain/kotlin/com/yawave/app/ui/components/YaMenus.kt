@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -1870,13 +1872,19 @@ fun WaveTuneDropdown(
         ) {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val scrollState = rememberScrollState()
-            val topBlurFactor by animateFloatAsState(
-                targetValue = if (settingGroups.isNotEmpty() && scrollState.value > 2) 1f else 0f,
+            val showTopBlur by remember(scrollState) {
+                derivedStateOf { scrollState.value > 2 }
+            }
+            val showBottomBlur by remember(scrollState) {
+                derivedStateOf { scrollState.maxValue > 0 && scrollState.value < scrollState.maxValue - 2 }
+            }
+            val topBlurFactorState = animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && showTopBlur) 1f else 0f,
                 animationSpec = tween(durationMillis = 160),
                 label = "waveTuneTopBlur",
             )
-            val bottomBlurFactor by animateFloatAsState(
-                targetValue = if (settingGroups.isNotEmpty() && scrollState.maxValue > 0 && scrollState.value < scrollState.maxValue - 2) 1f else 0f,
+            val bottomBlurFactorState = animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && showBottomBlur) 1f else 0f,
                 animationSpec = tween(durationMillis = 160),
                 label = "waveTuneBottomBlur",
             )
@@ -1921,9 +1929,11 @@ fun WaveTuneDropdown(
                             .progressiveEdgeBlur(
                                 topHeight = 92.dp,
                                 bottomHeight = navBottom + 44.dp,
-                                topMaxRadius = 20.dp * topBlurFactor,
-                                bottomMaxRadius = 20.dp * bottomBlurFactor,
-                                enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                                topMaxRadius = 20.dp,
+                                bottomMaxRadius = 20.dp,
+                                enabled = !lightMode,
+                                topStrengthProvider = { topBlurFactorState.value },
+                                bottomStrengthProvider = { bottomBlurFactorState.value },
                             )
                             .verticalScroll(scrollState)
                             .padding(horizontal = 20.dp),
@@ -2062,25 +2072,24 @@ fun WaveTuneDropdown(
                     )
                 }
 
-                if (bottomBlurFactor > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(navBottom + 42.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.00f to Color.Transparent,
-                                    0.45f to sheetBg.copy(
-                                        alpha = ((if (lightMode) 0.60f else 0.36f) * bottomBlurFactor).coerceIn(0f, 1f),
-                                    ),
-                                    1.00f to sheetBg.copy(
-                                        alpha = ((if (lightMode) 0.92f else 0.72f) * bottomBlurFactor).coerceIn(0f, 1f),
-                                    ),
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(navBottom + 42.dp)
+                        .graphicsLayer { alpha = bottomBlurFactorState.value }
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.45f to sheetBg.copy(
+                                    alpha = if (lightMode) 0.60f else 0.36f,
+                                ),
+                                1.00f to sheetBg.copy(
+                                    alpha = if (lightMode) 0.92f else 0.72f,
                                 ),
                             ),
-                    )
-                }
+                        ),
+                )
             }
         }
         return

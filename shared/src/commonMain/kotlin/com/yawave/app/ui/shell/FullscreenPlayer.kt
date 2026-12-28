@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -203,6 +204,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private data class ProcessedArtwork(
@@ -838,18 +841,22 @@ fun FullscreenPlayer(
         videoUrl = activeClipUrl,
         playing = player.isPlaying && player.fullscreenOpen && !lightMode,
     )
-    if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
-        displayedClipFrame = liveClipFrame
+    LaunchedEffect(liveClipFrame) {
+        if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
+            displayedClipFrame = liveClipFrame
+        }
     }
-    if (nativeClipReady && !hadNativeClipVisual) {
-        hadNativeClipVisual = true
+    LaunchedEffect(nativeClipReady) {
+        if (nativeClipReady && !hadNativeClipVisual) {
+            hadNativeClipVisual = true
+        }
     }
-    val clipFrame = displayedClipFrame
+    val clipFrame = liveClipFrame ?: displayedClipFrame
     val clipPendingOrActive = activeClipUrl != null || isResolvingClip
     val hasClipVisual = !lightMode && playerVideoClips && clipPendingOrActive && (
         clipFrame != null || nativeClipReady || hadNativeClipVisual
     )
-    val clipVisibleAlpha by animateFloatAsState(
+    val clipVisibleAlphaState = animateFloatAsState(
         targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
         animationSpec = if (lightMode) {
             snap()
@@ -861,8 +868,10 @@ fun FullscreenPlayer(
         },
         label = "fullscreenClipVisibleAlpha",
     )
-    LaunchedEffect(activeClipUrl, isResolvingClip, clipVisibleAlpha) {
-        if (activeClipUrl == null && !isResolvingClip && clipVisibleAlpha <= 0.005f) {
+    val clipVisibleAlpha = clipVisibleAlphaState.value
+    LaunchedEffect(activeClipUrl, isResolvingClip) {
+        if (activeClipUrl == null && !isResolvingClip) {
+            snapshotFlow { clipVisibleAlphaState.value }.first { it <= 0.005f }
             displayedClipFrame = null
             nativeClipReady = false
             hadNativeClipVisual = false
@@ -989,34 +998,35 @@ fun FullscreenPlayer(
         }
     }
 
-    LaunchedEffect(mixSyncProgressState.value) {
-        if (currentBackdrop == null || previousBackdrop == null || latestLightMode) {
-            backdropMixSynced = false
-            return@LaunchedEffect
-        }
-        val syncP = mixSyncProgressState.value
-        if (syncP != null) {
-            backdropMixSynced = true
-            backdropCrossfade.snapTo(syncP)
-            if (syncP >= 1f) {
+    LaunchedEffect(track?.id) {
+        snapshotFlow { mixSyncProgressState.value }.collectLatest { syncP ->
+            if (currentBackdrop == null || previousBackdrop == null || latestLightMode) {
                 backdropMixSynced = false
+                return@collectLatest
+            }
+            if (syncP != null) {
+                backdropMixSynced = true
+                backdropCrossfade.snapTo(syncP)
+                if (syncP >= 1f) {
+                    backdropMixSynced = false
+                    previousBackdrop = null
+                }
+            } else if (backdropMixSynced) {
+                backdropMixSynced = false
+                if (backdropCrossfade.value < 0.999f) {
+                    val remainingFraction = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
+                    backdropCrossfade.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = (backdropCrossfadeDurationMs * remainingFraction)
+                                .toInt()
+                                .coerceIn(120, 750),
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
                 previousBackdrop = null
             }
-        } else if (backdropMixSynced) {
-            backdropMixSynced = false
-            if (backdropCrossfade.value < 0.999f) {
-                val remainingFraction = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
-                backdropCrossfade.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = (backdropCrossfadeDurationMs * remainingFraction)
-                            .toInt()
-                            .coerceIn(120, 750),
-                        easing = FastOutSlowInEasing,
-                    ),
-                )
-            }
-            previousBackdrop = null
         }
     }
 
@@ -2489,27 +2499,28 @@ private fun DesktopPoster(
         }
     }
 
-    LaunchedEffect(mixSyncProgressState.value) {
-        val syncP = mixSyncProgressState.value
-        if (syncP != null) {
-            if (isMixDrivenSpin && !coverSpinController.isInteracting) {
-                posterSpinAnim.snapTo(syncP)
-                if (syncP >= 1f) {
-                    isMixDrivenSpin = false
-                    outgoingCover = incomingCover
+    LaunchedEffect(track?.id) {
+        snapshotFlow { mixSyncProgressState.value }.collectLatest { syncP ->
+            if (syncP != null) {
+                if (isMixDrivenSpin && !coverSpinController.isInteracting) {
+                    posterSpinAnim.snapTo(syncP)
+                    if (syncP >= 1f) {
+                        isMixDrivenSpin = false
+                        outgoingCover = incomingCover
+                    }
                 }
+            } else if (isMixDrivenSpin) {
+                isMixDrivenSpin = false
+                if (posterSpinAnim.value < 0.999f) {
+                    posterSpinAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+                    )
+                } else {
+                    posterSpinAnim.snapTo(1f)
+                }
+                outgoingCover = incomingCover
             }
-        } else if (isMixDrivenSpin) {
-            isMixDrivenSpin = false
-            if (posterSpinAnim.value < 0.999f) {
-                posterSpinAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
-                )
-            } else {
-                posterSpinAnim.snapTo(1f)
-            }
-            outgoingCover = incomingCover
         }
     }
 

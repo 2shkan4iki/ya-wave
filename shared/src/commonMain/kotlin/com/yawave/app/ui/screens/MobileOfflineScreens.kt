@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
@@ -263,7 +265,7 @@ private fun MobileOfflineHubScreen(
 
     val lightMode = LocalLightMode.current
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val (topBlurFactor, bottomBlurFactor) = rememberOfflineBlurFactors(listState)
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
     val desktopHeaderHeight = 74.dp
 
     Box(
@@ -278,9 +280,11 @@ private fun MobileOfflineHubScreen(
                 .progressiveEdgeBlur(
                     topHeight = desktopHeaderHeight + 20.dp,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay else desktopHeaderHeight + 4.dp,
@@ -534,7 +538,7 @@ private fun MobileOfflineHubScreen(
                 onSearchQueryChange = { searchQuery = it },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offlineDesktopHeaderVeil(topBlurFactor, lightMode, baseBg)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
                     .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
                 trailingAction = if (state.downloadedTracks.isNotEmpty()) {
                     {
@@ -550,7 +554,7 @@ private fun MobileOfflineHubScreen(
                 },
             )
             OfflineDesktopBottomVeil(
-                bottomBlurFactor = bottomBlurFactor,
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
                 lightMode = lightMode,
                 baseBg = baseBg,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -788,7 +792,7 @@ private fun MobileOfflineTracksScreen(
     val visibleTracks = rememberSloplessFilteredTracks(displayedTracks)
     val lightMode = LocalLightMode.current
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val (topBlurFactor, bottomBlurFactor) = rememberOfflineBlurFactors(listState)
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
     val desktopHeaderHeight = 122.dp
 
     Box(
@@ -803,9 +807,11 @@ private fun MobileOfflineTracksScreen(
                 .progressiveEdgeBlur(
                     topHeight = desktopHeaderHeight + 20.dp,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
@@ -878,7 +884,7 @@ private fun MobileOfflineTracksScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .offlineDesktopHeaderVeil(topBlurFactor, lightMode, baseBg)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
                     .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
             ) {
                 DesktopOfflineHeader(
@@ -909,7 +915,7 @@ private fun MobileOfflineTracksScreen(
                 )
             }
             OfflineDesktopBottomVeil(
-                bottomBlurFactor = bottomBlurFactor,
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
                 lightMode = lightMode,
                 baseBg = baseBg,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -975,7 +981,7 @@ private fun MobileOfflinePlaylistsScreen(
     val listState = rememberRestorableLazyListState("offline_playlists")
     val lightMode = LocalLightMode.current
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val (topBlurFactor, bottomBlurFactor) = rememberOfflineBlurFactors(listState)
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
     val desktopHeaderHeight = 122.dp
 
     Box(
@@ -990,9 +996,11 @@ private fun MobileOfflinePlaylistsScreen(
                 .progressiveEdgeBlur(
                     topHeight = desktopHeaderHeight + 20.dp,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
@@ -1051,7 +1059,7 @@ private fun MobileOfflinePlaylistsScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .offlineDesktopHeaderVeil(topBlurFactor, lightMode, baseBg)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
                     .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
             ) {
                 DesktopOfflineHeader(
@@ -1080,7 +1088,7 @@ private fun MobileOfflinePlaylistsScreen(
                 )
             }
             OfflineDesktopBottomVeil(
-                bottomBlurFactor = bottomBlurFactor,
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
                 lightMode = lightMode,
                 baseBg = baseBg,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -1166,7 +1174,7 @@ private fun MobileOfflineAlbumsScreen(
 
     val lightMode = LocalLightMode.current
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val (topBlurFactor, bottomBlurFactor) = rememberOfflineBlurFactors(listState)
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
     val desktopHeaderHeight = 74.dp
 
     Box(
@@ -1181,9 +1189,11 @@ private fun MobileOfflineAlbumsScreen(
                 .progressiveEdgeBlur(
                     topHeight = desktopHeaderHeight + 20.dp,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay else desktopHeaderHeight + 4.dp,
@@ -1244,7 +1254,7 @@ private fun MobileOfflineAlbumsScreen(
                 onSearchQueryChange = { searchQuery = it },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offlineDesktopHeaderVeil(topBlurFactor, lightMode, baseBg)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
                     .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
                 trailingAction = {
                     OfflineSortButton(
@@ -1261,7 +1271,7 @@ private fun MobileOfflineAlbumsScreen(
                 },
             )
             OfflineDesktopBottomVeil(
-                bottomBlurFactor = bottomBlurFactor,
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
                 lightMode = lightMode,
                 baseBg = baseBg,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -1333,7 +1343,7 @@ private fun MobileOfflineArtistsScreen(
     val listState = rememberRestorableLazyListState("offline_artists")
     val lightMode = LocalLightMode.current
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val (topBlurFactor, bottomBlurFactor) = rememberOfflineBlurFactors(listState)
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
     val desktopHeaderHeight = 74.dp
 
     Box(
@@ -1348,9 +1358,11 @@ private fun MobileOfflineArtistsScreen(
                 .progressiveEdgeBlur(
                     topHeight = desktopHeaderHeight + 20.dp,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
@@ -1398,7 +1410,7 @@ private fun MobileOfflineArtistsScreen(
                 onSearchQueryChange = { searchQuery = it },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offlineDesktopHeaderVeil(topBlurFactor, lightMode, baseBg)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
                     .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
                 trailingAction = {
                     OfflineSortButton(
@@ -1411,7 +1423,7 @@ private fun MobileOfflineArtistsScreen(
                 },
             )
             OfflineDesktopBottomVeil(
-                bottomBlurFactor = bottomBlurFactor,
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
                 lightMode = lightMode,
                 baseBg = baseBg,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -1421,10 +1433,10 @@ private fun MobileOfflineArtistsScreen(
 }
 
 @Composable
-private fun rememberOfflineBlurFactors(listState: LazyListState): Pair<Float, Float> {
+private fun rememberOfflineBlurFactors(listState: LazyListState): Pair<State<Float>, State<Float>> {
     val density = LocalDensity.current
     val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
-    val topBlurFactor by remember(listState, topBlurFadePx) {
+    val topBlurFactorState = remember(listState, topBlurFadePx) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) {
                 1f
@@ -1436,19 +1448,20 @@ private fun rememberOfflineBlurFactors(listState: LazyListState): Pair<Float, Fl
     val canScrollForward by remember(listState) {
         derivedStateOf { listState.canScrollForward }
     }
-    val bottomBlurFactor by animateFloatAsState(
+    val bottomBlurFactorState = animateFloatAsState(
         targetValue = if (canScrollForward) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "offlineBottomBlurFactor",
     )
-    return topBlurFactor to bottomBlurFactor
+    return topBlurFactorState to bottomBlurFactorState
 }
 
 private fun Modifier.offlineDesktopHeaderVeil(
-    topBlurFactor: Float,
+    topBlurFactorProvider: () -> Float,
     lightMode: Boolean,
     baseBg: Color,
 ): Modifier = drawBehind {
+    val topBlurFactor = topBlurFactorProvider()
     if (topBlurFactor > 0.005f) {
         val extraBottomPx = 18.dp.toPx()
         val veilHeight = size.height + extraBottomPx
@@ -1479,24 +1492,23 @@ private fun Modifier.offlineDesktopHeaderVeil(
 
 @Composable
 private fun OfflineDesktopBottomVeil(
-    bottomBlurFactor: Float,
+    bottomBlurFactorProvider: () -> Float,
     lightMode: Boolean,
     baseBg: Color,
     modifier: Modifier = Modifier,
 ) {
-    if (bottomBlurFactor > 0.005f) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
-                    ),
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .graphicsLayer { alpha = bottomBlurFactorProvider() }
+            .background(
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    1.00f to baseBg.copy(alpha = if (lightMode) 0.72f else 0.34f),
                 ),
-        )
-    }
+            ),
+    )
 }
 
 @Composable

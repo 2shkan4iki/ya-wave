@@ -34,12 +34,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -76,6 +76,7 @@ import com.yawave.app.ui.wave.rememberWaveClipFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * Top-level Fullscreen Player V2 ("YaWave Studio") entry point.
@@ -156,10 +157,8 @@ fun FullscreenPlayerV2(
     val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 1000)
     val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 1000)
 
-    val trackProfiles by trackProfilesFlow.collectAsState()
-    val audioProfile = remember(track?.id, trackProfiles) {
-        track?.id?.let { trackProfiles[it] }
-    }
+    @Suppress("UNUSED_EXPRESSION")
+    trackProfilesFlow
 
     val coverSwipeController = rememberInteractiveTrackSwipeController(track?.id)
     var swipeCommittedCoverUrl by remember { mutableStateOf<String?>(null) }
@@ -251,18 +250,23 @@ fun FullscreenPlayerV2(
         videoUrl = activeClipUrl,
         playing = player.isPlaying && player.fullscreenOpen && !lightMode,
     )
-    if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
-        displayedClipFrame = liveClipFrame
+    LaunchedEffect(liveClipFrame) {
+        if (liveClipFrame != null && displayedClipFrame !== liveClipFrame) {
+            displayedClipFrame = liveClipFrame
+        }
     }
+    val effectiveClipFrame = liveClipFrame ?: displayedClipFrame
     val nativeClipReady = activeClipUrl != null && nativeReadyClipUrl == activeClipUrl
-    if (nativeClipReady && !hadNativeClipVisual) {
-        hadNativeClipVisual = true
+    LaunchedEffect(nativeClipReady) {
+        if (nativeClipReady && !hadNativeClipVisual) {
+            hadNativeClipVisual = true
+        }
     }
     val clipPendingOrActive = activeClipUrl != null || isResolvingClip
     val hasClipVisual = !lightMode && playerVideoClips && clipPendingOrActive && (
-        displayedClipFrame != null || nativeClipReady || hadNativeClipVisual
+        effectiveClipFrame != null || nativeClipReady || hadNativeClipVisual
     )
-    val clipVisibleAlpha by animateFloatAsState(
+    val clipVisibleAlphaState = animateFloatAsState(
         targetValue = if (hasClipVisual && player.isPlaying) 1f else 0f,
         animationSpec = if (lightMode) {
             snap()
@@ -274,8 +278,10 @@ fun FullscreenPlayerV2(
         },
         label = "v2ClipVisibleAlpha",
     )
-    LaunchedEffect(activeClipUrl, isResolvingClip, clipVisibleAlpha) {
-        if (activeClipUrl == null && !isResolvingClip && clipVisibleAlpha <= 0.005f) {
+    val clipVisibleAlpha = clipVisibleAlphaState.value
+    LaunchedEffect(activeClipUrl, isResolvingClip) {
+        if (activeClipUrl == null && !isResolvingClip) {
+            snapshotFlow { clipVisibleAlphaState.value }.first { it <= 0.005f }
             displayedClipFrame = null
             nativeReadyClipUrl = null
             hadNativeClipVisual = false
@@ -289,8 +295,9 @@ fun FullscreenPlayerV2(
         sharpnessPercent = pulseSharpness,
         targetFps = waveFps,
     )
+    val auraClockActive = !lightMode && (settings.stageStyle == FullscreenV2StageStyle.FluidGlass || beatActive)
     val auraTimeState = rememberAuraClockState(
-        active = !lightMode,
+        active = auraClockActive,
         targetFps = waveFps,
         isPlaying = player.isPlaying,
     )
@@ -359,7 +366,7 @@ fun FullscreenPlayerV2(
             auraClockProvider = { auraTimeState.value },
             trackRgbColor = track?.color,
             videoClipUrl = activeClipUrl,
-            clipFrame = displayedClipFrame,
+            clipFrame = effectiveClipFrame,
             clipVisibleAlpha = clipVisibleAlpha,
             onNativeClipReadyChanged = { ready ->
                 nativeReadyClipUrl = when {
@@ -388,7 +395,7 @@ fun FullscreenPlayerV2(
                 player = player,
                 settings = settings,
                 artworkState = artworkState,
-                audioProfile = audioProfile,
+                audioProfile = null,
                 activeMixVisual = activeMixVisual,
                 mixTransitionAnimation = mixTransitionAnimation && !lightMode,
                 beatPulseEnabled = beatActive,
@@ -446,7 +453,7 @@ fun FullscreenPlayerV2(
                 player = player,
                 settings = settings,
                 artworkState = artworkState,
-                audioProfile = audioProfile,
+                audioProfile = null,
                 activeMixVisual = activeMixVisual,
                 mixTransitionAnimation = mixTransitionAnimation && !lightMode,
                 coverShake = coverShake,

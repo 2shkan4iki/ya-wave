@@ -778,21 +778,14 @@ internal fun V2BackdropLayer(
 
         // 2. Cinematic Full-Bleed Cover Layer (no infinite Ken Burns; crisp cover crossfade + legibility scrims)
         if (cinematicWeight > 0.005f) {
-            val cinematicLyricsBlurDp = if (!lightMode && adaptiveLyricsDimAlpha > 0.02f) {
-                (12f * (adaptiveLyricsDimAlpha / 0.44f).coerceIn(0f, 1f)).dp
+            val cinematicLyricsBlurAlpha = if (!lightMode && adaptiveLyricsDimAlpha > 0.02f) {
+                (adaptiveLyricsDimAlpha / 0.44f).coerceIn(0f, 1f)
             } else {
-                0.dp
+                0f
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (cinematicLyricsBlurDp > 0.25.dp) {
-                            Modifier.blur(cinematicLyricsBlurDp)
-                        } else {
-                            Modifier
-                        },
-                    )
                     .graphicsLayer { alpha = cinematicWeight },
             ) {
                 val showCinematicPrev by remember(coverSwipeController, currentTrackId, prevTrackCoverUrl) {
@@ -1088,35 +1081,62 @@ internal fun V2BackdropLayer(
                         }
                     }
                 }
+                val cinematicBlurHero = artworkState.heroBitmap
+                if (cinematicLyricsBlurAlpha > 0.01f && cinematicBlurHero != null) {
+                    Image(
+                        bitmap = cinematicBlurHero,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(12.dp)
+                            .graphicsLayer { alpha = cinematicLyricsBlurAlpha },
+                    )
+                }
             }
         }
 
         // 3. Live Video Clip Layer (frosted under FluidGlass overlay; crisp under Cinematic scrim)
         if (videoClipActive) {
             val clipScale = 1f + 0.08f * fluidAlpha
-            val clipFrameModifier = Modifier
-                .fillMaxSize()
-                .let { if (fluidAlpha > 0.01f) it.blur((28f * fluidAlpha).dp) else it }
-                .graphicsLayer {
-                    scaleX = clipScale
-                    scaleY = clipScale
-                }
-            val clipSurfaceModifier = Modifier
+            val clipScaleModifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = clipScale
                     scaleY = clipScale
                 }
+            val clipSurfaceModifier = clipScaleModifier
             if (clipFrame != null) {
                 if (clipVisibleAlpha > 0.005f) {
-                    Image(
-                        bitmap = clipFrame,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.High,
-                        alpha = clipVisibleAlpha,
-                        modifier = clipFrameModifier,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = clipVisibleAlpha },
+                    ) {
+                        if (fluidAlpha < 0.995f) {
+                            Image(
+                                bitmap = clipFrame,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = clipScaleModifier,
+                            )
+                        }
+                        if (fluidAlpha > 0.005f) {
+                            Image(
+                                bitmap = clipFrame,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = clipScaleModifier
+                                    .blur(28.dp)
+                                    .graphicsLayer {
+                                        alpha = if (fluidAlpha >= 0.995f) 1f else fluidAlpha
+                                    },
+                            )
+                        }
+                    }
                 }
             } else if (!videoClipUrl.isNullOrBlank()) {
                 WaveClipVideoSurface(

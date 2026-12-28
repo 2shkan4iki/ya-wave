@@ -56,6 +56,8 @@ expect fun Modifier.progressiveEdgeBlur(
     bottomHeightPx: Float = 0f,
     topMaxRadiusPx: Float = 0f,
     bottomMaxRadiusPx: Float = 0f,
+    topStrengthProvider: (() -> Float)? = null,
+    bottomStrengthProvider: (() -> Float)? = null,
 ): Modifier
 
 @Composable
@@ -65,6 +67,8 @@ fun Modifier.progressiveEdgeBlur(
     topMaxRadius: Dp = 20.dp,
     bottomMaxRadius: Dp = 20.dp,
     enabled: Boolean = true,
+    topStrengthProvider: (() -> Float)? = null,
+    bottomStrengthProvider: (() -> Float)? = null,
 ): Modifier {
     if (!enabled || LocalLightMode.current || LocalProgressiveBlurDisabled.current) return this
     val density = LocalDensity.current
@@ -80,5 +84,7 @@ fun Modifier.progressiveEdgeBlur(
         bottomHeightPx = if (hasBottom) bottomHeightPx else 0f,
         topMaxRadiusPx = if (hasTop) topMaxRadiusPx else 0f,
         bottomMaxRadiusPx = if (hasBottom) bottomMaxRadiusPx else 0f,
+        topStrengthProvider = if (hasTop) topStrengthProvider else null,
+        bottomStrengthProvider = if (hasBottom) bottomStrengthProvider else null,
     )
 }

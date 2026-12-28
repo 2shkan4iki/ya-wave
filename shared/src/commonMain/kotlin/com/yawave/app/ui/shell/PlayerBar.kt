@@ -140,6 +140,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 internal const val SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC = 0.5f
@@ -476,27 +477,28 @@ fun DesktopPlayerBar(
             desktopBarCoverSpinAnim.snapTo(1f)
         }
     }
-    LaunchedEffect(mixSyncProgressState.value) {
-        val syncP = mixSyncProgressState.value
-        if (syncP != null) {
-            if (isDesktopBarMixDrivenSpin && !coverSpinController.isInteracting) {
-                desktopBarCoverSpinAnim.snapTo(syncP)
-                if (syncP >= 1f) {
-                    isDesktopBarMixDrivenSpin = false
-                    desktopBarOutgoingCover = desktopBarIncomingCover
+    LaunchedEffect(track?.id) {
+        snapshotFlow { mixSyncProgressState.value }.collectLatest { syncP ->
+            if (syncP != null) {
+                if (isDesktopBarMixDrivenSpin && !coverSpinController.isInteracting) {
+                    desktopBarCoverSpinAnim.snapTo(syncP)
+                    if (syncP >= 1f) {
+                        isDesktopBarMixDrivenSpin = false
+                        desktopBarOutgoingCover = desktopBarIncomingCover
+                    }
                 }
+            } else if (isDesktopBarMixDrivenSpin) {
+                isDesktopBarMixDrivenSpin = false
+                if (desktopBarCoverSpinAnim.value < 0.999f) {
+                    desktopBarCoverSpinAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+                    )
+                } else {
+                    desktopBarCoverSpinAnim.snapTo(1f)
+                }
+                desktopBarOutgoingCover = desktopBarIncomingCover
             }
-        } else if (isDesktopBarMixDrivenSpin) {
-            isDesktopBarMixDrivenSpin = false
-            if (desktopBarCoverSpinAnim.value < 0.999f) {
-                desktopBarCoverSpinAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
-                )
-            } else {
-                desktopBarCoverSpinAnim.snapTo(1f)
-            }
-            desktopBarOutgoingCover = desktopBarIncomingCover
         }
     }
     LaunchedEffect(track?.id, track?.cover) {

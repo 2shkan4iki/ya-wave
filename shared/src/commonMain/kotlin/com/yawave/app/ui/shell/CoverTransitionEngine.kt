@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -949,54 +951,67 @@ private fun CinemaWipeCoverStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithContent {
-                    val dir = directionProvider()
-                    val frame = evaluateCinemaWipeCoverTransition(progressProvider(), dir)
-                    if (frame.wipeFraction >= 0.999f) {
-                        this@drawWithContent.drawContent()
-                        return@drawWithContent
-                    }
+                .drawWithCache {
                     val w = this.size.width
                     val h = this.size.height
-                    val left = if (dir == MiniPlayerCoverSpinDirection.Left) w * (1f - frame.wipeFraction) else 0f
-                    val right = if (dir == MiniPlayerCoverSpinDirection.Left) w else w * frame.wipeFraction
-                    if (right - left > 0.5f) {
-                        clipRect(left = left, top = 0f, right = right, bottom = h) {
-                            this@drawWithContent.drawContent()
+                    val halfBand = (w * 0.07f).coerceIn(6f, 36f)
+                    val glowWidth = halfBand * 0.55f
+                    val shadowBrushLeft = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)),
+                        startX = 0f,
+                        endX = halfBand,
+                    )
+                    val shadowBrushRight = Brush.horizontalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent),
+                        startX = 0f,
+                        endX = halfBand,
+                    )
+                    val glowBrushLeft = Brush.horizontalGradient(
+                        colors = listOf(Color.White, Color.Transparent),
+                        startX = 0f,
+                        endX = glowWidth,
+                    )
+                    val glowBrushRight = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Color.White),
+                        startX = 0f,
+                        endX = glowWidth,
+                    )
+                    onDrawWithContent {
+                        val dir = directionProvider()
+                        val frame = evaluateCinemaWipeCoverTransition(progressProvider(), dir)
+                        if (frame.wipeFraction >= 0.999f) {
+                            drawContent()
+                            return@onDrawWithContent
                         }
-                    }
-                    if (frame.edgeGlowAlpha > 0.002f && w > 1f) {
-                        val seamX = if (dir == MiniPlayerCoverSpinDirection.Left) left else right
-                        val halfBand = (w * 0.07f).coerceIn(6f, 36f)
-                        val shadowStart = if (dir == MiniPlayerCoverSpinDirection.Left) seamX - halfBand else seamX
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = if (dir == MiniPlayerCoverSpinDirection.Left) {
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = frame.edgeGlowAlpha * 0.7f))
-                                } else {
-                                    listOf(Color.Black.copy(alpha = frame.edgeGlowAlpha * 0.7f), Color.Transparent)
-                                },
-                                startX = shadowStart,
-                                endX = shadowStart + halfBand,
-                            ),
-                            topLeft = Offset(shadowStart, 0f),
-                            size = Size(halfBand, h),
-                        )
-                        val glowStart = if (dir == MiniPlayerCoverSpinDirection.Left) seamX else seamX - halfBand * 0.55f
-                        val glowWidth = halfBand * 0.55f
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = if (dir == MiniPlayerCoverSpinDirection.Left) {
-                                    listOf(Color.White.copy(alpha = frame.edgeGlowAlpha), Color.Transparent)
-                                } else {
-                                    listOf(Color.Transparent, Color.White.copy(alpha = frame.edgeGlowAlpha))
-                                },
-                                startX = glowStart,
-                                endX = glowStart + glowWidth,
-                            ),
-                            topLeft = Offset(glowStart, 0f),
-                            size = Size(glowWidth, h),
-                        )
+                        val left = if (dir == MiniPlayerCoverSpinDirection.Left) w * (1f - frame.wipeFraction) else 0f
+                        val right = if (dir == MiniPlayerCoverSpinDirection.Left) w else w * frame.wipeFraction
+                        if (right - left > 0.5f) {
+                            clipRect(left = left, top = 0f, right = right, bottom = h) {
+                                this@onDrawWithContent.drawContent()
+                            }
+                        }
+                        if (frame.edgeGlowAlpha > 0.002f && w > 1f) {
+                            val isLeft = dir == MiniPlayerCoverSpinDirection.Left
+                            val seamX = if (isLeft) left else right
+                            val shadowStart = if (isLeft) seamX - halfBand else seamX
+                            translate(left = shadowStart) {
+                                drawRect(
+                                    brush = if (isLeft) shadowBrushLeft else shadowBrushRight,
+                                    topLeft = Offset.Zero,
+                                    size = Size(halfBand, h),
+                                    alpha = frame.edgeGlowAlpha,
+                                )
+                            }
+                            val glowStart = if (isLeft) seamX else seamX - glowWidth
+                            translate(left = glowStart) {
+                                drawRect(
+                                    brush = if (isLeft) glowBrushLeft else glowBrushRight,
+                                    topLeft = Offset.Zero,
+                                    size = Size(glowWidth, h),
+                                    alpha = frame.edgeGlowAlpha,
+                                )
+                            }
+                        }
                     }
                 },
         ) {

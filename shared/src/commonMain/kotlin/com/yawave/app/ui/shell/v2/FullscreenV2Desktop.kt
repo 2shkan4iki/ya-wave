@@ -1665,9 +1665,9 @@ private fun V2DesktopSeekBarSlot(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val positionSec by positionSecFlow.collectAsState()
+    val positionSecState = positionSecFlow.collectAsState()
     V2WaveformSeekBar(
-        positionSec = positionSec,
+        positionSec = 0f,
         durationSec = durationSec,
         audioProfile = audioProfile,
         trackId = trackId,
@@ -1678,6 +1678,7 @@ private fun V2DesktopSeekBarSlot(
         onSeek = onSeek,
         barCount = 72,
         isDarkStage = isDarkStage,
+        positionSecProvider = { positionSecState.value },
         modifier = modifier,
     )
 }

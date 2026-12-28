@@ -428,14 +428,14 @@ fun createYaWaveImageLoader(
     .memoryCache {
         val proportional = MemoryCache.Builder()
             .maxSizePercent(context, 0.05)
-            .weakReferencesEnabled(false)
+            .weakReferencesEnabled(true)
             .build()
         if (proportional.maxSize <= MAX_IMAGE_MEMORY_CACHE_BYTES) {
             proportional
         } else {
             MemoryCache.Builder()
                 .maxSizeBytes(MAX_IMAGE_MEMORY_CACHE_BYTES)
-                .weakReferencesEnabled(false)
+                .weakReferencesEnabled(true)
                 .build()
         }
     }

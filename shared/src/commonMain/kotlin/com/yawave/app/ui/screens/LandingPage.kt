@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
@@ -135,7 +136,7 @@ fun LandingPage(
     val density = LocalDensity.current
     val lightMode = LocalLightMode.current
     val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
-    val topBlurFactor by remember(listState, topBlurFadePx) {
+    val topBlurFactorState = remember(listState, topBlurFadePx) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) {
                 1f
@@ -147,7 +148,7 @@ fun LandingPage(
     val canScrollForward by remember(listState) {
         derivedStateOf { listState.canScrollForward }
     }
-    val bottomBlurFactor by animateFloatAsState(
+    val bottomBlurFactorState = animateFloatAsState(
         targetValue = if (canScrollForward) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "landingBottomBlurFactor",
@@ -167,9 +168,11 @@ fun LandingPage(
                 .progressiveEdgeBlur(
                     topHeight = desktopBlurTopHeight,
                     bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp * topBlurFactor,
-                    bottomMaxRadius = 18.dp * bottomBlurFactor,
-                    enabled = !narrow && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
             contentPadding = PaddingValues(
                 top = if (narrow) topOverlay + 12.dp else desktopHeaderBaseHeight + 8.dp,
@@ -319,6 +322,7 @@ fun LandingPage(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .drawBehind {
+                        val topBlurFactor = topBlurFactorState.value
                         if (topBlurFactor > 0.005f) {
                             val extraBottomPx = 18.dp.toPx()
                             val veilHeight = size.height + extraBottomPx
@@ -374,20 +378,19 @@ fun LandingPage(
                     }
                 }
             }
-            if (bottomBlurFactor > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Transparent,
-                                1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
-                            ),
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .graphicsLayer { alpha = bottomBlurFactorState.value }
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            1.00f to baseBg.copy(alpha = if (lightMode) 0.72f else 0.34f),
                         ),
-                )
-            }
+                    ),
+            )
         } else if (skeleton != null && hasMultipleTabs) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showTopScrollScrim,

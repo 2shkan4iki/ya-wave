@@ -36,6 +36,12 @@ private class ProgressiveEdgeBlurCache(
     private var cachedBottomHeightPx: Int = -1
     private var cachedTopRadiusHalfPx: Int = -1
     private var cachedBottomRadiusHalfPx: Int = -1
+    private var cachedTopStrengthStep: Int = -1
+    private var cachedBottomStrengthStep: Int = -1
+    private var cachedBlurRadiusHalfPx: Int = -1
+    private var cachedBlurLow: ImageFilter? = null
+    private var cachedBlurMid: ImageFilter? = null
+    private var cachedBlurHigh: ImageFilter? = null
     private var cachedRenderEffect: RenderEffect? = null
 
     fun resolve(
@@ -45,6 +51,8 @@ private class ProgressiveEdgeBlurCache(
         bottomHeightPx: Float,
         topMaxRadiusPx: Float,
         bottomMaxRadiusPx: Float,
+        topStrengthFactor: Float,
+        bottomStrengthFactor: Float,
     ): RenderEffect? {
         if (closed) return null
         if (
@@ -54,10 +62,12 @@ private class ProgressiveEdgeBlurCache(
             !bottomHeightPx.isFinite() ||
             !topMaxRadiusPx.isFinite() ||
             !bottomMaxRadiusPx.isFinite() ||
+            !topStrengthFactor.isFinite() ||
+            !bottomStrengthFactor.isFinite() ||
             width <= 0f ||
             height <= 0f
         ) {
-            clear()
+            clearEffect()
             return null
         }
 
@@ -67,7 +77,13 @@ private class ProgressiveEdgeBlurCache(
         val effBottomRadius = if (effBottomHeight > 0f) bottomMaxRadiusPx else 0f
         val maxRadius = max(effTopRadius, effBottomRadius)
         if (maxRadius <= 0.5f) {
-            clear()
+            clearEffect()
+            return null
+        }
+
+        val topStrength = if (effTopHeight > 0f) ((effTopRadius / maxRadius) * topStrengthFactor.coerceIn(0f, 1f)).coerceIn(0f, 1f) else 0f
+        val bottomStrength = if (effBottomHeight > 0f) ((effBottomRadius / maxRadius) * bottomStrengthFactor.coerceIn(0f, 1f)).coerceIn(0f, 1f) else 0f
+        if (topStrength <= 0.005f && bottomStrength <= 0.005f) {
             return null
         }
 
@@ -77,6 +93,9 @@ private class ProgressiveEdgeBlurCache(
         val qBottomHeight = effBottomHeight.roundToInt()
         val qTopRadiusHalf = (effTopRadius * 2f).roundToInt()
         val qBottomRadiusHalf = (effBottomRadius * 2f).roundToInt()
+        val qTopStrengthStep = (topStrength * 32f).roundToInt().coerceIn(0, 32)
+        val qBottomStrengthStep = (bottomStrength * 32f).roundToInt().coerceIn(0, 32)
+        val maxRadiusHalfPx = max(qTopRadiusHalf, qBottomRadiusHalf).coerceAtLeast(2)
 
         if (
             cachedRenderEffect != null &&
@@ -85,43 +104,42 @@ private class ProgressiveEdgeBlurCache(
             cachedTopHeightPx == qTopHeight &&
             cachedBottomHeightPx == qBottomHeight &&
             cachedTopRadiusHalfPx == qTopRadiusHalf &&
-            cachedBottomRadiusHalfPx == qBottomRadiusHalf
+            cachedBottomRadiusHalfPx == qBottomRadiusHalf &&
+            cachedTopStrengthStep == qTopStrengthStep &&
+            cachedBottomStrengthStep == qBottomStrengthStep
         ) {
             return cachedRenderEffect
         }
 
-        val qTopRadius = qTopRadiusHalf / 2f
-        val qBottomRadius = qBottomRadiusHalf / 2f
-        val qMaxRadius = max(qTopRadius, qBottomRadius).coerceAtLeast(0.5f)
-        val maxSigma = (qMaxRadius * 0.55f).coerceAtLeast(0.5f)
-        val sigmaLow = (maxSigma * 0.22f).coerceAtLeast(0.3f)
-        val sigmaMid = (maxSigma * 0.52f).coerceAtLeast(0.5f)
-        val topStrength = if (qTopHeight > 0) (qTopRadius / qMaxRadius).coerceIn(0f, 1f) else 0f
-        val bottomStrength = if (qBottomHeight > 0) (qBottomRadius / qMaxRadius).coerceIn(0f, 1f) else 0f
-
         val next = runCatching {
-            val blurLow = ImageFilter.makeBlur(sigmaLow, sigmaLow, FilterTileMode.CLAMP, null, null)
-            val blurMid = ImageFilter.makeBlur(sigmaMid, sigmaMid, FilterTileMode.CLAMP, null, null)
-            val blurHigh = ImageFilter.makeBlur(maxSigma, maxSigma, FilterTileMode.CLAMP, null, null)
-            try {
-                builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
-                builder.uniform("topHeight", qTopHeight.toFloat())
-                builder.uniform("bottomHeight", qBottomHeight.toFloat())
-                builder.uniform("topStrength", topStrength)
-                builder.uniform("bottomStrength", bottomStrength)
-
-                ImageFilter
-                    .makeRuntimeShader(
-                        runtimeShaderBuilder = builder,
-                        shaderNames = EDGE_BLUR_SHADER_NAMES,
-                        inputs = arrayOf(null, blurLow, blurMid, blurHigh),
-                    )
-                    .asComposeRenderEffect()
-            } finally {
-                blurLow.close()
-                blurMid.close()
-                blurHigh.close()
+            if (cachedBlurRadiusHalfPx != maxRadiusHalfPx || cachedBlurLow == null || cachedBlurMid == null || cachedBlurHigh == null) {
+                clearBlurFilters()
+                val qMaxRadius = (maxRadiusHalfPx / 2f).coerceAtLeast(0.5f)
+                val maxSigma = (qMaxRadius * 0.55f).coerceAtLeast(0.5f)
+                val sigmaLow = (maxSigma * 0.22f).coerceAtLeast(0.3f)
+                val sigmaMid = (maxSigma * 0.52f).coerceAtLeast(0.5f)
+                cachedBlurLow = ImageFilter.makeBlur(sigmaLow, sigmaLow, FilterTileMode.CLAMP, null, null)
+                cachedBlurMid = ImageFilter.makeBlur(sigmaMid, sigmaMid, FilterTileMode.CLAMP, null, null)
+                cachedBlurHigh = ImageFilter.makeBlur(maxSigma, maxSigma, FilterTileMode.CLAMP, null, null)
+                cachedBlurRadiusHalfPx = maxRadiusHalfPx
             }
+            val blurLow = cachedBlurLow ?: return@runCatching null
+            val blurMid = cachedBlurMid ?: return@runCatching null
+            val blurHigh = cachedBlurHigh ?: return@runCatching null
+
+            builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
+            builder.uniform("topHeight", qTopHeight.toFloat())
+            builder.uniform("bottomHeight", qBottomHeight.toFloat())
+            builder.uniform("topStrength", qTopStrengthStep / 32f)
+            builder.uniform("bottomStrength", qBottomStrengthStep / 32f)
+
+            ImageFilter
+                .makeRuntimeShader(
+                    runtimeShaderBuilder = builder,
+                    shaderNames = EDGE_BLUR_SHADER_NAMES,
+                    inputs = arrayOf(null, blurLow, blurMid, blurHigh),
+                )
+                .asComposeRenderEffect()
         }.getOrNull()
 
         cachedWidthPx = widthPx
@@ -130,6 +148,8 @@ private class ProgressiveEdgeBlurCache(
         cachedBottomHeightPx = qBottomHeight
         cachedTopRadiusHalfPx = qTopRadiusHalf
         cachedBottomRadiusHalfPx = qBottomRadiusHalf
+        cachedTopStrengthStep = qTopStrengthStep
+        cachedBottomStrengthStep = qBottomStrengthStep
         cachedRenderEffect = next
         return next
     }
@@ -137,18 +157,31 @@ private class ProgressiveEdgeBlurCache(
     fun close() {
         if (closed) return
         closed = true
-        clear()
+        clearEffect()
+        clearBlurFilters()
         runCatching { builder.close() }
     }
 
-    private fun clear() {
+    private fun clearEffect() {
         cachedWidthPx = -1
         cachedHeightPx = -1
         cachedTopHeightPx = -1
         cachedBottomHeightPx = -1
         cachedTopRadiusHalfPx = -1
         cachedBottomRadiusHalfPx = -1
+        cachedTopStrengthStep = -1
+        cachedBottomStrengthStep = -1
         cachedRenderEffect = null
+    }
+
+    private fun clearBlurFilters() {
+        cachedBlurRadiusHalfPx = -1
+        cachedBlurLow?.let { runCatching { it.close() } }
+        cachedBlurMid?.let { runCatching { it.close() } }
+        cachedBlurHigh?.let { runCatching { it.close() } }
+        cachedBlurLow = null
+        cachedBlurMid = null
+        cachedBlurHigh = null
     }
 }
 
@@ -157,6 +190,8 @@ actual fun Modifier.progressiveEdgeBlur(
     bottomHeightPx: Float,
     topMaxRadiusPx: Float,
     bottomMaxRadiusPx: Float,
+    topStrengthProvider: (() -> Float)?,
+    bottomStrengthProvider: (() -> Float)?,
 ): Modifier = composed {
     val effect = cachedProgressiveEdgeBlurEffect ?: return@composed this
     val cache = remember(effect) { ProgressiveEdgeBlurCache(effect) }
@@ -172,7 +207,19 @@ actual fun Modifier.progressiveEdgeBlur(
     }
 
     this.graphicsLayer {
-        clip = true
-        renderEffect = cache.resolve(size.width, size.height, safeTopH, safeBottomH, safeTopR, safeBottomR)
+        val topS = topStrengthProvider?.invoke() ?: 1f
+        val bottomS = bottomStrengthProvider?.invoke() ?: 1f
+        val resolved = cache.resolve(
+            width = size.width,
+            height = size.height,
+            topHeightPx = safeTopH,
+            bottomHeightPx = safeBottomH,
+            topMaxRadiusPx = safeTopR,
+            bottomMaxRadiusPx = safeBottomR,
+            topStrengthFactor = topS,
+            bottomStrengthFactor = bottomS,
+        )
+        clip = resolved != null
+        renderEffect = resolved
     }
 }

@@ -432,7 +432,7 @@ fun V2GlassIconButton(
  */
 @Composable
 fun V2WaveformSeekBar(
-    positionSec: Float,
+    positionSec: Float = 0f,
     durationSec: Float,
     audioProfile: TrackAudioProfile? = null,
     trackId: String = "",
@@ -446,6 +446,7 @@ fun V2WaveformSeekBar(
     isDarkStage: Boolean = true,
     showRemainingTime: Boolean = true,
     beatLevelProvider: () -> Float = { beatLevel },
+    positionSecProvider: (() -> Float)? = null,
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedAudioProfile = audioProfile
@@ -458,18 +459,15 @@ fun V2WaveformSeekBar(
 
     val typo = YaWaveTheme.typography
     val safeDuration = durationSec.coerceAtLeast(0f)
-    val liveFraction = if (safeDuration > 0f) (positionSec / safeDuration).coerceIn(0f, 1f) else 0f
+    val currentPositionSec by rememberUpdatedState(positionSec)
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider)
 
     var isScrubbing by remember(trackId) { mutableStateOf(false) }
-    var scrubFraction by remember(trackId) { mutableFloatStateOf(liveFraction) }
+    var scrubFraction by remember(trackId) { mutableFloatStateOf(0f) }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val currentOnSeek by rememberUpdatedState(onSeek)
-
-    val displayFraction = if (isScrubbing) scrubFraction else liveFraction
-    val displaySec = displayFraction * safeDuration
-    val remainingSec = (safeDuration - displaySec).coerceAtLeast(0f)
 
     val isEngaged = isHovered || isScrubbing
     val capsuleHeight by animateDpAsState(
@@ -548,7 +546,12 @@ fun V2WaveformSeekBar(
                 )
 
                 // Clean matte fill (transitions to accent on hover/scrub)
-                val activeW = (w * displayFraction).coerceIn(0f, w)
+                val liveFraction = if (safeDuration > 0f) {
+                    ((currentPositionProvider?.invoke() ?: currentPositionSec) / safeDuration).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val activeW = (w * (if (isScrubbing) scrubFraction else liveFraction)).coerceIn(0f, w)
                 if (activeW > 0.5f) {
                     drawRoundRect(
                         color = fillColor,
@@ -626,7 +629,7 @@ fun V2WaveformSeekBar(
                             .border(width = 1.dp, color = bubbleBorder, shape = bubbleShape),
                     ) {
                         Text(
-                            text = Fmt.mmss(displaySec),
+                            text = Fmt.mmss(activeFraction * safeDuration),
                             color = inkPrimary,
                             fontSize = typo.fontSizeLabelXs,
                             fontWeight = FontWeight.Medium,
@@ -644,26 +647,70 @@ fun V2WaveformSeekBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = Fmt.mmss(displaySec),
+            V2SeekBarTimeLabel(
+                durationSec = safeDuration,
+                isScrubbing = isScrubbing,
+                scrubFraction = scrubFraction,
+                remaining = false,
+                positionSecProvider = { currentPositionProvider?.invoke() ?: currentPositionSec },
                 color = inkMuted,
                 fontSize = typo.fontSizeLabelXs,
-                fontWeight = FontWeight.Medium,
-                style = TextStyle(fontFeatureSettings = "tnum"),
             )
-            Text(
-                text = if (showRemainingTime && safeDuration > 0f) {
-                    "-${Fmt.mmss(remainingSec)}"
-                } else {
-                    Fmt.mmss(safeDuration)
-                },
-                color = inkMuted,
-                fontSize = typo.fontSizeLabelXs,
-                fontWeight = FontWeight.Medium,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
+            if (showRemainingTime && safeDuration > 0f) {
+                V2SeekBarTimeLabel(
+                    durationSec = safeDuration,
+                    isScrubbing = isScrubbing,
+                    scrubFraction = scrubFraction,
+                    remaining = true,
+                    positionSecProvider = { currentPositionProvider?.invoke() ?: currentPositionSec },
+                    color = inkMuted,
+                    fontSize = typo.fontSizeLabelXs,
+                )
+            } else {
+                Text(
+                    text = Fmt.mmss(safeDuration),
+                    color = inkMuted,
+                    fontSize = typo.fontSizeLabelXs,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun V2SeekBarTimeLabel(
+    durationSec: Float,
+    isScrubbing: Boolean,
+    scrubFraction: Float,
+    remaining: Boolean,
+    positionSecProvider: () -> Float,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val currentProvider by rememberUpdatedState(positionSecProvider)
+    val displayedSec by remember(durationSec, isScrubbing, scrubFraction, remaining) {
+        derivedStateOf {
+            val pos = if (isScrubbing) {
+                scrubFraction.coerceIn(0f, 1f) * durationSec
+            } else {
+                currentProvider().coerceIn(0f, durationSec)
+            }
+            if (remaining) {
+                (durationSec - pos).coerceAtLeast(0f).toInt()
+            } else {
+                pos.coerceAtLeast(0f).toInt()
+            }
+        }
+    }
+    Text(
+        text = if (remaining) "-${Fmt.mmss(displayedSec.toFloat())}" else Fmt.mmss(displayedSec.toFloat()),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Medium,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+    )
 }
 
 // ---------------------------------------------------------------------------

@@ -1302,9 +1302,9 @@ private fun V2MobileSeekBarSlot(
     isDarkStage: Boolean,
     onSeek: (Float) -> Unit,
 ) {
-    val positionSec by positionSecFlow.collectAsState()
+    val positionSecState = positionSecFlow.collectAsState()
     V2WaveformSeekBar(
-        positionSec = positionSec,
+        positionSec = 0f,
         durationSec = durationSec,
         audioProfile = audioProfile,
         trackId = trackId,
@@ -1316,6 +1316,7 @@ private fun V2MobileSeekBarSlot(
         barCount = 56,
         isDarkStage = isDarkStage,
         showRemainingTime = true,
+        positionSecProvider = { positionSecState.value },
     )
 }
 

@@ -25,12 +25,16 @@ actual fun Modifier.progressiveEdgeBlur(
     bottomHeightPx: Float,
     topMaxRadiusPx: Float,
     bottomMaxRadiusPx: Float,
+    topStrengthProvider: (() -> Float)?,
+    bottomStrengthProvider: (() -> Float)?,
 ): Modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
     progressiveEdgeBlurApi31(
         topHeightPx = topHeightPx,
         bottomHeightPx = bottomHeightPx,
         topMaxRadiusPx = topMaxRadiusPx,
         bottomMaxRadiusPx = bottomMaxRadiusPx,
+        topStrengthProvider = topStrengthProvider,
+        bottomStrengthProvider = bottomStrengthProvider,
     )
 } else {
     this
@@ -57,8 +61,8 @@ private class EdgeBlurMaskCache {
         val qHeight = height.roundToInt().coerceAtLeast(1)
         val qTopH = topHeightPx.roundToInt().coerceAtLeast(0)
         val qBottomH = bottomHeightPx.roundToInt().coerceAtLeast(0)
-        val qTopS = (topStrength * 1000f).roundToInt().coerceIn(0, 1000)
-        val qBottomS = (bottomStrength * 1000f).roundToInt().coerceIn(0, 1000)
+        val qTopS = (topStrength * 32f).roundToInt().coerceIn(0, 32)
+        val qBottomS = (bottomStrength * 32f).roundToInt().coerceIn(0, 32)
 
         if (
             midMaskBrush != null &&
@@ -75,8 +79,8 @@ private class EdgeBlurMaskCache {
         val h = qHeight.toFloat()
         val topFrac = (qTopH / h).coerceIn(0f, 1f)
         val bottomFrac = (qBottomH / h).coerceIn(0f, 1f)
-        val topS = qTopS / 1000f
-        val bottomS = qBottomS / 1000f
+        val topS = qTopS / 32f
+        val bottomS = qBottomS / 32f
 
         midMaskBrush = buildEdgeMaskBrush(
             topFrac = topFrac,
@@ -174,6 +178,8 @@ private fun Modifier.progressiveEdgeBlurApi31(
     bottomHeightPx: Float,
     topMaxRadiusPx: Float,
     bottomMaxRadiusPx: Float,
+    topStrengthProvider: (() -> Float)?,
+    bottomStrengthProvider: (() -> Float)?,
 ): Modifier = composed {
     val effTopH = if (topHeightPx > 0.5f && topMaxRadiusPx > 0.5f) topHeightPx else 0f
     val effBottomH = if (bottomHeightPx > 0.5f && bottomMaxRadiusPx > 0.5f) bottomHeightPx else 0f
@@ -185,8 +191,8 @@ private fun Modifier.progressiveEdgeBlurApi31(
     }
 
     val maxRadiusHalfPx = (maxRadius * 2f).roundToInt().coerceAtLeast(2)
-    val topStrength = if (effTopH > 0f) (effTopR / maxRadius).coerceIn(0f, 1f) else 0f
-    val bottomStrength = if (effBottomH > 0f) (effBottomR / maxRadius).coerceIn(0f, 1f) else 0f
+    val baseTopStrength = if (effTopH > 0f) (effTopR / maxRadius).coerceIn(0f, 1f) else 0f
+    val baseBottomStrength = if (effBottomH > 0f) (effBottomR / maxRadius).coerceIn(0f, 1f) else 0f
 
     val sourceLayer = rememberGraphicsLayer()
     val blurMidLayer = rememberGraphicsLayer()
@@ -210,6 +216,15 @@ private fun Modifier.progressiveEdgeBlurApi31(
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+
+        val dynTop = (topStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+        val dynBottom = (bottomStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+        val topStrength = (baseTopStrength * dynTop).coerceIn(0f, 1f)
+        val bottomStrength = (baseBottomStrength * dynBottom).coerceIn(0f, 1f)
+        if (topStrength <= 0.005f && bottomStrength <= 0.005f) {
             drawContent()
             return@drawWithContent
         }
