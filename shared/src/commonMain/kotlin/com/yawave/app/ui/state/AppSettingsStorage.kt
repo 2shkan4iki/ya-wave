@@ -126,7 +126,6 @@ data class PersistedSettings(
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
-    val playerControlsBelowCover: Boolean = false,
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
@@ -234,7 +233,15 @@ data class PersistedSettings(
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
-        coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle).storageKey,
+        coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle)
+            .let { parsed ->
+                if (!devFullscreenCoverSpin && parsed == CoverTransitionStyle.Spin) {
+                    CoverTransitionStyle.DepthDissolve
+                } else {
+                    parsed
+                }
+            }
+            .storageKey,
         fullscreenV2HideControlsBackdrop = true,
         fullscreenV2ControlsProgressiveBlur = false,
         fullscreenV2PlayerScalePercent = V2_PLAYER_SCALE_DEFAULT_PERCENT,

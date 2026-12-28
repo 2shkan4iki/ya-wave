@@ -618,7 +618,6 @@ fun FullscreenPlayer(
     blurredBg: Boolean = true,
     beatPulse: Boolean = true,
     coverShake: Boolean = false,
-    controlsBelowCover: Boolean = false,
     pulseSharpness: Int = 25,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -1973,7 +1972,6 @@ fun FullscreenPlayer(
                     onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
-                    controlsBelowCover = controlsBelowCover,
                     activeMixVisual = activeMixVisual,
                     mixTransitionAnimation = mixTransitionAnimation,
                     showNewPlayerPromo = showNewPlayerPromo,
@@ -2026,7 +2024,6 @@ private fun DesktopFullscreenContent(
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
-    controlsBelowCover: Boolean = false,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     showNewPlayerPromo: Boolean = false,
@@ -2046,7 +2043,7 @@ private fun DesktopFullscreenContent(
     }
     val showDesktopLyricsSide = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
     val hasSide = player.sidePanel == PlayerSidePanel.Queue || showDesktopLyricsSide
-    val extraBelow = if (controlsBelowCover) 192.dp else 108.dp
+    val extraBelow = 108.dp
     val basePosterSize = if (maxWidth < 960.dp) 340.dp else 400.dp
     val posterSize = minOf(basePosterSize, (maxHeight - extraBelow - 48.dp).coerceAtLeast(220.dp))
     val posterTotalHeight = posterSize + extraBelow
@@ -2070,7 +2067,6 @@ private fun DesktopFullscreenContent(
             posterSize = posterSize,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
-            controlsBelowCover = controlsBelowCover,
             activeMixVisual = activeMixVisual,
             mixTransitionAnimation = mixTransitionAnimation,
             volume = effectiveVolume,
@@ -2335,7 +2331,6 @@ private fun DesktopPoster(
     posterSize: Dp,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
-    controlsBelowCover: Boolean = false,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     volume: Float = player.volume,
@@ -2379,24 +2374,16 @@ private fun DesktopPoster(
     val coverSpinController = rememberInteractiveCoverSpinController()
     val coverInteraction = remember { MutableInteractionSource() }
     val coverHovered by coverInteraction.collectIsHoveredAsState()
-    var posterHovered by remember { mutableStateOf(false) }
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var showVolumePopup by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
     var volumePopupHovered by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
-    var belowVolumeDragging by remember { mutableStateOf(false) }
-    var belowVolumeHovered by remember { mutableStateOf(false) }
     val currentVolume by rememberUpdatedState(volume)
     val currentMuted by rememberUpdatedState(muted)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
-    LaunchedEffect(controlsBelowCover, volumeIconHovered, volumePopupHovered, volumeDragging) {
-        if (controlsBelowCover) {
-            showVolumePopup = false
-            volumeIconHovered = false
-            volumePopupHovered = false
-            volumeDragging = false
-        } else if (volumeIconHovered || volumePopupHovered || volumeDragging) {
+    LaunchedEffect(volumeIconHovered, volumePopupHovered, volumeDragging) {
+        if (volumeIconHovered || volumePopupHovered || volumeDragging) {
             showVolumePopup = true
         } else {
             delay(200)
@@ -2405,38 +2392,22 @@ private fun DesktopPoster(
     }
     DisposableEffect(Unit) {
         onDispose {
-            posterHovered = false
             volumeIconHovered = false
             volumePopupHovered = false
             volumeDragging = false
             showVolumePopup = false
-            belowVolumeDragging = false
-            belowVolumeHovered = false
         }
     }
-    val showOverlay = !controlsBelowCover && (
-        coverHovered ||
-            trackMenuOpen ||
-            showVolumePopup ||
-            volumeIconHovered ||
-            volumePopupHovered ||
-            volumeDragging
-        )
-    val showBelowControls = controlsBelowCover && (
-        posterHovered ||
-            coverHovered ||
-            trackMenuOpen ||
-            belowVolumeDragging ||
-            belowVolumeHovered
-        )
+    val showOverlay = coverHovered ||
+        trackMenuOpen ||
+        showVolumePopup ||
+        volumeIconHovered ||
+        volumePopupHovered ||
+        volumeDragging
 
     val overlayAlpha by animateFloatAsState(
         targetValue = if (showOverlay) 1f else 0f,
         animationSpec = tween(durationMillis = 160),
-    )
-    val belowControlsAlpha by animateFloatAsState(
-        targetValue = if (showBelowControls) 1f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
     )
     var pendingPosterSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
     LaunchedEffect(pendingPosterSpinDir) {
@@ -2560,20 +2531,7 @@ private fun DesktopPoster(
 
     Column(
         modifier = modifier
-            .width(posterSize)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move, PointerEventType.Exit -> {
-                                posterHovered = event.nextHoverState(posterHovered)
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
-            },
+            .width(posterSize),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Cover square with hover controls overlay (unclipped outer container so lifted buttons can float cleanly)
@@ -2581,19 +2539,6 @@ private fun DesktopPoster(
             modifier = Modifier
                 .size(posterSize)
                 .hoverable(coverInteraction)
-                .then(
-                    if (controlsBelowCover) {
-                        Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = coverInteraction,
-                                indication = null,
-                                onClick = onTogglePlay,
-                            )
-                    } else {
-                        Modifier
-                    },
-                )
                 .interactiveCoverSpin(
                     enabled = spinEnabled,
                     controller = coverSpinController,
@@ -2606,7 +2551,7 @@ private fun DesktopPoster(
                     dragSpanPx = with(density) { (posterSize * 0.68f).coerceAtLeast(160.dp).toPx() },
                     onPrev = onPrevForce,
                     onNext = onNext,
-                    allowMultiTurn = true,
+                    allowMultiTurn = false,
                 ),
         ) {
             // Layer A — Animated Cover Stage + Hover Scrim
@@ -2647,7 +2592,7 @@ private fun DesktopPoster(
                 shadowElevation = 24.dp,
                 compact = false,
                 modifier = Modifier.fillMaxSize(),
-                overlayContent = if (!controlsBelowCover && overlayAlpha > 0.01f) {
+                overlayContent = if (overlayAlpha > 0.01f) {
                     {
                         Box(
                             modifier = Modifier
@@ -2661,7 +2606,7 @@ private fun DesktopPoster(
             )
 
             // Layer B — Floating or Cover-Attached Overlay Buttons
-            if (!controlsBelowCover && overlayAlpha > 0.01f) {
+            if (overlayAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -3038,157 +2983,6 @@ private fun DesktopPoster(
             transitionStartFraction = transitionStartFraction,
             modifier = Modifier.fillMaxWidth(),
         )
-
-        if (controlsBelowCover) {
-            Spacer(Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(82.dp),
-            ) {
-                if (belowControlsAlpha > 0.01f) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = belowControlsAlpha
-                                translationY = (-6).dp.toPx() * (1f - belowControlsAlpha)
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        // Row 1 — Compact symmetric 2 + 1 + 2 transport
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        ) {
-                            if (player.queue.size > 1 && !player.isWaveQueue) {
-                                PosterRoundButton(
-                                    icon = YaIconId.ShuffleSmall,
-                                    size = 32.dp,
-                                    iconSize = 16.dp,
-                                    tint = if (player.shuffle) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
-                                    onClick = onToggleShuffle,
-                                    showBackground = false,
-                                )
-                            } else {
-                                Spacer(Modifier.size(32.dp))
-                            }
-                            PosterRoundButton(
-                                icon = YaIconId.PrevSmall,
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                                tint = Color.White,
-                                onClick = {
-                                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
-                                    onPrev()
-                                },
-                                showBackground = false,
-                            )
-                            FullscreenPlayPauseButton(
-                                isPlaying = player.isPlaying,
-                                size = 44.dp,
-                                iconSize = 20.dp,
-                                onClick = onTogglePlay,
-                            )
-                            PosterRoundButton(
-                                icon = YaIconId.NextSmall,
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                                tint = Color.White,
-                                onClick = {
-                                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
-                                    onNext()
-                                },
-                                showBackground = false,
-                            )
-                            PosterRoundButton(
-                                icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
-                                size = 32.dp,
-                                iconSize = 16.dp,
-                                tint = if (player.repeatMode != RepeatMode.Off) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
-                                onClick = onCycleRepeat,
-                                showBackground = false,
-                            )
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-
-                        // Row 2 — Compact secondary actions + slim volume bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(32.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Box {
-                                PosterRoundButton(
-                                    icon = YaIconId.More,
-                                    size = 30.dp,
-                                    iconSize = 16.dp,
-                                    tint = if (trackMenuOpen) Color.White else Color.White.copy(alpha = 0.72f),
-                                    onClick = { if (track != null) trackMenuOpen = true },
-                                    showBackground = false,
-                                )
-                                if (track != null && trackMenuCallbacks != null) {
-                                    TrackDropdownMenu(
-                                        track = track,
-                                        expanded = trackMenuOpen,
-                                        onDismiss = { trackMenuOpen = false },
-                                        callbacks = trackMenuCallbacks,
-                                        preferAbove = true,
-                                        horizontalAlignment = Alignment.Start,
-                                        fullscreenPlayerSwitchLabel = if (onTryNewPlayer != null) strings.switchToNewFullscreenPlayer else null,
-                                        onToggleFullscreenPlayerVersion = onTryNewPlayer,
-                                    )
-                                }
-                            }
-                            val belowLyricsButtonEnabled = track != null &&
-                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || showLyricsSide)
-                            PosterRoundButton(
-                                icon = YaIconId.Lyrics,
-                                size = 30.dp,
-                                iconSize = 16.dp,
-                                tint = if (showLyricsSide) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
-                                onClick = onToggleLyrics,
-                                showBackground = false,
-                                enabled = belowLyricsButtonEnabled,
-                            )
-                            PosterRoundButton(
-                                icon = YaIconId.Queue,
-                                size = 30.dp,
-                                iconSize = 16.dp,
-                                tint = if (player.sidePanel == PlayerSidePanel.Queue) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
-                                onClick = onToggleQueue,
-                                showBackground = false,
-                            )
-                            PosterRoundButton(
-                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                size = 30.dp,
-                                iconSize = 16.dp,
-                                tint = if (isLiked) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.72f),
-                                onClick = onToggleLike,
-                                showBackground = false,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            FullscreenVolumeBar(
-                                volume = volume,
-                                muted = muted,
-                                onVolumeChange = onVolumeChange,
-                                onToggleMute = onToggleMute,
-                                onDraggingChange = { belowVolumeDragging = it },
-                                onHoveredChange = { belowVolumeHovered = it },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -3248,152 +3042,6 @@ private fun FullscreenPlayPauseButton(
                 size = iconSize,
                 tint = colors.controlsColorPrimaryOnDefaultEnabled,
             )
-        }
-    }
-}
-
-@Composable
-private fun FullscreenVolumeBar(
-    volume: Float,
-    muted: Boolean,
-    onVolumeChange: (Float) -> Unit,
-    onToggleMute: () -> Unit,
-    onDraggingChange: (Boolean) -> Unit = {},
-    onHoveredChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val accentColor = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    var dragging by remember { mutableStateOf(false) }
-    var dragVolume by remember { mutableStateOf<Float?>(null) }
-    var barWidthPx by remember { mutableFloatStateOf(1f) }
-    val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
-    val currentOnDraggingChange by rememberUpdatedState(onDraggingChange)
-    val currentOnHoveredChange by rememberUpdatedState(onHoveredChange)
-    val active = hovered || dragging
-    val displayVolume = (dragVolume ?: if (muted) 0f else volume).coerceIn(0f, 1f)
-
-    val trackHeight by animateDpAsState(
-        targetValue = if (active) 6.dp else 4.dp,
-        animationSpec = tween(durationMillis = 140),
-    )
-
-    val fillColorState = animateColorAsState(
-        targetValue = if (active) accentColor else Color.White.copy(alpha = 0.85f),
-        animationSpec = tween(durationMillis = 140),
-    )
-
-    val muteInteraction = remember { MutableInteractionSource() }
-    val muteHovered by muteInteraction.collectIsHoveredAsState()
-    val muteBg by animateColorAsState(
-        targetValue = if (muteHovered) Color.White.copy(alpha = 0.14f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 140),
-    )
-    val anyHovered = hovered || muteHovered
-
-    LaunchedEffect(dragging) {
-        currentOnDraggingChange(dragging)
-    }
-    LaunchedEffect(anyHovered) {
-        currentOnHoveredChange(anyHovered)
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            currentOnDraggingChange(false)
-            currentOnHoveredChange(false)
-        }
-    }
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(muteBg)
-                .hoverable(muteInteraction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(
-                    interactionSource = muteInteraction,
-                    indication = null,
-                    onClick = onToggleMute,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            YaIcon(
-                icon = if (muted || displayVolume <= 0.001f) YaIconId.VolumeOff else YaIconId.Volume,
-                size = 16.dp,
-                tint = if (muteHovered) Color.White else Color.White.copy(alpha = 0.72f),
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(20.dp)
-                .hoverable(interaction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        currentOnVolumeChange((offset.x / barWidthPx).coerceIn(0f, 1f))
-                    }
-                }
-                .pointerInput(Unit) {
-                    try {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                dragging = true
-                                val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                                dragVolume = frac
-                                currentOnVolumeChange(frac)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                val frac = (change.position.x / barWidthPx).coerceIn(0f, 1f)
-                                dragVolume = frac
-                                currentOnVolumeChange(frac)
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                dragVolume = null
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                dragVolume = null
-                            },
-                        )
-                    } finally {
-                        dragging = false
-                        dragVolume = null
-                    }
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(trackHeight)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.22f)),
-            ) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            if (displayVolume > 0f) {
-                                drawRect(
-                                    color = fillColorState.value,
-                                    size = Size(size.width * displayVolume, size.height),
-                                )
-                            }
-                        },
-                )
-            }
         }
     }
 }

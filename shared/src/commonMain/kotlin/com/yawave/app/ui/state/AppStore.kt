@@ -315,11 +315,17 @@ class AppStore(
             playerBlurredBg = initialPlayerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else initialSettings.playerCoverShake,
-            playerControlsBelowCover = if (getPlatform().isMobile) false else initialSettings.playerControlsBelowCover,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
             playerVideoClips = initialSettings.playerVideoClips,
             mixTransitionAnimation = initialSettings.mixTransitionAnimation,
-            coverTransitionStyle = CoverTransitionStyle.fromStorageKey(initialSettings.coverTransitionStyle),
+            coverTransitionStyle = CoverTransitionStyle.fromStorageKey(initialSettings.coverTransitionStyle)
+                .let { parsed ->
+                    if (parsed == CoverTransitionStyle.Spin && !initialSettings.devFullscreenCoverSpin) {
+                        CoverTransitionStyle.DepthDissolve
+                    } else {
+                        parsed
+                    }
+                },
             waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
@@ -1029,7 +1035,6 @@ class AppStore(
             playerBlurredBg = if (getPlatform().isMobile) true else st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
-            playerControlsBelowCover = if (getPlatform().isMobile) false else st.playerControlsBelowCover,
             playerPulseSharpness = st.playerPulseSharpness,
             playerVideoClips = st.playerVideoClips,
             mixTransitionAnimation = st.mixTransitionAnimation,
@@ -2101,7 +2106,6 @@ class AppStore(
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)
-    fun setPlayerControlsBelowCover(enabled: Boolean) = settingsController.setPlayerControlsBelowCover(enabled)
     fun setPlayerPulseSharpness(value: Int) = settingsController.setPlayerPulseSharpness(value)
     fun setMixTransitionAnimation(enabled: Boolean) = settingsController.setMixTransitionAnimation(enabled)
     fun setCoverTransitionStyle(style: CoverTransitionStyle) = settingsController.setCoverTransitionStyle(style)

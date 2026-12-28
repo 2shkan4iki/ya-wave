@@ -1379,14 +1379,6 @@ internal fun AppearanceSettingsContent(
                 checked = state.playerBlurredBg,
                 onClick = { store.setPlayerBlurredBg(!state.playerBlurredBg) },
             )
-
-            SettingItemRow(
-                title = strings.settingsPlayerControlsBelowCover,
-                description = strings.settingsPlayerControlsBelowCoverDesc,
-                toggle = true,
-                checked = state.playerControlsBelowCover,
-                onClick = { store.setPlayerControlsBelowCover(!state.playerControlsBelowCover) },
-            )
         }
 
         SettingItemRow(
@@ -1429,10 +1421,15 @@ internal fun AppearanceSettingsContent(
         )
 
         if (state.devNewFullscreenPlayer) {
+            val availableCoverStyles = remember(state.devFullscreenCoverSpin) {
+                CoverTransitionStyle.entries.filter {
+                    it != CoverTransitionStyle.Spin || state.devFullscreenCoverSpin
+                }
+            }
             SettingChipRow(
                 title = strings.settingsCoverTransitionStyle,
                 description = strings.settingsCoverTransitionStyleDesc,
-                options = CoverTransitionStyle.entries.map { style ->
+                options = availableCoverStyles.map { style ->
                     when (style) {
                         CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
                         CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
@@ -1440,8 +1437,8 @@ internal fun AppearanceSettingsContent(
                         CoverTransitionStyle.Spin -> strings.coverTransitionSpin
                     }
                 },
-                selectedIndex = CoverTransitionStyle.entries.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
-                onSelect = { idx -> CoverTransitionStyle.entries.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
+                selectedIndex = availableCoverStyles.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
+                onSelect = { idx -> availableCoverStyles.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
             )
         }
 

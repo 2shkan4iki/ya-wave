@@ -439,12 +439,6 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
-    fun setPlayerControlsBelowCover(enabled: Boolean) {
-        val effectiveEnabled = if (getPlatform().isMobile) false else enabled
-        store._state.update { it.copy(playerControlsBelowCover = effectiveEnabled) }
-        store.persistSettingsNow()
-    }
-
     fun setPlayerPulseSharpness(value: Int) {
         val clamped = value.coerceIn(0, 100)
         if (store._state.value.playerPulseSharpness == clamped) return
@@ -467,8 +461,13 @@ internal class SettingsController(
     }
 
     fun setCoverTransitionStyle(style: CoverTransitionStyle) {
-        if (store._state.value.coverTransitionStyle == style) return
-        store._state.update { it.copy(coverTransitionStyle = style) }
+        val effectiveStyle = if (style == CoverTransitionStyle.Spin && !store._state.value.devFullscreenCoverSpin) {
+            CoverTransitionStyle.DepthDissolve
+        } else {
+            style
+        }
+        if (store._state.value.coverTransitionStyle == effectiveStyle) return
+        store._state.update { it.copy(coverTransitionStyle = effectiveStyle) }
         store.persistSettingsNow()
     }
 
@@ -1276,7 +1275,16 @@ internal class SettingsController(
     }
 
     fun setDevFullscreenCoverSpin(enabled: Boolean) {
-        store._state.update { it.copy(devFullscreenCoverSpin = enabled) }
+        store._state.update {
+            it.copy(
+                devFullscreenCoverSpin = enabled,
+                coverTransitionStyle = if (!enabled && it.coverTransitionStyle == CoverTransitionStyle.Spin) {
+                    CoverTransitionStyle.DepthDissolve
+                } else {
+                    it.coverTransitionStyle
+                },
+            )
+        }
         store.persistSettingsNow()
     }
 

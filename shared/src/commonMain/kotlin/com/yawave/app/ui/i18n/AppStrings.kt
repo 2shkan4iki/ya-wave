@@ -462,8 +462,6 @@ interface AppStrings {
     val settingsPlayerBeatPulseDesc: String
     val settingsPlayerCoverShake: String
     val settingsPlayerCoverShakeDesc: String
-    val settingsPlayerControlsBelowCover: String
-    val settingsPlayerControlsBelowCoverDesc: String
     val settingsPlayerPulseSharpness: String
     val settingsMixTransitionAnimation: String
     val settingsMixTransitionAnimationDesc: String

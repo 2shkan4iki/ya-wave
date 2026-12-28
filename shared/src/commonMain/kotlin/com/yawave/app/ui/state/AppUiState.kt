@@ -393,7 +393,6 @@ data class AppUiState(
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
-    val playerControlsBelowCover: Boolean = false,
     val playerPulseSharpness: Int = 25,
     val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,

@@ -1091,7 +1091,11 @@ fun AppShell(
                     activeMixVisual = state.activeMixVisual,
                     mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                     playerVideoClips = state.playerVideoClips && !state.effectiveLightMode,
-                    coverTransitionStyle = state.coverTransitionStyle,
+                    coverTransitionStyle = if (state.coverTransitionStyle == CoverTransitionStyle.Spin && !state.devFullscreenCoverSpin) {
+                        CoverTransitionStyle.DepthDissolve
+                    } else {
+                        state.coverTransitionStyle
+                    },
                     onCoverTransitionStyleChange = store::setCoverTransitionStyle,
                     fullscreenCoverSpinEnabled = true,
                     api = store.api,
@@ -1159,7 +1163,6 @@ fun AppShell(
                 blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
                 beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
                 coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
-                controlsBelowCover = state.playerControlsBelowCover,
                 pulseSharpness = state.playerPulseSharpness,
                 waveFps = state.waveFps,
                 activeMixVisual = state.activeMixVisual,

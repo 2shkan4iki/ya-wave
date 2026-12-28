@@ -431,12 +431,23 @@ class FullscreenPlayerV2LogicTest {
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(defaultDecoded.coverTransitionStyle))
 
         for (style in CoverTransitionStyle.entries) {
-            val settings = PersistedSettings(coverTransitionStyle = style.storageKey)
+            val settings = PersistedSettings(
+                coverTransitionStyle = style.storageKey,
+                devFullscreenCoverSpin = (style == CoverTransitionStyle.Spin),
+            )
             assertEquals(style.storageKey, settings.normalized().coverTransitionStyle)
             val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(settings))
             assertEquals(style.storageKey, roundTripped.coverTransitionStyle)
             assertEquals(style, CoverTransitionStyle.fromStorageKey(roundTripped.coverTransitionStyle))
         }
+
+        assertEquals(
+            CoverTransitionStyle.DepthDissolve.storageKey,
+            PersistedSettings(
+                coverTransitionStyle = CoverTransitionStyle.Spin.storageKey,
+                devFullscreenCoverSpin = false,
+            ).normalized().coverTransitionStyle,
+        )
 
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(null))
         assertEquals(CoverTransitionStyle.DepthDissolve, CoverTransitionStyle.fromStorageKey(""))

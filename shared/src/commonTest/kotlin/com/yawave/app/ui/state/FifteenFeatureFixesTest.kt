@@ -397,4 +397,45 @@ class FifteenFeatureFixesTest {
         )
         api.close()
     }
+
+    @Test
+    fun spinCoverTransitionStyleRequiresDevFullscreenCoverSpinFlag() = runTest {
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                devFullscreenCoverSpin = false,
+                coverTransitionStyle = com.yawave.app.ui.shell.CoverTransitionStyle.Spin.storageKey,
+            ),
+        )
+        val api = mockApi { HttpStatusCode.OK to """{"result":{}}""" }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+
+        // Initial load coerces Spin -> DepthDissolve when dev flag is off
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Attempting to select Spin while flag is off stays DepthDissolve
+        store.setCoverTransitionStyle(com.yawave.app.ui.shell.CoverTransitionStyle.Spin)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Enabling dev flag allows Spin
+        store.setDevFullscreenCoverSpin(true)
+        store.setCoverTransitionStyle(com.yawave.app.ui.shell.CoverTransitionStyle.Spin)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.Spin,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Disabling dev flag resets Spin back to DepthDissolve
+        store.setDevFullscreenCoverSpin(false)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
+        api.close()
+    }
 }
