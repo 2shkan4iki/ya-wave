@@ -11,13 +11,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,9 +28,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -39,14 +38,12 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -213,23 +210,27 @@ fun MobileSwipeBackContainer(
         // Synchronously drop the swipe offset on the exact recomposition frame where
         // routeKey switches to the destination route, preventing the *new* previousRoute
         // (e.g., Wave) from flashing full-screen for 1 frame before LaunchedEffect runs.
-        val effectiveOffsetX = if (isAnimatingCompletion && routeKey != completionStartRouteKey) {
-            0f
-        } else {
-            offsetX.value
-        }
-
-        if (effectiveOffsetX > 0f && previousContent != null) {
-            val progress = if (containerWidthPx > 0f) {
-                (effectiveOffsetX / containerWidthPx).coerceIn(0f, 1f)
-            } else {
+        val effectiveOffsetX: () -> Float = {
+            if (isAnimatingCompletion && currentRouteKey != completionStartRouteKey) {
                 0f
+            } else {
+                offsetX.value
             }
+        }
+        val showUnderlay by remember { derivedStateOf { effectiveOffsetX() > 0f } }
+        val showFallbackIndicator by remember { derivedStateOf { effectiveOffsetX() > 2f } }
+
+        if (showUnderlay && previousContent != null) {
             CompositionLocalProvider(LocalIsSwipeBackUnderlay provides true) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val progress = if (containerWidthPx > 0f) {
+                                (effectiveOffsetX() / containerWidthPx).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
                             translationX = -containerWidthPx * 0.28f * (1f - progress)
                         }
                         .background(colors.backgroundColorPrimaryEnabledContent),
@@ -238,7 +239,17 @@ fun MobileSwipeBackContainer(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.28f * (1f - progress))),
+                            .drawBehind {
+                                val progress = if (containerWidthPx > 0f) {
+                                    (effectiveOffsetX() / containerWidthPx).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                val scrimAlpha = 0.28f * (1f - progress)
+                                if (scrimAlpha > 0.001f) {
+                                    drawRect(Color.Black.copy(alpha = scrimAlpha))
+                                }
+                            },
                     )
                 }
                 if (underlayOverlay != null) {
@@ -251,25 +262,30 @@ fun MobileSwipeBackContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = if (previousContent != null) effectiveOffsetX else effectiveOffsetX * 0.45f
-                    shadowElevation = if (previousContent != null && effectiveOffsetX > 0f) 16.dp.toPx() else 0f
+                    val dragX = effectiveOffsetX()
+                    translationX = if (hasPreviousContent) dragX else dragX * 0.45f
+                    shadowElevation = if (hasPreviousContent && dragX > 0f) 16.dp.toPx() else 0f
                 }
                 .background(colors.backgroundColorPrimaryEnabledContent),
             content = content,
         )
 
-        val dragValue = effectiveOffsetX
-        if (previousContent == null && dragValue > 2f) {
-            val threshold = (containerWidthPx * MOBILE_SWIPE_BACK_DISTANCE_FRACTION).coerceAtLeast(72f)
-            val progress = (dragValue / threshold).coerceIn(0f, 1f)
-            val indicatorOffsetX = (dragValue * 0.25f).coerceAtMost(with(density) { 44.dp.toPx() })
+        if (previousContent == null && showFallbackIndicator) {
+            val maxIndicatorOffsetPx = with(density) { 44.dp.toPx() }
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 8.dp)
-                    .offset { IntOffset(indicatorOffsetX.roundToInt(), 0) }
-                    .scale(0.4f + 0.6f * progress)
-                    .alpha(progress)
+                    .graphicsLayer {
+                        val dragValue = effectiveOffsetX()
+                        val threshold = (containerWidthPx * MOBILE_SWIPE_BACK_DISTANCE_FRACTION).coerceAtLeast(72f)
+                        val progress = (dragValue / threshold).coerceIn(0f, 1f)
+                        translationX = (dragValue * 0.25f).coerceAtMost(maxIndicatorOffsetPx)
+                        val scale = 0.4f + 0.6f * progress
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = progress
+                    }
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(

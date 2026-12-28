@@ -52,6 +52,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.yawave.app.ui.shell.v2.FullscreenPlayerV2
@@ -508,7 +509,11 @@ fun AppShell(
             mobileTopBarController.syncRoute(state.route)
             val prevRoute = state.previousRoute
             val prevTopBarController = if (prevRoute != null) {
-                remember(prevRoute) { MobileTopBarController(initialRoute = prevRoute) }
+                remember(prevRoute) {
+                    MobileTopBarController(initialRoute = prevRoute).apply {
+                        seedFromRoute(mobileTopBarController, prevRoute)
+                    }
+                }
             } else {
                 null
             }
@@ -576,8 +581,6 @@ fun AppShell(
                             {
                                 val prevIsWave = prevRoute is AppRoute.Wave
                                 val prevRouteState = remember(prevRoute, state) { state.stateForRoute(prevRoute) }
-                                val prevTopBarBgFactor = if (prevIsWave || (prevTopBarController.transparentBackground && !prevTopBarController.searchExpanded)) 0f else 1f
-                                val prevBottomBarBlurFactor = if (prevShowBottomBar && !prevIsWave) 1f else 0f
                                 CompositionLocalProvider(
                                     LocalMobileTopBarController provides prevTopBarController,
                                     LocalMobileBottomOverlayPadding provides prevBottomOverlayPadding,
@@ -611,9 +614,15 @@ fun AppShell(
                                                 .progressiveEdgeBlur(
                                                     topHeight = topOverlayPadding + 24.dp,
                                                     bottomHeight = if (prevShowMiniPlayer) prevBottomOverlayPadding + 26.dp else 60.dp + safePadding.calculateBottomPadding() + 34.dp,
-                                                    topMaxRadius = 22.dp * prevTopBarBgFactor,
-                                                    bottomMaxRadius = 22.dp * prevBottomBarBlurFactor,
-                                                    enabled = !prevIsWave && !state.effectiveLightMode && (prevTopBarBgFactor > 0.01f || prevBottomBarBlurFactor > 0.01f),
+                                                    topMaxRadius = 22.dp,
+                                                    bottomMaxRadius = 22.dp,
+                                                    enabled = !state.effectiveLightMode,
+                                                    topStrengthProvider = {
+                                                        if (prevIsWave || (prevTopBarController.transparentBackground && !prevTopBarController.searchExpanded)) 0f else 1f
+                                                    },
+                                                    bottomStrengthProvider = {
+                                                        if (prevShowBottomBar && !prevIsWave) 1f else 0f
+                                                    },
                                                 ),
                                         ) {
                                             previousPageContent()
@@ -671,6 +680,7 @@ fun AppShell(
                                         hideNavConcerts = state.hideNavConcerts,
                                         hideNavNonMusic = state.hideNavNonMusic,
                                         lightIconsOnTransparent = prevTopBarController.lightIconsOnTransparent,
+                                        animateBackground = false,
                                         onSelectRoute = {},
                                     )
                                 }
@@ -680,16 +690,35 @@ fun AppShell(
                         },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        val topBarBgFactor by animateFloatAsState(
-                            targetValue = if (isWave || (mobileTopBarController.transparentBackground && !mobileTopBarController.searchExpanded)) 0f else 1f,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "mobileTopBarBlurFactor",
-                        )
-                        val bottomBarBlurFactor by animateFloatAsState(
-                            targetValue = if (showBottomBar && !isWave) 1f else 0f,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "mobileBottomBarBlurFactor",
-                        )
+                        val targetTopBarBgFactor = if (isWave || (mobileTopBarController.transparentBackground && !mobileTopBarController.searchExpanded)) 0f else 1f
+                        val targetBottomBarBlurFactor = if (showBottomBar && !isWave) 1f else 0f
+                        val routeBlurSnapTracker = remember {
+                            object {
+                                var lastEntryId: Long = state.routeEntryId
+                                var snapEpoch: Int = 0
+                            }
+                        }
+                        if (state.routeEntryId != routeBlurSnapTracker.lastEntryId) {
+                            if (state.skipNextRouteAnimation) {
+                                routeBlurSnapTracker.snapEpoch++
+                            }
+                            routeBlurSnapTracker.lastEntryId = state.routeEntryId
+                        }
+                        val blurSnapEpoch = routeBlurSnapTracker.snapEpoch
+                        val topBarBgFactorState = key(blurSnapEpoch) {
+                            animateFloatAsState(
+                                targetValue = targetTopBarBgFactor,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "mobileTopBarBlurFactor",
+                            )
+                        }
+                        val bottomBarBlurFactorState = key(blurSnapEpoch) {
+                            animateFloatAsState(
+                                targetValue = targetBottomBarBlurFactor,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "mobileBottomBarBlurFactor",
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -717,9 +746,11 @@ fun AppShell(
                                     .progressiveEdgeBlur(
                                         topHeight = topOverlayPadding + 24.dp,
                                         bottomHeight = if (showMiniPlayer) bottomOverlayPadding + 26.dp else 60.dp + safePadding.calculateBottomPadding() + 34.dp,
-                                        topMaxRadius = 22.dp * topBarBgFactor,
-                                        bottomMaxRadius = 22.dp * bottomBarBlurFactor,
-                                        enabled = !isWave && !state.effectiveLightMode && (topBarBgFactor > 0.01f || bottomBarBlurFactor > 0.01f),
+                                        topMaxRadius = 22.dp,
+                                        bottomMaxRadius = 22.dp,
+                                        enabled = !state.effectiveLightMode,
+                                        topStrengthProvider = { topBarBgFactorState.value },
+                                        bottomStrengthProvider = { bottomBarBlurFactorState.value },
                                     ),
                             ) {
                                 CompositionLocalProvider(LocalRouteScrollScopeId provides state.routeEntryId) {
@@ -776,12 +807,25 @@ fun AppShell(
                                 onToggleSimultaneousPlayback = store.cloudSyncController::setSimultaneousPlayback,
                             )
                         }
+                        val navbarSnapTracker = remember {
+                            object {
+                                var lastEntryId: Long = state.routeEntryId
+                                var snapEpoch: Int = 0
+                            }
+                        }
+                        if (state.routeEntryId != navbarSnapTracker.lastEntryId) {
+                            if (state.skipNextRouteAnimation) {
+                                navbarSnapTracker.snapEpoch++
+                            }
+                            navbarSnapTracker.lastEntryId = state.routeEntryId
+                        }
                         MobileNavbar(
                             currentRoute = state.route,
                             hideNavTrends = state.hideNavTrends,
                             hideNavConcerts = state.hideNavConcerts,
                             hideNavNonMusic = state.hideNavNonMusic,
                             lightIconsOnTransparent = mobileTopBarController.lightIconsOnTransparent,
+                            snapKey = navbarSnapTracker.snapEpoch,
                             onSelectRoute = store::navigate,
                             onOpenDevTools = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DevTools)) },
                         )

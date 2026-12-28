@@ -50,10 +50,14 @@ private data class MobileTopBarRegistration(
     val onTitleClick: (() -> Unit)? = null,
 )
 
+private const val MAX_ROUTE_SNAPSHOTS = 16
+
 class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     private var nextOrder = 1L
     private val registrations = mutableStateMapOf<Any, MobileTopBarRegistration>()
     private val waveContextResetCallbacks = mutableMapOf<Any, () -> Unit>()
+    private val routeSnapshots = LinkedHashMap<AppRoute, MobileTopBarRegistration>()
+    private val routeResetSnapshots = LinkedHashMap<AppRoute, () -> Unit>()
     private var pendingSeed: MobileTopBarRegistration? = null
     private var pendingSeedReset: (() -> Unit)? = null
 
@@ -126,6 +130,39 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         }
     }
 
+    /**
+     * Copies the latest recorded registration snapshot for [route] from [other]
+     * so a newly created underlay controller matches on its first frame.
+     */
+    fun seedFromRoute(other: MobileTopBarController, route: AppRoute) {
+        val reg = other.routeSnapshots[route] ?: return
+        pendingSeed = reg.copy(order = 0L)
+        pendingSeedReset = null
+        if (reg.route == currentRoute) {
+            searchExpanded = reg.route == AppRoute.Search
+        }
+    }
+
+    private fun recordRouteSnapshot(
+        route: AppRoute,
+        registration: MobileTopBarRegistration,
+        @Suppress("UNUSED_PARAMETER") onWaveContextReset: (() -> Unit)?,
+    ) {
+        routeSnapshots.remove(route)
+        routeSnapshots[route] = registration.copy(
+            order = 0L,
+            searchConfig = registration.searchConfig?.copy(onQueryChange = {}),
+            contextMenu = if (registration.contextMenu != null) { _, _ -> } else null,
+            onTitleClick = null,
+        )
+        routeResetSnapshots.remove(route)
+        while (routeSnapshots.size > MAX_ROUTE_SNAPSHOTS) {
+            val oldest = routeSnapshots.keys.firstOrNull() ?: break
+            routeSnapshots.remove(oldest)
+            routeResetSnapshots.remove(oldest)
+        }
+    }
+
     fun openSearchExpanded() {
         searchExpanded = true
     }
@@ -173,6 +210,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         if (updated != existing) {
             registrations[token] = updated
         }
+        recordRouteSnapshot(route, updated, onWaveContextReset)
         if (route == currentRoute) {
             pendingSeed = null
             pendingSeedReset = null

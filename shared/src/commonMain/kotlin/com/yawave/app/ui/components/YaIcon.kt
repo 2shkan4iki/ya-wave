@@ -15,9 +15,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -34,14 +39,38 @@ fun YaIcon(
     contentDescription: String? = null,
 ) {
     val sprite = LocalSpriteSheet.current
+    val platformContext = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val wPx = with(density) { width.roundToPx() }.coerceAtLeast(1)
+    val hPx = with(density) { height.roundToPx() }.coerceAtLeast(1)
 
     val svgBytes = remember(sprite, icon, vars) {
         sprite?.svgBytes(icon.symbolId, vars)
     }
 
-    if (svgBytes != null) {
+    val imageRequest = remember(platformContext, svgBytes, icon, vars, wPx, hPx) {
+        svgBytes?.let { bytes ->
+            val varsKey = if (vars.isEmpty()) {
+                ""
+            } else {
+                vars.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" }
+            }
+            val cacheKey = "ya_icon:${icon.symbolId}:$varsKey:${wPx}x${hPx}"
+            ImageRequest.Builder(platformContext)
+                .data(bytes)
+                .memoryCacheKey(cacheKey)
+                .placeholderMemoryCacheKey(cacheKey)
+                .size(wPx, hPx)
+                .precision(Precision.EXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    }
+
+    if (imageRequest != null) {
         AsyncImage(
-            model = svgBytes,
+            model = imageRequest,
             contentDescription = contentDescription,
             modifier = modifier.size(width = width, height = height),
             contentScale = ContentScale.Fit,

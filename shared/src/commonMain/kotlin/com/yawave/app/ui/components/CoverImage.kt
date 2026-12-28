@@ -27,8 +27,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.yawave.app.network.model.pic
@@ -87,16 +89,22 @@ fun CoverImage(
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val clearBackdrop = transparentBackground && !resolvedUrl.isNullOrBlank()
     val platformContext = LocalPlatformContext.current
-    val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
+    val cacheKey = resolvedUrl?.let { "cover:$it:$decodePx" }
+    val imageRequest = remember(platformContext, resolvedUrl, decodePx, cacheKey) {
         resolvedUrl?.let { targetUrl ->
             ImageRequest.Builder(platformContext)
                 .data(targetUrl)
+                .memoryCacheKey(cacheKey)
+                .placeholderMemoryCacheKey(cacheKey)
                 .size(decodePx, decodePx)
                 .precision(Precision.INEXACT)
                 .build()
         }
     }
-    var loaded by remember(imageRequest) { mutableStateOf(false) }
+    val initiallyCached = remember(platformContext, imageRequest, cacheKey) {
+        cacheKey != null && SingletonImageLoader.get(platformContext).memoryCache?.get(MemoryCache.Key(cacheKey)) != null
+    }
+    var loaded by remember(imageRequest) { mutableStateOf(initiallyCached) }
 
     val boxModifier = (if (size != null) modifier.size(size) else modifier)
         .then(if (clearBackdrop) Modifier else Modifier.clip(shape).background(colors.controlsColorSecondaryDefaultEnabled))
@@ -158,8 +166,11 @@ fun LikesCover(
     val platformContext = LocalPlatformContext.current
     val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
         resolvedUrl?.let { targetUrl ->
+            val key = "cover:$targetUrl:$decodePx"
             ImageRequest.Builder(platformContext)
                 .data(targetUrl)
+                .memoryCacheKey(key)
+                .placeholderMemoryCacheKey(key)
                 .size(decodePx, decodePx)
                 .precision(Precision.INEXACT)
                 .build()

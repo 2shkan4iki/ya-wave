@@ -619,6 +619,8 @@ fun MobileNavbar(
     onLogout: () -> Unit = {},
     onOpenDevTools: () -> Unit = {},
     lightIconsOnTransparent: Boolean = false,
+    animateBackground: Boolean = true,
+    snapKey: Any = Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -628,16 +630,30 @@ fun MobileNavbar(
     val isWave = currentRoute is AppRoute.Wave
     var collectionTapCount by remember { mutableIntStateOf(0) }
     var lastCollectionTapMs by remember { mutableLongStateOf(0L) }
-    val bgFactor by animateFloatAsState(
-        targetValue = if (isWave) 0f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "mobileNavbarBgFactor",
-    )
-    val dividerAlpha by animateFloatAsState(
-        targetValue = if (isWave || !lightMode) 0f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "mobileNavbarDividerAlpha",
-    )
+    val targetBgFactor = if (isWave) 0f else 1f
+    val targetDividerAlpha = if (isWave || !lightMode) 0f else 1f
+    val bgFactor = if (animateBackground) {
+        androidx.compose.runtime.key(snapKey) {
+            animateFloatAsState(
+                targetValue = targetBgFactor,
+                animationSpec = tween(durationMillis = 180),
+                label = "mobileNavbarBgFactor",
+            ).value
+        }
+    } else {
+        targetBgFactor
+    }
+    val dividerAlpha = if (animateBackground) {
+        androidx.compose.runtime.key(snapKey) {
+            animateFloatAsState(
+                targetValue = targetDividerAlpha,
+                animationSpec = tween(durationMillis = 180),
+                label = "mobileNavbarDividerAlpha",
+            ).value
+        }
+    } else {
+        targetDividerAlpha
+    }
     val baseBg = colors.backgroundColorPrimaryEnabledBasic
 
     Box(
