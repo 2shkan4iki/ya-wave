@@ -103,6 +103,7 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.DepthDissolveBitmapStage
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
@@ -804,11 +805,16 @@ internal fun FullscreenV2MobileView(
 
             // 3. Synchronized Track Metadata Row (Left translates & clips, Right stays pinned!)
             V2MobileTrackMetadataRow(
+                player = player,
                 track = track,
                 prevTrack = prevTrack,
                 nextTrack = nextTrack,
                 coverSwipeController = coverSwipeController,
                 stageWidthPx = stageWidthPx,
+                coverTransitionStyle = coverTransitionStyle,
+                activeMixVisual = activeMixVisual,
+                mixTransitionAnimation = mixTransitionAnimation,
+                mixSyncProgressState = mixSyncProgressState,
                 isLiked = isLiked,
                 isDisliked = isDisliked,
                 accentColor = accentColor,
@@ -1259,11 +1265,16 @@ private fun V2MobileSeekBarSlot(
 
 @Composable
 private fun V2MobileTrackMetadataRow(
+    player: PlayerUiState,
     track: Track?,
     prevTrack: Track?,
     nextTrack: Track?,
     coverSwipeController: InteractiveTrackSwipeController,
     stageWidthPx: Float,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
+    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     isLiked: Boolean,
     isDisliked: Boolean,
     accentColor: Color,
@@ -1279,6 +1290,7 @@ private fun V2MobileTrackMetadataRow(
 ) {
     val strings = LocalStrings.current
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
+    val queueIds = remember(player.queue) { player.queue.map { it.id } }
 
     val showPrevText by remember(prevTrack?.id, track?.id) {
         derivedStateOf {
@@ -1288,6 +1300,13 @@ private fun V2MobileTrackMetadataRow(
     val showNextText by remember(nextTrack?.id, track?.id) {
         derivedStateOf {
             nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+        }
+    }
+    val isSwipingText by remember(track?.id) {
+        derivedStateOf {
+            coverSwipeController.isDragging ||
+                coverSwipeController.isCommitting ||
+                abs(coverSwipeController.effectiveOffsetX(track?.id)) > 0.5f
         }
     }
 
@@ -1327,15 +1346,17 @@ private fun V2MobileTrackMetadataRow(
             }
 
             if (track != null) {
-                V2TrackMetaTextBlock(
+                AutoAnimatedTrackText(
                     track = track,
-                    inkPrimary = inkPrimary,
-                    inkMuted = inkMuted,
-                    interactive = true,
-                    uiScale = uiScale,
-                    isDarkStage = isDarkStage,
-                    onArtistClick = onArtistClick,
-                    onOpenAlbum = onOpenAlbum,
+                    trackIndex = player.index,
+                    queueIds = queueIds,
+                    style = coverTransitionStyle,
+                    activeMixVisual = activeMixVisual,
+                    mixTransitionAnimation = mixTransitionAnimation,
+                    mixSyncProgressState = mixSyncProgressState,
+                    skipAnimation = isSwipingText,
+                    compact = false,
+                    contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
@@ -1344,7 +1365,21 @@ private fun V2MobileTrackMetadataRow(
                             translationX = offset
                             alpha = (1f - 0.65f * p).coerceIn(0f, 1f)
                         },
-                )
+                ) { displayTrack, layerInteractive ->
+                    if (displayTrack != null) {
+                        V2TrackMetaTextBlock(
+                            track = displayTrack,
+                            inkPrimary = inkPrimary,
+                            inkMuted = inkMuted,
+                            interactive = layerInteractive,
+                            uiScale = uiScale,
+                            isDarkStage = isDarkStage,
+                            onArtistClick = onArtistClick,
+                            onOpenAlbum = onOpenAlbum,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
 
             if (showNextText && nextTrack != null) {

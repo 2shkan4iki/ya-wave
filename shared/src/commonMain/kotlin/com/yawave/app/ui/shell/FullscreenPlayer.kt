@@ -2478,6 +2478,8 @@ private fun DesktopPoster(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
+    var outgoingTrack by remember { mutableStateOf(track) }
+    var incomingTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val posterSpinAnim = remember { Animatable(1f) }
     val spinEnabled = fullscreenCoverSpinEnabled && !lightMode && track != null
@@ -2504,6 +2506,8 @@ private fun DesktopPoster(
             lastTrackIndex = newIndex
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingTrack = track
+            incomingTrack = track
             isMixDrivenSpin = false
             posterSpinAnim.snapTo(1f)
             return@LaunchedEffect
@@ -2518,11 +2522,14 @@ private fun DesktopPoster(
         )
         pendingPosterSpinDir = null
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        val prevTrackDisplayed = if (posterSpinAnim.value >= 0.5f) incomingTrack else outgoingTrack
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             outgoingCover = prevCover
             incomingCover = newCover
+            outgoingTrack = prevTrackDisplayed
+            incomingTrack = track
             activeSpinDir = dir
             val mixMatches = mixTransitionAnimation &&
                 activeMixVisual != null &&
@@ -2539,11 +2546,14 @@ private fun DesktopPoster(
                     targetValue = 1f,
                     animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
                 )
+                outgoingTrack = track
             }
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingTrack = track
+            incomingTrack = track
             posterSpinAnim.snapTo(1f)
         }
     }
@@ -2556,6 +2566,7 @@ private fun DesktopPoster(
                 if (syncP >= 1f) {
                     isMixDrivenSpin = false
                     outgoingCover = incomingCover
+                    outgoingTrack = incomingTrack
                 }
             }
         } else if (isMixDrivenSpin) {
@@ -2569,6 +2580,7 @@ private fun DesktopPoster(
                 posterSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
+            outgoingTrack = incomingTrack
         }
     }
 
@@ -2975,107 +2987,148 @@ private fun DesktopPoster(
 
         Spacer(Modifier.height(20.dp))
 
-        // Track title + explicit badge
-        val titleInteraction = remember { MutableInteractionSource() }
-        val titleHovered by titleInteraction.collectIsHoveredAsState()
-        val hasAlbum = !track?.albumId.isNullOrBlank()
-        val hasBadges = track?.explicit == true || (track != null && track.id in LocalSloplessAiTrackIds.current)
-        TrackTitleVersionRow(
-            modifier = Modifier.widthIn(max = posterSize),
-            spacing = 6.dp,
-            title = {
-                Text(
-                    text = track?.title ?: "",
-                    color = Color.White,
-                    fontSize = typo.fontSizeLabelL,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                    modifier = Modifier
-                        .hoverable(titleInteraction)
-                        .then(
-                            if (hasAlbum) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(onClick = onOpenAlbum)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
+        val classicTextOut = if (coverSpinController.isInteracting) track else outgoingTrack
+        val classicTextIn = if (coverSpinController.isInteracting) {
+            val preview = if (coverSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
+                nextTrack
+            } else {
+                prevTrack
+            }
+            preview ?: track
+        } else {
+            incomingTrack
+        }
+
+        AnimatedTrackTextStage(
+            style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
+            progressProvider = {
+                val mixP = mixSyncProgressState.value
+                when {
+                    coverSpinController.isInteracting -> coverSpinController.dragProgress
+                    isMixDrivenSpin && mixP != null -> mixP
+                    else -> posterSpinAnim.value
+                }
             },
-            version = if (track?.version?.isNotBlank() == true) {
-                {
+            directionProvider = {
+                if (coverSpinController.isInteracting) {
+                    coverSpinController.dragDirection
+                } else {
+                    activeSpinDir
+                }
+            },
+            outgoingTrack = classicTextOut,
+            incomingTrack = classicTextIn,
+            compact = false,
+            contentAlignment = Alignment.Center,
+        ) { displayTrack, layerInteractive ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Track title + explicit badge
+                val titleInteraction = remember { MutableInteractionSource() }
+                val titleHovered by titleInteraction.collectIsHoveredAsState()
+                val hasAlbum = layerInteractive && !displayTrack?.albumId.isNullOrBlank()
+                val hasBadges = displayTrack?.explicit == true ||
+                    (displayTrack != null && displayTrack.id in LocalSloplessAiTrackIds.current)
+                TrackTitleVersionRow(
+                    modifier = Modifier.widthIn(max = posterSize),
+                    spacing = 6.dp,
+                    title = {
+                        Text(
+                            text = displayTrack?.title ?: "",
+                            color = Color.White,
+                            fontSize = typo.fontSizeLabelL,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                            modifier = Modifier
+                                .hoverable(titleInteraction)
+                                .then(
+                                    if (hasAlbum) {
+                                        Modifier
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable(onClick = onOpenAlbum)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    },
+                    version = if (displayTrack?.version?.isNotBlank() == true) {
+                        {
+                            Text(
+                                text = displayTrack.version,
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = typo.fontSizeLabelL,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    trailing = if (hasBadges && displayTrack != null) {
+                        {
+                            if (displayTrack.explicit) {
+                                ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                            }
+                            if (displayTrack.id in LocalSloplessAiTrackIds.current) {
+                                AiBadge()
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                // Artist links
+                val artistAction = remember(displayTrack?.id, displayTrack?.artistList) {
+                    resolveTrackArtistClick(displayTrack)
+                }
+                var artistPickerOpen by remember(displayTrack?.id) { mutableStateOf(false) }
+                val artistInteraction = remember { MutableInteractionSource() }
+                val artistHovered by artistInteraction.collectIsHoveredAsState()
+                val artistClickable = layerInteractive && artistAction != ArtistClickAction.None
+                Box {
                     Text(
-                        text = track.version,
-                        color = Color.White.copy(alpha = 0.55f),
-                        fontSize = typo.fontSizeLabelL,
+                        text = displayTrack?.artists ?: "",
+                        color = if (artistClickable && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
+                        fontSize = typo.fontSizeLabelM,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .widthIn(max = posterSize)
+                            .hoverable(artistInteraction)
+                            .then(
+                                if (artistClickable) {
+                                    Modifier
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            when (artistAction) {
+                                                is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                                is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                ArtistClickAction.None -> Unit
+                                            }
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
-                }
-            } else {
-                null
-            },
-            trailing = if (hasBadges && track != null) {
-                {
-                    if (track.explicit) {
-                        ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
-                    }
-                    if (track.id in LocalSloplessAiTrackIds.current) {
-                        AiBadge()
+                    if (layerInteractive && artistAction is ArtistClickAction.ShowPicker) {
+                        ArtistPickerMenu(
+                            artists = artistAction.artists,
+                            expanded = artistPickerOpen,
+                            onDismiss = { artistPickerOpen = false },
+                            onSelectArtist = onArtistClick,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        )
                     }
                 }
-            } else {
-                null
-            },
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        // Artist links
-        val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
-        var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
-        val artistInteraction = remember { MutableInteractionSource() }
-        val artistHovered by artistInteraction.collectIsHoveredAsState()
-        Box {
-            Text(
-                text = track?.artists ?: "",
-                color = if (artistAction != ArtistClickAction.None && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
-                fontSize = typo.fontSizeLabelM,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .widthIn(max = posterSize)
-                    .hoverable(artistInteraction)
-                    .then(
-                        if (artistAction != ArtistClickAction.None) {
-                            Modifier
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable {
-                                    when (artistAction) {
-                                        is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
-                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
-                                        ArtistClickAction.None -> Unit
-                                    }
-                                }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            )
-            if (artistAction is ArtistClickAction.ShowPicker) {
-                ArtistPickerMenu(
-                    artists = artistAction.artists,
-                    expanded = artistPickerOpen,
-                    onDismiss = { artistPickerOpen = false },
-                    onSelectArtist = onArtistClick,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                )
             }
         }
 

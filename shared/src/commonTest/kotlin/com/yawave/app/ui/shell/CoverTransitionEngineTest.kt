@@ -190,4 +190,46 @@ class CoverTransitionEngineTest {
         assertEquals(1f, leftEnd.incoming.scale, 0.0001f)
         assertTrue(leftEnd.incoming.zIndex > leftEnd.outgoing.zIndex)
     }
+
+    @Test
+    fun trackTextTransitionAdaptsToAllCoverStylesWithCleanRestStatesAndSymmetry() {
+        for (style in CoverTransitionStyle.entries) {
+            val start = evaluateTrackTextTransition(style, 0f, MiniPlayerCoverSpinDirection.Left)
+            assertEquals(1f, start.outgoingAlpha, 0.0001f, "$style start outgoingAlpha")
+            assertEquals(0f, start.incomingAlpha, 0.0001f, "$style start incomingAlpha")
+            assertEquals(0f, start.outgoingTxDp, 0.0001f, "$style start outgoingTxDp")
+            assertEquals(0f, start.outgoingTyDp, 0.0001f, "$style start outgoingTyDp")
+            assertEquals(1f, start.outgoingScale, 0.0001f, "$style start outgoingScale")
+
+            val end = evaluateTrackTextTransition(style, 1f, MiniPlayerCoverSpinDirection.Left)
+            assertEquals(0f, end.outgoingAlpha, 0.0001f, "$style end outgoingAlpha")
+            assertEquals(1f, end.incomingAlpha, 0.0001f, "$style end incomingAlpha")
+            assertEquals(0f, end.incomingTxDp, 0.0001f, "$style end incomingTxDp")
+            assertEquals(0f, end.incomingTyDp, 0.0001f, "$style end incomingTyDp")
+            assertEquals(1f, end.incomingScale, 0.0001f, "$style end incomingScale")
+            assertEquals(0f, end.incomingRotationXDeg, 0.0001f, "$style end incomingRotationXDeg")
+        }
+
+        // Directional styles mirror horizontally between Left and Right
+        for (style in listOf(CoverTransitionStyle.CinemaWipe, CoverTransitionStyle.CoverFlow)) {
+            val leftMid = evaluateTrackTextTransition(style, 0.5f, MiniPlayerCoverSpinDirection.Left)
+            val rightMid = evaluateTrackTextTransition(style, 0.5f, MiniPlayerCoverSpinDirection.Right)
+            assertEquals(-leftMid.outgoingTxDp, rightMid.outgoingTxDp, 0.001f)
+            assertEquals(-leftMid.incomingTxDp, rightMid.incomingTxDp, 0.001f)
+        }
+
+        // DepthDissolve scales subtly in depth with zero horizontal travel
+        val depthMid = evaluateTrackTextTransition(CoverTransitionStyle.DepthDissolve, 0.5f)
+        assertEquals(0f, depthMid.outgoingTxDp, 0.0001f)
+        assertEquals(0f, depthMid.incomingTxDp, 0.0001f)
+        assertTrue(depthMid.outgoingScale > 1f)
+        assertTrue(depthMid.incomingScale < 1f)
+
+        // Spin swaps outgoing and incoming cleanly at midpoint
+        val spinBefore = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.25f)
+        val spinAfter = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.75f)
+        assertTrue(spinBefore.outgoingAlpha > 0f && spinBefore.incomingAlpha == 0f)
+        assertTrue(spinAfter.outgoingAlpha == 0f && spinAfter.incomingAlpha > 0f)
+        assertTrue(spinBefore.outgoingRotationXDeg < 0f && spinAfter.incomingRotationXDeg > 0f)
+    }
 }

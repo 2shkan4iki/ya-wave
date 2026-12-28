@@ -113,6 +113,8 @@ import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.AnimatedCoverStage
+import com.yawave.app.ui.shell.AnimatedTrackTextStage
+import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
@@ -571,6 +573,11 @@ internal fun FullscreenV2DesktopView(
                     player = player,
                     track = track,
                     accentColor = accent,
+                    coverTransitionStyle = coverTransitionStyle,
+                    pendingSpinDir = pendingPosterSpinDir,
+                    activeMixVisual = activeMixVisual,
+                    mixTransitionAnimation = mixTransitionAnimation,
+                    mixSyncProgressState = mixSyncProgressState,
                     uiScale = 1f,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
@@ -1168,6 +1175,8 @@ private fun V2DesktopCoverHero(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
+    var outgoingTrack by remember { mutableStateOf(track) }
+    var incomingTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     var isMixDrivenSpin by remember { mutableStateOf(false) }
     val posterSpinAnim = remember { Animatable(1f) }
@@ -1191,6 +1200,7 @@ private fun V2DesktopCoverHero(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        val prevTrackDisplayed = if (posterSpinAnim.value >= 0.5f) incomingTrack else outgoingTrack
         val mix = latestActiveMixVisual
         val mixActiveForSwitch = latestMixTransitionAnimation &&
             !lightMode &&
@@ -1204,27 +1214,36 @@ private fun V2DesktopCoverHero(
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingTrack = track
+            incomingTrack = track
             posterSpinAnim.snapTo(1f)
         } else if (prevId != newId && initialMixP != null && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
+            outgoingTrack = prevTrackDisplayed
+            incomingTrack = track
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
             posterSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
+            outgoingTrack = prevTrackDisplayed
+            incomingTrack = track
             activeSpinDir = dir
             posterSpinAnim.snapTo(0f)
             posterSpinAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
+            outgoingTrack = track
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingTrack = track
+            incomingTrack = track
             posterSpinAnim.snapTo(1f)
         }
     }
@@ -1234,6 +1253,7 @@ private fun V2DesktopCoverHero(
         if (!spinActive) {
             posterSpinAnim.snapTo(1f)
             outgoingCover = incomingCover
+            outgoingTrack = incomingTrack
             isMixDrivenSpin = false
             return@LaunchedEffect
         }
@@ -1244,6 +1264,7 @@ private fun V2DesktopCoverHero(
                 if (mixSyncValue >= 0.999f) {
                     posterSpinAnim.snapTo(1f)
                     outgoingCover = incomingCover
+                    outgoingTrack = incomingTrack
                     isMixDrivenSpin = false
                 } else {
                     posterSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
@@ -1260,12 +1281,14 @@ private fun V2DesktopCoverHero(
                 posterSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
+            outgoingTrack = incomingTrack
         } else if (posterSpinAnim.value < 0.999f && !posterSpinAnim.isRunning) {
             posterSpinAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
             outgoingCover = incomingCover
+            outgoingTrack = incomingTrack
         }
     }
 
@@ -1448,20 +1471,45 @@ private fun V2DesktopCoverHero(
 
         Spacer(Modifier.height(22.dp))
 
-        // Track title + version + badges
-        V2DesktopTrackTitleAndArtists(
-            track = track,
-            maxWidth = maxMetaWidth,
-            centered = true,
-            titleSizeSp = ((if (isSplit) 24f else 30f) * uiScale).coerceIn(18f, 38f),
-            artistSizeSp = ((if (isSplit) 16f else 18f) * uiScale).coerceIn(12f, 24f),
-            inkPrimary = inkPrimary,
-            useDropShadow = false,
-            subtleDarkShadow = isDarkStage && !lightMode,
-            interactive = interactive,
-            onOpenAlbum = onOpenAlbum,
-            onArtistClick = onArtistClick,
-        )
+        // Track title + version + badges (adapted to cover transition style & progress)
+        val textOutgoingTrack = if (spinController.isInteracting) track else outgoingTrack
+        val textIncomingTrack = if (spinController.isInteracting) {
+            val preview = if (spinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
+                nextTrack
+            } else {
+                prevTrack
+            }
+            preview ?: track
+        } else {
+            incomingTrack
+        }
+        AnimatedTrackTextStage(
+            style = coverTransitionStyle,
+            progressProvider = {
+                if (spinController.isInteracting) spinController.dragProgress else posterSpinAnim.value
+            },
+            directionProvider = {
+                if (spinController.isInteracting) spinController.dragDirection else activeSpinDir
+            },
+            outgoingTrack = textOutgoingTrack,
+            incomingTrack = textIncomingTrack,
+            compact = false,
+            contentAlignment = Alignment.Center,
+        ) { displayTrack, layerInteractive ->
+            V2DesktopTrackTitleAndArtists(
+                track = displayTrack,
+                maxWidth = maxMetaWidth,
+                centered = true,
+                titleSizeSp = ((if (isSplit) 24f else 30f) * uiScale).coerceIn(18f, 38f),
+                artistSizeSp = ((if (isSplit) 16f else 18f) * uiScale).coerceIn(12f, 24f),
+                inkPrimary = inkPrimary,
+                useDropShadow = false,
+                subtleDarkShadow = isDarkStage && !lightMode,
+                interactive = interactive && layerInteractive,
+                onOpenAlbum = onOpenAlbum,
+                onArtistClick = onArtistClick,
+            )
+        }
     }
 }
 
@@ -1470,27 +1518,46 @@ private fun V2CinematicEditorialInfo(
     player: PlayerUiState,
     track: Track?,
     accentColor: Color,
+    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    pendingSpinDir: MiniPlayerCoverSpinDirection? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
+    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     uiScale: Float = 1f,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
 ) {
+    val queueIds = remember(player.queue) { player.queue.map { it.id } }
     Column(
         modifier = Modifier.widthIn(max = 680.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        V2DesktopTrackTitleAndArtists(
+        AutoAnimatedTrackText(
             track = track,
-            maxWidth = 680.dp,
-            centered = false,
-            titleSizeSp = (42f * uiScale).coerceIn(30f, 54f),
-            artistSizeSp = (20f * uiScale).coerceIn(15f, 26f),
-            inkPrimary = Color.White,
-            useDropShadow = true,
-            subtleDarkShadow = false,
-            interactive = true,
-            onOpenAlbum = onOpenAlbum,
-            onArtistClick = onArtistClick,
-        )
+            trackIndex = player.index,
+            queueIds = queueIds,
+            style = coverTransitionStyle,
+            pendingDir = pendingSpinDir,
+            activeMixVisual = activeMixVisual,
+            mixTransitionAnimation = mixTransitionAnimation,
+            mixSyncProgressState = mixSyncProgressState,
+            compact = false,
+            contentAlignment = Alignment.CenterStart,
+        ) { displayTrack, layerInteractive ->
+            V2DesktopTrackTitleAndArtists(
+                track = displayTrack,
+                maxWidth = 680.dp,
+                centered = false,
+                titleSizeSp = (42f * uiScale).coerceIn(30f, 54f),
+                artistSizeSp = (20f * uiScale).coerceIn(15f, 26f),
+                inkPrimary = Color.White,
+                useDropShadow = true,
+                subtleDarkShadow = false,
+                interactive = layerInteractive,
+                onOpenAlbum = onOpenAlbum,
+                onArtistClick = onArtistClick,
+            )
+        }
     }
 }
 
@@ -1775,6 +1842,8 @@ private fun V2DesktopBottomDock(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
+    var outgoingMiniTrack by remember { mutableStateOf(track) }
+    var incomingMiniTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     var isMixDrivenSpin by remember { mutableStateOf(false) }
     val miniSpinAnim = remember { Animatable(1f) }
@@ -1798,6 +1867,7 @@ private fun V2DesktopBottomDock(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (miniSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+        val prevTrackDisplayed = if (miniSpinAnim.value >= 0.5f) incomingMiniTrack else outgoingMiniTrack
         val mix = latestActiveMixVisual
         val mixActiveForSwitch = latestMixTransitionAnimation &&
             !lightMode &&
@@ -1811,27 +1881,36 @@ private fun V2DesktopBottomDock(
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingMiniTrack = track
+            incomingMiniTrack = track
             miniSpinAnim.snapTo(1f)
         } else if (prevId != newId && initialMixP != null && fullscreenCoverSpinEnabled && !lightMode && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
+            outgoingMiniTrack = prevTrackDisplayed
+            incomingMiniTrack = track
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
             miniSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
+            outgoingMiniTrack = prevTrackDisplayed
+            incomingMiniTrack = track
             activeSpinDir = dir
             miniSpinAnim.snapTo(0f)
             miniSpinAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
+            outgoingMiniTrack = track
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
+            outgoingMiniTrack = track
+            incomingMiniTrack = track
             miniSpinAnim.snapTo(1f)
         }
     }
@@ -1841,6 +1920,7 @@ private fun V2DesktopBottomDock(
         if (!spinActive) {
             miniSpinAnim.snapTo(1f)
             outgoingCover = incomingCover
+            outgoingMiniTrack = incomingMiniTrack
             isMixDrivenSpin = false
             return@LaunchedEffect
         }
@@ -1851,6 +1931,7 @@ private fun V2DesktopBottomDock(
                 if (mixSyncValue >= 0.999f) {
                     miniSpinAnim.snapTo(1f)
                     outgoingCover = incomingCover
+                    outgoingMiniTrack = incomingMiniTrack
                     isMixDrivenSpin = false
                 } else {
                     miniSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
@@ -1867,12 +1948,14 @@ private fun V2DesktopBottomDock(
                 miniSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
+            outgoingMiniTrack = incomingMiniTrack
         } else if (miniSpinAnim.value < 0.999f && !miniSpinAnim.isRunning) {
             miniSpinAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
             outgoingCover = incomingCover
+            outgoingMiniTrack = incomingMiniTrack
         }
     }
 
@@ -2051,27 +2134,53 @@ private fun V2DesktopBottomDock(
                                     )
                                 }
                             }
-                            Column(
+                            val miniTextOut = if (miniSpinController.isInteracting) track else outgoingMiniTrack
+                            val miniTextIn = if (miniSpinController.isInteracting) {
+                                val preview = if (miniSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
+                                    nextTrack
+                                } else {
+                                    prevTrack
+                                }
+                                preview ?: track
+                            } else {
+                                incomingMiniTrack
+                            }
+                            AnimatedTrackTextStage(
+                                style = coverTransitionStyle,
+                                progressProvider = {
+                                    if (miniSpinController.isInteracting) miniSpinController.dragProgress else miniSpinAnim.value
+                                },
+                                directionProvider = {
+                                    if (miniSpinController.isInteracting) miniSpinController.dragDirection else activeSpinDir
+                                },
+                                outgoingTrack = miniTextOut,
+                                incomingTrack = miniTextIn,
+                                compact = true,
+                                contentAlignment = Alignment.CenterStart,
                                 modifier = Modifier.weight(1f, fill = false),
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
-                            ) {
-                                Text(
-                                    text = track.title,
-                                    fontFamily = YaWaveTheme.typography.headlineFontFamily,
-                                    color = inkPrimary,
-                                    fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (track.artists.isNotBlank()) {
+                            ) { displayTrack, _ ->
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
                                     Text(
-                                        text = track.artists,
-                                        color = inkMuted,
+                                        text = displayTrack?.title ?: "",
+                                        fontFamily = YaWaveTheme.typography.headlineFontFamily,
+                                        color = inkPrimary,
                                         fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val artists = displayTrack?.artists.orEmpty()
+                                    if (artists.isNotBlank()) {
+                                        Text(
+                                            text = artists,
+                                            color = inkMuted,
+                                            fontSize = YaWaveTheme.typography.fontSizeLabelXs,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
