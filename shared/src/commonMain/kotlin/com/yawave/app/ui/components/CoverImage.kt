@@ -52,8 +52,17 @@ internal fun resolveEffectiveCoverPx(size: Dp?, density: Float, requestPx: Int):
     return maxOf(requestPx, fromSize, 200).coerceAtMost(1000)
 }
 
-internal fun resolveCoverDecodePx(size: Dp?, density: Float, requestPx: Int): Int =
-    resolveEffectiveCoverPx(size, density, requestPx)
+internal fun resolveCoverDecodePx(size: Dp?, density: Float, requestPx: Int): Int {
+    if (size == null) return resolveEffectiveCoverPx(null, density, requestPx)
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val oversample = when {
+        safeDensity >= 2f -> 1.0f
+        safeDensity >= 1.5f -> 1.5f
+        else -> 2.0f
+    }
+    val maxDecodePx = resolveEffectiveCoverPx(size, safeDensity, requestPx)
+    return (size.value * safeDensity * oversample).roundToInt().coerceIn(48, maxDecodePx)
+}
 
 fun resolveCoverUrl(url: String?, requestPx: Int = 200): String? = url?.let { raw ->
     val trimmed = raw.trim()
@@ -78,11 +87,38 @@ fun CoverImage(
     transparentBackground: Boolean = false,
     colorFilter: ColorFilter? = null,
 ) {
+    CoverImageContent(
+        url = url,
+        modifier = modifier,
+        layoutSize = size,
+        decodeSize = size,
+        round = round,
+        cornerRadius = cornerRadius,
+        requestPx = requestPx,
+        contentDescription = contentDescription,
+        transparentBackground = transparentBackground,
+        colorFilter = colorFilter,
+    )
+}
+
+@Composable
+private fun CoverImageContent(
+    url: String?,
+    modifier: Modifier = Modifier,
+    layoutSize: Dp? = null,
+    decodeSize: Dp? = layoutSize,
+    round: Boolean = false,
+    cornerRadius: Dp = YaWaveTheme.sizes.radiusSizeS,
+    requestPx: Int = 200,
+    contentDescription: String? = null,
+    transparentBackground: Boolean = false,
+    colorFilter: ColorFilter? = null,
+) {
     val colors = YaWaveTheme.colors
     val density = LocalDensity.current.density
     val shape: Shape = if (round) CircleShape else RoundedCornerShape(cornerRadius)
-    val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
-    val decodePx = resolveCoverDecodePx(size, density, requestPx)
+    val effectivePx = resolveEffectiveCoverPx(decodeSize, density, requestPx)
+    val decodePx = resolveCoverDecodePx(decodeSize, density, requestPx)
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val clearBackdrop = transparentBackground && !resolvedUrl.isNullOrBlank()
     val platformContext = LocalPlatformContext.current
@@ -103,14 +139,14 @@ fun CoverImage(
     }
     var loaded by remember(imageRequest) { mutableStateOf(initiallyCached) }
 
-    val boxModifier = (if (size != null) modifier.size(size) else modifier)
+    val boxModifier = (if (layoutSize != null) modifier.size(layoutSize) else modifier)
         .then(if (clearBackdrop) Modifier else Modifier.clip(shape).background(colors.controlsColorSecondaryDefaultEnabled))
 
     Box(modifier = boxModifier, contentAlignment = Alignment.Center) {
         if (!clearBackdrop && !loaded) {
             YaIcon(
                 icon = YaIconId.Note,
-                size = ((size ?: 48.dp) * 0.42f).coerceIn(14.dp, 40.dp),
+                size = ((layoutSize ?: decodeSize ?: 48.dp) * 0.42f).coerceIn(14.dp, 40.dp),
                 tint = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.45f),
             )
         }
@@ -121,7 +157,9 @@ fun CoverImage(
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+                // Skiko maps FilterQuality.High to un-mipmapped CubicResampler (>2x downscale aliasing/ringing),
+                // whereas FilterQuality.Medium enables mipmapped filtering.
+                filterQuality = FilterQuality.Medium,
                 colorFilter = colorFilter,
                 onSuccess = { loaded = true },
                 onError = { loaded = false },
@@ -190,7 +228,9 @@ fun LikesCover(
                 contentDescription = strings.likesTitle,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+                // Skiko maps FilterQuality.High to un-mipmapped CubicResampler (>2x downscale aliasing/ringing),
+                // whereas FilterQuality.Medium enables mipmapped filtering.
+                filterQuality = FilterQuality.Medium,
             )
         }
     }
@@ -218,6 +258,8 @@ fun PlaylistCollage(
     }
 
     val shape = RoundedCornerShape(cornerRadius)
+    val quadrantSize = size / 2
+    val quadrantRequestPx = (requestPx / 2).coerceAtLeast(150)
     Column(
         modifier = modifier
             .size(size)
@@ -225,13 +267,41 @@ fun PlaylistCollage(
             .background(YaWaveTheme.colors.controlsColorSecondaryDefaultEnabled),
     ) {
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            CoverImage(url = covers[0], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
-            CoverImage(url = covers[1], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
+            CoverImageContent(
+                url = covers[0],
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                layoutSize = null,
+                decodeSize = quadrantSize,
+                cornerRadius = 0.dp,
+                requestPx = quadrantRequestPx,
+            )
+            CoverImageContent(
+                url = covers[1],
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                layoutSize = null,
+                decodeSize = quadrantSize,
+                cornerRadius = 0.dp,
+                requestPx = quadrantRequestPx,
+            )
         }
 
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            CoverImage(url = covers[2], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
-            CoverImage(url = covers[3], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
+            CoverImageContent(
+                url = covers[2],
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                layoutSize = null,
+                decodeSize = quadrantSize,
+                cornerRadius = 0.dp,
+                requestPx = quadrantRequestPx,
+            )
+            CoverImageContent(
+                url = covers[3],
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                layoutSize = null,
+                decodeSize = quadrantSize,
+                cornerRadius = 0.dp,
+                requestPx = quadrantRequestPx,
+            )
         }
     }
 }

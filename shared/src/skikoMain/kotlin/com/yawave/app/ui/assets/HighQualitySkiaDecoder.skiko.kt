@@ -69,7 +69,9 @@ internal class HighQualitySkiaDecoder(
                     dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
                     samplingMode = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
                     paint = null,
-                    strict = true,
+                    // Skia's kStrict_SrcRectConstraint (strict = true) disables mipmap generation/sampling;
+                    // src here is always the full image bounds, so strict = false is safe and enables true mipmaps.
+                    strict = false,
                 )
             }
             bitmap.setImmutable()

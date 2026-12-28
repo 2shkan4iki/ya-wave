@@ -153,23 +153,30 @@ class FifteenFeatureFixesTest {
 
     @Test
     fun coverDecodePxPreservesSharpResolutionAcrossSizesAndDensities() {
-        // Small track rows (40.dp, requestPx = 100) must not downscale below 200px
-        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 1f, requestPx = 100))
-        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 2f, requestPx = 100))
-        assertEquals(200, resolveCoverDecodePx(size = 40.dp, density = 3f, requestPx = 100))
+        // Tiny covers clamp at 48px floor
+        assertEquals(48, resolveCoverDecodePx(size = 24.dp, density = 1f, requestPx = 100))
 
-        // Artist rows (62.dp, requestPx = 200) must stay >= 200px across densities
-        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 1f, requestPx = 200))
-        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 2f, requestPx = 200))
-        assertEquals(200, resolveCoverDecodePx(size = 62.dp, density = 3f, requestPx = 200))
+        // Small track rows (40.dp, requestPx = 100) pre-downscale cleanly with density-aware oversampling
+        assertEquals(80, resolveCoverDecodePx(size = 40.dp, density = 1f, requestPx = 100))
+        assertEquals(90, resolveCoverDecodePx(size = 40.dp, density = 1.5f, requestPx = 100))
+        assertEquals(80, resolveCoverDecodePx(size = 40.dp, density = 2f, requestPx = 100))
+        assertEquals(120, resolveCoverDecodePx(size = 40.dp, density = 3f, requestPx = 100))
 
-        // Album cards (186.dp, requestPx = 300) respect requestPx floor and HiDPI scaling
+        // Artist rows (62.dp, requestPx = 200)
+        assertEquals(124, resolveCoverDecodePx(size = 62.dp, density = 1f, requestPx = 200))
+        assertEquals(124, resolveCoverDecodePx(size = 62.dp, density = 2f, requestPx = 200))
+        assertEquals(186, resolveCoverDecodePx(size = 62.dp, density = 3f, requestPx = 200))
+
+        // Album cards (186.dp, requestPx = 300) respect effective cap and HiDPI scaling
         assertEquals(300, resolveCoverDecodePx(size = 186.dp, density = 1f, requestPx = 300))
         assertEquals(372, resolveCoverDecodePx(size = 186.dp, density = 2f, requestPx = 300))
         assertEquals(558, resolveCoverDecodePx(size = 186.dp, density = 3f, requestPx = 300))
 
         // Caps at 1000px for large HiDPI covers
         assertEquals(1000, resolveCoverDecodePx(size = 400.dp, density = 3f, requestPx = 600))
+
+        // Unsized covers fall back to resolveEffectiveCoverPx
+        assertEquals(300, resolveCoverDecodePx(size = null, density = 1f, requestPx = 200))
     }
 
     @Test
