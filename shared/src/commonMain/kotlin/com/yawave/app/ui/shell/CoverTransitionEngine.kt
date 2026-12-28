@@ -1153,7 +1153,7 @@ internal fun MultiTrackCoverFlowStage(
     val latestOnFocusedTrackChanged by rememberUpdatedState(onFocusedTrackChanged)
     val latestLightMode by rememberUpdatedState(lightMode)
 
-    suspend fun interruptSettleAndRebase() {
+    fun interruptSettleAndRebase(): Float {
         val job = settleJob
         settleJob = null
         job?.cancel()
@@ -1163,10 +1163,15 @@ internal fun MultiTrackCoverFlowStage(
         activeSettleTargetIndex = null
         pendingCommitTargetIndex = null
         isSettlingCommit = false
-        if (td != null && ti != null) {
+        isWheelScrolling = false
+        wheelTargetDelta = 0
+        return if (td != null && ti != null) {
             val rebased = scrollOffsetAnim.value - td.toFloat()
             anchorIndex = ti
-            scrollOffsetAnim.snapTo(rebased)
+            coroutineScope.launch { scrollOffsetAnim.snapTo(rebased) }
+            rebased
+        } else {
+            scrollOffsetAnim.value
         }
     }
 
@@ -1177,6 +1182,8 @@ internal fun MultiTrackCoverFlowStage(
         settleJob = null
         activeSettleTargetDelta = null
         activeSettleTargetIndex = null
+        isWheelScrolling = false
+        wheelTargetDelta = 0
 
         val q = latestQueue
         val targetIdx = resolveCoverFlowQueueIndex(
@@ -1190,8 +1197,6 @@ internal fun MultiTrackCoverFlowStage(
         if (targetDelta == 0 || targetIdx == null || targetIdx == latestCurrentIndex) {
             pendingCommitTargetIndex = null
             isSettlingCommit = false
-            isWheelScrolling = false
-            wheelTargetDelta = 0
             settleJob = coroutineScope.launch {
                 try {
                     if (latestLightMode) {
@@ -1283,10 +1288,19 @@ internal fun MultiTrackCoverFlowStage(
             } else {
                 scrollOffsetAnim.snapTo(0f)
             }
-        } else if (!isDragging) {
+        } else if (!isDragging && (!(isWheelScrolling || isSettlingCommit) || anchorIndex !in queue.indices)) {
+            wheelCommitJob?.cancel()
+            wheelCommitJob = null
+            settleJob?.cancel()
+            settleJob = null
+            activeSettleTargetDelta = null
+            activeSettleTargetIndex = null
+            pendingCommitTargetIndex = null
+            isSettlingCommit = false
+            isWheelScrolling = false
+            wheelTargetDelta = 0
             anchorIndex = currentIndex
             scrollOffsetAnim.snapTo(0f)
-            pendingCommitTargetIndex = null
         }
     }
 
@@ -1324,6 +1338,7 @@ internal fun MultiTrackCoverFlowStage(
     val shadowPx = with(density) { shadowElevation.toPx() }
     val coverSizePx = with(density) { coverSize.toPx() }
     val stepPx = with(density) { (coverSize * 0.58f).coerceAtLeast(120.dp).toPx() }
+    val latestStepPx by rememberUpdatedState(stepPx)
     val centerSlot by remember { derivedStateOf { round(scrollOffsetAnim.value).toInt() } }
 
     val stageSizeModifier = if (compact) {
@@ -1335,7 +1350,7 @@ internal fun MultiTrackCoverFlowStage(
     Box(
         modifier = modifier
             .then(stageSizeModifier)
-            .pointerInput(stepPx) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!latestInteractive || latestTrailerMode || latestQueue.size <= 1) {
@@ -1346,7 +1361,9 @@ internal fun MultiTrackCoverFlowStage(
                     val touchSlop = viewConfiguration.touchSlop
                     val velocityTracker = VelocityTracker()
                     var dragStarted = false
+                    var dragCommitted = false
                     var rawOffset = 0f
+                    var lastVisualOffset = 0f
 
                     try {
                         while (true) {
@@ -1364,13 +1381,11 @@ internal fun MultiTrackCoverFlowStage(
                                     dragStarted = true
                                     wheelCommitJob?.cancel()
                                     wheelCommitJob = null
-                                    isWheelScrolling = false
-                                    wheelTargetDelta = 0
-                                    interruptSettleAndRebase()
+                                    rawOffset = interruptSettleAndRebase()
+                                    lastVisualOffset = rawOffset
                                     isDragging = true
                                     velocityTracker.resetTracking()
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    rawOffset = scrollOffsetAnim.value
                                     change.consume()
                                 }
                             }
@@ -1379,7 +1394,7 @@ internal fun MultiTrackCoverFlowStage(
                                 val dx = change.positionChange().x
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 change.consume()
-                                rawOffset += -dx / stepPx
+                                rawOffset += -dx / latestStepPx
                                 val (minD, maxD) = computeCoverFlowDeltaBounds(
                                     anchorIndex = anchorIndex,
                                     queueSize = latestQueue.size,
@@ -1392,14 +1407,15 @@ internal fun MultiTrackCoverFlowStage(
                                     rawOffset > maxD -> maxD + ((rawOffset - maxD) * 0.22f).coerceAtMost(0.32f)
                                     else -> rawOffset
                                 }
-                                scrollOffsetAnim.snapTo(visualOffset)
+                                lastVisualOffset = visualOffset
+                                coroutineScope.launch { scrollOffsetAnim.snapTo(visualOffset) }
                             }
                         }
 
                         if (dragStarted) {
                             isDragging = false
                             val velocityX = velocityTracker.calculateVelocity().x
-                            val velocityTracksPerSec = -velocityX / stepPx
+                            val velocityTracksPerSec = -velocityX / latestStepPx
                             val (minD, maxD) = computeCoverFlowDeltaBounds(
                                 anchorIndex = anchorIndex,
                                 queueSize = latestQueue.size,
@@ -1408,15 +1424,19 @@ internal fun MultiTrackCoverFlowStage(
                                 trailerMode = latestTrailerMode,
                             )
                             val commitDelta = computeCoverFlowCommitDelta(
-                                currentOffset = scrollOffsetAnim.value,
+                                currentOffset = lastVisualOffset,
                                 velocityTracksPerSec = velocityTracksPerSec,
                                 minDelta = minD,
                                 maxDelta = maxD,
                             )
+                            dragCommitted = true
                             commitToDelta(commitDelta)
                         }
                     } finally {
-                        if (isDragging) {
+                        if (dragStarted && !dragCommitted) {
+                            isDragging = false
+                            commitToDelta(0)
+                        } else if (isDragging) {
                             isDragging = false
                         }
                     }
@@ -1428,13 +1448,18 @@ internal fun MultiTrackCoverFlowStage(
                         val event = awaitPointerEvent()
                         if (event.type != PointerEventType.Scroll) continue
                         if (!latestInteractive || latestTrailerMode || latestQueue.size <= 1) continue
+                        if (isDragging) continue
                         val delta = event.changes.fold(Offset.Zero) { acc, c -> acc + c.scrollDelta }
                         val dominant = if (abs(delta.x) > abs(delta.y)) delta.x else delta.y
                         if (abs(dominant) < 0.01f) continue
                         event.changes.forEach { it.consume() }
                         val step = if (dominant > 0f) 1 else -1
                         coroutineScope.launch {
-                            interruptSettleAndRebase()
+                            val baseDelta = if (isWheelScrolling && settleJob == null) {
+                                wheelTargetDelta
+                            } else {
+                                round(interruptSettleAndRebase()).toInt()
+                            }
                             val (minD, maxD) = computeCoverFlowDeltaBounds(
                                 anchorIndex = anchorIndex,
                                 queueSize = latestQueue.size,
@@ -1442,7 +1467,6 @@ internal fun MultiTrackCoverFlowStage(
                                 isWaveQueue = latestIsWaveQueue,
                                 trailerMode = latestTrailerMode,
                             )
-                            val baseDelta = if (isWheelScrolling) wheelTargetDelta else round(scrollOffsetAnim.value).toInt()
                             val nextTarget = (baseDelta + step).coerceIn(minD, maxD)
                             wheelTargetDelta = nextTarget
                             isWheelScrolling = true

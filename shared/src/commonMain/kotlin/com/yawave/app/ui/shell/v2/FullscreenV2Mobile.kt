@@ -742,6 +742,7 @@ internal fun FullscreenV2MobileView(
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
+                        interactive = !lyricsOverlayActive && settings.stageStyle == FullscreenV2StageStyle.FluidGlass,
                         onSelectQueueIndex = onSelectQueueIndex,
                         onCoverFlowPreviewTrackChanged = { coverFlowPreviewTrack = it },
                         swipeModifier = if (
@@ -815,16 +816,13 @@ internal fun FullscreenV2MobileView(
 
             // 3. Synchronized Track Metadata Row (Left translates & clips, Right stays pinned!)
             V2MobileTrackMetadataRow(
-                player = player,
-                track = coverFlowPreviewTrack ?: track,
+                track = track,
+                previewTrack = coverFlowPreviewTrack,
                 prevTrack = prevTrack,
                 nextTrack = nextTrack,
                 coverSwipeController = coverSwipeController,
                 stageWidthPx = stageWidthPx,
                 coverTransitionStyle = coverTransitionStyle,
-                activeMixVisual = activeMixVisual,
-                mixTransitionAnimation = mixTransitionAnimation,
-                mixSyncProgressState = mixSyncProgressState,
                 skipHeroCrossfade = artworkState.skipHeroCrossfade,
                 isLiked = isLiked,
                 isDisliked = isDisliked,
@@ -1013,6 +1011,7 @@ private fun V2MobileHeroStage(
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
+    interactive: Boolean = true,
     onSelectQueueIndex: (Int) -> Unit,
     onCoverFlowPreviewTrackChanged: (Track?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -1057,7 +1056,7 @@ private fun V2MobileHeroStage(
                 requestPx = 1000,
                 shadowElevation = 18.dp,
                 compact = false,
-                interactive = true,
+                interactive = interactive,
                 onSelectQueueIndex = onSelectQueueIndex,
                 onFocusedTrackChanged = onCoverFlowPreviewTrackChanged,
                 modifier = Modifier.fillMaxWidth(),
@@ -1302,16 +1301,13 @@ private fun V2MobileSeekBarSlot(
 
 @Composable
 private fun V2MobileTrackMetadataRow(
-    player: PlayerUiState,
     track: Track?,
+    previewTrack: Track? = null,
     prevTrack: Track?,
     nextTrack: Track?,
     coverSwipeController: InteractiveTrackSwipeController,
     stageWidthPx: Float,
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
-    activeMixVisual: ActiveMixVisual? = null,
-    mixTransitionAnimation: Boolean = true,
-    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     skipHeroCrossfade: Boolean = false,
     isLiked: Boolean,
     isDisliked: Boolean,
@@ -1384,7 +1380,7 @@ private fun V2MobileTrackMetadataRow(
 
             if (track != null) {
                 AutoAnimatedTrackText(
-                    track = track,
+                    track = previewTrack ?: track,
                     style = coverTransitionStyle,
                     skipAnimation = isSwipingText || skipHeroCrossfade,
                     compact = false,

@@ -578,14 +578,8 @@ internal fun FullscreenV2DesktopView(
                     .padding(horizontal = 40.dp, vertical = 12.dp),
             ) {
                 V2CinematicEditorialInfo(
-                    player = player,
                     track = track,
-                    accentColor = accent,
                     coverTransitionStyle = coverTransitionStyle,
-                    pendingSpinDir = pendingPosterSpinDir,
-                    activeMixVisual = activeMixVisual,
-                    mixTransitionAnimation = mixTransitionAnimation,
-                    mixSyncProgressState = mixSyncProgressState,
                     uiScale = 1f,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
@@ -1522,14 +1516,8 @@ private fun V2DesktopCoverHero(
 
 @Composable
 private fun V2CinematicEditorialInfo(
-    player: PlayerUiState,
     track: Track?,
-    accentColor: Color,
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
-    pendingSpinDir: MiniPlayerCoverSpinDirection? = null,
-    activeMixVisual: ActiveMixVisual? = null,
-    mixTransitionAnimation: Boolean = true,
-    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     uiScale: Float = 1f,
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
