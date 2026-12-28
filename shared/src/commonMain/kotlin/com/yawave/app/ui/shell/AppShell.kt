@@ -1164,7 +1164,7 @@ fun AppShell(
                 waveFps = state.waveFps,
                 activeMixVisual = state.activeMixVisual,
                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
-                fullscreenCoverSpinEnabled = true,
+                fullscreenCoverSpinEnabled = state.devFullscreenCoverSpin,
                 fullscreenCoverSpinAttachedControls = state.devFullscreenCoverSpinAttachedControls,
                 onClose = { store.setFullscreen(false) },
                 onTogglePlay = store::togglePlayPause,
