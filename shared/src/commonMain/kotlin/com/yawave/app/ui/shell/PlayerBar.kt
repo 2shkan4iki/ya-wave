@@ -735,7 +735,7 @@ fun DesktopPlayerBar(
                             dragSpanPx = with(density) { 96.dp.toPx() },
                             onPrev = onPrevForce,
                             onNext = onNext,
-                            allowMultiTurn = true,
+                            allowMultiTurn = false,
                         ),
                 ) {
                     AnimatedCoverStage(

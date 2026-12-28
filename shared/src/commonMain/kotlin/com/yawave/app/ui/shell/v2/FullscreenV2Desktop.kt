@@ -149,13 +149,11 @@ import kotlinx.coroutines.flow.StateFlow
 internal fun FullscreenV2DesktopView(
     player: PlayerUiState,
     settings: FullscreenV2Settings,
-    onSettingsChange: (FullscreenV2Settings) -> Unit,
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
     coverShake: Boolean = false,
     beatPulseEnabled: Boolean = true,
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
-    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     fullscreenCoverSpinEnabled: Boolean = false,
     pulseSharpness: Int = 55,
     beatLevelProvider: () -> Float,
@@ -240,7 +238,6 @@ internal fun FullscreenV2DesktopView(
     }
 
     // Overlay & panel states
-    var showStudioPopover by remember { mutableStateOf(false) }
     var showTrackMenu by remember { mutableStateOf(false) }
     var showDevicesPopup by remember { mutableStateOf(false) }
     var activeSheetTab by remember { mutableStateOf(FullscreenV2SheetTab.Queue) }
@@ -356,7 +353,7 @@ internal fun FullscreenV2DesktopView(
     val isPointerOverBottomHud by bottomHudInteraction.collectIsHoveredAsState()
     val isPointerOverHud = isPointerOverTopHud || isPointerOverBottomHud
 
-    val hasOpenOverlay = showStudioPopover || showTrackMenu || showDevicesPopup || isRightDrawerOpen || externalOverlayOpen
+    val hasOpenOverlay = showTrackMenu || showDevicesPopup || isRightDrawerOpen || externalOverlayOpen
 
     LaunchedEffect(
         lastInteractionEpoch,
@@ -878,27 +875,6 @@ internal fun FullscreenV2DesktopView(
                     }
                 }
 
-                V2GlassPillButton(
-                    onClick = { showStudioPopover = !showStudioPopover },
-                    active = showStudioPopover,
-                    isDarkStage = isDarkStage,
-                    accentColor = accent,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    YaIcon(
-                        icon = YaIconId.Settings,
-                        size = 15.dp,
-                        tint = if (showStudioPopover) accent else inkPrimary.copy(alpha = 0.92f),
-                    )
-                    Text(
-                        text = strings.fsV2StudioTitle,
-                        color = inkPrimary.copy(alpha = 0.94f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-
                 V2GlassIconButton(
                     onClick = { toggleLyrics() },
                     icon = YaIconId.Lyrics,
@@ -1090,42 +1066,6 @@ internal fun FullscreenV2DesktopView(
                 }
                 .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         )
-
-        // -----------------------------------------------------------------
-        // 5. Studio Customization Popover (Click-Outside Dismiss)
-        // -----------------------------------------------------------------
-        if (showStudioPopover) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showStudioPopover = false },
-                    ),
-            ) {
-                CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
-                    V2StudioCustomizationPopover(
-                        settings = settings,
-                        onSettingsChange = onSettingsChange,
-                        onDismiss = { showStudioPopover = false },
-                        accentColor = accent,
-                        isDarkStage = isDarkStage,
-                        showAutoHideToggle = true,
-                        coverTransitionStyle = coverTransitionStyle,
-                        onCoverTransitionStyleChange = onCoverTransitionStyleChange,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 68.dp, end = 24.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            ),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -1355,7 +1295,7 @@ private fun V2DesktopCoverHero(
                         dragSpanPx = dragSpanPx,
                         onPrev = onPrevSpin,
                         onNext = onNextSpin,
-                        allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
+                        allowMultiTurn = false,
                     ),
             ) {
                 if (spinActive) {
@@ -2056,7 +1996,7 @@ private fun V2DesktopBottomDock(
                                         dragSpanPx = miniDragSpanPx,
                                         onPrev = onPrevSpin,
                                         onNext = onNextSpin,
-                                        allowMultiTurn = true,
+                                        allowMultiTurn = false,
                                     ),
                             ) {
                                 if (spinActive) {

@@ -54,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.yawave.app.ui.shell.v2.FullscreenPlayerV2
-import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -1073,12 +1072,6 @@ fun AppShell(
                     player = state.player,
                     narrow = narrow,
                     settings = state.fullscreenV2Settings,
-                    onSettingsChange = { updated: FullscreenV2Settings ->
-                        val cur = state.fullscreenV2Settings
-                        if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
-                        if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
-                        if (updated.autoHideHud != cur.autoHideHud) store.setFullscreenV2AutoHideHud(updated.autoHideHud)
-                    },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,
                     likedArtistIds = state.likedArtistIds,
@@ -1096,7 +1089,6 @@ fun AppShell(
                     } else {
                         state.coverTransitionStyle
                     },
-                    onCoverTransitionStyleChange = store::setCoverTransitionStyle,
                     fullscreenCoverSpinEnabled = true,
                     api = store.api,
                     offlineMode = state.offlineMode,

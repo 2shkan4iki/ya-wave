@@ -134,12 +134,10 @@ import kotlinx.coroutines.launch
 internal fun FullscreenV2MobileView(
     player: PlayerUiState,
     settings: FullscreenV2Settings,
-    onSettingsChange: (FullscreenV2Settings) -> Unit,
     artworkState: V2ArtworkState,
     audioProfile: TrackAudioProfile?,
     beatPulseEnabled: Boolean = true,
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
-    onCoverTransitionStyleChange: ((CoverTransitionStyle) -> Unit)? = null,
     beatLevelProvider: () -> Float,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
@@ -218,7 +216,6 @@ internal fun FullscreenV2MobileView(
     }
 
     // Overlay & sheet states
-    var showStudioPopover by remember { mutableStateOf(false) }
     var showDevicesPopup by remember { mutableStateOf(false) }
     var showTrackMenu by remember(track?.id) { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -258,7 +255,6 @@ internal fun FullscreenV2MobileView(
     }
 
     val openSheetOnTab: (FullscreenV2SheetTab) -> Unit = { tab ->
-        showStudioPopover = false
         showDevicesPopup = false
         showSleepTimerSheet = false
         activeSheetTab = if (tab in sheetAvailableTabs) tab else sheetAvailableTabs.first()
@@ -282,7 +278,7 @@ internal fun FullscreenV2MobileView(
     }
 
     // Reset horizontal swipe cleanly if lyrics/sheet mode toggles mid-gesture
-    LaunchedEffect(lyricsOverlayActive, showGlassSheet, showStudioPopover) {
+    LaunchedEffect(lyricsOverlayActive, showGlassSheet) {
         if (coverSwipeController.isDragging || coverSwipeController.isCommitting) {
             coverSwipeController.resetImmediate()
             coverSwipeController.offsetX.snapTo(0f)
@@ -311,7 +307,7 @@ internal fun FullscreenV2MobileView(
     // Stage width measurement for 1:1 swipe carousel
     var stageWidthPx by remember { mutableFloatStateOf(0f) }
 
-    val hasAnyModalOpen = showGlassSheet || showStudioPopover || showDevicesPopup || showSleepTimerSheet || showTrackMenu
+    val hasAnyModalOpen = showGlassSheet || showDevicesPopup || showSleepTimerSheet || showTrackMenu
     val sharedInteractiveSwipeModifier = Modifier.interactiveTrackSwipe(
         enabled = !hasAnyModalOpen,
         controller = coverSwipeController,
@@ -599,27 +595,6 @@ internal fun FullscreenV2MobileView(
 
                 Spacer(Modifier.weight(1f))
 
-                V2GlassPillButton(
-                    onClick = { showStudioPopover = !showStudioPopover },
-                    active = showStudioPopover,
-                    isDarkStage = isDarkStage,
-                    accentColor = accentColor,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    YaIcon(
-                        icon = YaIconId.Settings,
-                        size = 15.dp,
-                        tint = if (showStudioPopover) accentColor else inkPrimary.copy(alpha = 0.90f),
-                    )
-                    Text(
-                        text = strings.fsV2StudioTitle,
-                        color = inkPrimary.copy(alpha = 0.92f),
-                        fontSize = YaWaveTheme.typography.fontSizeLabelXs,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-
                 if (hasYnisonButton) {
                     Box {
                         V2GlassIconButton(
@@ -868,49 +843,6 @@ internal fun FullscreenV2MobileView(
                 onOpenEqualizer = onOpenSoundSettings,
                 onStartTrackWave = { track?.let(onStartTrackWave) },
             )
-        }
-
-        // 5. Studio Customization Popover Overlay
-        AnimatedVisibility(
-            visible = showStudioPopover,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showStudioPopover = false },
-                    )
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 16.dp, end = 16.dp),
-                contentAlignment = Alignment.TopEnd,
-            ) {
-                Box(
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                ) {
-                    CompositionLocalProvider(LocalV2HideControlsBackdrop provides false) {
-                        V2StudioCustomizationPopover(
-                            settings = settings,
-                            onSettingsChange = onSettingsChange,
-                            onDismiss = { showStudioPopover = false },
-                            accentColor = accentColor,
-                            isDarkStage = isDarkStage,
-                            showAutoHideToggle = false,
-                            coverTransitionStyle = coverTransitionStyle,
-                            onCoverTransitionStyleChange = onCoverTransitionStyleChange,
-                        )
-                    }
-                }
-            }
         }
 
         // 6. Frosted-Glass Bottom Sheet (Queue / Lyrics / Track Info)

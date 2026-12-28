@@ -274,7 +274,7 @@ internal fun Modifier.interactiveCoverSpin(
     dragSpanPx: Float,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    allowMultiTurn: Boolean = true,
+    allowMultiTurn: Boolean = false,
 ): Modifier {
     if (!enabled) return this
 

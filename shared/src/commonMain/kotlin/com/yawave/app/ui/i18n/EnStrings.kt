@@ -1141,7 +1141,6 @@ object EnStrings : AppStrings {
     override val tryNewFullscreenPlayer: String = "Try new player"
     override val switchToClassicFullscreenPlayer: String = "Switch to classic player"
     override val switchToNewFullscreenPlayer: String = "Switch to new player"
-    override val fsV2StudioTitle: String = "Studio"
     override val fsV2StageStyle: String = "Stage style"
     override val fsV2StageFluidGlass: String = "Fluid Glass"
     override val fsV2StageCinematic: String = "Cinematic"

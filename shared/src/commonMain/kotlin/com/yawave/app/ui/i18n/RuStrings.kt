@@ -1158,7 +1158,6 @@ object RuStrings : AppStrings {
     override val tryNewFullscreenPlayer: String = "Попробовать новый плеер"
     override val switchToClassicFullscreenPlayer: String = "Вернуться к старому плееру"
     override val switchToNewFullscreenPlayer: String = "Перейти на новый плеер"
-    override val fsV2StudioTitle: String = "Студия"
     override val fsV2StageStyle: String = "Стиль сцены"
     override val fsV2StageFluidGlass: String = "Живое стекло"
     override val fsV2StageCinematic: String = "Кино"

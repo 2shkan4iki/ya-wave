@@ -969,7 +969,6 @@ interface AppStrings {
     val tryNewFullscreenPlayer: String
     val switchToClassicFullscreenPlayer: String
     val switchToNewFullscreenPlayer: String
-    val fsV2StudioTitle: String
     val fsV2StageStyle: String
     val fsV2StageFluidGlass: String
     val fsV2StageCinematic: String
