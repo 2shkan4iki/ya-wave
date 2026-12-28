@@ -1316,7 +1316,7 @@ private fun V2DesktopCoverHero(
                 trailerMode = player.trailerMode,
                 coverSize = coverSize,
                 cornerRadius = coverCornerRadius,
-                requestPx = 1000,
+                requestPx = 600,
                 baseScaleProvider = {
                     pausedScale * computeBeatCoverScale(
                         enabled = beatPulseEnabled && coverShake,

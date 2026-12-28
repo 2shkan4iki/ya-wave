@@ -1053,7 +1053,7 @@ private fun V2MobileHeroStage(
                 trailerMode = player.trailerMode,
                 coverSize = cardSize,
                 cornerRadius = 16.dp,
-                requestPx = 1000,
+                requestPx = 600,
                 shadowElevation = 18.dp,
                 compact = false,
                 interactive = interactive,

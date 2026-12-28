@@ -1348,7 +1348,7 @@ internal fun MultiTrackCoverFlowStage(
         val effectivePx = resolveEffectiveCoverPx(coverSize, densityVal, requestPx)
         val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
         val imageLoader = SingletonImageLoader.get(platformContext)
-        for (delta in -5..5) {
+        for (delta in -3..3) {
             val idx = resolveCoverFlowQueueIndex(
                 queueSize = queue.size,
                 currentIndex = anchorIndex,
@@ -1557,22 +1557,25 @@ internal fun MultiTrackCoverFlowStage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        for (slot in (centerSlot - 3)..(centerSlot + 3)) {
-            val trackIdx = resolveCoverFlowQueueIndex(
-                queueSize = queue.size,
-                currentIndex = anchorIndex,
-                delta = slot,
-                repeatAll = repeatAll,
-                isWaveQueue = isWaveQueue,
-            ) ?: continue
-            val slotTrack = queue.getOrNull(trackIdx) ?: continue
-            val worldSlot = anchorWorldPos + slot
-
+        val visibleSlots = buildList(7) {
+            for (slot in (centerSlot - 3)..(centerSlot + 3)) {
+                val trackIdx = resolveCoverFlowQueueIndex(
+                    queueSize = queue.size,
+                    currentIndex = anchorIndex,
+                    delta = slot,
+                    repeatAll = repeatAll,
+                    isWaveQueue = isWaveQueue,
+                ) ?: continue
+                val slotTrack = queue.getOrNull(trackIdx) ?: continue
+                add((anchorWorldPos + slot) to slotTrack)
+            }
+        }
+        for ((worldSlot, slotTrack) in visibleSlots) {
             key(worldSlot) {
                 val cardZIndex by remember(worldSlot) {
                     derivedStateOf {
                         val offset = (worldSlot - anchorWorldPos).toFloat() - currentVisualOffset()
-                        10f - round(abs(offset)).toFloat()
+                        10f - round(abs(offset))
                     }
                 }
                 val interactionSource = remember { MutableInteractionSource() }
