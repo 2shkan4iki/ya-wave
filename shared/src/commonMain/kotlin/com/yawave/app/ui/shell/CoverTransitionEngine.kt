@@ -6,6 +6,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -52,11 +55,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.SingletonImageLoader
+import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveEffectiveCoverPx
 import com.yawave.app.ui.player.depthDissolveIncomingLayer
@@ -352,6 +359,108 @@ internal fun computeCoverFlowCommitDelta(
     return delta.coerceIn(maxOf(clampedMin, -cap), minOf(clampedMax, cap))
 }
 
+internal class StageCoverPainterCache(
+    private val maxEntries: Int = 6,
+) {
+    private val entries = LinkedHashMap<String, Painter>()
+
+    fun get(key: String): Painter? {
+        val painter = entries.remove(key) ?: return null
+        entries[key] = painter
+        return painter
+    }
+
+    fun put(key: String, painter: Painter) {
+        if (maxEntries <= 0) return
+        entries.remove(key)
+        while (entries.size >= maxEntries) {
+            val oldestKey = entries.entries.firstOrNull()?.key ?: break
+            entries.remove(oldestKey)
+        }
+        entries[key] = painter
+    }
+
+    val size: Int
+        get() = entries.size
+}
+
+@Composable
+private fun StageCoverImage(
+    url: String?,
+    size: Dp,
+    requestPx: Int,
+    painterCache: StageCoverPainterCache,
+    cornerRadius: Dp = 0.dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val density = LocalDensity.current.density
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
+    val decodePx = run {
+        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+        val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
+        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
+    }
+    val resolvedUrl = resolveCoverUrl(url, effectivePx)
+    val cacheKey = resolvedUrl?.let { "$it@$decodePx" }
+    val platformContext = LocalPlatformContext.current
+    val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
+        resolvedUrl?.let { targetUrl ->
+            ImageRequest.Builder(platformContext)
+                .data(targetUrl)
+                .size(decodePx, decodePx)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
+
+    val asyncPainter = rememberAsyncImagePainter(
+        model = imageRequest,
+        filterQuality = FilterQuality.High,
+    )
+    val painterState by asyncPainter.state.collectAsState()
+    val currentSuccess = (painterState as? AsyncImagePainter.State.Success)
+        ?.takeIf { it.result.request.data == resolvedUrl }
+
+    if (currentSuccess != null && cacheKey != null) {
+        remember(currentSuccess, cacheKey) {
+            painterCache.put(cacheKey, currentSuccess.painter)
+        }
+    }
+
+    val cachedPainter = cacheKey?.let { painterCache.get(it) }
+    val displayPainter: Painter? = when {
+        imageRequest == null -> null
+        currentSuccess != null -> asyncPainter
+        cachedPainter != null -> cachedPainter
+        else -> null
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(colors.controlsColorSecondaryDefaultEnabled),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (displayPainter != null) {
+            Image(
+                painter = displayPainter,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            YaIcon(
+                icon = YaIconId.Note,
+                size = (size * 0.42f).coerceIn(14.dp, 40.dp),
+                tint = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.45f),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun AnimatedCoverStage(
     style: CoverTransitionStyle,
@@ -375,39 +484,16 @@ internal fun AnimatedCoverStage(
     val density = LocalDensity.current.density
     val shadowPx = with(LocalDensity.current) { shadowElevation.toPx() }
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-
-    if (outgoingCoverUrl == incomingCoverUrl && !isInteractive) {
-        Box(
-            modifier = modifier
-                .size(size)
-                .graphicsLayer {
-                    val s = baseScaleProvider()
-                    scaleX = s
-                    scaleY = s
-                    if (shadowPx > 0f) {
-                        this.shadowElevation = shadowPx
-                        this.shape = shape
-                        clip = true
-                    }
-                }
-                .clip(shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            CoverImage(
-                url = incomingCoverUrl,
-                size = size,
-                cornerRadius = 0.dp,
-                requestPx = requestPx,
-            )
-            overlayContent?.invoke(this)
-        }
-        return
+    val painterCache = remember { StageCoverPainterCache(maxEntries = 6) }
+    val isIdleSameCover by rememberUpdatedState(outgoingCoverUrl == incomingCoverUrl && !isInteractive)
+    val effectiveProgressProvider = remember(progressProvider) {
+        { if (isIdleSameCover) 1f else progressProvider() }
     }
 
     when (style) {
         CoverTransitionStyle.DepthDissolve -> {
             DepthDissolveCoverStage(
-                progressProvider = progressProvider,
+                progressProvider = effectiveProgressProvider,
                 directionProvider = directionProvider,
                 outgoingCoverUrl = outgoingCoverUrl,
                 incomingCoverUrl = incomingCoverUrl,
@@ -417,6 +503,7 @@ internal fun AnimatedCoverStage(
                 density = density,
                 shadowPx = shadowPx,
                 compact = compact,
+                painterCache = painterCache,
                 baseScaleProvider = baseScaleProvider,
                 modifier = modifier,
                 overlayContent = overlayContent,
@@ -425,17 +512,17 @@ internal fun AnimatedCoverStage(
 
         CoverTransitionStyle.Spin -> {
             SpinCoverStage(
-                progressProvider = progressProvider,
+                progressProvider = effectiveProgressProvider,
                 directionProvider = directionProvider,
                 isInteractive = isInteractive,
                 outgoingCoverUrl = outgoingCoverUrl,
                 incomingCoverUrl = incomingCoverUrl,
                 size = size,
-                cornerRadius = cornerRadius,
                 requestPx = requestPx,
                 shape = shape,
                 density = density,
                 shadowPx = shadowPx,
+                painterCache = painterCache,
                 baseScaleProvider = baseScaleProvider,
                 modifier = modifier,
                 overlayContent = overlayContent,
@@ -444,7 +531,7 @@ internal fun AnimatedCoverStage(
 
         CoverTransitionStyle.CinemaWipe -> {
             CinemaWipeCoverStage(
-                progressProvider = progressProvider,
+                progressProvider = effectiveProgressProvider,
                 directionProvider = directionProvider,
                 outgoingCoverUrl = outgoingCoverUrl,
                 incomingCoverUrl = incomingCoverUrl,
@@ -453,6 +540,7 @@ internal fun AnimatedCoverStage(
                 shape = shape,
                 density = density,
                 shadowPx = shadowPx,
+                painterCache = painterCache,
                 baseScaleProvider = baseScaleProvider,
                 modifier = modifier,
                 overlayContent = overlayContent,
@@ -461,7 +549,7 @@ internal fun AnimatedCoverStage(
 
         CoverTransitionStyle.CoverFlow -> {
             CoverFlowCoverStage(
-                progressProvider = progressProvider,
+                progressProvider = effectiveProgressProvider,
                 directionProvider = directionProvider,
                 outgoingCoverUrl = outgoingCoverUrl,
                 incomingCoverUrl = incomingCoverUrl,
@@ -473,6 +561,7 @@ internal fun AnimatedCoverStage(
                 density = density,
                 shadowPx = shadowPx,
                 compact = compact,
+                painterCache = painterCache,
                 baseScaleProvider = baseScaleProvider,
                 modifier = modifier,
                 overlayContent = overlayContent,
@@ -609,6 +698,7 @@ private fun DepthDissolveCoverStage(
     density: Float,
     shadowPx: Float,
     compact: Boolean,
+    painterCache: StageCoverPainterCache,
     baseScaleProvider: () -> Float,
     modifier: Modifier,
     overlayContent: (@Composable BoxScope.() -> Unit)?,
@@ -660,11 +750,11 @@ private fun DepthDissolveCoverStage(
                     enabled = fxEnabled,
                 ),
         ) {
-            CoverImage(
+            StageCoverImage(
                 url = incomingCoverUrl,
                 size = size,
-                cornerRadius = 0.dp,
                 requestPx = requestPx,
+                painterCache = painterCache,
             )
         }
 
@@ -704,11 +794,11 @@ private fun DepthDissolveCoverStage(
                     enabled = fxEnabled,
                 ),
         ) {
-            CoverImage(
+            StageCoverImage(
                 url = outgoingCoverUrl,
                 size = size,
-                cornerRadius = 0.dp,
                 requestPx = requestPx,
+                painterCache = painterCache,
             )
         }
 
@@ -728,11 +818,11 @@ private fun SpinCoverStage(
     outgoingCoverUrl: String?,
     incomingCoverUrl: String?,
     size: Dp,
-    cornerRadius: Dp,
     requestPx: Int,
     shape: RoundedCornerShape,
     density: Float,
     shadowPx: Float,
+    painterCache: StageCoverPainterCache,
     baseScaleProvider: () -> Float,
     modifier: Modifier,
     overlayContent: (@Composable BoxScope.() -> Unit)?,
@@ -760,11 +850,12 @@ private fun SpinCoverStage(
             .clip(shape),
         contentAlignment = Alignment.Center,
     ) {
-        CoverImage(
+        StageCoverImage(
             url = outgoingCoverUrl,
             size = size,
-            cornerRadius = cornerRadius,
             requestPx = requestPx,
+            painterCache = painterCache,
+            cornerRadius = 0.dp,
             modifier = Modifier.graphicsLayer {
                 val frame = if (isInteractive) {
                     evaluateInteractiveCoverSpin(progressProvider(), directionProvider())
@@ -774,11 +865,12 @@ private fun SpinCoverStage(
                 alpha = if (frame.showIncoming) 0f else 1f
             },
         )
-        CoverImage(
+        StageCoverImage(
             url = incomingCoverUrl,
             size = size,
-            cornerRadius = cornerRadius,
             requestPx = requestPx,
+            painterCache = painterCache,
+            cornerRadius = 0.dp,
             modifier = Modifier.graphicsLayer {
                 val frame = if (isInteractive) {
                     evaluateInteractiveCoverSpin(progressProvider(), directionProvider())
@@ -803,6 +895,7 @@ private fun CinemaWipeCoverStage(
     shape: RoundedCornerShape,
     density: Float,
     shadowPx: Float,
+    painterCache: StageCoverPainterCache,
     baseScaleProvider: () -> Float,
     modifier: Modifier,
     overlayContent: (@Composable BoxScope.() -> Unit)?,
@@ -836,18 +929,20 @@ private fun CinemaWipeCoverStage(
                     scaleY = frame.outgoingScale
                 }
                 .drawWithContent {
-                    drawContent()
                     val frame = evaluateCinemaWipeCoverTransition(progressProvider(), directionProvider())
-                    if (frame.outgoingScrimAlpha > 0.002f) {
-                        drawRect(Color.Black.copy(alpha = frame.outgoingScrimAlpha))
+                    if (frame.wipeFraction < 0.999f) {
+                        drawContent()
+                        if (frame.outgoingScrimAlpha > 0.002f) {
+                            drawRect(Color.Black.copy(alpha = frame.outgoingScrimAlpha))
+                        }
                     }
                 },
         ) {
-            CoverImage(
+            StageCoverImage(
                 url = outgoingCoverUrl,
                 size = size,
-                cornerRadius = 0.dp,
                 requestPx = requestPx,
+                painterCache = painterCache,
             )
         }
 
@@ -857,6 +952,10 @@ private fun CinemaWipeCoverStage(
                 .drawWithContent {
                     val dir = directionProvider()
                     val frame = evaluateCinemaWipeCoverTransition(progressProvider(), dir)
+                    if (frame.wipeFraction >= 0.999f) {
+                        this@drawWithContent.drawContent()
+                        return@drawWithContent
+                    }
                     val w = this.size.width
                     val h = this.size.height
                     val left = if (dir == MiniPlayerCoverSpinDirection.Left) w * (1f - frame.wipeFraction) else 0f
@@ -911,11 +1010,11 @@ private fun CinemaWipeCoverStage(
                         scaleY = frame.incomingScale
                     },
             ) {
-                CoverImage(
+                StageCoverImage(
                     url = incomingCoverUrl,
                     size = size,
-                    cornerRadius = 0.dp,
                     requestPx = requestPx,
+                    painterCache = painterCache,
                 )
             }
         }
@@ -938,6 +1037,7 @@ private fun CoverFlowCoverStage(
     density: Float,
     shadowPx: Float,
     compact: Boolean,
+    painterCache: StageCoverPainterCache,
     baseScaleProvider: () -> Float,
     modifier: Modifier,
     overlayContent: (@Composable BoxScope.() -> Unit)?,
@@ -996,11 +1096,11 @@ private fun CoverFlowCoverStage(
                         }
                     },
             ) {
-                CoverImage(
+                StageCoverImage(
                     url = wingUrl,
                     size = size,
-                    cornerRadius = 0.dp,
                     requestPx = requestPx,
+                    painterCache = painterCache,
                 )
             }
         }
@@ -1040,11 +1140,11 @@ private fun CoverFlowCoverStage(
                     }
                 },
         ) {
-            CoverImage(
+            StageCoverImage(
                 url = outgoingCoverUrl,
                 size = size,
-                cornerRadius = 0.dp,
                 requestPx = requestPx,
+                painterCache = painterCache,
             )
         }
 
@@ -1083,11 +1183,11 @@ private fun CoverFlowCoverStage(
                     }
                 },
         ) {
-            CoverImage(
+            StageCoverImage(
                 url = incomingCoverUrl,
                 size = size,
-                cornerRadius = 0.dp,
                 requestPx = requestPx,
+                painterCache = painterCache,
             )
         }
 

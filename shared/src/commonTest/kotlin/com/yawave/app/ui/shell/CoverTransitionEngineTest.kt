@@ -1,11 +1,15 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.Painter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class CoverTransitionEngineTest {
@@ -328,5 +332,36 @@ class CoverTransitionEngineTest {
         // maxFlickTracks cap
         assertEquals(4, computeCoverFlowCommitDelta(currentOffset = 1.0f, velocityTracksPerSec = 50f, minDelta = -12, maxDelta = 12, maxFlickTracks = 4))
         assertEquals(-4, computeCoverFlowCommitDelta(currentOffset = -1.0f, velocityTracksPerSec = -50f, minDelta = -12, maxDelta = 12, maxFlickTracks = 4))
+    }
+
+    @Test
+    fun stageCoverPainterCacheEnforcesLruEvictionAndRetrieval() {
+        val cache = StageCoverPainterCache(maxEntries = 6)
+        val painters = (1..7).map { DummyPainter() }
+
+        assertNull(cache.get("missing"))
+        for (i in 0 until 6) {
+            cache.put("cover-${i + 1}", painters[i])
+        }
+        assertEquals(6, cache.size)
+        // Touch cover-1 so cover-2 becomes the least-recently-used entry.
+        assertSame(painters[0], cache.get("cover-1"))
+
+        cache.put("cover-7", painters[6])
+        assertEquals(6, cache.size)
+        assertSame(painters[0], cache.get("cover-1"))
+        assertNull(cache.get("cover-2"))
+        assertSame(painters[6], cache.get("cover-7"))
+
+        // Updating an existing key keeps size bounded and refreshes recency.
+        val replacement = DummyPainter()
+        cache.put("cover-3", replacement)
+        assertEquals(6, cache.size)
+        assertSame(replacement, cache.get("cover-3"))
+    }
+
+    private class DummyPainter : Painter() {
+        override val intrinsicSize: Size = Size.Unspecified
+        override fun DrawScope.onDraw() = Unit
     }
 }
