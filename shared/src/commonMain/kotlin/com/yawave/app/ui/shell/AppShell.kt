@@ -565,6 +565,8 @@ fun AppShell(
                             {
                                 val prevIsWave = prevRoute is AppRoute.Wave
                                 val prevRouteState = remember(prevRoute, state) { state.stateForRoute(prevRoute) }
+                                val prevTopBarBgFactor = if (prevIsWave || (prevTopBarController.transparentBackground && !prevTopBarController.searchExpanded)) 0f else 1f
+                                val prevBottomBarBlurFactor = if (prevShowBottomBar && !prevIsWave) 1f else 0f
                                 CompositionLocalProvider(
                                     LocalMobileTopBarController provides prevTopBarController,
                                     LocalMobileBottomOverlayPadding provides prevBottomOverlayPadding,
@@ -592,7 +594,19 @@ fun AppShell(
                                                 },
                                             ),
                                     ) {
-                                        previousPageContent()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .progressiveEdgeBlur(
+                                                    topHeight = topOverlayPadding + 24.dp,
+                                                    bottomHeight = if (prevShowMiniPlayer) prevBottomOverlayPadding + 26.dp else 60.dp + safePadding.calculateBottomPadding() + 34.dp,
+                                                    topMaxRadius = 22.dp * prevTopBarBgFactor,
+                                                    bottomMaxRadius = 22.dp * prevBottomBarBlurFactor,
+                                                    enabled = !prevIsWave && !state.effectiveLightMode && (prevTopBarBgFactor > 0.01f || prevBottomBarBlurFactor > 0.01f),
+                                                ),
+                                        ) {
+                                            previousPageContent()
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
