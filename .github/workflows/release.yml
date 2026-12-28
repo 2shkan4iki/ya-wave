@@ -137,6 +137,7 @@ jobs:
             --tests '*WindowsShellIntegrationTest' --tests '*DesktopTrayTest' --tests '*DesktopWindowTest' \
             -PappVersion="$VERSION_NAME" \
             -PappVersionCode="$VERSION_CODE" \
+            -PskipAndroidNativeBuild=true \
             --no-daemon
 
       - name: Verify the bundled Windows audio decoder
@@ -253,6 +254,7 @@ jobs:
           ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable \
             -PappVersion="$VERSION_NAME" \
             -PappVersionCode="$VERSION_CODE" \
+            -PskipAndroidNativeBuild=true \
             --no-daemon
 
       - name: Build AppImage and Arch pkg.tar.zst
@@ -500,6 +502,7 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_appVersion: ${{ needs.prepare.outputs.version_name }}
           ORG_GRADLE_PROJECT_appVersionCode: ${{ needs.prepare.outputs.version_code }}
+          ORG_GRADLE_PROJECT_skipAndroidNativeBuild: "true"
         run: |
           chmod +x gradlew
           xcodebuild build \
