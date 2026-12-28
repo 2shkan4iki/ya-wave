@@ -751,13 +751,20 @@ internal class LibraryController(
 
     fun editPlaylist(uid: String, kind: String, title: String, description: String) {
         if (kind == "3") return
+        val cleanTitle = title.trim()
+        val cleanDescription = description.trim()
         store.scope.launch {
-            store.api.setPlaylistField(uid, kind, "name", title.trim())
-            store.api.setPlaylistField(uid, kind, "description", description.trim())
+            val titleResult = store.api.setPlaylistField(uid, kind, "name", cleanTitle)
+            val descResult = store.api.setPlaylistField(uid, kind, "description", cleanDescription)
+            val error = titleResult.exceptionOrNull() ?: descResult.exceptionOrNull()
+            if (error != null) {
+                store.showToast(error.message ?: store.strings.loadingError)
+                return@launch
+            }
             store.closeModal()
             store.showToast(store.strings.playlistUpdated)
             store.refreshUserPlaylists()
-            store.loadListPage(ApiTarget.playlist(uid, kind), title.trim())
+            store.loadListPage(ApiTarget.playlist(uid, kind), cleanTitle)
         }
     }
 
@@ -770,6 +777,8 @@ internal class LibraryController(
                 store.refreshUserPlaylists()
                 loadCollection()
                 store.navigate(AppRoute.Collection)
+            }.onFailure { err ->
+                store.showToast(err.message ?: store.strings.loadingError)
             }
         }
     }

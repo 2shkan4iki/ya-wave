@@ -19,10 +19,11 @@ object DeepLinkBus {
     }
 
     fun consume(expected: String? = null): String? {
-        val current = _pendingUrl.value ?: return null
-        if (expected != null && current != expected) return null
-        _pendingUrl.value = null
-        return current
+        while (true) {
+            val current = _pendingUrl.value ?: return null
+            if (expected != null && current != expected) return null
+            if (_pendingUrl.compareAndSet(current, null)) return current
+        }
     }
 }
 

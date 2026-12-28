@@ -97,6 +97,8 @@ object JsonParsers {
             if (title.isNotEmpty() && value.isNotEmpty()) title to value else null
         }
 
+    private val BLOCK_TAGS = setOf("br", "p", "div", "li")
+
     fun plainText(html: String): String {
         val out = StringBuilder(html.length)
         var i = 0
@@ -114,7 +116,7 @@ object JsonParsers {
             }
             val tag = html.substring(open + 1, close).trimStart('/').lowercase()
             val name = tag.takeWhile { !it.isWhitespace() && it != '/' }
-            if (name in setOf("br", "p", "div", "li") && out.isNotEmpty() && out.last() != '\n') {
+            if (name in BLOCK_TAGS && out.isNotEmpty() && out.last() != '\n') {
                 out.append('\n')
             }
             i = close + 1
@@ -134,21 +136,34 @@ object JsonParsers {
     }
 
     fun parseLrc(text: String): List<SyncLine> {
-        fun stamp(line: String): Pair<Float, String>? {
-            val trimmed = line.trimStart()
-            if (!trimmed.startsWith('[')) return null
-            val end = trimmed.indexOf(']')
-            if (end < 0) return null
-            val inside = trimmed.substring(1, end)
+        fun parseTimestamp(inside: String): Float? {
             val colon = inside.indexOf(':')
             if (colon < 0) return null
             val mStr = inside.substring(0, colon)
             val secStr = inside.substring(colon + 1)
             val m = if (mStr.isEmpty()) 0f else mStr.toFloatOrNull() ?: return null
             val sec = if (secStr.isEmpty()) 0f else secStr.toFloatOrNull() ?: return null
-            return (m * 60f + sec) to trimmed.substring(end + 1)
+            return m * 60f + sec
         }
-        val tagged = text.lines().mapNotNull(::stamp)
+        val tagged = mutableListOf<Pair<Float, String>>()
+        for (line in text.lines()) {
+            var pos = 0
+            while (pos < line.length && line[pos].isWhitespace()) pos++
+            val stamps = mutableListOf<Float>()
+            while (pos < line.length && line[pos] == '[') {
+                val end = line.indexOf(']', pos + 1)
+                if (end < 0) break
+                val ts = parseTimestamp(line.substring(pos + 1, end)) ?: break
+                stamps.add(ts)
+                pos = end + 1
+            }
+            if (stamps.isEmpty()) continue
+            val rest = line.substring(pos)
+            for (ts in stamps) {
+                tagged.add(ts to rest)
+            }
+        }
+        tagged.sortBy { it.first }
         val out = mutableListOf<SyncLine>()
         for (i in tagged.indices) {
             val (from, rest) = tagged[i]

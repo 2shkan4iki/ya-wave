@@ -92,6 +92,7 @@ import com.yawave.app.network.pins
 import com.yawave.app.network.playlist
 import com.yawave.app.network.playlistByUuid
 import com.yawave.app.network.playlists
+import com.yawave.app.network.runSuspendCatching
 import com.yawave.app.network.search
 import com.yawave.app.network.similarTracks
 import com.yawave.app.network.trackCredits
@@ -580,6 +581,7 @@ class AppStore(
 
     private var preloadedNext: PreloadedTrackStream? = null
     private var preloadNextJob: Job? = null
+    private var metadataJob: Job? = null
     private var preloadPendingTrackId: String? = null
     private var preloadPendingQuality: Int = -1
     private var preloadPendingUncensored: Boolean = false
@@ -3949,7 +3951,12 @@ class AppStore(
                 observedSloplessTracks.remove(oldestKey)
             }
             if (st.sloplessEnabled) {
+                pendingSloplessTracks.remove(id)
                 pendingSloplessTracks[id] = track
+                while (pendingSloplessTracks.size > 200) {
+                    val oldestKey = pendingSloplessTracks.entries.firstOrNull()?.key ?: break
+                    pendingSloplessTracks.remove(oldestKey)
+                }
                 queuedAny = true
             }
         }
@@ -4023,6 +4030,10 @@ class AppStore(
         for (id in normalized) {
             if (id !in cachedHits) {
                 pendingSloplessArtistIds.add(id)
+                while (pendingSloplessArtistIds.size > 200) {
+                    val oldest = pendingSloplessArtistIds.firstOrNull() ?: break
+                    pendingSloplessArtistIds.remove(oldest)
+                }
                 queuedAny = true
             }
         }
@@ -4259,7 +4270,7 @@ class AppStore(
         val threshold = st.sloplessArtistThreshold
 
         sloplessCheckJob = scope.launch {
-            val isAi = runCatching {
+            val isAi = runSuspendCatching {
                 com.yawave.app.network.SloplessService.checkTrack(
                     trackId = track.id,
                     artistIds = artistIds,
@@ -6197,7 +6208,6 @@ class AppStore(
                                     existing.cover == incoming.cover &&
                                     existing.color == (incoming.color ?: existing.color)
                             }
-                        val posUnchanged = kotlin.math.abs(p.positionSec - nextPosSec) < 0.20f
                         val modalUnchanged = cur.activeModal != ActiveModal.WaveTune
                         if (cur.isSyncRoomGuest &&
                             cur.syncRoomTransitionStartSec == nextTransitionStartSec &&
@@ -6206,7 +6216,6 @@ class AppStore(
                             queueUnchanged &&
                             p.index == nextIndex &&
                             p.isPlaying == nextIsPlaying &&
-                            posUnchanged &&
                             !p.shuffle &&
                             p.repeatMode == RepeatMode.Off &&
                             p.isWaveQueue == nextIsWaveQueue &&
@@ -6557,16 +6566,24 @@ class AppStore(
                     playbackRate = audio.playbackRate,
                     isBuffering = audio.buffering,
                 )
-                _state.update { cur ->
-                    val effectivePlaying = if (!isAudioPlaying && syncRoomController.isHostTransitioning) {
-                        cur.player.isPlaying
-                    } else {
-                        isAudioPlaying
-                    }
-                    if (cur.player.isPlaying == effectivePlaying) {
-                        cur
-                    } else {
-                        cur.copy(player = cur.player.copy(isPlaying = effectivePlaying, positionSec = nextPos))
+                val currentPlaying = _state.value.player.isPlaying
+                val effectivePlaying = if (!isAudioPlaying && syncRoomController.isHostTransitioning) {
+                    currentPlaying
+                } else {
+                    isAudioPlaying
+                }
+                if (currentPlaying != effectivePlaying) {
+                    _state.update { cur ->
+                        val nextEffective = if (!isAudioPlaying && syncRoomController.isHostTransitioning) {
+                            cur.player.isPlaying
+                        } else {
+                            isAudioPlaying
+                        }
+                        if (cur.player.isPlaying == nextEffective) {
+                            cur
+                        } else {
+                            cur.copy(player = cur.player.copy(isPlaying = nextEffective, positionSec = nextPos))
+                        }
                     }
                 }
                 if (audio.positionSec >= 0f && isAudioPlaying) {
@@ -6905,7 +6922,7 @@ class AppStore(
         val now = currentEpochMillis()
         val event = OfflineWaveFeedback("$now-${++feedbackSequence}", now / 1000L, track.id, type, duration / 1000f, totalPlayedMs = duration)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try { withContext(NonCancellable) { offlineWaveStorage.update(uid) { it.withFeedback(event) } } }
+            try { withContext(ioDispatcher + NonCancellable) { offlineWaveStorage.update(uid) { it.withFeedback(event) } } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { showToast(error.message ?: strings.loadingError) }
         }
@@ -7051,29 +7068,33 @@ class AppStore(
     }
 
     private fun loadTrackMetadata(track: Track) {
-        scope.launch {
-            _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
-            val lyrics = loadLyricsForTrack(track)
-            if (_state.value.player.currentTrack?.id == track.id) {
-                _state.update { st ->
-                    st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
-                }
-            }
-        }
-        if (!_state.value.offlineMode && _state.value.networkAvailable) {
-            scope.launch {
-                val similar = api.similarTracks(track.id).getOrNull().orEmpty()
+        metadataJob?.cancel()
+        val fetchOnlineMetadata = !_state.value.offlineMode && _state.value.networkAvailable
+        metadataJob = scope.launch {
+            launch {
+                _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
+                val lyrics = loadLyricsForTrack(track)
                 if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
+                    _state.update { st ->
+                        st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
+                    }
                 }
             }
-            scope.launch {
-                coroutineScope {
-                    track.allArtists()
-                        .filter { it.id.isNotBlank() }
-                        .take(4)
-                        .map { artist -> async { fetchArtistBrief(artist.id) } }
-                        .awaitAll()
+            if (fetchOnlineMetadata) {
+                launch {
+                    val similar = api.similarTracks(track.id).getOrNull().orEmpty()
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
+                    }
+                }
+                launch {
+                    coroutineScope {
+                        track.allArtists()
+                            .filter { it.id.isNotBlank() }
+                            .take(4)
+                            .map { artist -> async { fetchArtistBrief(artist.id) } }
+                            .awaitAll()
+                    }
                 }
             }
         }
@@ -7319,7 +7340,7 @@ class AppStore(
         if (artistId.isBlank()) return null
         if (_state.value.offlineMode || !_state.value.networkAvailable) return artistBriefCache.value[artistId]
         artistBriefCache.value[artistId]?.let { return it }
-        val loaded = runCatching {
+        val loaded = runSuspendCatching {
             api.artistBrief(artistId).getOrNull()?.let { (artist, listeners) ->
                 ArtistFull(
                     id = artist.id,

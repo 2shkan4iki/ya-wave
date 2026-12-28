@@ -83,7 +83,7 @@ class LocalWebSocketRoomTransport(
             stopping = false
             permanentlyClosed = false
             _connectionState.value = TransportConnectionState.Connecting
-            val client = httpClient ?: createTransportHttpClient().also { ownedClient = it }
+            val client = httpClient ?: ownedClient ?: createTransportHttpClient().also { ownedClient = it }
             val nextReady = CompletableDeferred<Unit>()
             initialReadyDeferred = nextReady
 

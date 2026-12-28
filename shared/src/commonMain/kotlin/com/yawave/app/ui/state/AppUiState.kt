@@ -541,11 +541,11 @@ data class AppUiState(
             ?: likesCover?.takeIf { it.isNotBlank() }
             ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
 
-    private val pinnedTargetSet: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+    private val pinnedTargetSet: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         pins.mapTo(HashSet(pins.size)) { it.target }
     }
 
-    private val hasLikesPin: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+    private val hasLikesPin: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
         pins.any { isLikesTarget(it.target) }
     }
 

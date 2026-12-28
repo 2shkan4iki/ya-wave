@@ -70,6 +70,8 @@ import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.sync.transport.isLocalLanHost
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -222,6 +224,7 @@ class SyncRoomController(
     private val hostOnlineStreams = MutableStateFlow<Map<String, ResolvedSyncTrack>>(emptyMap())
     private val hostTrackDownloadMutex = Mutex()
     private val inFlightHostDownloads = HashMap<String, Deferred<Pair<String, Long>?>>()
+    private val transferHttpClientLock = SyncReLock()
     @Volatile
     private var ownedTransferHttpClient: HttpClient? = null
     private val requestExpiryJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -1270,8 +1273,9 @@ class SyncRoomController(
         proximityScanner.stop()
         stopNearbyDiscovery()
         val detached = detachActiveSessionAndResetUi(clearStatus = true)
-        val clientToClose = ownedTransferHttpClient
-        ownedTransferHttpClient = null
+        val clientToClose = transferHttpClientLock.withLock {
+            ownedTransferHttpClient.also { ownedTransferHttpClient = null }
+        }
         controllerScope.cancel()
         val cleanupJob = SupervisorJob()
         CoroutineScope(cleanupJob + ioDispatcher).launch {
@@ -2667,13 +2671,16 @@ class SyncRoomController(
     private suspend fun getOrCreateTransferHttpClient(): HttpClient {
         transferHttpClient?.let { return it }
         return hostTrackDownloadMutex.withLock {
-            ownedTransferHttpClient ?: HttpClient {
-                install(HttpTimeout) {
-                    connectTimeoutMillis = 10_000L
-                    socketTimeoutMillis = 30_000L
-                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                }
-            }.also { ownedTransferHttpClient = it }
+            transferHttpClientLock.withLock {
+                if (released) throw CancellationException("SyncRoomController is released")
+                ownedTransferHttpClient ?: HttpClient {
+                    install(HttpTimeout) {
+                        connectTimeoutMillis = 10_000L
+                        socketTimeoutMillis = 30_000L
+                        requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    }
+                }.also { ownedTransferHttpClient = it }
+            }
         }
     }
 

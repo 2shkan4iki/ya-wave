@@ -3,6 +3,8 @@ package com.yawave.app.network
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.hasMeaningfulContent
 import com.yawave.app.network.model.isMeaningfulLyricLine
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -48,6 +50,7 @@ class LrclibApi(
     private data class CachedLyrics(val synced: String?, val plain: String?)
 
     private val cache = LinkedHashMap<String, CachedLyrics>()
+    private val cacheLock = SyncReLock()
 
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -115,7 +118,7 @@ class LrclibApi(
     ): io.ktor.client.statement.HttpResponse? {
         for (base in API_BASES) {
             if (!enabled) return null
-            val resp = runCatching {
+            val resp = runSuspendCatching {
                 client.get("$base$path") {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     configure()
@@ -141,7 +144,7 @@ class LrclibApi(
             if (durationSecs != null && durationSecs > 0L) parameter("duration", durationSecs.toString())
         } ?: return null
         if (!resp.status.isSuccess()) return null
-        val item = runCatching {
+        val item = runSuspendCatching {
             HttpClientFactory.json.decodeFromString<LrclibItem>(resp.bodyAsText())
         }.getOrNull() ?: return null
         if (item.instrumental) return null
@@ -159,7 +162,7 @@ class LrclibApi(
             for ((k, v) in params) parameter(k, v)
         } ?: return null
         if (!resp.status.isSuccess()) return null
-        val items = runCatching {
+        val items = runSuspendCatching {
             HttpClientFactory.json.decodeFromString<List<LrclibItem>>(resp.bodyAsText())
         }.getOrNull() ?: return null
         return pickBest(items, title, primaryArtist, durationSecs)
@@ -177,10 +180,14 @@ class LrclibApi(
         if (cleanTitle.isEmpty()) return null
 
         val cacheKey = trackId.ifEmpty { "${cleanArtists.lowercase()}::${cleanTitle.lowercase()}" }
-        cache[cacheKey]?.let { hit ->
-            cache.remove(cacheKey)
-            cache[cacheKey] = hit
-            return toLyrics(hit.synced, hit.plain)
+        val cachedHit = cacheLock.withLock {
+            cache[cacheKey]?.also { hit ->
+                cache.remove(cacheKey)
+                cache[cacheKey] = hit
+            }
+        }
+        if (cachedHit != null) {
+            return toLyrics(cachedHit.synced, cachedHit.plain)
         }
         if (!enabled) return null
 
@@ -220,12 +227,14 @@ class LrclibApi(
             synced = synced,
             plain = plain,
         )
-        cache.remove(cacheKey)
-        while (cache.size >= MAX_CACHE_ENTRIES) {
-            val oldest = cache.keys.firstOrNull() ?: break
-            cache.remove(oldest)
+        cacheLock.withLock {
+            cache.remove(cacheKey)
+            while (cache.size >= MAX_CACHE_ENTRIES) {
+                val oldest = cache.keys.firstOrNull() ?: break
+                cache.remove(oldest)
+            }
+            cache[cacheKey] = entry
         }
-        cache[cacheKey] = entry
         return toLyrics(entry.synced, entry.plain)
     }
 }

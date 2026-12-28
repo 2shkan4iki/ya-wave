@@ -2352,17 +2352,23 @@ class RoomSyncEngine(
             while (isActive && _state.value.phase == SyncSessionPhase.PLAYING) {
                 delay(heartbeatIntervalMs)
                 if (!isActive || _state.value.phase != SyncSessionPhase.PLAYING) break
-                sendHostBroadcast(
-                    SyncMessage.Heartbeat(
-                        protocolVersion = localCapabilities.roomVersion,
-                        seq = nextSeq(),
-                        hostMonoMs = clock.nowMs(),
-                        trackId = trackId,
-                        positionMs = audioPlayer.exactPositionMs(),
-                        isPlaying = audioPlayer.state.value.status == PlaybackStatus.Playing,
-                        playbackRate = 1.0f,
-                    ),
-                )
+                try {
+                    sendHostBroadcast(
+                        SyncMessage.Heartbeat(
+                            protocolVersion = localCapabilities.roomVersion,
+                            seq = nextSeq(),
+                            hostMonoMs = clock.nowMs(),
+                            trackId = trackId,
+                            positionMs = audioPlayer.exactPositionMs(),
+                            isPlaying = audioPlayer.state.value.status == PlaybackStatus.Playing,
+                            playbackRate = 1.0f,
+                        ),
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Transient transport error must not kill the heartbeat loop.
+                }
             }
         }
     }

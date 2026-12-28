@@ -11,6 +11,7 @@ import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
+import com.yawave.app.network.runSuspendCatching
 import com.yawave.app.network.search
 import com.yawave.app.notifications.ContentNotificationChecker
 import com.yawave.app.notifications.LocalNotificationPayload
@@ -27,6 +28,7 @@ import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.ColorExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -699,7 +701,7 @@ internal class SettingsController(
         store._state.update { it.copy(storageBreakdown = it.storageBreakdown.copy(loading = true)) }
         val uid = store._state.value.uid
         storageScanJob = store.scope.launch {
-            val scanned = runCatching { scanAppStorageBreakdown(uid) }
+            val scanned = runSuspendCatching { scanAppStorageBreakdown(uid) }
                 .getOrElse { store._state.value.storageBreakdown.copy(loading = false) }
             val current = store._state.value
             val normalized = scanned.copy(
@@ -721,7 +723,7 @@ internal class SettingsController(
                     store.clearOfflineDownloads()
                 }
                 store.scope.launch {
-                    runCatching { clearPlatformAudioTempCaches() }
+                    runSuspendCatching { clearPlatformAudioTempCaches() }
                     refreshStorageBreakdown()
                 }
                 if (!hadDownloads) {
@@ -730,7 +732,7 @@ internal class SettingsController(
             }
             AppStorageCategory.Photos -> {
                 store.scope.launch {
-                    runCatching { clearPlatformPhotoCaches() }
+                    runSuspendCatching { clearPlatformPhotoCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -752,14 +754,14 @@ internal class SettingsController(
                     )
                 }
                 store.scope.launch {
-                    runCatching { clearPlatformTextAndLogCaches() }
+                    runSuspendCatching { clearPlatformTextAndLogCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
             }
             AppStorageCategory.Other -> {
                 store.scope.launch {
-                    runCatching { clearPlatformOtherCaches() }
+                    runSuspendCatching { clearPlatformOtherCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -785,10 +787,10 @@ internal class SettingsController(
         }
         showToast(store.strings.cacheCleared)
         store.scope.launch {
-            runCatching { clearPlatformPhotoCaches() }
-            runCatching { clearPlatformAudioTempCaches() }
-            runCatching { clearPlatformTextAndLogCaches() }
-            runCatching { clearPlatformOtherCaches() }
+            runSuspendCatching { clearPlatformPhotoCaches() }
+            runSuspendCatching { clearPlatformAudioTempCaches() }
+            runSuspendCatching { clearPlatformTextAndLogCaches() }
+            runSuspendCatching { clearPlatformOtherCaches() }
             if (store._state.value.storageBreakdown.scanned) {
                 refreshStorageBreakdown()
             }
@@ -1035,7 +1037,7 @@ internal class SettingsController(
 
     fun refreshNotificationPermission() {
         store.scope.launch {
-            val state = runCatching { PlatformLocalNotifications.permissionState() }
+            val state = runSuspendCatching { PlatformLocalNotifications.permissionState() }
                 .getOrDefault(NotificationPermissionState.NotDetermined)
             store._state.update { it.copy(notificationPermissionState = state) }
             if (store._state.value.notificationsEnabled) {
@@ -1065,12 +1067,12 @@ internal class SettingsController(
         store._state.update { it.copy(notificationsEnabled = true) }
         store.persistSettingsNow()
         store.scope.launch {
-            val current = runCatching { PlatformLocalNotifications.permissionState() }
+            val current = runSuspendCatching { PlatformLocalNotifications.permissionState() }
                 .getOrDefault(NotificationPermissionState.NotDetermined)
             val resolved = if (current == NotificationPermissionState.Granted) {
                 current
             } else {
-                runCatching { PlatformLocalNotifications.requestPermission() }
+                runSuspendCatching { PlatformLocalNotifications.requestPermission() }
                     .getOrDefault(NotificationPermissionState.Denied)
             }
             store._state.update { it.copy(notificationPermissionState = resolved) }
@@ -1168,6 +1170,8 @@ internal class SettingsController(
                         )
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
                 if (!silent) {
                     store._state.update {

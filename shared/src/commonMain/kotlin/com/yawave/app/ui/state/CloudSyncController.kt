@@ -402,8 +402,10 @@ class CloudSyncController internal constructor(
             speed = speed,
         )
         if (!enabled || released) return
+        val eng = engine
+        if (!engineRunning || eng == null) return
         store.scope.launch {
-            engine?.reportLocalProgress(
+            eng.reportLocalProgress(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 paused = !isPlaying,
@@ -781,7 +783,7 @@ class CloudSyncController internal constructor(
             simultaneousPlaybackEnabled = simultaneousPlaybackEnabled,
         )
 
-        store._state.update { it.copy(cloudSync = nextCloudSync) }
+        store._state.update { if (it.cloudSync == nextCloudSync) it else it.copy(cloudSync = nextCloudSync) }
         updatePlayReporterSuppression()
 
         val remoteState = snap.remoteState

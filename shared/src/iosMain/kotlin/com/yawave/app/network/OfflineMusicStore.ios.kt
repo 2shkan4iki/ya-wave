@@ -2,8 +2,13 @@
 
 package com.yawave.app.network
 
+import kotlinx.cinterop.BooleanVar
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -51,9 +56,15 @@ internal actual object OfflineMusicStorePlatform {
 
     actual fun fileExists(path: String): Boolean = NSFileManager.defaultManager.fileExistsAtPath(path)
 
-    actual fun isRegularFile(path: String): Boolean = NSFileManager.defaultManager.fileExistsAtPath(path)
+    actual fun isRegularFile(path: String): Boolean = memScoped {
+        val isDir = alloc<BooleanVar>()
+        NSFileManager.defaultManager.fileExistsAtPath(path, isDirectory = isDir.ptr) && !isDir.value
+    }
 
-    actual fun directoryExists(path: String): Boolean = NSFileManager.defaultManager.fileExistsAtPath(path)
+    actual fun directoryExists(path: String): Boolean = memScoped {
+        val isDir = alloc<BooleanVar>()
+        NSFileManager.defaultManager.fileExistsAtPath(path, isDirectory = isDir.ptr) && isDir.value
+    }
 
     actual fun deleteFile(path: String): Boolean {
         val fm = NSFileManager.defaultManager
@@ -98,12 +109,20 @@ internal actual object OfflineMusicStorePlatform {
         val attributes = fm.attributesOfItemAtPath(sourcePath, error = null)
         val sizeBytes = (attributes?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
         require(sizeBytes > 0L) { "Staging file is missing or empty" }
+        if (fm.fileExistsAtPath(destPath)) {
+            fm.removeItemAtPath(destPath, error = null)
+        }
         check(fm.copyItemAtPath(sourcePath, toPath = destPath, error = null)) { "Unable to copy staging file" }
         return sizeBytes
     }
 
-    actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean =
-        NSFileManager.defaultManager.moveItemAtPath(sourcePath, toPath = targetPath, error = null)
+    actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean {
+        val fm = NSFileManager.defaultManager
+        if (fm.fileExistsAtPath(targetPath)) {
+            fm.removeItemAtPath(targetPath, error = null)
+        }
+        return fm.moveItemAtPath(sourcePath, toPath = targetPath, error = null)
+    }
 
     actual fun uniqueStagingName(meta: OfflineTrackMeta): String =
         ".stage-${OfflineIndexCodec.sanitizeTrackId(meta.id)}-${meta.savedAtMs}-${NSUUID().UUIDString}.tmp"

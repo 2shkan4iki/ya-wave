@@ -400,20 +400,60 @@ private object AndroidProcessRuntime {
             createMediaPlaybackControlHandler(store, onSeekSync = syncTracker::requestForceSync),
         )
         mediaBridgeJob = scope.launch {
-            kotlinx.coroutines.flow.combine(store.state, store.mediaTimeline) { st, timeline ->
-                st to timeline
-            }.collect { (st, timeline) ->
-                val track = st.player.currentTrack
+            val mediaPlayerFlow = store.state
+                .map { st ->
+                    val p = st.player
+                    val track = p.currentTrack
+                    val isLiked = track != null && (
+                        track.id in st.likedTrackIds ||
+                            track.id.substringBefore(':') in st.likedTrackIds
+                        )
+                    val queueFlags = (if (p.queue.isNotEmpty()) 1 else 0) or
+                        (if (p.queue.size > 1) 2 else 0) or
+                        (if (p.index + 1 < p.queue.size) 4 else 0)
+                    Triple(
+                        Triple(track, p.isPlaying, isLiked),
+                        Triple(queueFlags, p.isWaveQueue, p.repeatMode),
+                        p.shuffle,
+                    )
+                }
+                .distinctUntilChanged()
+            kotlinx.coroutines.flow.combine(mediaPlayerFlow, store.mediaTimeline) { projected, timeline ->
+                projected to timeline
+            }.collect { (projected, timeline) ->
+                val (trackPlayingLiked, flagsWaveRepeat, shuffle) = projected
+                val (track, isPlaying, isLiked) = trackPlayingLiked
                 if (track == null) {
                     if (syncTracker.shouldPublish(null)) {
                         MediaPlaybackBridge.updatePlayback(null)
                     }
                     return@collect
                 }
-                val isLiked = track.id in st.likedTrackIds ||
-                    track.id.substringBefore(':') in st.likedTrackIds
+                val (queueFlags, isWaveQueue, repeatMode) = flagsWaveRepeat
+                val hasQueue = (queueFlags and 1) != 0
+                val hasMultiple = (queueFlags and 2) != 0
+                val hasNext = (queueFlags and 4) != 0
+                val projectedQueue = when {
+                    !hasQueue -> emptyList()
+                    !hasMultiple -> listOf(track)
+                    else -> listOf(track, track)
+                }
+                val projectedIndex = when {
+                    !hasQueue -> -1
+                    !hasMultiple || hasNext -> 0
+                    else -> 1
+                }
+                val projectedPlayer = com.yawave.app.ui.state.PlayerUiState(
+                    queue = projectedQueue,
+                    index = projectedIndex,
+                    isPlaying = isPlaying,
+                    positionSec = timeline.positionSec,
+                    isWaveQueue = isWaveQueue,
+                    repeatMode = repeatMode,
+                    shuffle = shuffle,
+                )
                 val meta = buildPlatformMediaMetadata(
-                    player = st.player,
+                    player = projectedPlayer,
                     isLiked = isLiked,
                     positionSecOverride = timeline.positionSec,
                     playbackRate = timeline.playbackRate,
@@ -431,7 +471,7 @@ private object AndroidProcessRuntime {
                             coverUrl = coverUrl,
                             durationMs = track.durationMs,
                             positionMs = meta.positionMs,
-                            isPlaying = st.player.isPlaying,
+                            isPlaying = isPlaying,
                             isLiked = isLiked,
                             playbackRate = meta.playbackRate,
                             isBuffering = meta.isBuffering,
