@@ -14,7 +14,7 @@ import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
 private const val BLUR_TO_SIGMA = 0.52f
-private const val MIN_BLUR_SIGMA = 0.25f
+private const val MIN_BLUR_SIGMA = 0.06f
 
 private val SINGLE_CONTENT_SHADER_NAMES: Array<String> = arrayOf("content")
 
@@ -41,11 +41,11 @@ private class DepthBlurCache {
             cachedRenderEffect = null
             return null
         }
-        val sigmaQ = (sigma * 8f).roundToInt().coerceAtLeast(1)
+        val sigmaQ = (sigma * 16f).roundToInt().coerceAtLeast(1)
         if (cachedRenderEffect != null && cachedSigmaQ == sigmaQ) {
             return cachedRenderEffect
         }
-        val qSigma = sigmaQ / 8f
+        val qSigma = sigmaQ / 16f
         val next = runCatching {
             ImageFilter.makeBlur(qSigma, qSigma, FilterTileMode.CLAMP, null, null).asComposeRenderEffect()
         }.getOrNull()
@@ -71,9 +71,9 @@ private class DepthDissolveOutgoingCache(
         overallAlpha: Float,
     ): RenderEffect? {
         if (closed) return null
-        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 8f).roundToInt().coerceAtLeast(1) else 0
-        val dissolveQ = (dissolve * 120f).roundToInt().coerceIn(0, 120)
-        val alphaQ = (overallAlpha * 120f).roundToInt().coerceIn(0, 120)
+        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 16f).roundToInt().coerceAtLeast(1) else 0
+        val dissolveQ = (dissolve * 200f).roundToInt().coerceIn(0, 200)
+        val alphaQ = (overallAlpha * 200f).roundToInt().coerceIn(0, 200)
 
         if (
             cachedRenderEffect != null &&
@@ -86,14 +86,14 @@ private class DepthDissolveOutgoingCache(
 
         val next = runCatching {
             val blur = if (sigmaQ > 0) {
-                val qSigma = sigmaQ / 8f
+                val qSigma = sigmaQ / 16f
                 ImageFilter.makeBlur(qSigma, qSigma, FilterTileMode.CLAMP, null, null)
             } else {
                 null
             }
             try {
-                builder.uniform("dissolve", dissolveQ / 120f)
-                builder.uniform("overallAlpha", alphaQ / 120f)
+                builder.uniform("dissolve", dissolveQ / 200f)
+                builder.uniform("overallAlpha", alphaQ / 200f)
                 ImageFilter
                     .makeRuntimeShader(
                         runtimeShaderBuilder = builder,

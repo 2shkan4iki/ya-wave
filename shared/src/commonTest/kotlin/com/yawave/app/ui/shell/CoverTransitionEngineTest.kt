@@ -1,5 +1,6 @@
 package com.yawave.app.ui.shell
 
+import androidx.compose.animation.core.TweenSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,6 +12,9 @@ class CoverTransitionEngineTest {
     fun autoAnimationSpecProvidedForAllStyles() {
         for (style in CoverTransitionStyle.entries) {
             assertNotNull(coverTransitionAutoAnimationSpec(style), "Missing spec for $style")
+            val textSpec = trackTextAutoAnimationSpec(style)
+            assertNotNull(textSpec, "Missing text spec for $style")
+            assertTrue(textSpec is TweenSpec<*>, "Expected zero-overshoot TweenSpec for $style text, got $textSpec")
         }
         assertNotNull(coverTransitionAutoAnimationSpec(CoverTransitionStyle.DepthDissolve))
     }
@@ -23,15 +27,15 @@ class CoverTransitionEngineTest {
         assertEquals(0f, start.outgoingBlurDp, 0.0001f)
         assertEquals(0f, start.outgoingDissolve, 0.0001f)
         assertEquals(0f, start.incomingAlpha, 0.0001f)
-        assertEquals(0.94f, start.incomingScale, 0.0001f)
+        assertEquals(1.035f, start.incomingScale, 0.0001f)
         assertEquals(4.0f, start.incomingBlurDp, 0.0001f)
 
         val mid = evaluateDepthDissolveCoverTransition(0.5f)
         assertTrue(mid.outgoingScale > 1f, "Outgoing cover should expand slightly forward at midpoint")
         assertTrue(mid.outgoingBlurDp > 0f, "Outgoing cover should defocus at midpoint")
         assertTrue(mid.outgoingAlpha in 0.35f..0.70f, "Expected smooth outgoing midpoint fade, got ${mid.outgoingAlpha}")
-        assertTrue(mid.incomingAlpha >= 0.7f, "Incoming cover should rise near full opacity by midpoint, got ${mid.incomingAlpha}")
-        assertTrue(mid.incomingScale in 0.94f..1f)
+        assertEquals(1f, mid.incomingAlpha, 0.0001f)
+        assertTrue(mid.incomingScale in 1f..1.035f, "Incoming cover must never shrink below 1f, got ${mid.incomingScale}")
         assertTrue(mid.incomingBlurDp > 0f && mid.incomingBlurDp < 4.0f)
 
         val late = evaluateDepthDissolveCoverTransition(0.75f)
@@ -40,6 +44,7 @@ class CoverTransitionEngineTest {
             "Outgoing cover should retain faint lingering contours at t=0.75, got ${late.outgoingAlpha}",
         )
         assertEquals(1f, late.incomingAlpha, 0.0001f)
+        assertTrue(late.incomingScale >= 1f, "Incoming cover must stay >= 1f at t=0.75")
         assertTrue(late.incomingBlurDp < mid.incomingBlurDp, "Incoming blur should keep decreasing")
 
         val end = evaluateDepthDissolveCoverTransition(1f)
@@ -48,6 +53,14 @@ class CoverTransitionEngineTest {
         assertEquals(1f, end.incomingScale, 0.0001f)
         assertEquals(0f, end.incomingBlurDp, 0.0001f)
         assertEquals(5.0f, end.outgoingBlurDp, 0.0001f)
+
+        for (step in 0..20) {
+            val t = step / 20f
+            val frame = evaluateDepthDissolveCoverTransition(t)
+            assertTrue(frame.incomingScale >= 1f, "incomingScale dipped below 1f at t=$t: ${frame.incomingScale}")
+            val compactFrame = evaluateDepthDissolveCoverTransition(t, compact = true)
+            assertTrue(compactFrame.incomingScale >= 1f, "compact incomingScale dipped below 1f at t=$t: ${compactFrame.incomingScale}")
+        }
 
         // Clamping beyond [0, 1]
         assertEquals(start, evaluateDepthDissolveCoverTransition(-0.25f))
@@ -60,7 +73,9 @@ class CoverTransitionEngineTest {
         val compactStart = evaluateDepthDissolveCoverTransition(0f, compact = true)
         assertEquals(4.0f, fullStart.incomingBlurDp, 0.0001f)
         assertEquals(1.8f, compactStart.incomingBlurDp, 0.0001f)
-        assertTrue(compactStart.incomingScale > fullStart.incomingScale)
+        assertEquals(1.035f, fullStart.incomingScale, 0.0001f)
+        assertEquals(1.02f, compactStart.incomingScale, 0.0001f)
+        assertTrue(compactStart.incomingScale < fullStart.incomingScale)
 
         val fullMid = evaluateDepthDissolveCoverTransition(0.5f, compact = false)
         val compactMid = evaluateDepthDissolveCoverTransition(0.5f, compact = true)
@@ -75,8 +90,10 @@ class CoverTransitionEngineTest {
     fun depthDissolveBeatScaleDampingSuppressesJitterOnlyDuringDissolve() {
         assertEquals(1f, depthDissolveBeatScaleWeight(0f), 0.0001f)
         assertEquals(1f, depthDissolveBeatScaleWeight(1f), 0.0001f)
-        assertEquals(0f, depthDissolveBeatScaleWeight(0.5f), 0.0001f)
+        assertEquals(0f, depthDissolveBeatScaleWeight(0.02f), 0.0001f)
         assertEquals(0f, depthDissolveBeatScaleWeight(0.25f), 0.0001f)
+        assertEquals(0f, depthDissolveBeatScaleWeight(0.5f), 0.0001f)
+        assertEquals(0f, depthDissolveBeatScaleWeight(0.96f), 0.0001f)
         assertEquals(1.03f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 0f), 0.0001f)
         assertEquals(1.0f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 0.5f), 0.0001f)
         assertEquals(1.03f, dampBeatCoverScale(1.03f, CoverTransitionStyle.DepthDissolve, 1f), 0.0001f)
@@ -225,10 +242,12 @@ class CoverTransitionEngineTest {
         assertTrue(depthMid.outgoingScale > 1f)
         assertTrue(depthMid.incomingScale < 1f)
 
-        // Spin swaps outgoing and incoming cleanly at midpoint
+        // Spin smoothly rolls vertically with overlapping crossover around t=0.38..0.52 (no hard cut)
         val spinBefore = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.25f)
+        val spinCross = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.45f)
         val spinAfter = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.75f)
         assertTrue(spinBefore.outgoingAlpha > 0f && spinBefore.incomingAlpha == 0f)
+        assertTrue(spinCross.outgoingAlpha > 0f && spinCross.incomingAlpha > 0f, "Expected smooth Spin alpha crossover at t=0.45")
         assertTrue(spinAfter.outgoingAlpha == 0f && spinAfter.incomingAlpha > 0f)
         assertTrue(spinBefore.outgoingRotationXDeg < 0f && spinAfter.incomingRotationXDeg > 0f)
     }

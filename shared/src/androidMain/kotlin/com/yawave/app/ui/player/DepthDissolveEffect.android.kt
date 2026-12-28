@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.roundToInt
 
 private const val BLUR_TO_SIGMA = 0.52f
-private const val MIN_BLUR_SIGMA = 0.25f
+private const val MIN_BLUR_SIGMA = 0.06f
 
 private fun sanitizeUnit(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
@@ -36,11 +36,11 @@ private class AndroidDepthBlurCache {
             cachedRenderEffect = null
             return null
         }
-        val sigmaQ = (sigma * 8f).roundToInt().coerceAtLeast(1)
+        val sigmaQ = (sigma * 16f).roundToInt().coerceAtLeast(1)
         if (cachedRenderEffect != null && cachedSigmaQ == sigmaQ) {
             return cachedRenderEffect
         }
-        val qSigma = sigmaQ / 8f
+        val qSigma = sigmaQ / 16f
         val next = runCatching {
             RenderEffect
                 .createBlurEffect(qSigma, qSigma, Shader.TileMode.CLAMP)
@@ -71,9 +71,9 @@ private class AndroidDepthDissolveOutgoingCache {
         val activeShader = shader ?: return null
         if (failed) return null
 
-        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 8f).roundToInt().coerceAtLeast(1) else 0
-        val dissolveQ = (dissolve * 120f).roundToInt().coerceIn(0, 120)
-        val alphaQ = (overallAlpha * 120f).roundToInt().coerceIn(0, 120)
+        val sigmaQ = if (sigma > MIN_BLUR_SIGMA) (sigma * 16f).roundToInt().coerceAtLeast(1) else 0
+        val dissolveQ = (dissolve * 200f).roundToInt().coerceIn(0, 200)
+        val alphaQ = (overallAlpha * 200f).roundToInt().coerceIn(0, 200)
 
         if (
             cachedRenderEffect != null &&
@@ -85,11 +85,11 @@ private class AndroidDepthDissolveOutgoingCache {
         }
 
         val next = runCatching {
-            activeShader.setFloatUniform("dissolve", dissolveQ / 120f)
-            activeShader.setFloatUniform("overallAlpha", alphaQ / 120f)
+            activeShader.setFloatUniform("dissolve", dissolveQ / 200f)
+            activeShader.setFloatUniform("overallAlpha", alphaQ / 200f)
             val shaderEffect = RenderEffect.createRuntimeShaderEffect(activeShader, "content")
             val combined = if (sigmaQ > 0) {
-                val qSigma = sigmaQ / 8f
+                val qSigma = sigmaQ / 16f
                 val blurEffect = RenderEffect.createBlurEffect(qSigma, qSigma, Shader.TileMode.CLAMP)
                 RenderEffect.createChainEffect(shaderEffect, blurEffect)
             } else {
