@@ -1079,15 +1079,12 @@ fun AppShell(
                         if (updated.stageStyle != cur.stageStyle) store.setFullscreenV2StageStyle(updated.stageStyle)
                         if (updated.lyricsFullscreen != cur.lyricsFullscreen) store.setFullscreenV2LyricsFullscreen(updated.lyricsFullscreen)
                         if (updated.autoHideHud != cur.autoHideHud) store.setFullscreenV2AutoHideHud(updated.autoHideHud)
-                        if (updated.hideControlsBackdrop != cur.hideControlsBackdrop) store.setFullscreenV2HideControlsBackdrop(updated.hideControlsBackdrop)
-                        if (updated.controlsProgressiveBlur != cur.controlsProgressiveBlur) store.setFullscreenV2ControlsProgressiveBlur(updated.controlsProgressiveBlur)
-                        if (updated.playerScalePercent != cur.playerScalePercent) store.setFullscreenV2PlayerScalePercent(updated.playerScalePercent)
                     },
                     likedTrackIds = state.likedTrackIds,
                     dislikedTrackIds = state.dislikedTrackIds,
                     likedArtistIds = state.likedArtistIds,
                     ownPlaylists = ownPlaylists,
-                    blurredBg = (if (narrow || com.yawave.app.getPlatform().isMobile) true else state.playerBlurredBg) && !state.effectiveLightMode,
+                    blurredBg = state.playerBlurredBg && !state.effectiveLightMode,
                     beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
                     coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
                     pulseSharpness = state.playerPulseSharpness,

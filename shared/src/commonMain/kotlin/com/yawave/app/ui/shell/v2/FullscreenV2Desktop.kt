@@ -112,7 +112,6 @@ import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.AnimatedCoverStage
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
@@ -450,19 +449,6 @@ internal fun FullscreenV2DesktopView(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (settings.controlsProgressiveBlur && !lightMode && hudAlpha > 0.01f) {
-                        Modifier.progressiveEdgeBlur(
-                            topHeight = 0.dp,
-                            bottomHeight = 128.dp,
-                            topMaxRadius = 0.dp,
-                            bottomMaxRadius = 28.dp * hudAlpha,
-                            enabled = true,
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
                 .padding(
                     top = stageTopPad,
                     bottom = stageBottomPad,
@@ -1029,18 +1015,11 @@ internal fun FullscreenV2DesktopView(
                     .graphicsLayer { alpha = hudAlpha }
                     .background(
                         Brush.verticalGradient(
-                            colors = if (settings.hideControlsBackdrop || settings.controlsProgressiveBlur) {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.34f),
-                                    Color.Black.copy(alpha = 0.66f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.36f),
-                                )
-                            },
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.34f),
+                                Color.Black.copy(alpha = 0.66f),
+                            ),
                         ),
                     ),
             )
@@ -1065,7 +1044,6 @@ internal fun FullscreenV2DesktopView(
             mixTransitionAnimation = mixTransitionAnimation,
             mixSyncProgressState = mixSyncProgressState,
             isDarkStage = isDarkStage,
-            controlsProgressiveBlur = settings.controlsProgressiveBlur,
             uiScale = uiScale,
             onTogglePlay = onTogglePlay,
             onPrev = {
@@ -1761,7 +1739,6 @@ private fun V2DesktopBottomDock(
     mixTransitionAnimation: Boolean = true,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     isDarkStage: Boolean,
-    controlsProgressiveBlur: Boolean = false,
     uiScale: Float = 1f,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -1911,7 +1888,7 @@ private fun V2DesktopBottomDock(
         }
     }
 
-    val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
+    val hideBackdrop = LocalV2HideControlsBackdrop.current
     val dockMaxWidth = (880.dp * uiScale).coerceIn(680.dp, 1120.dp)
     val miniCoverSize = (36.dp * uiScale).coerceIn(28.dp, 46.dp)
     val playBtnSize = (42.dp * uiScale).coerceIn(34.dp, 54.dp)

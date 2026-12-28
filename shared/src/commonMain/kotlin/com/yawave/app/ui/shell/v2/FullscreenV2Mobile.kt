@@ -103,7 +103,6 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.DepthDissolveBitmapStage
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
@@ -535,7 +534,7 @@ internal fun FullscreenV2MobileView(
             },
     ) {
         // Protective darkening gradient veils (keeps text & controls crisp over bright covers)
-        if (isDarkStage && settings.hideControlsBackdrop) {
+        if (isDarkStage) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -551,9 +550,6 @@ internal fun FullscreenV2MobileView(
                         ),
                     ),
             )
-        }
-        if (isDarkStage) {
-            val hideBg = settings.hideControlsBackdrop || settings.controlsProgressiveBlur
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -563,8 +559,8 @@ internal fun FullscreenV2MobileView(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = if (hideBg) 0.42f else 0.24f),
-                                Color.Black.copy(alpha = if (hideBg) 0.72f else 0.46f),
+                                Color.Black.copy(alpha = 0.42f),
+                                Color.Black.copy(alpha = 0.72f),
                             ),
                         ),
                     ),
@@ -722,13 +718,6 @@ internal fun FullscreenV2MobileView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .progressiveEdgeBlur(
-                        topHeight = 0.dp,
-                        bottomHeight = 80.dp,
-                        topMaxRadius = 0.dp,
-                        bottomMaxRadius = 24.dp,
-                        enabled = settings.controlsProgressiveBlur && !lightMode,
-                    )
                     .then(verticalDismissModifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -840,7 +829,6 @@ internal fun FullscreenV2MobileView(
                 track = track,
                 dominantColor = artworkState.dominantColor,
                 audioProfile = audioProfile,
-                controlsProgressiveBlur = settings.controlsProgressiveBlur,
                 beatLevelProvider = effectiveBeatLevelProvider,
                 transitionStartFraction = transitionStartFraction,
                 positionSecFlow = positionSecFlow,
@@ -1522,7 +1510,6 @@ private fun V2MobileFloatingDock(
     track: Track?,
     dominantColor: Color,
     audioProfile: TrackAudioProfile?,
-    controlsProgressiveBlur: Boolean = false,
     beatLevelProvider: () -> Float,
     transitionStartFraction: Float?,
     positionSecFlow: StateFlow<Float>,
@@ -1550,7 +1537,7 @@ private fun V2MobileFloatingDock(
     val strings = LocalStrings.current
     val lightMode = LocalLightMode.current
     val colors = YaWaveTheme.colors
-    val hideBackdrop = LocalV2HideControlsBackdrop.current || controlsProgressiveBlur
+    val hideBackdrop = LocalV2HideControlsBackdrop.current
     val dockShape = RoundedCornerShape(20.dp)
     val harmonizedDockColor by animateColorAsState(
         targetValue = if (hideBackdrop) {

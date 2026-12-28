@@ -135,7 +135,7 @@ import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
+import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_DEFAULT_PERCENT
 import com.yawave.app.ui.theme.CoverColorSampler
 import com.yawave.app.ui.theme.isNewYearSeasonNow
 import kotlin.concurrent.Volatile
@@ -278,6 +278,9 @@ class AppStore(
     private var lastPeriodicPersistAtMs: Long = 0L
     private val artistBriefCache = MutableStateFlow<Map<String, ArtistFull>>(emptyMap())
 
+    private val initialPlayerBlurredBg: Boolean =
+        if (getPlatform().isMobile && !initialSettings.devNewFullscreenPlayer) true else initialSettings.playerBlurredBg
+
     internal val _state = MutableStateFlow(
         AppUiState(
             routeEntryId = router.currentEntryId,
@@ -309,7 +312,7 @@ class AppStore(
             appIconUserSelected = initialSettings.appIconUserSelected,
             newYearThemeEnabled = initialSettings.newYearThemeEnabled,
             isNewYearSeason = initialIsNewYearSeason,
-            playerBlurredBg = if (getPlatform().isMobile) true else initialSettings.playerBlurredBg,
+            playerBlurredBg = initialPlayerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else initialSettings.playerCoverShake,
             playerControlsBelowCover = if (getPlatform().isMobile) false else initialSettings.playerControlsBelowCover,
@@ -372,12 +375,12 @@ class AppStore(
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
             fullscreenV2PromoDismissed = initialSettings.fullscreenV2PromoDismissed,
             fullscreenV2Settings = FullscreenV2Settings(
-                stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
+                stageStyle = if (initialPlayerBlurredBg) FullscreenV2StageStyle.FluidGlass else FullscreenV2StageStyle.Cinematic,
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
                 autoHideHud = initialSettings.fullscreenV2AutoHideHud,
-                hideControlsBackdrop = initialSettings.fullscreenV2HideControlsBackdrop,
-                controlsProgressiveBlur = initialSettings.fullscreenV2ControlsProgressiveBlur,
-                playerScalePercent = normalizeV2PlayerScalePercent(initialSettings.fullscreenV2PlayerScalePercent),
+                hideControlsBackdrop = true,
+                controlsProgressiveBlur = false,
+                playerScalePercent = V2_PLAYER_SCALE_DEFAULT_PERCENT,
             ),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -1020,7 +1023,7 @@ class AppStore(
             appIcon = st.appIcon.id,
             appIconUserSelected = st.appIconUserSelected,
             newYearThemeEnabled = st.newYearThemeEnabled,
-            playerBlurredBg = if (getPlatform().isMobile) true else st.playerBlurredBg,
+            playerBlurredBg = if (getPlatform().isMobile && !st.devNewFullscreenPlayer) true else st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
             playerControlsBelowCover = if (getPlatform().isMobile) false else st.playerControlsBelowCover,
@@ -1089,9 +1092,9 @@ class AppStore(
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
             fullscreenV2AutoHideHud = st.fullscreenV2Settings.autoHideHud,
-            fullscreenV2HideControlsBackdrop = st.fullscreenV2Settings.hideControlsBackdrop,
-            fullscreenV2ControlsProgressiveBlur = st.fullscreenV2Settings.controlsProgressiveBlur,
-            fullscreenV2PlayerScalePercent = st.fullscreenV2Settings.playerScalePercent,
+            fullscreenV2HideControlsBackdrop = true,
+            fullscreenV2ControlsProgressiveBlur = false,
+            fullscreenV2PlayerScalePercent = V2_PLAYER_SCALE_DEFAULT_PERCENT,
         )
     }
 
@@ -2104,9 +2107,6 @@ class AppStore(
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
-    fun setFullscreenV2HideControlsBackdrop(enabled: Boolean) = settingsController.setFullscreenV2HideControlsBackdrop(enabled)
-    fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) = settingsController.setFullscreenV2ControlsProgressiveBlur(enabled)
-    fun setFullscreenV2PlayerScalePercent(percent: Int) = settingsController.setFullscreenV2PlayerScalePercent(percent)
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()

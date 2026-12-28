@@ -1344,7 +1344,7 @@ internal fun AppearanceSettingsContent(
     val isMobilePlatform = remember { getPlatform().isMobile }
     val showDesktopPlayerToggles = !isMobile && !isMobilePlatform
     SettingSectionGroup(title = strings.settingsFullscreenPlayerGroup) {
-        if (showDesktopPlayerToggles) {
+        if (showDesktopPlayerToggles || state.devNewFullscreenPlayer) {
             SettingItemRow(
                 title = strings.settingsPlayerBlurredBg,
                 description = strings.settingsPlayerBlurredBgDesc,

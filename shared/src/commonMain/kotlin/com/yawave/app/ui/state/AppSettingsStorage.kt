@@ -193,7 +193,7 @@ data class PersistedSettings(
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
     val fullscreenV2AutoHideHud: Boolean = true,
-    val fullscreenV2HideControlsBackdrop: Boolean = false,
+    val fullscreenV2HideControlsBackdrop: Boolean = true,
     val fullscreenV2ControlsProgressiveBlur: Boolean = false,
     val fullscreenV2PlayerScalePercent: Int = V2_PLAYER_SCALE_DEFAULT_PERCENT,
 ) {
@@ -236,7 +236,9 @@ data class PersistedSettings(
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
         coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle).storageKey,
-        fullscreenV2PlayerScalePercent = normalizeV2PlayerScalePercent(fullscreenV2PlayerScalePercent),
+        fullscreenV2HideControlsBackdrop = true,
+        fullscreenV2ControlsProgressiveBlur = false,
+        fullscreenV2PlayerScalePercent = V2_PLAYER_SCALE_DEFAULT_PERCENT,
     )
 
     fun parsedRepeatMode(): RepeatMode =

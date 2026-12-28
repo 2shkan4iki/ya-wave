@@ -26,7 +26,6 @@ import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -416,8 +415,18 @@ internal class SettingsController(
     }
 
     fun setPlayerBlurredBg(enabled: Boolean) {
-        val effectiveEnabled = if (getPlatform().isMobile) true else enabled
-        store._state.update { it.copy(playerBlurredBg = effectiveEnabled) }
+        val effectiveEnabled = if (getPlatform().isMobile && !store._state.value.devNewFullscreenPlayer) true else enabled
+        val nextStageStyle = if (effectiveEnabled) {
+            FullscreenV2StageStyle.FluidGlass
+        } else {
+            FullscreenV2StageStyle.Cinematic
+        }
+        store._state.update {
+            it.copy(
+                playerBlurredBg = effectiveEnabled,
+                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = nextStageStyle),
+            )
+        }
         store.persistSettingsNow()
     }
 
@@ -1287,7 +1296,19 @@ internal class SettingsController(
     }
 
     fun setDevNewFullscreenPlayer(enabled: Boolean) {
-        store._state.update { it.copy(devNewFullscreenPlayer = enabled) }
+        store._state.update {
+            val effectiveBlurred = if (getPlatform().isMobile && !enabled) true else it.playerBlurredBg
+            val nextStage = if (effectiveBlurred) {
+                FullscreenV2StageStyle.FluidGlass
+            } else {
+                FullscreenV2StageStyle.Cinematic
+            }
+            it.copy(
+                devNewFullscreenPlayer = enabled,
+                playerBlurredBg = effectiveBlurred,
+                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = nextStage),
+            )
+        }
         store.persistSettingsNow()
     }
 
@@ -1297,28 +1318,18 @@ internal class SettingsController(
     }
 
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
+        val blurred = style == FullscreenV2StageStyle.FluidGlass
+        store._state.update {
+            it.copy(
+                playerBlurredBg = blurred,
+                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style),
+            )
+        }
         store.persistSettingsNow()
     }
 
     fun setFullscreenV2AutoHideHud(enabled: Boolean) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(autoHideHud = enabled)) }
-        store.persistSettingsNow()
-    }
-
-    fun setFullscreenV2HideControlsBackdrop(enabled: Boolean) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(hideControlsBackdrop = enabled)) }
-        store.persistSettingsNow()
-    }
-
-    fun setFullscreenV2ControlsProgressiveBlur(enabled: Boolean) {
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(controlsProgressiveBlur = enabled)) }
-        store.persistSettingsNow()
-    }
-
-    fun setFullscreenV2PlayerScalePercent(percent: Int) {
-        val normalized = normalizeV2PlayerScalePercent(percent)
-        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(playerScalePercent = normalized)) }
         store.persistSettingsNow()
     }
 

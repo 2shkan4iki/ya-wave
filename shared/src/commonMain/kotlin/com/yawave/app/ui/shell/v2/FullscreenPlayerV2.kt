@@ -56,7 +56,6 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.rememberAuraClockState
 import com.yawave.app.ui.components.rememberBeatLevelState
 import com.yawave.app.ui.components.resolveCoverUrl
-import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
@@ -175,7 +174,7 @@ fun FullscreenPlayerV2(
         nextCoverUrl = nextCoverUrl,
         fallbackAccent = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
         trackRgbColor = track?.color,
-        blurredBg = blurredBg && !lightMode,
+        blurredBg = !lightMode,
         lightMode = lightMode,
         preloadAdjacent = narrow,
         swipeCommittedCoverUrl = swipeCommittedCoverUrl,
@@ -314,25 +313,7 @@ fun FullscreenPlayerV2(
     )
 
     var showDesktopSleepTimerDialog by remember { mutableStateOf(false) }
-    var desktopHudHidden by remember { mutableStateOf(false) }
-    val hudBlurFactor by animateFloatAsState(
-        targetValue = if (!narrow && desktopHudHidden) 0f else 1f,
-        animationSpec = if (lightMode) snap() else tween(durationMillis = 360, easing = FastOutSlowInEasing),
-        label = "v2ControlsBlurFactor",
-    )
     var rootWidthPx by remember { mutableFloatStateOf(0f) }
-
-    val backdropBlurModifier = if (settings.controlsProgressiveBlur && !lightMode && hudBlurFactor > 0.01f) {
-        Modifier.progressiveEdgeBlur(
-            topHeight = 0.dp,
-            bottomHeight = if (narrow) 240.dp else 156.dp,
-            topMaxRadius = 0.dp,
-            bottomMaxRadius = 32.dp * hudBlurFactor,
-            enabled = true,
-        )
-    } else {
-        Modifier
-    }
 
     Box(
         modifier = modifier
@@ -373,10 +354,10 @@ fun FullscreenPlayerV2(
             prevTrackCoverUrl = prevCoverUrl,
             nextTrackCoverUrl = nextCoverUrl,
             swipePageWidthPx = rootWidthPx,
-            modifier = Modifier.fillMaxSize().then(backdropBlurModifier),
+            modifier = Modifier.fillMaxSize(),
         )
 
-        CompositionLocalProvider(LocalV2HideControlsBackdrop provides settings.hideControlsBackdrop) {
+        CompositionLocalProvider(LocalV2HideControlsBackdrop provides true) {
             if (narrow) {
             FullscreenV2MobileView(
                 player = player,
@@ -496,7 +477,6 @@ fun FullscreenPlayerV2(
                 onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 onSwitchToClassicPlayer = onSwitchToClassicPlayer,
                 externalOverlayOpen = showDesktopSleepTimerDialog || externalOverlayOpen,
-                onHudHiddenChanged = { desktopHudHidden = it },
                 modifier = Modifier.fillMaxSize(),
             )
             }

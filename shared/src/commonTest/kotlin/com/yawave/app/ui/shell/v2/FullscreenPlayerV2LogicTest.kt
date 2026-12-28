@@ -42,19 +42,21 @@ class FullscreenPlayerV2LogicTest {
         assertTrue(valid.fullscreenV2LyricsFullscreen)
         assertFalse(valid.fullscreenV2AutoHideHud)
         assertTrue(valid.fullscreenV2HideControlsBackdrop)
-        assertTrue(valid.fullscreenV2ControlsProgressiveBlur)
+        assertFalse(valid.fullscreenV2ControlsProgressiveBlur)
 
         val invalid = PersistedSettings(
             devNewFullscreenPlayer = true,
             fullscreenV2StageStyle = "retro",
             fullscreenV2LyricsFullscreen = false,
+            fullscreenV2HideControlsBackdrop = false,
+            fullscreenV2ControlsProgressiveBlur = true,
         ).normalized()
 
         assertTrue(invalid.devNewFullscreenPlayer)
         assertEquals(FullscreenV2StageStyle.FluidGlass.storageKey, invalid.fullscreenV2StageStyle)
         assertFalse(invalid.fullscreenV2LyricsFullscreen)
         assertTrue(invalid.fullscreenV2AutoHideHud)
-        assertFalse(invalid.fullscreenV2HideControlsBackdrop)
+        assertTrue(invalid.fullscreenV2HideControlsBackdrop)
         assertFalse(invalid.fullscreenV2ControlsProgressiveBlur)
 
         val mixedCase = PersistedSettings(
@@ -62,7 +64,7 @@ class FullscreenPlayerV2LogicTest {
             fullscreenV2StageStyle = "CiNeMaTiC",
             fullscreenV2LyricsFullscreen = true,
             fullscreenV2AutoHideHud = false,
-            fullscreenV2HideControlsBackdrop = true,
+            fullscreenV2HideControlsBackdrop = false,
             fullscreenV2ControlsProgressiveBlur = true,
         ).normalized()
 
@@ -71,14 +73,14 @@ class FullscreenPlayerV2LogicTest {
         assertTrue(mixedCase.fullscreenV2LyricsFullscreen)
         assertFalse(mixedCase.fullscreenV2AutoHideHud)
         assertTrue(mixedCase.fullscreenV2HideControlsBackdrop)
-        assertTrue(mixedCase.fullscreenV2ControlsProgressiveBlur)
+        assertFalse(mixedCase.fullscreenV2ControlsProgressiveBlur)
 
         val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(mixedCase))
         assertEquals(FullscreenV2StageStyle.Cinematic.storageKey, roundTripped.fullscreenV2StageStyle)
         assertTrue(roundTripped.fullscreenV2LyricsFullscreen)
         assertFalse(roundTripped.fullscreenV2AutoHideHud)
         assertTrue(roundTripped.fullscreenV2HideControlsBackdrop)
-        assertTrue(roundTripped.fullscreenV2ControlsProgressiveBlur)
+        assertFalse(roundTripped.fullscreenV2ControlsProgressiveBlur)
     }
 
     @Test
@@ -138,8 +140,9 @@ class FullscreenPlayerV2LogicTest {
         assertFalse(legacyDefaults.devFullscreenCoverSpin)
         assertFalse(legacyDefaults.devFullscreenCoverSpinAttachedControls)
         assertFalse(legacyDefaults.devNewFullscreenPlayer)
-        assertFalse(legacyDefaults.fullscreenV2HideControlsBackdrop)
+        assertTrue(legacyDefaults.fullscreenV2HideControlsBackdrop)
         assertFalse(legacyDefaults.fullscreenV2ControlsProgressiveBlur)
+        assertEquals(125, legacyDefaults.fullscreenV2PlayerScalePercent)
     }
 
     @Test
@@ -387,7 +390,9 @@ class FullscreenPlayerV2LogicTest {
     @Test
     fun normalizeV2PlayerScalePercentClampsAndRoundsToStep() {
         assertEquals(V2_PLAYER_SCALE_DEFAULT_PERCENT, FullscreenV2Settings().playerScalePercent)
-        assertEquals(100, V2_PLAYER_SCALE_DEFAULT_PERCENT)
+        assertEquals(125, V2_PLAYER_SCALE_DEFAULT_PERCENT)
+        assertTrue(FullscreenV2Settings().hideControlsBackdrop)
+        assertFalse(FullscreenV2Settings().controlsProgressiveBlur)
         assertEquals(75, normalizeV2PlayerScalePercent(Int.MIN_VALUE))
         assertEquals(75, normalizeV2PlayerScalePercent(50))
         assertEquals(75, normalizeV2PlayerScalePercent(75))
@@ -406,24 +411,17 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
-    fun persistedSettingsNormalizesAndRoundTripsV2PlayerScalePercent() {
+    fun persistedSettingsNormalizesV2PlayerScaleToDefault125() {
         val defaultDecoded = PersistedSettings.decodeOrDefault("{}")
-        assertEquals(V2_PLAYER_SCALE_DEFAULT_PERCENT, defaultDecoded.fullscreenV2PlayerScalePercent)
+        assertEquals(125, defaultDecoded.fullscreenV2PlayerScalePercent)
 
-        val valid = PersistedSettings(fullscreenV2PlayerScalePercent = 115)
-        assertEquals(115, valid.normalized().fullscreenV2PlayerScalePercent)
-        val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(valid))
-        assertEquals(115, roundTripped.fullscreenV2PlayerScalePercent)
+        val legacy100 = PersistedSettings(fullscreenV2PlayerScalePercent = 100)
+        assertEquals(125, legacy100.normalized().fullscreenV2PlayerScalePercent)
+        val roundTripped = PersistedSettings.decodeOrDefault(PersistedSettings.encode(legacy100))
+        assertEquals(125, roundTripped.fullscreenV2PlayerScalePercent)
 
-        assertEquals(75, PersistedSettings(fullscreenV2PlayerScalePercent = 40).normalized().fullscreenV2PlayerScalePercent)
-        assertEquals(130, PersistedSettings(fullscreenV2PlayerScalePercent = 180).normalized().fullscreenV2PlayerScalePercent)
-        assertEquals(105, PersistedSettings(fullscreenV2PlayerScalePercent = 103).normalized().fullscreenV2PlayerScalePercent)
-        assertEquals(100, PersistedSettings(fullscreenV2PlayerScalePercent = 102).normalized().fullscreenV2PlayerScalePercent)
-
-        val outOfRangeDecoded = PersistedSettings.decodeOrDefault(
-            PersistedSettings.encode(PersistedSettings(fullscreenV2PlayerScalePercent = 107)),
-        )
-        assertEquals(105, outOfRangeDecoded.normalized().fullscreenV2PlayerScalePercent)
+        assertEquals(125, PersistedSettings(fullscreenV2PlayerScalePercent = 40).normalized().fullscreenV2PlayerScalePercent)
+        assertEquals(125, PersistedSettings(fullscreenV2PlayerScalePercent = 180).normalized().fullscreenV2PlayerScalePercent)
     }
 
     @Test
