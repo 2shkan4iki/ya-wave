@@ -376,7 +376,6 @@ fun DesktopPlayerBar(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     positionSecFlow: StateFlow<Float>? = null,
     isAnimationActive: Boolean = true,
     cloudSync: CloudSyncUiState = CloudSyncUiState(),
@@ -422,7 +421,6 @@ fun DesktopPlayerBar(
         enabled = mixTransitionAnimation && !lightMode,
     )
     var isDesktopBarMixDrivenSpin by remember { mutableStateOf(false) }
-    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
     LaunchedEffect(track?.id, lightMode) {
         val prevTrackId = desktopBarLastTrackId
         val newCover = track?.cover
@@ -468,7 +466,7 @@ fun DesktopPlayerBar(
                 desktopBarCoverSpinAnim.snapTo(0f)
                 desktopBarCoverSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
                 )
             }
         } else {
@@ -493,7 +491,7 @@ fun DesktopPlayerBar(
             if (desktopBarCoverSpinAnim.value < 0.999f) {
                 desktopBarCoverSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
                 )
             } else {
                 desktopBarCoverSpinAnim.snapTo(1f)
@@ -737,11 +735,11 @@ fun DesktopPlayerBar(
                             dragSpanPx = with(density) { 96.dp.toPx() },
                             onPrev = onPrevForce,
                             onNext = onNext,
-                            allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
+                            allowMultiTurn = true,
                         ),
                 ) {
                     AnimatedCoverStage(
-                        style = coverTransitionStyle,
+                        style = CoverTransitionStyle.Spin,
                         progressProvider = {
                             val mixP = mixSyncProgressState.value
                             when {

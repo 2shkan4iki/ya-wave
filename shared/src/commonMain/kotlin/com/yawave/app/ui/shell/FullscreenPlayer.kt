@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -663,7 +662,6 @@ fun FullscreenPlayer(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     playerVideoClips: Boolean = false,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     api: YaMusicApi? = null,
@@ -785,7 +783,6 @@ fun FullscreenPlayer(
     val latestLightMode by rememberUpdatedState(lightMode)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
-    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
     val mixSyncProgressState = rememberMixSyncedTransitionProgress(
         activeMix = activeMixVisual,
         currentTrackId = track?.id,
@@ -941,15 +938,8 @@ fun FullscreenPlayer(
             }
             if (prev != null && !latestLightMode) {
                 val mix = latestActiveMixVisual
-                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
-                    if (isDepthDissolve) {
-                        (mix.durationMs * 0.70).toInt().coerceIn(950, 1800)
-                    } else {
-                        (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
-                    }
-                } else if (isDepthDissolve) {
-                    950
+                    (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
                 } else {
                     750
                 }
@@ -986,11 +976,7 @@ fun FullscreenPlayer(
                     targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = backdropCrossfadeDurationMs,
-                        easing = if (latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
-                            CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-                        } else {
-                            FastOutSlowInEasing
-                        },
+                        easing = FastOutSlowInEasing,
                     ),
                 )
                 previousBackdrop = null
@@ -1020,19 +1006,14 @@ fun FullscreenPlayer(
         } else if (backdropMixSynced) {
             backdropMixSynced = false
             if (backdropCrossfade.value < 0.999f) {
-                val isDepthDissolve = latestCoverTransitionStyle == CoverTransitionStyle.DepthDissolve
                 val remainingFraction = (1f - backdropCrossfade.value).coerceIn(0f, 1f)
                 backdropCrossfade.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = (backdropCrossfadeDurationMs * remainingFraction)
                             .toInt()
-                            .coerceIn(120, if (isDepthDissolve) 950 else 750),
-                        easing = if (isDepthDissolve) {
-                            CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-                        } else {
-                            FastOutSlowInEasing
-                        },
+                            .coerceIn(120, 750),
+                        easing = FastOutSlowInEasing,
                     ),
                 )
             }
@@ -1052,18 +1033,12 @@ fun FullscreenPlayer(
     val bgColor by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(
-            durationMillis = if (coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
-                950
-            } else if (activeMixVisual != null && mixTransitionAnimation) {
+            durationMillis = if (activeMixVisual != null && mixTransitionAnimation) {
                 1100
             } else {
                 700
             },
-            easing = if (coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
-                CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-            } else {
-                FastOutSlowInEasing
-            },
+            easing = FastOutSlowInEasing,
         ),
         label = "fullscreenBgColor",
     )
@@ -1996,7 +1971,6 @@ fun FullscreenPlayer(
                     onReconnectSync = onReconnectSync,
                     onOpenSyncSettings = onOpenSyncSettings,
                     onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
-                    coverTransitionStyle = coverTransitionStyle,
                     fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
                     fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
                     controlsBelowCover = controlsBelowCover,
@@ -2050,7 +2024,6 @@ private fun DesktopFullscreenContent(
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2095,7 +2068,6 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
-            coverTransitionStyle = coverTransitionStyle,
             fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
             fullscreenCoverSpinAttachedControls = fullscreenCoverSpinAttachedControls,
             controlsBelowCover = controlsBelowCover,
@@ -2361,7 +2333,6 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
-    coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     fullscreenCoverSpinEnabled: Boolean = false,
     fullscreenCoverSpinAttachedControls: Boolean = false,
     controlsBelowCover: Boolean = false,
@@ -2478,8 +2449,6 @@ private fun DesktopPoster(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
-    var outgoingTrack by remember { mutableStateOf(track) }
-    var incomingTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     val posterSpinAnim = remember { Animatable(1f) }
     val spinEnabled = fullscreenCoverSpinEnabled && !lightMode && track != null
@@ -2490,7 +2459,6 @@ private fun DesktopPoster(
         enabled = mixTransitionAnimation && spinEnabled,
     )
     var isMixDrivenSpin by remember { mutableStateOf(false) }
-    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
@@ -2506,8 +2474,6 @@ private fun DesktopPoster(
             lastTrackIndex = newIndex
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingTrack = track
-            incomingTrack = track
             isMixDrivenSpin = false
             posterSpinAnim.snapTo(1f)
             return@LaunchedEffect
@@ -2522,14 +2488,11 @@ private fun DesktopPoster(
         )
         pendingPosterSpinDir = null
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
-        val prevTrackDisplayed = if (posterSpinAnim.value >= 0.5f) incomingTrack else outgoingTrack
         lastTrackId = newId
         lastTrackIndex = newIndex
         if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             outgoingCover = prevCover
             incomingCover = newCover
-            outgoingTrack = prevTrackDisplayed
-            incomingTrack = track
             activeSpinDir = dir
             val mixMatches = mixTransitionAnimation &&
                 activeMixVisual != null &&
@@ -2544,16 +2507,13 @@ private fun DesktopPoster(
                 posterSpinAnim.snapTo(0f)
                 posterSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
                 )
-                outgoingTrack = track
             }
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingTrack = track
-            incomingTrack = track
             posterSpinAnim.snapTo(1f)
         }
     }
@@ -2566,7 +2526,6 @@ private fun DesktopPoster(
                 if (syncP >= 1f) {
                     isMixDrivenSpin = false
                     outgoingCover = incomingCover
-                    outgoingTrack = incomingTrack
                 }
             }
         } else if (isMixDrivenSpin) {
@@ -2574,13 +2533,12 @@ private fun DesktopPoster(
             if (posterSpinAnim.value < 0.999f) {
                 posterSpinAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
                 )
             } else {
                 posterSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
-            outgoingTrack = incomingTrack
         }
     }
 
@@ -2648,12 +2606,12 @@ private fun DesktopPoster(
                     dragSpanPx = with(density) { (posterSize * 0.68f).coerceAtLeast(160.dp).toPx() },
                     onPrev = onPrevForce,
                     onNext = onNext,
-                    allowMultiTurn = (coverTransitionStyle == CoverTransitionStyle.Spin),
+                    allowMultiTurn = true,
                 ),
         ) {
             // Layer A — Animated Cover Stage + Hover Scrim
             AnimatedCoverStage(
-                style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
+                style = CoverTransitionStyle.Spin,
                 progressProvider = {
                     val mixP = mixSyncProgressState.value
                     when {
@@ -2685,19 +2643,7 @@ private fun DesktopPoster(
                 size = posterSize,
                 cornerRadius = 12.dp,
                 requestPx = 600,
-                baseScaleProvider = {
-                    val mixP = mixSyncProgressState.value
-                    val transitionProgress = when {
-                        coverSpinController.isInteracting -> coverSpinController.dragProgress
-                        isMixDrivenSpin && mixP != null -> mixP
-                        else -> posterSpinAnim.value
-                    }
-                    dampBeatCoverScale(
-                        beatScale = coverScaleProvider(),
-                        style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
-                        progress = transitionProgress,
-                    )
-                },
+                baseScaleProvider = coverScaleProvider,
                 shadowElevation = 24.dp,
                 compact = false,
                 modifier = Modifier.fillMaxSize(),
@@ -2720,20 +2666,7 @@ private fun DesktopPoster(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            if (coverTransitionStyle != CoverTransitionStyle.Spin) {
-                                val mixP = mixSyncProgressState.value
-                                val progress = when {
-                                    coverSpinController.isInteracting -> coverSpinController.dragProgress
-                                    isMixDrivenSpin && mixP != null -> mixP
-                                    else -> posterSpinAnim.value
-                                }
-                                val lift = computeInteractiveSpinButtonLift(progress)
-                                val sc = 1f + 0.04f * lift
-                                rotationY = 0f
-                                scaleX = sc
-                                scaleY = sc
-                                translationY = (-8f * lift).dp.toPx()
-                            } else if (coverSpinController.isInteracting) {
+                            if (coverSpinController.isInteracting) {
                                 if (fullscreenCoverSpinAttachedControls) {
                                     val spinFrame = evaluateInteractiveCoverSpin(
                                         coverSpinController.dragProgress,
@@ -2987,160 +2920,107 @@ private fun DesktopPoster(
 
         Spacer(Modifier.height(20.dp))
 
-        if (track != null && incomingTrack?.id == track.id && incomingTrack != track) {
-            incomingTrack = track
-            if (outgoingTrack?.id == track.id) {
-                outgoingTrack = track
-            }
-        }
-        val (lockedClassicTrack, lockedClassicPrev, lockedClassicNext) = rememberLockedInteractiveTracks(
-            isInteracting = coverSpinController.isInteracting,
-            track = track,
-            prevTrack = prevTrack,
-            nextTrack = nextTrack,
-        )
-        val classicTextOut = if (coverSpinController.isInteracting) lockedClassicTrack else outgoingTrack
-        val classicTextIn = if (coverSpinController.isInteracting) {
-            val preview = if (coverSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                lockedClassicNext
-            } else {
-                lockedClassicPrev
-            }
-            preview ?: lockedClassicTrack
-        } else {
-            incomingTrack
-        }
-
-        AnimatedTrackTextStage(
-            style = if (spinEnabled) coverTransitionStyle else CoverTransitionStyle.Spin,
-            progressProvider = {
-                val mixP = mixSyncProgressState.value
-                when {
-                    coverSpinController.isInteracting -> coverSpinController.dragProgress
-                    isMixDrivenSpin && mixP != null -> mixP
-                    else -> posterSpinAnim.value
-                }
-            },
-            directionProvider = {
-                if (coverSpinController.isInteracting) {
-                    coverSpinController.dragDirection
-                } else {
-                    activeSpinDir
-                }
-            },
-            outgoingTrack = classicTextOut,
-            incomingTrack = classicTextIn,
-            compact = false,
-            contentAlignment = Alignment.Center,
-        ) { displayTrack, layerInteractive ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Track title + explicit badge
-                val titleInteraction = remember { MutableInteractionSource() }
-                val titleHovered by titleInteraction.collectIsHoveredAsState()
-                val hasAlbum = layerInteractive && !displayTrack?.albumId.isNullOrBlank()
-                val hasBadges = displayTrack?.explicit == true ||
-                    (displayTrack != null && displayTrack.id in LocalSloplessAiTrackIds.current)
-                TrackTitleVersionRow(
-                    modifier = Modifier.widthIn(max = posterSize),
-                    spacing = 6.dp,
-                    title = {
-                        Text(
-                            text = displayTrack?.title ?: "",
-                            color = Color.White,
-                            fontSize = typo.fontSizeLabelL,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                            modifier = Modifier
-                                .hoverable(titleInteraction)
-                                .then(
-                                    if (hasAlbum) {
-                                        Modifier
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(onClick = onOpenAlbum)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
-                    },
-                    version = if (displayTrack?.version?.isNotBlank() == true) {
-                        {
-                            Text(
-                                text = displayTrack.version,
-                                color = Color.White.copy(alpha = 0.55f),
-                                fontSize = typo.fontSizeLabelL,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    trailing = if (hasBadges && displayTrack != null) {
-                        {
-                            if (displayTrack.explicit) {
-                                ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
-                            }
-                            if (displayTrack.id in LocalSloplessAiTrackIds.current) {
-                                AiBadge()
-                            }
-                        }
-                    } else {
-                        null
-                    },
+        // Track title + explicit badge
+        val titleInteraction = remember { MutableInteractionSource() }
+        val titleHovered by titleInteraction.collectIsHoveredAsState()
+        val hasAlbum = !track?.albumId.isNullOrBlank()
+        val hasBadges = track?.explicit == true || (track != null && track.id in LocalSloplessAiTrackIds.current)
+        TrackTitleVersionRow(
+            modifier = Modifier.widthIn(max = posterSize),
+            spacing = 6.dp,
+            title = {
+                Text(
+                    text = track?.title ?: "",
+                    color = Color.White,
+                    fontSize = typo.fontSizeLabelL,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (hasAlbum && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                    modifier = Modifier
+                        .hoverable(titleInteraction)
+                        .then(
+                            if (hasAlbum) {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(onClick = onOpenAlbum)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
-
-                Spacer(Modifier.height(4.dp))
-
-                // Artist links
-                val artistAction = remember(displayTrack?.id, displayTrack?.artistList) {
-                    resolveTrackArtistClick(displayTrack)
-                }
-                var artistPickerOpen by remember(displayTrack?.id) { mutableStateOf(false) }
-                val artistInteraction = remember { MutableInteractionSource() }
-                val artistHovered by artistInteraction.collectIsHoveredAsState()
-                val artistClickable = layerInteractive && artistAction != ArtistClickAction.None
-                Box {
+            },
+            version = if (track?.version?.isNotBlank() == true) {
+                {
                     Text(
-                        text = displayTrack?.artists ?: "",
-                        color = if (artistClickable && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
-                        fontSize = typo.fontSizeLabelM,
+                        text = track.version,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = typo.fontSizeLabelL,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .widthIn(max = posterSize)
-                            .hoverable(artistInteraction)
-                            .then(
-                                if (artistClickable) {
-                                    Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable {
-                                            when (artistAction) {
-                                                is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
-                                                is ArtistClickAction.ShowPicker -> artistPickerOpen = true
-                                                ArtistClickAction.None -> Unit
-                                            }
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            ),
                     )
-                    if (layerInteractive && artistAction is ArtistClickAction.ShowPicker) {
-                        ArtistPickerMenu(
-                            artists = artistAction.artists,
-                            expanded = artistPickerOpen,
-                            onDismiss = { artistPickerOpen = false },
-                            onSelectArtist = onArtistClick,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        )
+                }
+            } else {
+                null
+            },
+            trailing = if (hasBadges && track != null) {
+                {
+                    if (track.explicit) {
+                        ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                    }
+                    if (track.id in LocalSloplessAiTrackIds.current) {
+                        AiBadge()
                     }
                 }
+            } else {
+                null
+            },
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        // Artist links
+        val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+        var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
+        val artistInteraction = remember { MutableInteractionSource() }
+        val artistHovered by artistInteraction.collectIsHoveredAsState()
+        Box {
+            Text(
+                text = track?.artists ?: "",
+                color = if (artistAction != ArtistClickAction.None && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = posterSize)
+                    .hoverable(artistInteraction)
+                    .then(
+                        if (artistAction != ArtistClickAction.None) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    when (artistAction) {
+                                        is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                        ArtistClickAction.None -> Unit
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (artistAction is ArtistClickAction.ShowPicker) {
+                ArtistPickerMenu(
+                    artists = artistAction.artists,
+                    expanded = artistPickerOpen,
+                    onDismiss = { artistPickerOpen = false },
+                    onSelectArtist = onArtistClick,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                )
             }
         }
 
