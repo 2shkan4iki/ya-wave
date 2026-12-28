@@ -116,6 +116,7 @@ import com.yawave.app.ui.shell.AnimatedCoverStage
 import com.yawave.app.ui.shell.AnimatedTrackTextStage
 import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
+import com.yawave.app.ui.shell.dampBeatCoverScale
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup

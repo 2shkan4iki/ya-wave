@@ -104,10 +104,6 @@ import com.yawave.app.ui.shell.cloudSyncStatusDotColor
 import com.yawave.app.ui.shell.cloudSyncStatusLabel
 import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
-import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_MAX_PERCENT
-import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_MIN_PERCENT
-import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_STEP_PERCENT
-import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
@@ -2625,39 +2621,6 @@ internal fun DevToolsSettingsContent(
                 toggle = true,
                 checked = fsV2.autoHideHud,
                 onClick = { store.setFullscreenV2AutoHideHud(!fsV2.autoHideHud) },
-            )
-
-            SettingItemRow(
-                title = strings.fsV2HideControlsBackdrop,
-                description = strings.fsV2HideControlsBackdropDesc,
-                toggle = true,
-                checked = fsV2.hideControlsBackdrop,
-                onClick = { store.setFullscreenV2HideControlsBackdrop(!fsV2.hideControlsBackdrop) },
-            )
-
-            SettingItemRow(
-                title = strings.fsV2ControlsProgressiveBlur,
-                description = strings.fsV2ControlsProgressiveBlurDesc,
-                toggle = true,
-                checked = fsV2.controlsProgressiveBlur,
-                onClick = { store.setFullscreenV2ControlsProgressiveBlur(!fsV2.controlsProgressiveBlur) },
-            )
-
-            val scaleSteps = remember {
-                (V2_PLAYER_SCALE_MIN_PERCENT..V2_PLAYER_SCALE_MAX_PERCENT step V2_PLAYER_SCALE_STEP_PERCENT).toList()
-            }
-            val scaleOptions = remember(scaleSteps) { scaleSteps.map { "$it%" } }
-            val normalizedScale = normalizeV2PlayerScalePercent(fsV2.playerScalePercent)
-            val selectedScaleIndex = ((normalizedScale - V2_PLAYER_SCALE_MIN_PERCENT) / V2_PLAYER_SCALE_STEP_PERCENT)
-                .coerceIn(0, scaleSteps.lastIndex)
-            SettingSteppedSlider(
-                title = strings.fsV2PlayerScale,
-                description = strings.fsV2PlayerScaleDesc,
-                options = scaleOptions,
-                selectedIndex = selectedScaleIndex,
-                onSelect = { idx ->
-                    scaleSteps.getOrNull(idx)?.let(store::setFullscreenV2PlayerScalePercent)
-                },
             )
         }
 
