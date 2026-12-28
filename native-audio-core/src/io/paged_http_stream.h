@@ -26,8 +26,8 @@ public:
     static constexpr int64_t kInitialFetchSize = 262144;    /* 256 KB */
     static constexpr int64_t kCoalescedFetchPages = 4;      /* 256 KB */
     static constexpr int64_t kPrefetchAheadPages = 8;       /* 512 KB */
-    static constexpr size_t kNormalMaxPages = 64;           /* 4 MB */
-    static constexpr size_t kLargeMaxPages = 128;           /* 8 MB */
+    static constexpr size_t kNormalMaxPages = 32;           /* 2 MB */
+    static constexpr size_t kLargeMaxPages = 64;            /* 4 MB */
     static constexpr int64_t kLargeFileThreshold = 20 * 1024 * 1024;
     static constexpr int kMaxTransientRetries = 3;
 

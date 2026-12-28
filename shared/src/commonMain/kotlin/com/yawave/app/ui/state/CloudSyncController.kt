@@ -61,6 +61,10 @@ class CloudSyncController internal constructor(
 
     internal val trackResolver: YnisonTrackResolver = YnisonTrackResolver()
 
+    fun clearTrackCache() {
+        trackResolver.clearCache()
+    }
+
     internal val playReporter: PlayReporter = PlayReporter(
         transport = playReportingTransport ?: YaMusicPlayReportingTransport(store.api),
         scope = store.scope,

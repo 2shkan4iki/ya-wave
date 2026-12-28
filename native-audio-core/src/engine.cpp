@@ -220,6 +220,22 @@ void AudioEngine::set_output_format(int32_t sample_rate, int32_t channels) {
     std::lock_guard<std::mutex> lock(control_mutex_);
     const int32_t sr = std::clamp(sample_rate, 8000, 192000);
     output_channels_ = std::clamp(channels, 1, 2);
+    if (sr > 48000) {
+        const int32_t needed = std::clamp(
+            static_cast<int32_t>(std::ceil(DjDspProcessor::kMaxEchoSeconds * static_cast<double>(sr))) + 16,
+            64,
+            DjDspProcessor::kMaxEchoCapacity
+        );
+        if (dj_dsp_pool_[0].echo_capacity() < needed || dj_dsp_pool_[1].echo_capacity() < needed) {
+            dj_dsp_reconfig_pending_.store(1, std::memory_order_seq_cst);
+            wait_rt_idle();
+            dj_dsp_pool_[0].ensure_capacity_for_sample_rate(static_cast<double>(sr));
+            dj_dsp_pool_[1].ensure_capacity_for_sample_rate(static_cast<double>(sr));
+            dj_dsp_bindings_[0] = {};
+            dj_dsp_bindings_[1] = {};
+            dj_dsp_reconfig_pending_.store(0, std::memory_order_seq_cst);
+        }
+    }
     master_params_.sample_rate = sr;
     publish_master_params_locked();
     for (int i = 0; i < kDeckSlotCount; ++i) {
@@ -672,13 +688,16 @@ void AudioEngine::render_block_rt(
     const MasterParams& mp = master_params_tb_.read();
     const yw_eq_settings_t& eq = eq_settings_tb_.read();
 
+    const bool dj_dsp_available = (dj_dsp_reconfig_pending_.load(std::memory_order_seq_cst) == 0);
     if (reset_master_dsp_pending_.exchange(false, std::memory_order_acq_rel)) {
         eq_processor_.reset();
         bass_tap_.reset();
-        dj_dsp_pool_[0].reset();
-        dj_dsp_pool_[1].reset();
-        dj_dsp_bindings_[0] = {};
-        dj_dsp_bindings_[1] = {};
+        if (dj_dsp_available) {
+            dj_dsp_pool_[0].reset();
+            dj_dsp_pool_[1].reset();
+            dj_dsp_bindings_[0] = {};
+            dj_dsp_bindings_[1] = {};
+        }
     }
 
     if (mp.sample_rate != rt_sample_rate_ && mp.sample_rate >= 8000 && mp.sample_rate <= 192000) {
@@ -757,8 +776,9 @@ void AudioEngine::render_block_rt(
         }
 
         if (deck.try_begin_rt_read()) {
+            RateProcessor* rp = deck.rate_processor_ptr();
             const size_t avail = deck.ring().available_read() +
-                                 static_cast<size_t>(deck.rate_processor().buffered_input_frames());
+                                 static_cast<size_t>(rp ? rp->buffered_input_frames() : 0);
             const bool eof = deck.eof_reached();
             const size_t resume_frames = static_cast<size_t>(rt_sample_rate_) / 5; /* 200ms */
 
@@ -794,14 +814,14 @@ void AudioEngine::render_block_rt(
                     std::memory_order_release
                 );
 
-                const RateRenderResult r = deck.rate_processor().render(
+                const RateRenderResult r = rp ? rp->render(
                     deck.ring(),
                     scratch_active_.data(),
                     frames,
                     eff_rate,
                     eff_preserve,
                     eof
-                );
+                ) : RateRenderResult{};
 
                 if (r.frames_produced > 0) {
                     deck.advance_played_source_frames(r.source_frames_consumed);
@@ -819,7 +839,7 @@ void AudioEngine::render_block_rt(
                     }
 
                     /* Apply per-deck DJ DSP (without per-deck limiter; limiter runs once on Master Bus) */
-                    if (dsp.enabled) {
+                    if (dsp.enabled && dj_dsp_available) {
                         DjDspProcessor& dj_dsp = acquire_dj_dsp_rt(
                             active_idx,
                             deck.open_generation(),
@@ -873,7 +893,7 @@ void AudioEngine::render_block_rt(
                         /* Proactively ramp down if remaining buffered audio is critically low,
                          * and apply micro-fade if the ring hit exact zero at block boundary. */
                         const size_t post_avail = deck.ring().available_read() +
-                                                  static_cast<size_t>(deck.rate_processor().buffered_input_frames());
+                                                  static_cast<size_t>(rp ? rp->buffered_input_frames() : 0);
                         if (post_avail == 0) {
                             if (buffer_ramp_.value() > 1e-4f) {
                                 const int32_t fade_len = std::min<int32_t>(r.frames_produced, 64);
@@ -925,24 +945,25 @@ void AudioEngine::render_block_rt(
         }
 
         if (deck.try_begin_rt_read()) {
+            RateProcessor* rp = deck.rate_processor_ptr();
             const bool eof = deck.eof_reached();
             const float eff_rate = dsp.enabled ? dsp.playback_rate : 1.0f;
             const bool eff_preserve = dsp.enabled ? dsp.preserve_pitch : true;
 
-            const RateRenderResult r = deck.rate_processor().render(
+            const RateRenderResult r = rp ? rp->render(
                 deck.ring(),
                 scratch_outgoing_.data(),
                 frames,
                 eff_rate,
                 eff_preserve,
                 eof
-            );
+            ) : RateRenderResult{};
 
             if (r.frames_produced > 0) {
                 deck.advance_played_source_frames(r.source_frames_consumed);
                 block_audible = true;
 
-                if (dsp.enabled) {
+                if (dsp.enabled && dj_dsp_available) {
                     DjDspProcessor& dj_dsp = acquire_dj_dsp_rt(
                         outgoing_idx,
                         deck.open_generation(),
@@ -976,15 +997,16 @@ void AudioEngine::render_block_rt(
     if (retiring_audible) {
         Deck& deck = decks_[retiring_idx];
         if (deck.try_begin_rt_read()) {
+            RateProcessor* rp = deck.rate_processor_ptr();
             const bool eof = deck.eof_reached();
-            const RateRenderResult r = deck.rate_processor().render(
+            const RateRenderResult r = rp ? rp->render(
                 deck.ring(),
                 scratch_retiring_.data(),
                 frames,
                 1.0f,
                 true,
                 eof
-            );
+            ) : RateRenderResult{};
             if (r.frames_produced > 0) {
                 block_audible = true;
                 const float norm_gain = mp.normalize_enabled ? deck.normalization_linear() : 1.0f;

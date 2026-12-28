@@ -41,6 +41,7 @@ import com.yawave.app.auth.AuthController
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
+import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.SloplessService
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
@@ -235,6 +236,10 @@ private object AndroidProcessRuntime {
 
     fun isInitialized(): Boolean = initialized
 
+    fun setOnReloadCallback(callback: (() -> Unit)?) {
+        onReloadCallback = callback
+    }
+
     fun setOnAutoBypass451(callback: (() -> Unit)?) {
         onAutoBypass451Callback = callback
     }
@@ -288,6 +293,7 @@ private object AndroidProcessRuntime {
             }
             api = created.api
             SloplessService.setSharedClient(api.client)
+            FckCensorService.setSharedClient(api.client)
             audioPlayer = created.audioPlayer
             storage = created.storage
             settingsStorage = initialSettingsStorage
@@ -770,6 +776,7 @@ fun App(
                 }
             }
             onDispose {
+                AndroidProcessRuntime.setOnReloadCallback(null)
                 AndroidProcessRuntime.setOnAutoBypass451(null)
                 AndroidProcessRuntime.setOnError451Detected(null)
             }
@@ -778,8 +785,10 @@ fun App(
         DisposableEffect(desktopRuntime) {
             val rt = desktopRuntime ?: return@DisposableEffect onDispose {}
             SloplessService.setSharedClient(rt.api.client)
+            FckCensorService.setSharedClient(rt.api.client)
             onDispose {
                 SloplessService.setSharedClient(null)
+                FckCensorService.setSharedClient(null)
                 rt.connectivityMonitor.stop()
                 rt.screenLockMonitor.stop()
                 rt.audioPlayer.release()

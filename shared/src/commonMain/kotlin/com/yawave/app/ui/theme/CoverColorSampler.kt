@@ -4,14 +4,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.isSuccess
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.decodeToImageBitmap
@@ -22,8 +22,12 @@ import org.jetbrains.compose.resources.decodeToImageBitmap
  */
 object CoverColorSampler {
     private const val MAX_CACHE_ENTRIES = 200
-    private val mutex = Mutex()
+    private val cacheLock = SyncReLock()
     private val cache = LinkedHashMap<String, RgbColor?>()
+
+    fun clearCache() = cacheLock.withLock {
+        cache.clear()
+    }
 
     @OptIn(ExperimentalResourceApi::class)
     suspend fun sample(client: HttpClient, coverUrl: String): RgbColor? {
@@ -34,7 +38,7 @@ object CoverColorSampler {
             return null
         }
 
-        mutex.withLock {
+        cacheLock.withLock {
             if (cache.containsKey(coverUrl)) {
                 return cache[coverUrl]
             }
@@ -54,7 +58,7 @@ object CoverColorSampler {
             }.getOrNull()
         }
 
-        mutex.withLock {
+        cacheLock.withLock {
             if (!cache.containsKey(coverUrl)) {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
                     val oldestKey = cache.keys.firstOrNull()

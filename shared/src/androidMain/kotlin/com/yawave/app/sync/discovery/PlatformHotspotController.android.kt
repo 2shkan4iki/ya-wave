@@ -14,6 +14,7 @@ import androidx.annotation.RequiresApi
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,8 +28,7 @@ actual class PlatformHotspotController actual constructor() {
     @Volatile
     private var activeReservation: WifiManager.LocalOnlyHotspotReservation? = null
 
-    @Volatile
-    private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private val activeNetworkCallback = AtomicReference<ConnectivityManager.NetworkCallback?>(null)
 
     actual suspend fun startLocalOnlyHotspot(): Result<LocalHotspotInfo> {
         when (ensureHotspotPermissions()) {
@@ -182,28 +182,28 @@ actual class PlatformHotspotController actual constructor() {
             }
 
             override fun onUnavailable() {
-                releaseNetworkCallback(connectivityManager)
+                releaseNetworkCallback(connectivityManager, expectedCallback = this)
                 if (finished.compareAndSet(false, true)) {
                     cont.resume(HotspotJoinResult.UserDenied)
                 }
             }
 
             override fun onLost(network: Network) {
-                runCatching { connectivityManager.bindProcessToNetwork(null) }
+                releaseNetworkCallback(connectivityManager, expectedCallback = this)
             }
         }
 
-        activeNetworkCallback = callback
+        activeNetworkCallback.set(callback)
         cont.invokeOnCancellation {
             if (finished.compareAndSet(false, true)) {
-                releaseNetworkCallback(connectivityManager)
+                releaseNetworkCallback(connectivityManager, expectedCallback = callback)
             }
         }
 
         try {
             connectivityManager.requestNetwork(request, callback)
         } catch (_: SecurityException) {
-            releaseNetworkCallback(connectivityManager)
+            releaseNetworkCallback(connectivityManager, expectedCallback = callback)
             if (finished.compareAndSet(false, true)) {
                 cont.resume(
                     HotspotJoinResult.FallbackRequired(
@@ -213,7 +213,7 @@ actual class PlatformHotspotController actual constructor() {
                 )
             }
         } catch (_: Throwable) {
-            releaseNetworkCallback(connectivityManager)
+            releaseNetworkCallback(connectivityManager, expectedCallback = callback)
             if (finished.compareAndSet(false, true)) {
                 cont.resume(
                     HotspotJoinResult.FallbackRequired(
@@ -233,13 +233,21 @@ actual class PlatformHotspotController actual constructor() {
         }
     }
 
-    private fun releaseNetworkCallback(connectivityManager: ConnectivityManager) {
-        val callback = activeNetworkCallback
-        activeNetworkCallback = null
+    private fun releaseNetworkCallback(
+        connectivityManager: ConnectivityManager,
+        expectedCallback: ConnectivityManager.NetworkCallback? = null,
+    ) {
+        val callback = if (expectedCallback != null) {
+            if (activeNetworkCallback.compareAndSet(expectedCallback, null)) expectedCallback else null
+        } else {
+            activeNetworkCallback.getAndSet(null)
+        }
         if (callback != null) {
             runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+            runCatching { connectivityManager.bindProcessToNetwork(null) }
+        } else if (expectedCallback == null) {
+            runCatching { connectivityManager.bindProcessToNetwork(null) }
         }
-        runCatching { connectivityManager.bindProcessToNetwork(null) }
     }
 
     private fun extractHotspotCredentials(

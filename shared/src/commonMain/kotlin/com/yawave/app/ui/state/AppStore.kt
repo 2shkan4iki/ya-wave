@@ -785,6 +785,13 @@ class AppStore(
 
     fun trimMemoryCaches() {
         artistBriefCache.value = emptyMap()
+        observedSloplessTracks.clear()
+        com.yawave.app.network.SloplessService.clearCache()
+        cloudSyncController.clearTrackCache()
+        api.lrclib.clearCache()
+        CoverColorSampler.clearCache()
+        OfflineCollectionsStore.invalidateCache()
+        router.trimHistoryPayloads()
         _state.update { st ->
             val activeLandingId = when (val r = st.route) {
                 AppRoute.Trends -> "main"
@@ -6108,7 +6115,10 @@ class AppStore(
                     }
                     val prevState = _state.value
                     prevState.player.queue.forEach { t ->
-                        if (t.color != null) guestTrackColorCache[t.id] = t.color
+                        if (t.color != null) {
+                            guestTrackColorCache.remove(t.id)
+                            guestTrackColorCache[t.id] = t.color
+                        }
                     }
                     val accountUid = prevState.uid
                     val guestQueue = buildList {
@@ -6121,7 +6131,10 @@ class AppStore(
                         syncState.upcomingTracks.forEach { add(it.toGuestUiTrack(accountUid, guestTrackColorCache[it.trackId])) }
                     }
                     guestQueue.forEach { t ->
-                        if (t.color != null) guestTrackColorCache[t.id] = t.color
+                        if (t.color != null) {
+                            guestTrackColorCache.remove(t.id)
+                            guestTrackColorCache[t.id] = t.color
+                        }
                     }
                     while (guestTrackColorCache.size > 64) {
                         val oldestKey = guestTrackColorCache.entries.firstOrNull()?.key ?: break

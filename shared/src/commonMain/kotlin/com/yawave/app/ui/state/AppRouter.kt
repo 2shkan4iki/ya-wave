@@ -119,8 +119,19 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
         return route
     }
 
+    fun trimHistoryPayloads() {
+        for (i in history.indices) {
+            if (i == cursor) continue
+            val entry = history[i]
+            val route = entry.route
+            if (route is AppRoute.Grid && route.target.isNotBlank() && route.cards.isNotEmpty()) {
+                history[i] = entry.copy(route = route.copy(cards = emptyList()))
+            }
+        }
+    }
+
     companion object {
-        const val MAX_HISTORY = 32
+        const val MAX_HISTORY = 16
 
         fun routeForTarget(target: String, title: String = ""): AppRoute {
             val t = target.trim()

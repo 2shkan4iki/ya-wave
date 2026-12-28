@@ -114,7 +114,7 @@ public:
     /* RT-thread accessors (call only while try_begin_rt_read() succeeded, or for RT-owned DSP) */
     PcmRingBuffer& ring() noexcept { return ring_; }
     const PcmRingBuffer& ring() const noexcept { return ring_; }
-    RateProcessor& rate_processor() noexcept { return rate_processor_; }
+    RateProcessor* rate_processor_ptr() noexcept { return rate_processor_.get(); }
     const yw_deck_dsp_frame_t& read_dsp_frame_rt() noexcept { return dsp_frame_tb_.read(); }
     uint64_t open_generation() const noexcept { return open_generation_.load(std::memory_order_acquire); }
 
@@ -150,13 +150,13 @@ private:
     }
 
     void decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, int32_t initial_sr);
-    void flush_ring_and_reset_rt(double new_pos_frames);
+    void flush_ring_and_reset_rt(double new_pos_frames, bool release_buffers = false);
     void set_error(const std::string& msg);
     void set_codec(const std::string& codec);
 
-    /* Pre-allocated RT buffers & envelopes */
+    /* Lazily allocated RT buffers & envelopes (allocated on open_async, released on close_and_join) */
     PcmRingBuffer ring_;
-    RateProcessor rate_processor_;
+    std::unique_ptr<RateProcessor> rate_processor_;
     TripleBuffer<yw_deck_dsp_frame_t> dsp_frame_tb_;
     LinearRamp fade_ramp_{1.0f};
     CosineFadeOut retire_fade_{};

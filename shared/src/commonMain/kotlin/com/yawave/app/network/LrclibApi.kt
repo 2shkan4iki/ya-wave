@@ -52,6 +52,10 @@ class LrclibApi(
     private val cache = LinkedHashMap<String, CachedLyrics>()
     private val cacheLock = SyncReLock()
 
+    fun clearCache() = cacheLock.withLock {
+        cache.clear()
+    }
+
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun hasMeaningfulSynced(synced: String?): Boolean =

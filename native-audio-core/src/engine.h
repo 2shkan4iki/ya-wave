@@ -156,6 +156,7 @@ private:
 
     /* RT activity guard so control thread never closes a slot while RT reads it */
     alignas(64) std::atomic<uint32_t> rt_in_render_{0};
+    alignas(64) std::atomic<uint32_t> dj_dsp_reconfig_pending_{0};
 
     /* Control-side state (protected by control_mutex_) */
     mutable std::mutex control_mutex_;

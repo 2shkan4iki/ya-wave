@@ -92,7 +92,7 @@ bool init_swr(
 }  // namespace
 
 Deck::Deck()
-    : ring_(PcmRingBuffer::kDefaultCapacityFrames),
+    : ring_(PcmRingBuffer::kDefaultCapacityFrames, /*allocate_now=*/false),
       dsp_frame_tb_(DjDspProcessor::neutral_frame()) {
     codec_[0] = '\0';
     error_[0] = '\0';
@@ -276,13 +276,18 @@ bool Deck::reposition_preload(float target_sec) {
     return true;
 }
 
-void Deck::flush_ring_and_reset_rt(double new_pos_frames) {
+void Deck::flush_ring_and_reset_rt(double new_pos_frames, bool release_buffers) {
     flush_pending_.store(1, std::memory_order_seq_cst);
     while (rt_busy_.load(std::memory_order_seq_cst) != 0) {
         std::this_thread::yield();
     }
     ring_.reset_unsafe();
-    rate_processor_.reset();
+    if (release_buffers) {
+        ring_.release();
+        rate_processor_.reset();
+    } else if (rate_processor_) {
+        rate_processor_->reset();
+    }
     const int32_t sr = std::max(8000, active_sample_rate_.load(std::memory_order_acquire));
     const int32_t fade_in_samples = std::max(1, sr * 8 / 1000);
     pending_fade_in_samples_.store(fade_in_samples, std::memory_order_release);
@@ -321,7 +326,7 @@ void Deck::close_and_join() {
         active_stream_.reset();
     }
 
-    flush_ring_and_reset_rt(0.0);
+    flush_ring_and_reset_rt(0.0, /*release_buffers=*/true);
     pending_fade_in_samples_.store(0, std::memory_order_release);
     fade_ramp_.reset(1.0f);
     retire_fade_.reset();
@@ -347,6 +352,11 @@ void Deck::open_async(
     int32_t output_sample_rate
 ) {
     close_and_join();
+
+    ring_.allocate();
+    if (!rate_processor_) {
+        rate_processor_ = std::make_unique<RateProcessor>();
+    }
 
     open_generation_.fetch_add(1, std::memory_order_acq_rel);
     const int32_t sr = std::clamp(output_sample_rate, 8000, 192000);
