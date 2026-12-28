@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,21 +104,24 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.AnimatedCoverStage
 import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
-import com.yawave.app.ui.shell.DepthDissolveBitmapStage
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
+import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.MultiTrackCoverFlowStage
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.TrackSwipeDirection
 import com.yawave.app.ui.shell.YnisonDevicesPopup
-import com.yawave.app.ui.shell.computeMobileHeroSwipeCornerRadiusDp
-import com.yawave.app.ui.shell.evaluateMobileCoverCarouselSlot
+import com.yawave.app.ui.shell.coverTransitionAutoAnimationSpec
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
+import com.yawave.app.ui.shell.interactiveCoverSpin
 import com.yawave.app.ui.shell.interactiveTrackSwipe
+import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
 import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
+import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncUiState
@@ -127,6 +131,7 @@ import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -324,45 +329,62 @@ internal fun FullscreenV2MobileView(
         },
     )
 
+    // Programmatic cover transition direction hint for FluidGlass V2 stage
+    var pendingMobileTransitionDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingMobileTransitionDir) {
+        if (pendingMobileTransitionDir != null) {
+            delay(1200L)
+            pendingMobileTransitionDir = null
+        }
+    }
+
     // Programmatic Prev / Next with rapid-tap safety & cover commit handoff
     val handleProgrammaticPrev: () -> Unit = {
-        val canSwitchToPrevTrack = prevTrack != null &&
-            prevTrack.id != track?.id &&
-            positionSecFlow.value <= 3f
-        if (coverSwipeController.isCommitting) {
-            coverSwipeController.interruptCommit()
-            coroutineScope.launch {
-                if (!coverSwipeController.isCommitting && !coverSwipeController.isDragging) {
-                    coverSwipeController.offsetX.snapTo(0f)
-                }
-            }
-            if (canSwitchToPrevTrack) {
-                onSwipeCommitCoverUrl(prevCoverUrl)
-            } else {
-                onSwipeCommitCoverUrl(null)
-            }
+        if (settings.stageStyle == FullscreenV2StageStyle.FluidGlass && !lyricsOverlayActive) {
+            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
             onPrev()
-        } else if (!lightMode && canSwitchToPrevTrack && stageWidthPx > 1f) {
-            coroutineScope.launch {
-                onSwipeCommitCoverUrl(prevCoverUrl)
-                val committed = coverSwipeController.animateProgrammaticSwitch(
-                    direction = TrackSwipeDirection.Prev,
-                    pageWidthPx = stageWidthPx,
-                    currentTrackId = track?.id,
-                )
-                if (committed) {
-                    onPrev()
-                } else if (!coverSwipeController.isCommitting) {
+        } else {
+            val canSwitchToPrevTrack = prevTrack != null &&
+                prevTrack.id != track?.id &&
+                positionSecFlow.value <= 3f
+            if (coverSwipeController.isCommitting) {
+                coverSwipeController.interruptCommit()
+                coroutineScope.launch {
+                    if (!coverSwipeController.isCommitting && !coverSwipeController.isDragging) {
+                        coverSwipeController.offsetX.snapTo(0f)
+                    }
+                }
+                if (canSwitchToPrevTrack) {
+                    onSwipeCommitCoverUrl(prevCoverUrl)
+                } else {
                     onSwipeCommitCoverUrl(null)
                 }
+                onPrev()
+            } else if (!lightMode && canSwitchToPrevTrack && stageWidthPx > 1f) {
+                coroutineScope.launch {
+                    onSwipeCommitCoverUrl(prevCoverUrl)
+                    val committed = coverSwipeController.animateProgrammaticSwitch(
+                        direction = TrackSwipeDirection.Prev,
+                        pageWidthPx = stageWidthPx,
+                        currentTrackId = track?.id,
+                    )
+                    if (committed) {
+                        onPrev()
+                    } else if (!coverSwipeController.isCommitting) {
+                        onSwipeCommitCoverUrl(null)
+                    }
+                }
+            } else {
+                onPrev()
             }
-        } else {
-            onPrev()
         }
     }
 
     val handleProgrammaticNext: () -> Unit = {
-        if (coverSwipeController.isCommitting) {
+        if (settings.stageStyle == FullscreenV2StageStyle.FluidGlass && !lyricsOverlayActive) {
+            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Left
+            onNext()
+        } else if (coverSwipeController.isCommitting) {
             coverSwipeController.interruptCommit()
             coroutineScope.launch {
                 if (!coverSwipeController.isCommitting && !coverSwipeController.isDragging) {
@@ -700,35 +722,31 @@ internal fun FullscreenV2MobileView(
                 contentAlignment = Alignment.Center,
             ) {
                 if (fluidStageWeight > 0.005f && heroDimAlpha > 0.005f) {
-                    val useMultiTrackCoverFlow = coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
-                        player.queue.size > 1 &&
-                        !player.trailerMode &&
-                        settings.stageStyle == FullscreenV2StageStyle.FluidGlass
                     V2MobileHeroStage(
                         player = player,
                         track = track,
                         prevTrack = prevTrack,
                         nextTrack = nextTrack,
-                        prevCoverUrl = prevCoverUrl,
-                        nextCoverUrl = nextCoverUrl,
                         artworkState = artworkState,
-                        coverSwipeController = coverSwipeController,
-                        stageWidthPx = stageWidthPx,
+                        pendingTransitionDir = pendingMobileTransitionDir,
+                        activeMixVisual = activeMixVisual,
+                        mixTransitionAnimation = mixTransitionAnimation,
                         uiScale = 1f,
                         mixSyncProgressState = mixSyncProgressState,
                         coverTransitionStyle = coverTransitionStyle,
-                        interactive = !lyricsOverlayActive && settings.stageStyle == FullscreenV2StageStyle.FluidGlass,
+                        interactive = !lyricsOverlayActive &&
+                            !hasAnyModalOpen &&
+                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass,
+                        onPrevSwipe = {
+                            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Right
+                            onPrevForce()
+                        },
+                        onNextSwipe = {
+                            pendingMobileTransitionDir = MiniPlayerCoverSpinDirection.Left
+                            onNext()
+                        },
                         onSelectQueueIndex = onSelectQueueIndex,
                         onCoverFlowPreviewTrackChanged = { coverFlowPreviewTrack = it },
-                        swipeModifier = if (
-                            !lyricsOverlayActive &&
-                            settings.stageStyle == FullscreenV2StageStyle.FluidGlass &&
-                            !useMultiTrackCoverFlow
-                        ) {
-                            sharedInteractiveSwipeModifier
-                        } else {
-                            Modifier
-                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -934,43 +952,156 @@ private fun V2MobileHeroStage(
     track: Track?,
     prevTrack: Track?,
     nextTrack: Track?,
-    prevCoverUrl: String?,
-    nextCoverUrl: String?,
     artworkState: V2ArtworkState,
-    coverSwipeController: InteractiveTrackSwipeController,
-    stageWidthPx: Float,
-    swipeModifier: Modifier,
+    pendingTransitionDir: MiniPlayerCoverSpinDirection?,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     uiScale: Float = 1f,
     mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
     coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     interactive: Boolean = true,
+    onPrevSwipe: () -> Unit,
+    onNextSwipe: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onCoverFlowPreviewTrackChanged: (Track?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
+    val lightMode = LocalLightMode.current
+    val density = LocalDensity.current
+    val accentColor = artworkState.readableAccent
     val useMultiTrackCoverFlow = coverTransitionStyle == CoverTransitionStyle.CoverFlow &&
         player.queue.size > 1 &&
         !player.trailerMode
 
-    val showPrevSlot by remember(prevTrack?.id, track?.id) {
-        derivedStateOf {
-            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
-        }
-    }
-    val showNextSlot by remember(nextTrack?.id, track?.id) {
-        derivedStateOf {
-            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+    val mobileSpinController = rememberInteractiveCoverSpinController()
+    val transitionAnim = remember { Animatable(1f) }
+    var lastTrackId by remember { mutableStateOf(track?.id) }
+    var lastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var outgoingCover by remember { mutableStateOf(track?.cover) }
+    var incomingCover by remember { mutableStateOf(track?.cover) }
+    var activeDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    var isMixDriven by remember { mutableStateOf(false) }
+    val latestPendingDir by rememberUpdatedState(pendingTransitionDir)
+    val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
+    val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+    val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
+
+    LaunchedEffect(interactive, lightMode) {
+        if (!interactive || lightMode) {
+            mobileSpinController.resetImmediate()
         }
     }
 
-    val prevBitmap = artworkState.prevBitmap ?: prevCoverUrl?.let { artworkState.coverBitmapCache[it] }
-    val nextBitmap = artworkState.nextBitmap ?: nextCoverUrl?.let { artworkState.coverBitmapCache[it] }
+    LaunchedEffect(track?.id, lightMode) {
+        val newId = track?.id
+        val newCover = track?.cover
+        val newIndex = player.index
+        val prevId = lastTrackId
+        val committedFromInteractive = prevId != newId && mobileSpinController.consumeCommittedFromTrackId(prevId)
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = prevId,
+            nextTrackId = newId,
+            prevIndex = lastTrackIndex,
+            nextIndex = newIndex,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = latestPendingDir,
+        )
+        val prevCover = if (transitionAnim.value >= 0.5f) incomingCover else outgoingCover
+        val mix = latestActiveMixVisual
+        val mixActiveForSwitch = latestMixTransitionAnimation &&
+            !lightMode &&
+            mix != null &&
+            !mix.isLeadIn &&
+            (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
+        val initialMixP = if (mixActiveForSwitch) mixSyncProgressState.value else null
+        lastTrackId = newId
+        lastTrackIndex = newIndex
+        if (committedFromInteractive) {
+            isMixDriven = false
+            outgoingCover = newCover
+            incomingCover = newCover
+            transitionAnim.snapTo(1f)
+        } else if (prevId != newId && initialMixP != null && prevCover != null && prevCover != newCover) {
+            isMixDriven = true
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeDir = dir ?: MiniPlayerCoverSpinDirection.Left
+            transitionAnim.snapTo(initialMixP.coerceIn(0f, 1f))
+        } else if (dir != null && !lightMode) {
+            isMixDriven = false
+            outgoingCover = prevCover
+            incomingCover = newCover
+            activeDir = dir
+            transitionAnim.snapTo(0f)
+            transitionAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
+            outgoingCover = newCover
+        } else {
+            isMixDriven = false
+            outgoingCover = newCover
+            incomingCover = newCover
+            transitionAnim.snapTo(1f)
+        }
+    }
+
+    val mixSyncValue = mixSyncProgressState.value
+    LaunchedEffect(mixSyncValue, lightMode) {
+        if (lightMode) {
+            transitionAnim.snapTo(1f)
+            outgoingCover = incomingCover
+            isMixDriven = false
+            return@LaunchedEffect
+        }
+        if (mobileSpinController.isInteracting) return@LaunchedEffect
+        if (mixSyncValue != null) {
+            if (outgoingCover != incomingCover) {
+                isMixDriven = true
+                if (mixSyncValue >= 0.999f) {
+                    transitionAnim.snapTo(1f)
+                    outgoingCover = incomingCover
+                    isMixDriven = false
+                } else {
+                    transitionAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
+                }
+            }
+        } else if (isMixDriven) {
+            isMixDriven = false
+            if (transitionAnim.value < 0.999f) {
+                transitionAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                )
+            } else {
+                transitionAnim.snapTo(1f)
+            }
+            outgoingCover = incomingCover
+        } else if (transitionAnim.value < 0.999f && !transitionAnim.isRunning) {
+            transitionAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
+            outgoingCover = incomingCover
+        }
+    }
+
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == lastTrackId) {
+            val latestCover = track?.cover
+            if (incomingCover != latestCover) {
+                incomingCover = latestCover
+                if (transitionAnim.value >= 1f && !isMixDriven) {
+                    outgoingCover = latestCover
+                }
+            }
+        }
+    }
+
     val heroBitmap = artworkState.heroBitmap ?: artworkState.coverUrl?.let { artworkState.coverBitmapCache[it] }
 
     BoxWithConstraints(
-        modifier = modifier
-            .then(swipeModifier),
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         val maxCardSize = minOf(maxWidth - 4.dp, maxHeight - 4.dp).coerceAtLeast(110.dp)
@@ -996,135 +1127,72 @@ private fun V2MobileHeroStage(
             return@BoxWithConstraints
         }
 
-        // Prev slot (-1)
-        if (showPrevSlot && prevTrack != null) {
-            V2HeroCoverCard(
-                bitmap = prevBitmap,
-                fallbackUrl = prevTrack.cover,
-                modifier = Modifier
-                    .size(cardSize)
-                    .graphicsLayer {
-                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                        val slot = evaluateMobileCoverCarouselSlot(
-                            slotDelta = -1,
-                            swipeOffsetPx = swipeOffset,
-                            pageWidthPx = effectivePageWidth,
-                        )
-                        translationX = slot.translationXPx
-                        scaleX = slot.scale
-                        scaleY = slot.scale
-                        rotationY = slot.rotationYDeg
-                        cameraDistance = 12f * this.density
-                        alpha = if (slot.visible) slot.alpha else 0f
-                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = maxOf(16f, swipeCorner)
-                        shape = RoundedCornerShape(cornerDp.dp)
-                        clip = true
-                    },
-            )
-        }
-
-        // Current slot (0) — backdrop renders the single video clip behind the stage
+        val dragSpanPx = with(density) { (cardSize * 0.68f).coerceAtLeast(140.dp).toPx() }
         Box(
             modifier = Modifier
                 .size(cardSize)
-                .graphicsLayer {
-                    val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                    val slot = evaluateMobileCoverCarouselSlot(
-                        slotDelta = 0,
-                        swipeOffsetPx = swipeOffset,
-                        pageWidthPx = effectivePageWidth,
-                    )
-                    translationX = slot.translationXPx
-                    scaleX = slot.scale
-                    scaleY = slot.scale
-                    rotationY = slot.rotationYDeg
-                    cameraDistance = 12f * this.density
-                    alpha = slot.alpha
-                    val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                    val cornerDp = maxOf(16f, swipeCorner)
-                    shape = RoundedCornerShape(cornerDp.dp)
-                    clip = true
-                    shadowElevation = 18.dp.toPx()
-                },
+                .interactiveCoverSpin(
+                    enabled = interactive && !lightMode && track != null,
+                    controller = mobileSpinController,
+                    currentTrackId = track?.id,
+                    currentCoverUrl = track?.cover,
+                    prevCoverUrl = prevTrack?.cover,
+                    nextCoverUrl = nextTrack?.cover,
+                    canPrev = prevTrack != null,
+                    canNext = nextTrack != null,
+                    dragSpanPx = dragSpanPx,
+                    onPrev = onPrevSwipe,
+                    onNext = onNextSwipe,
+                    allowMultiTurn = false,
+                ),
         ) {
-            val previousRawBitmap = artworkState.previousRawBitmap
-            val mixSyncProgress = mixSyncProgressState.value
-            val canCrossfade = !coverSwipeController.isDragging &&
-                !coverSwipeController.isCommitting &&
-                previousRawBitmap != null &&
-                !artworkState.skipHeroCrossfade
-            if (canCrossfade && coverTransitionStyle == CoverTransitionStyle.DepthDissolve) {
-                DepthDissolveBitmapStage(
+            if (!lightMode) {
+                AnimatedCoverStage(
+                    style = coverTransitionStyle,
                     progressProvider = {
-                        mixSyncProgressState.value ?: artworkState.backdropCrossfadeProgressProvider()
+                        if (mobileSpinController.isInteracting) {
+                            mobileSpinController.dragProgress
+                        } else {
+                            transitionAnim.value
+                        }
                     },
-                    outgoingBitmap = previousRawBitmap,
-                    incomingBitmap = heroBitmap,
-                    fallbackIncomingUrl = track?.cover,
+                    directionProvider = {
+                        if (mobileSpinController.isInteracting) {
+                            mobileSpinController.dragDirection
+                        } else {
+                            activeDir
+                        }
+                    },
+                    isInteractive = mobileSpinController.isInteracting,
+                    outgoingCoverUrl = if (mobileSpinController.isInteracting) {
+                        mobileSpinController.lockedOutgoingCoverUrl ?: incomingCover
+                    } else {
+                        outgoingCover
+                    },
+                    incomingCoverUrl = if (mobileSpinController.isInteracting) {
+                        mobileSpinController.previewCoverUrl
+                    } else {
+                        incomingCover
+                    },
+                    prevNeighborCoverUrl = prevTrack?.cover,
+                    nextNeighborCoverUrl = nextTrack?.cover,
+                    size = cardSize,
+                    cornerRadius = 16.dp,
+                    requestPx = 1000,
+                    accentColor = accentColor,
+                    shadowElevation = 18.dp,
+                    compact = false,
                     modifier = Modifier.fillMaxSize(),
-                )
-            } else if (canCrossfade && mixSyncProgress != null) {
-                val p = mixSyncProgress.coerceIn(0f, 1f)
-                V2HeroCoverCard(
-                    bitmap = previousRawBitmap,
-                    fallbackUrl = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = 1f - p
-                            val sc = 1f - 0.03f * p
-                            scaleX = sc
-                            scaleY = sc
-                        },
-                )
-                V2HeroCoverCard(
-                    bitmap = heroBitmap,
-                    fallbackUrl = track?.cover,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = p
-                            val sc = 0.97f + 0.03f * p
-                            scaleX = sc
-                            scaleY = sc
-                        },
                 )
             } else {
                 V2HeroCoverCard(
                     bitmap = heroBitmap,
                     fallbackUrl = track?.cover,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp)),
                 )
             }
-        }
-
-        // Next slot (+1)
-        if (showNextSlot && nextTrack != null) {
-            V2HeroCoverCard(
-                bitmap = nextBitmap,
-                fallbackUrl = nextTrack.cover,
-                modifier = Modifier
-                    .size(cardSize)
-                    .graphicsLayer {
-                        val swipeOffset = coverSwipeController.effectiveOffsetX(track?.id)
-                        val slot = evaluateMobileCoverCarouselSlot(
-                            slotDelta = +1,
-                            swipeOffsetPx = swipeOffset,
-                            pageWidthPx = effectivePageWidth,
-                        )
-                        translationX = slot.translationXPx
-                        scaleX = slot.scale
-                        scaleY = slot.scale
-                        rotationY = slot.rotationYDeg
-                        cameraDistance = 12f * this.density
-                        alpha = if (slot.visible) slot.alpha else 0f
-                        val swipeCorner = computeMobileHeroSwipeCornerRadiusDp(swipeOffset, effectivePageWidth)
-                        val cornerDp = maxOf(16f, swipeCorner)
-                        shape = RoundedCornerShape(cornerDp.dp)
-                        clip = true
-                    },
-            )
         }
     }
 }
