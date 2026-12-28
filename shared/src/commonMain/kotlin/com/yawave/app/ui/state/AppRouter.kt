@@ -151,13 +151,6 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t.startsWith("landing:") -> AppRoute.Landing(t.removePrefix("landing:"), title)
                 t.startsWith("tag:") -> AppRoute.Landing(t, title)
                 t.startsWith("nm-category:") -> AppRoute.Landing(t, title)
-                t.startsWith("album:") ||
-                    t.startsWith("playlist:") ||
-                    t.startsWith("playlist-uuid:") ||
-                    t == "likes" ||
-                    t == "dislikes" ||
-                    t.startsWith("artist-tracks:") ||
-                    t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)
             }
         }

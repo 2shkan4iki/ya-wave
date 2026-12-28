@@ -170,6 +170,45 @@ actual object LocalAudioReplacements {
         }.getOrNull()
     }
 
+    actual suspend fun streamLocalAudio(
+        path: String,
+        chunkSize: Int,
+        onChunk: suspend (ByteArray, Int) -> Boolean,
+    ): Long? {
+        if (path.isBlank()) return null
+        val effectiveChunkSize = chunkSize.coerceAtLeast(1)
+        val resolved = runCatching { resolveFilePath(path) }.getOrNull() ?: return null
+        val handle = NSFileHandle.fileHandleForReadingAtPath(resolved) ?: return null
+        return try {
+            val buffer = ByteArray(effectiveChunkSize)
+            var total = 0L
+            while (true) {
+                val readLen = autoreleasepool {
+                    runCatching {
+                        val data = handle.readDataOfLength(effectiveChunkSize.toULong())
+                        val len = minOf(data.length.toInt(), effectiveChunkSize)
+                        if (len <= 0) {
+                            0
+                        } else {
+                            val bytesPtr = data.bytes ?: return@runCatching -1
+                            buffer.usePinned { pinned ->
+                                memcpy(pinned.addressOf(0), bytesPtr, len.toULong())
+                            }
+                            len
+                        }
+                    }.getOrDefault(-1)
+                }
+                if (readLen < 0) return null
+                if (readLen == 0) break
+                if (!onChunk(buffer, readLen)) return null
+                total += readLen.toLong()
+            }
+            total
+        } finally {
+            handle.closeFile()
+        }
+    }
+
     actual fun hasLocalAudio(trackId: String): Boolean = localAudioPath(trackId) != null
 
     actual fun hasAnyLocalReplacements(): Boolean {

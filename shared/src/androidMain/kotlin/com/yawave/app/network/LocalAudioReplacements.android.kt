@@ -246,6 +246,39 @@ actual object LocalAudioReplacements {
         }.getOrNull()
     }
 
+    actual suspend fun streamLocalAudio(
+        path: String,
+        chunkSize: Int,
+        onChunk: suspend (ByteArray, Int) -> Boolean,
+    ): Long? {
+        if (path.isBlank()) return null
+        val effectiveChunkSize = chunkSize.coerceAtLeast(1)
+        val input = runCatching {
+            if (isContentUri(path)) {
+                openContentInputStream(path)
+            } else {
+                val file = File(path)
+                if (file.isFile) file.inputStream() else null
+            }
+        }.getOrNull() ?: return null
+        return input.use { stream ->
+            val buffer = ByteArray(effectiveChunkSize)
+            var total = 0L
+            while (true) {
+                val n = try {
+                    stream.read(buffer)
+                } catch (_: Throwable) {
+                    return null
+                }
+                if (n < 0) break
+                if (n == 0) continue
+                if (!onChunk(buffer, n)) return null
+                total += n.toLong()
+            }
+            total
+        }
+    }
+
     actual fun hasLocalAudio(trackId: String): Boolean = localAudioPath(trackId) != null
 
     actual fun hasAnyLocalReplacements(): Boolean = hasAnyLocalReplacementsIn(baseDir())

@@ -8182,17 +8182,18 @@ class AppStore(
         val uid = _state.value.uid
         artistDownloadPrepareJobs.remove(id)?.cancel()
         _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds - id) }
-        val savedMeta = _state.value.downloadedArtistMetas.firstOrNull { it.id == id }
-            ?: OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == id }
-        val trackIds = LinkedHashSet<String>()
-        savedMeta?.trackIds?.forEach { if (it.isNotBlank()) trackIds.add(it) }
-        trackIds.addAll(collectArtistTrackIdsForOfflineOp(id))
+        val inMemoryMeta = _state.value.downloadedArtistMetas.firstOrNull { it.id == id }
+        val inMemoryTrackIds = LinkedHashSet<String>().apply {
+            inMemoryMeta?.trackIds?.forEach { if (it.isNotBlank()) add(it) }
+            addAll(collectArtistTrackIdsForOfflineOp(id))
+        }
 
-        var cancelledAny = false
-        if (trackIds.isNotEmpty()) {
+        fun cancelArtistDownloads(trackIds: Set<String>): Boolean {
+            if (trackIds.isEmpty()) return false
             if (preloadedNext?.trackId in trackIds) {
                 clearPreloadedNext()
             }
+            var cancelledAny = false
             val beforeQueue = offlineDownloadQueue.size
             offlineDownloadQueue.removeAll { it.track.id in trackIds }
             if (offlineDownloadQueue.size != beforeQueue) cancelledAny = true
@@ -8222,21 +8223,68 @@ class AppStore(
                 }
                 persistPendingDownloadQueue()
             }
+            return cancelledAny
         }
 
-        OfflineCollectionsStore.removeArtist(id, uid)
-        var removedAnyTrack = false
-        for (tId in trackIds) {
-            if (OfflineMusicStore.removeTrack(tId, uid)) {
-                removedAnyTrack = true
+        fun finishArtistRemoval(hasSavedMeta: Boolean, removedAnyTrack: Boolean, cancelledAny: Boolean) {
+            refreshOfflineDownloads()
+            if (hasSavedMeta || removedAnyTrack || cancelledAny) {
+                showToast(strings.offlineRemovedToast)
+            }
+            if (cancelledAny) {
+                pumpOfflineDownloads()
             }
         }
-        refreshOfflineDownloads()
-        if (savedMeta != null || removedAnyTrack || cancelledAny) {
-            showToast(strings.offlineRemovedToast)
+
+        if (isImmediatePersistenceScope) {
+            val savedMeta = inMemoryMeta ?: OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == id }
+            val trackIds = LinkedHashSet<String>(inMemoryTrackIds).apply {
+                savedMeta?.trackIds?.forEach { if (it.isNotBlank()) add(it) }
+            }
+            val cancelledAny = cancelArtistDownloads(trackIds)
+            OfflineCollectionsStore.removeArtist(id, uid)
+            var removedAnyTrack = false
+            for (tId in trackIds) {
+                if (OfflineMusicStore.removeTrack(tId, uid)) {
+                    removedAnyTrack = true
+                }
+            }
+            finishArtistRemoval(savedMeta != null, removedAnyTrack, cancelledAny)
+            return
         }
-        if (cancelledAny) {
-            pumpOfflineDownloads()
+
+        val initialCancelledAny = cancelArtistDownloads(inMemoryTrackIds)
+        scope.launch {
+            val diskMeta = if (inMemoryMeta == null) {
+                withContext(ioDispatcher) {
+                    OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == id }
+                }
+            } else {
+                null
+            }
+            val savedMeta = inMemoryMeta ?: diskMeta
+            val extraTrackIds = LinkedHashSet<String>().apply {
+                diskMeta?.trackIds?.forEach { if (it.isNotBlank() && it !in inMemoryTrackIds) add(it) }
+            }
+            val cancelledExtra = if (!released && _state.value.uid == uid) {
+                cancelArtistDownloads(extraTrackIds)
+            } else {
+                false
+            }
+            val allTrackIds = if (extraTrackIds.isEmpty()) inMemoryTrackIds else LinkedHashSet<String>(inMemoryTrackIds).apply { addAll(extraTrackIds) }
+            val removedAnyTrack = withContext(ioDispatcher) {
+                OfflineCollectionsStore.removeArtist(id, uid)
+                var removed = false
+                for (tId in allTrackIds) {
+                    if (OfflineMusicStore.removeTrack(tId, uid)) {
+                        removed = true
+                    }
+                }
+                removed
+            }
+            if (!released && _state.value.uid == uid) {
+                finishArtistRemoval(savedMeta != null, removedAnyTrack, initialCancelledAny || cancelledExtra)
+            }
         }
     }
 
@@ -8468,6 +8516,7 @@ class AppStore(
 
     fun removeDownloadedTrack(trackId: String) {
         if (trackId.isBlank()) return
+        val uid = _state.value.uid
         if (preloadedNext?.trackId == trackId || preloadNextJob?.isActive == true) {
             clearPreloadedNext()
         }
@@ -8476,7 +8525,8 @@ class AppStore(
         val removedFromRetryable = retryableFailedRequests.remove(trackId) != null
         val cancelledJob = activeDownloadJobs.remove(trackId)?.also { it.cancel() } != null
         activeDownloadRequests.remove(trackId)
-        if (removedFromQueue || cancelledJob || removedFromRetryable) {
+        val needPump = removedFromQueue || cancelledJob || removedFromRetryable
+        if (needPump) {
             _downloadProgress.update { it - trackId }
             _state.update { st ->
                 st.copy(
@@ -8495,17 +8545,36 @@ class AppStore(
                 notifyOfflineDownloadBridge(isActive = false, force = true)
             }
         }
-        val removed = OfflineMusicStore.removeTrack(trackId, _state.value.uid)
-        refreshOfflineDownloads()
-        if (removed) {
-            showToast(strings.offlineRemovedToast)
+        if (isImmediatePersistenceScope) {
+            val removed = OfflineMusicStore.removeTrack(trackId, uid)
+            refreshOfflineDownloads()
+            if (removed) {
+                showToast(strings.offlineRemovedToast)
+            }
+            if (needPump) {
+                pumpOfflineDownloads()
+            }
+            return
         }
-        if (removedFromQueue || cancelledJob || removedFromRetryable) {
-            pumpOfflineDownloads()
+        scope.launch {
+            val removed = withContext(ioDispatcher) {
+                OfflineMusicStore.removeTrack(trackId, uid)
+            }
+            if (released) return@launch
+            if (_state.value.uid == uid) {
+                refreshOfflineDownloads()
+                if (removed) {
+                    showToast(strings.offlineRemovedToast)
+                }
+            }
+            if (needPump) {
+                pumpOfflineDownloads()
+            }
         }
     }
 
     fun clearOfflineDownloads() {
+        val uid = _state.value.uid
         clearPreloadedNext()
         offlineReserve?.clearPending()
         val jobsToCancel = activeDownloadJobs.values.toList()
@@ -8532,15 +8601,34 @@ class AppStore(
         pendingPersistGeneration++
         pendingQueuePersistJob?.cancel()
         pendingQueuePersistJob = null
-        val cleared = OfflineMusicStore.clearAccount(_state.value.uid)
-        OfflineCollectionsStore.clear(_state.value.uid)
-        savePendingTracksAsync(emptyList())
-        refreshOfflineDownloads()
-        if (_state.value.storageBreakdown.scanned) {
-            refreshStorageBreakdown()
+        if (isImmediatePersistenceScope) {
+            val cleared = OfflineMusicStore.clearAccount(uid)
+            OfflineCollectionsStore.clear(uid)
+            savePendingTracksAsync(emptyList())
+            refreshOfflineDownloads()
+            if (_state.value.storageBreakdown.scanned) {
+                refreshStorageBreakdown()
+            }
+            if (cleared) {
+                showToast(strings.offlineClearedToast)
+            }
+            return
         }
-        if (cleared) {
-            showToast(strings.offlineClearedToast)
+        scope.launch {
+            val cleared = withContext(ioDispatcher) {
+                val didClear = OfflineMusicStore.clearAccount(uid)
+                OfflineCollectionsStore.clear(uid)
+                didClear
+            }
+            if (released || _state.value.uid != uid) return@launch
+            savePendingTracksAsync(emptyList())
+            refreshOfflineDownloads()
+            if (_state.value.storageBreakdown.scanned) {
+                refreshStorageBreakdown()
+            }
+            if (cleared) {
+                showToast(strings.offlineClearedToast)
+            }
         }
     }
 
