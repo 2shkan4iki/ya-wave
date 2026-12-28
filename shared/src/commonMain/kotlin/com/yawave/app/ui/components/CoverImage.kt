@@ -52,6 +52,13 @@ internal fun resolveEffectiveCoverPx(size: Dp?, density: Float, requestPx: Int):
     return maxOf(requestPx, fromSize, 200).coerceAtMost(1000)
 }
 
+internal fun resolveCoverDecodePx(size: Dp?, density: Float, requestPx: Int): Int {
+    if (size == null) return resolveEffectiveCoverPx(null, density, requestPx)
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
+    return (size.value * safeDensity * oversample).roundToInt().coerceIn(64, 1000)
+}
+
 fun resolveCoverUrl(url: String?, requestPx: Int = 200): String? = url?.let { raw ->
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
@@ -79,13 +86,7 @@ fun CoverImage(
     val density = LocalDensity.current.density
     val shape: Shape = if (round) CircleShape else RoundedCornerShape(cornerRadius)
     val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
-    val decodePx = if (size != null) {
-        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
-        maxOf((size.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
-    } else {
-        effectivePx.coerceAtMost(1000)
-    }
+    val decodePx = resolveCoverDecodePx(size, density, requestPx)
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val clearBackdrop = transparentBackground && !resolvedUrl.isNullOrBlank()
     val platformContext = LocalPlatformContext.current

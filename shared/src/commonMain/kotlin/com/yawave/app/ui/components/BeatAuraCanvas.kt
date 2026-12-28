@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -553,6 +554,9 @@ fun BeatAuraCanvas(
         label = "beatAuraPausePresence",
     )
     val gpuShader = remember { createFullscreenAuraGpuShader() }
+    DisposableEffect(gpuShader) {
+        onDispose { gpuShader?.close() }
+    }
     val phaseAccumulator = remember { AuraPhaseAccumulator() }
     val fallbackBrushCache = remember { FallbackAuraBrushCache() }
     val fallbackLayerPaint = remember { Paint() }

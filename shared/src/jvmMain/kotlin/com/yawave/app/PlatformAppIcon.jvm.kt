@@ -10,7 +10,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,8 +33,16 @@ actual object PlatformAppIcon {
     val current: StateFlow<AppIconVariant> = _current.asStateFlow()
     private val imageCache = ConcurrentHashMap<AppIconVariant, BufferedImage>()
     private val multiSizeCache = ConcurrentHashMap<AppIconVariant, List<BufferedImage>>()
-    private val linuxIconSyncExecutor = Executors.newSingleThreadExecutor { runnable ->
+    private val linuxIconSyncExecutor = ThreadPoolExecutor(
+        1,
+        1,
+        15L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+    ) { runnable ->
         Thread(runnable, "yawave-linux-icon-sync").apply { isDaemon = true }
+    }.apply {
+        allowCoreThreadTimeOut(true)
     }
 
     private fun openIconStream(variant: AppIconVariant): InputStream? =
@@ -219,6 +228,8 @@ actual object PlatformAppIcon {
     actual fun apply(variant: AppIconVariant) {
         if (appliedVariant == variant) return
         _current.value = variant
+        imageCache.keys.removeIf { it != variant }
+        multiSizeCache.keys.removeIf { it != variant }
         if (!GraphicsEnvironment.isHeadless()) {
             runCatching {
                 if (Taskbar.isTaskbarSupported()) {

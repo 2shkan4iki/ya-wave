@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.yawave.app.network.sharedBaseOkHttpClient
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -20,10 +21,10 @@ internal actual fun createLocalLanHttpClient(
     configure: HttpClientConfig<*>.() -> Unit,
 ): HttpClient = HttpClient(OkHttp) {
     engine {
-        proxy = Proxy.NO_PROXY
-        config {
-            socketFactory(LocalLanSocketFactory())
-        }
+        preconfigured = sharedBaseOkHttpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .socketFactory(LocalLanSocketFactory())
+            .build()
     }
     configure()
 }

@@ -23,6 +23,8 @@ interface FullscreenAuraGpuShader {
         topFadeStartY: Float = 0f,
         topFadeEndY: Float = 0f,
     )
+
+    fun close() {}
 }
 
 expect fun createFullscreenAuraGpuShader(): FullscreenAuraGpuShader?

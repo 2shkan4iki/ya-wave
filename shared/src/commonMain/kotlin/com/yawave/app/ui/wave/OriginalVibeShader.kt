@@ -16,6 +16,8 @@ interface OriginalVibeGpuShader {
         side: Float,
         opacity: Float = 0.8f,
     )
+
+    fun close() {}
 }
 
 expect fun createOriginalVibeGpuShader(): OriginalVibeGpuShader?

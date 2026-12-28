@@ -90,6 +90,7 @@ internal class SkiaFullscreenAuraGpuShader(
 ) : FullscreenAuraGpuShader {
     private val builder = RuntimeShaderBuilder(effect)
     private val paint = Paint()
+    private var closed: Boolean = false
 
     internal fun buildSkiaShader(
         centerX: Float,
@@ -130,6 +131,7 @@ internal class SkiaFullscreenAuraGpuShader(
         topFadeStartY: Float,
         topFadeEndY: Float,
     ) {
+        if (closed) return
         val canvasW = scope.size.width
         val canvasH = scope.size.height
         if (canvasW <= 0f || canvasH <= 0f) return
@@ -159,6 +161,13 @@ internal class SkiaFullscreenAuraGpuShader(
                 )
             }
         }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { builder.close() }
+        runCatching { paint.close() }
     }
 }
 

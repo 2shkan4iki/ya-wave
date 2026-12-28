@@ -16,6 +16,7 @@ internal class SkiaOriginalVibeGpuShader(
 ) : OriginalVibeGpuShader {
     private val builder = RuntimeShaderBuilder(effect)
     private val paint = Paint()
+    private var closed: Boolean = false
 
     internal fun buildSkiaShader(
         uniforms: VibeUniforms,
@@ -50,6 +51,7 @@ internal class SkiaOriginalVibeGpuShader(
         side: Float,
         opacity: Float = 0.8f,
     ) {
+        if (closed) return
         val bounds = computeVibeBoundingRect(canvasW, canvasH, centerX, centerY, side, uniforms)
         if (bounds.isEmpty) return
 
@@ -85,6 +87,7 @@ internal class SkiaOriginalVibeGpuShader(
         side: Float,
         opacity: Float,
     ) {
+        if (closed) return
         scope.drawIntoCanvas { canvas ->
             drawOnCanvas(
                 canvas = canvas.skiaCanvas,
@@ -97,6 +100,13 @@ internal class SkiaOriginalVibeGpuShader(
                 opacity = opacity,
             )
         }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { builder.close() }
+        runCatching { paint.close() }
     }
 }
 

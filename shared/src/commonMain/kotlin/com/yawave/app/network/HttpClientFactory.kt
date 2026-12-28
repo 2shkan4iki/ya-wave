@@ -28,16 +28,16 @@ object HttpClientFactory {
         explicitNulls = false
     }
 
-    fun create(): HttpClient = HttpClient { configureBase() }
+    fun create(): HttpClient = createPlatformHttpClient { configureBase() }
 
-    fun create(configure: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient {
+    fun create(configure: HttpClientConfig<*>.() -> Unit): HttpClient = createPlatformHttpClient {
         configureBase()
         configure()
     }
 
     fun create(engine: io.ktor.client.engine.HttpClientEngine): HttpClient = HttpClient(engine) { configureBase() }
 
-    fun createWebSocketClient(pingIntervalMs: Long = 20_000L): HttpClient = HttpClient {
+    fun createWebSocketClient(pingIntervalMs: Long = 20_000L): HttpClient = createPlatformHttpClient {
         install(OfflineRequestGuard)
         install(ContentNegotiation) {
             json(json)
@@ -69,3 +69,7 @@ object HttpClientFactory {
         }
     }
 }
+
+internal expect fun createPlatformHttpClient(
+    configure: HttpClientConfig<*>.() -> Unit,
+): HttpClient

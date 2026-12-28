@@ -1,5 +1,6 @@
 package com.yawave.app.audio
 
+import com.yawave.app.network.sharedBaseOkHttpClient
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -26,7 +27,7 @@ object JvmOkHttpRangeStream {
         @JvmField val data: ByteArray?,
     )
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = sharedBaseOkHttpClient.newBuilder()
         .followRedirects(true)
         .followSslRedirects(true)
         .connectTimeout(10, TimeUnit.SECONDS)
