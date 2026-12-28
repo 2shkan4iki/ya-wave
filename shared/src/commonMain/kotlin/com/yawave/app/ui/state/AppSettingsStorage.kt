@@ -13,7 +13,6 @@ import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_DEFAULT_PERCENT
-import com.yawave.app.ui.shell.v2.normalizeV2PlayerScalePercent
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json

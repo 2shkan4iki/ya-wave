@@ -508,6 +508,7 @@ class AppStore(
     internal var waveSettingsJob: Job? = null
     private var queueExpandJob: Job? = null
     private var queueSourceGeneration: Long = 0L
+    private var expandingQueueGeneration: Long = -1L
     private var expandedQueueGeneration: Long = -1L
     private var settingsSaveJob: Job? = null
     internal val notificationSeenStore: com.yawave.app.notifications.NotificationSeenStore =
@@ -2577,13 +2578,13 @@ class AppStore(
         if (syncRoomController.isActiveGuest || isProjectingGuestQueue) return
         if (target.isBlank() || _state.value.offlineMode || !isExpandablePreviewTarget(target)) return
 
-        val gen = playbackGeneration
         val expectedQueueGen = queueSourceGeneration
         expandedQueueGeneration = -1L
+        expandingQueueGeneration = expectedQueueGen
         queueExpandJob?.cancel()
         queueExpandJob = scope.launch {
             val fullTracks = fetchFullTracksForPreviewTarget(target) ?: return@launch
-            if (playbackGeneration != gen && queueSourceGeneration != expectedQueueGen) return@launch
+            if (queueSourceGeneration != expectedQueueGen) return@launch
             val latest = _state.value
             val p = latest.player
             if (p.isWaveQueue || syncRoomController.isActiveGuest || isProjectingGuestQueue) return@launch
@@ -2628,8 +2629,10 @@ class AppStore(
         if (target != "offline" && (st.offlineMode || !st.networkAvailable)) return
         val expectedQueueGen = queueSourceGeneration
         if (expandedQueueGeneration == expectedQueueGen) return
-        if (queueExpandJob?.isActive == true) return
+        if (queueExpandJob?.isActive == true && expandingQueueGeneration == expectedQueueGen) return
 
+        queueExpandJob?.cancel()
+        expandingQueueGeneration = expectedQueueGen
         queueExpandJob = scope.launch {
             val fullTracks = fetchFullTracksForPreviewTarget(target) ?: return@launch
             if (queueSourceGeneration != expectedQueueGen) return@launch

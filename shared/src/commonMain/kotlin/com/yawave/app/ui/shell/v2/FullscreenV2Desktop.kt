@@ -117,6 +117,7 @@ import com.yawave.app.ui.shell.AnimatedTrackTextStage
 import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.dampBeatCoverScale
+import com.yawave.app.ui.shell.rememberLockedInteractiveTracks
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
@@ -203,7 +204,6 @@ internal fun FullscreenV2DesktopView(
     onToggleSimultaneousPlayback: (Boolean) -> Unit,
     onSwitchToClassicPlayer: (() -> Unit)? = null,
     externalOverlayOpen: Boolean = false,
-    onHudHiddenChanged: (Boolean) -> Unit = {},
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
@@ -380,12 +380,6 @@ internal fun FullscreenV2DesktopView(
         hasOpenOverlay = hasOpenOverlay,
         isPointerOverHud = isPointerOverHud,
     )
-    LaunchedEffect(shouldHideHud) {
-        onHudHiddenChanged(shouldHideHud)
-    }
-    DisposableEffect(Unit) {
-        onDispose { onHudHiddenChanged(false) }
-    }
 
     val hudAlpha by animateFloatAsState(
         targetValue = if (shouldHideHud) 0f else 1f,
@@ -1473,14 +1467,26 @@ private fun V2DesktopCoverHero(
         Spacer(Modifier.height(22.dp))
 
         // Track title + version + badges (adapted to cover transition style & progress)
-        val textOutgoingTrack = if (spinController.isInteracting) track else outgoingTrack
+        if (track != null && incomingTrack?.id == track.id && incomingTrack != track) {
+            incomingTrack = track
+            if (outgoingTrack?.id == track.id) {
+                outgoingTrack = track
+            }
+        }
+        val (lockedHeroTrack, lockedHeroPrev, lockedHeroNext) = rememberLockedInteractiveTracks(
+            isInteracting = spinController.isInteracting,
+            track = track,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
+        )
+        val textOutgoingTrack = if (spinController.isInteracting) lockedHeroTrack else outgoingTrack
         val textIncomingTrack = if (spinController.isInteracting) {
             val preview = if (spinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                nextTrack
+                lockedHeroNext
             } else {
-                prevTrack
+                lockedHeroPrev
             }
-            preview ?: track
+            preview ?: lockedHeroTrack
         } else {
             incomingTrack
         }
@@ -2135,14 +2141,26 @@ private fun V2DesktopBottomDock(
                                     )
                                 }
                             }
-                            val miniTextOut = if (miniSpinController.isInteracting) track else outgoingMiniTrack
+                            if (incomingMiniTrack?.id == track.id && incomingMiniTrack != track) {
+                                incomingMiniTrack = track
+                                if (outgoingMiniTrack?.id == track.id) {
+                                    outgoingMiniTrack = track
+                                }
+                            }
+                            val (lockedMiniTrack, lockedMiniPrev, lockedMiniNext) = rememberLockedInteractiveTracks(
+                                isInteracting = miniSpinController.isInteracting,
+                                track = track,
+                                prevTrack = prevTrack,
+                                nextTrack = nextTrack,
+                            )
+                            val miniTextOut = if (miniSpinController.isInteracting) lockedMiniTrack else outgoingMiniTrack
                             val miniTextIn = if (miniSpinController.isInteracting) {
                                 val preview = if (miniSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                                    nextTrack
+                                    lockedMiniNext
                                 } else {
-                                    prevTrack
+                                    lockedMiniPrev
                                 }
-                                preview ?: track
+                                preview ?: lockedMiniTrack
                             } else {
                                 incomingMiniTrack
                             }

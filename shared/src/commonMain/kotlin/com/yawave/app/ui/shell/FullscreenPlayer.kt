@@ -2987,14 +2987,26 @@ private fun DesktopPoster(
 
         Spacer(Modifier.height(20.dp))
 
-        val classicTextOut = if (coverSpinController.isInteracting) track else outgoingTrack
+        if (track != null && incomingTrack?.id == track.id && incomingTrack != track) {
+            incomingTrack = track
+            if (outgoingTrack?.id == track.id) {
+                outgoingTrack = track
+            }
+        }
+        val (lockedClassicTrack, lockedClassicPrev, lockedClassicNext) = rememberLockedInteractiveTracks(
+            isInteracting = coverSpinController.isInteracting,
+            track = track,
+            prevTrack = prevTrack,
+            nextTrack = nextTrack,
+        )
+        val classicTextOut = if (coverSpinController.isInteracting) lockedClassicTrack else outgoingTrack
         val classicTextIn = if (coverSpinController.isInteracting) {
             val preview = if (coverSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                nextTrack
+                lockedClassicNext
             } else {
-                prevTrack
+                lockedClassicPrev
             }
-            preview ?: track
+            preview ?: lockedClassicTrack
         } else {
             incomingTrack
         }

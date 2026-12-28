@@ -1381,6 +1381,37 @@ internal fun AnimatedTrackTextStage(
 }
 
 /**
+ * Snapshots `(track, prevTrack, nextTrack)` at the moment an interactive cover drag begins
+ * and holds them frozen across the 0.5f commit point until [isInteracting] returns to `false`,
+ * preventing track text from flashing track N+2 during the second half of the settle animation.
+ */
+@Composable
+internal fun rememberLockedInteractiveTracks(
+    isInteracting: Boolean,
+    track: Track?,
+    prevTrack: Track?,
+    nextTrack: Track?,
+): Triple<Track?, Track?, Track?> {
+    var wasInteracting by remember { mutableStateOf(false) }
+    var lockedCurrent by remember { mutableStateOf(track) }
+    var lockedPrev by remember { mutableStateOf(prevTrack) }
+    var lockedNext by remember { mutableStateOf(nextTrack) }
+    if (isInteracting) {
+        if (!wasInteracting) {
+            lockedCurrent = track
+            lockedPrev = prevTrack
+            lockedNext = nextTrack
+            wasInteracting = true
+        }
+        return Triple(lockedCurrent, lockedPrev, lockedNext)
+    }
+    if (wasInteracting) {
+        wasInteracting = false
+    }
+    return Triple(track, prevTrack, nextTrack)
+}
+
+/**
  * Self-animating track text transition for views without a paired cover Animatable
  * (e.g., Cinematic editorial info or mobile metadata row on programmatic/mix switches).
  */
@@ -1497,6 +1528,13 @@ internal fun AutoAnimatedTrackText(
                 animationSpec = coverTransitionAutoAnimationSpec(latestStyle),
             )
             outgoingTrack = incomingTrack
+        }
+    }
+
+    if (track != null && incomingTrack?.id == track.id && incomingTrack != track) {
+        incomingTrack = track
+        if (outgoingTrack?.id == track.id) {
+            outgoingTrack = track
         }
     }
 
