@@ -313,4 +313,87 @@ class FifteenFeatureFixesTest {
         assertEquals("t2", store.state.value.trackInfoPanel?.track?.id)
         api.close()
     }
+
+    @Test
+    fun startupRestoresAndExpandsFullPlaylistQueueEvenWhenPlaying() = runTest {
+        val fullTracks = (1..10).map { i ->
+            Track(id = "p$i", albumId = "a1", title = "Song $i", artists = "Artist", durationMs = 180_000L)
+        }
+        val persistedPartial = fullTracks.subList(1, 4) // Only 3 tracks saved around current track p3
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                lastTrack = PersistedTrack.fromTrack(fullTracks[2]),
+                lastQueue = persistedPartial.map(PersistedTrack::fromTrack),
+                lastQueueIndex = 1, // p3 inside partial window
+                lastPositionSec = 25f,
+                lastSourceTitle = "My Big Playlist",
+                lastSourceHeader = "Плейлист",
+                lastSourceTarget = "playlist:42:7",
+                lastIsWaveQueue = false,
+            ),
+        )
+        val tracksJson = fullTracks.joinToString(",") { t ->
+            """{"track":{"id":"${t.id}","title":"${t.title}","durationMs":${t.durationMs},"albums":[{"id":1,"title":"Alb"}]}}"""
+        }
+        val api = mockApi { path ->
+            when {
+                path.contains("/users/42/playlists/7") -> HttpStatusCode.OK to """
+                    {"result":{"uid":42,"kind":7,"title":"My Big Playlist","tracks":[$tracksJson]}}
+                """.trimIndent()
+                else -> HttpStatusCode.OK to """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(3, store.state.value.player.queue.size)
+        assertEquals("p3", store.state.value.player.currentTrack?.id)
+
+        // Even if the user immediately hits Play before bootstrap expansion finishes,
+        // the full 10-track playlist must still load and keep p3 as the active track.
+        store.togglePlayPause()
+        store.bootstrap()
+        val expanded = store.state.first { it.player.queue.size == 10 }
+        assertEquals(10, expanded.player.queue.size)
+        assertEquals(2, expanded.player.index)
+        assertEquals("p3", expanded.player.currentTrack?.id)
+        api.close()
+    }
+
+    @Test
+    fun playerBlurredBgSyncsBidirectionallyWithV2StageStyle() = runTest {
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                devNewFullscreenPlayer = true,
+                playerBlurredBg = false,
+            ),
+        )
+        val api = mockApi { HttpStatusCode.OK to """{"result":{}}""" }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+
+        // Initial playerBlurredBg = false -> Cinematic stage style
+        assertFalse(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+        assertEquals(125, store.state.value.fullscreenV2Settings.playerScalePercent)
+        assertTrue(store.state.value.fullscreenV2Settings.hideControlsBackdrop)
+        assertFalse(store.state.value.fullscreenV2Settings.controlsProgressiveBlur)
+
+        // Enabling playerBlurredBg -> switches V2 stage to FluidGlass
+        store.setPlayerBlurredBg(true)
+        assertTrue(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+
+        // Switching V2 stage back to Cinematic -> disables playerBlurredBg
+        store.setFullscreenV2StageStyle(com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic)
+        assertFalse(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+        api.close()
+    }
 }

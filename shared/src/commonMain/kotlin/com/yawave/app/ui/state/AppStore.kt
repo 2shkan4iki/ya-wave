@@ -507,6 +507,8 @@ class AppStore(
     internal var waveMoreJob: Job? = null
     internal var waveSettingsJob: Job? = null
     private var queueExpandJob: Job? = null
+    private var queueSourceGeneration: Long = 0L
+    private var expandedQueueGeneration: Long = -1L
     private var settingsSaveJob: Job? = null
     internal val notificationSeenStore: com.yawave.app.notifications.NotificationSeenStore =
         com.yawave.app.notifications.createNotificationSeenStore()
@@ -980,8 +982,8 @@ class AppStore(
     internal fun currentPersistedSettings(): PersistedSettings {
         val st = _state.value
         val p = st.player
-        val queueWindowStart = (p.index - 10).coerceAtLeast(0)
-        val queueWindowEnd = (queueWindowStart + 40).coerceAtMost(p.queue.size)
+        val queueWindowStart = (p.index - 15).coerceAtLeast(0)
+        val queueWindowEnd = (queueWindowStart + 60).coerceAtMost(p.queue.size)
         val savedQueue = if (p.queue.isNotEmpty() && p.index in p.queue.indices) {
             p.queue.subList(queueWindowStart, queueWindowEnd).map(PersistedTrack::fromTrack)
         } else {
@@ -1177,6 +1179,9 @@ class AppStore(
             }
             if (released) return@launch
             applyOfflineDownloads(offlineSnapshot.entries, offlineSnapshot.collections)
+            if (_state.value.player.sourceTarget.trim() == "offline") {
+                scheduleRestoredQueueExpansionIfNeeded()
+            }
             resumePendingOfflineDownloads(
                 persisted = offlineSnapshot.persistedPending,
                 downloadedIds = offlineSnapshot.downloadedPendingIds,
@@ -1273,6 +1278,7 @@ class AppStore(
         }
         waveController.loadWave(silent = _state.value.wave.wheel.isNotEmpty(), force = true)
         _state.value.player.currentTrack?.let { loadTrackMetadata(it) }
+        scheduleRestoredQueueExpansionIfNeeded()
         restoreLastPlayedFromServer()
     }
 
@@ -1398,7 +1404,10 @@ class AppStore(
                             ),
                         )
                     }
+                    queueSourceGeneration++
+                    expandedQueueGeneration = -1L
                     loadTrackMetadata(current)
+                    scheduleRestoredQueueExpansionIfNeeded()
                     persistSettingsDebounced()
                     restoredFromYnison = true
                 }
@@ -1445,7 +1454,10 @@ class AppStore(
                             ),
                         )
                     }
+                    queueSourceGeneration++
+                    expandedQueueGeneration = -1L
                     loadTrackMetadata(current)
+                    scheduleRestoredQueueExpansionIfNeeded()
                     persistSettingsDebounced()
                 }
             }
@@ -2566,13 +2578,17 @@ class AppStore(
         if (target.isBlank() || _state.value.offlineMode || !isExpandablePreviewTarget(target)) return
 
         val gen = playbackGeneration
+        val expectedQueueGen = queueSourceGeneration
+        expandedQueueGeneration = -1L
         queueExpandJob?.cancel()
         queueExpandJob = scope.launch {
             val fullTracks = fetchFullTracksForPreviewTarget(target) ?: return@launch
-            if (playbackGeneration != gen) return@launch
+            if (playbackGeneration != gen && queueSourceGeneration != expectedQueueGen) return@launch
             val latest = _state.value
             val p = latest.player
             if (p.isWaveQueue || syncRoomController.isActiveGuest || isProjectingGuestQueue) return@launch
+            if (!sameSourceTarget(p.sourceTarget.trim(), target)) return@launch
+            expandedQueueGeneration = expectedQueueGen
             val (mergedQueue, mergedIndex) = mergeExpandedQueue(p.queue, p.index, fullTracks)
             if (mergedQueue.size <= p.queue.size) return@launch
             if (p.shuffle) {
@@ -2591,6 +2607,58 @@ class AppStore(
             }
             recomputeActiveDjPlan()
             scheduleNextTrackAnalysisIfNeeded()
+            observeUpcomingQueueForSlopless(mergedQueue, mergedIndex)
+            syncHostQueueToRoom()
+            persistSettingsDebounced()
+        }
+    }
+
+    /**
+     * Expands a restored (persisted, Ynison, or history) partial playlist/album/artist queue
+     * back to its full track list in the background without interrupting playback or losing
+     * the currently selected track.
+     */
+    internal fun scheduleRestoredQueueExpansionIfNeeded() {
+        val st = _state.value
+        val p = st.player
+        if (p.isWaveQueue || p.trailerMode || p.queue.isEmpty()) return
+        if (syncRoomController.isActiveGuest || isProjectingGuestQueue) return
+        val target = p.sourceTarget.trim()
+        if (target.isBlank() || !isExpandablePreviewTarget(target)) return
+        if (target != "offline" && (st.offlineMode || !st.networkAvailable)) return
+        val expectedQueueGen = queueSourceGeneration
+        if (expandedQueueGeneration == expectedQueueGen) return
+        if (queueExpandJob?.isActive == true) return
+
+        queueExpandJob = scope.launch {
+            val fullTracks = fetchFullTracksForPreviewTarget(target) ?: return@launch
+            if (queueSourceGeneration != expectedQueueGen) return@launch
+            val latest = _state.value
+            val latestP = latest.player
+            if (latestP.isWaveQueue || latestP.trailerMode || syncRoomController.isActiveGuest || isProjectingGuestQueue) {
+                return@launch
+            }
+            if (!sameSourceTarget(latestP.sourceTarget.trim(), target)) return@launch
+            expandedQueueGeneration = expectedQueueGen
+            val (mergedQueue, mergedIndex) = mergeExpandedQueue(latestP.queue, latestP.index, fullTracks)
+            if (mergedQueue.size <= latestP.queue.size) return@launch
+            if (latestP.shuffle) {
+                shuffleOrder = buildShuffleOrder(mergedQueue.size, mergedIndex)
+            }
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        queue = mergedQueue,
+                        index = mergedIndex,
+                    ),
+                )
+            }
+            if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+                scheduleNextTrackPreload()
+            }
+            recomputeActiveDjPlan()
+            scheduleNextTrackAnalysisIfNeeded()
+            observeUpcomingQueueForSlopless(mergedQueue, mergedIndex)
             syncHostQueueToRoom()
             persistSettingsDebounced()
         }
@@ -2603,9 +2671,12 @@ class AppStore(
 
     private fun isExpandablePreviewTarget(target: String): Boolean = when {
         isLikesTarget(target) -> true
+        target == "offline" -> true
         target.startsWith("playlist:") -> {
-            val parts = target.removePrefix("playlist:").split(':')
-            parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()
+            val raw = target.removePrefix("playlist:").trim()
+            val parts = raw.split(':')
+            (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) ||
+                (parts.size == 1 && raw.isNotBlank())
         }
         target.startsWith("playlist-uuid:") -> target.removePrefix("playlist-uuid:").trim().isNotEmpty()
         target.startsWith("album:") -> target.removePrefix("album:").trim().isNotEmpty()
@@ -2616,6 +2687,9 @@ class AppStore(
 
     private suspend fun fetchFullTracksForPreviewTarget(target: String): List<Track>? {
         val uid = _state.value.uid
+        if (target == "offline") {
+            return _state.value.downloadedTracks.takeIf { it.isNotEmpty() }
+        }
         val result: Result<List<Track>> = when {
             isLikesTarget(target) -> {
                 if (target.startsWith("playlist:")) {
@@ -2635,9 +2709,12 @@ class AppStore(
                 }
             }
             target.startsWith("playlist:") -> {
-                val parts = target.removePrefix("playlist:").split(':')
+                val raw = target.removePrefix("playlist:").trim()
+                val parts = raw.split(':')
                 if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                     api.playlist(parts[0], parts[1]).map { it.second }
+                } else if (parts.size == 1 && raw.isNotBlank()) {
+                    api.playlistByUuid(raw).map { it.second }
                 } else {
                     return null
                 }
@@ -2685,6 +2762,8 @@ class AppStore(
         ) {
             return
         }
+        queueSourceGeneration++
+        expandedQueueGeneration = queueSourceGeneration
         queueExpandJob?.cancel()
         queueExpandJob = null
         isProjectingGuestQueue = false
@@ -3240,6 +3319,7 @@ class AppStore(
             }
             val latestP = _state.value.player
             if (latestP.isPlaying && !latestP.trailerMode) {
+                scheduleRestoredQueueExpansionIfNeeded()
                 cloudSyncController.onLocalPlaybackInitiated()
                 cloudSyncController.onLocalPlaybackStatusChanged(
                     isPlaying = true,
@@ -8808,7 +8888,12 @@ class AppStore(
                 ),
             )
         }
+        queueSourceGeneration++
+        expandedQueueGeneration = if (adopted.isWaveQueue) queueSourceGeneration else -1L
         loadTrackMetadata(current)
+        if (!adopted.isWaveQueue) {
+            scheduleRestoredQueueExpansionIfNeeded()
+        }
         persistSettingsDebounced()
     }
 
@@ -8825,6 +8910,8 @@ class AppStore(
         val current = tracks[safeIndex]
         val posSec = (positionMs / 1000f).coerceAtLeast(0f)
         val safeSpeed = speed.toFloat().coerceIn(0.5f, 2.0f)
+        queueSourceGeneration++
+        expandedQueueGeneration = if (adopted.isWaveQueue) queueSourceGeneration else -1L
         queueExpandJob?.cancel()
         queueExpandJob = null
         isProjectingGuestQueue = false
@@ -8921,6 +9008,9 @@ class AppStore(
         observeUpcomingQueueForSlopless(tracks, safeIndex)
         syncHostQueueToRoom()
         loadTrackMetadata(current)
+        if (!adopted.isWaveQueue) {
+            scheduleRestoredQueueExpansionIfNeeded()
+        }
         lastPlayedAtMs = currentEpochMillis()
         persistSettingsDebounced()
     }
