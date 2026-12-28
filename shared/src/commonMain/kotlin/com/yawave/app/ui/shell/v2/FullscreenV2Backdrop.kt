@@ -538,7 +538,7 @@ fun rememberV2ArtworkState(
         previousBlurredBottom = previousBackdrop?.blurredBottom,
         previousRawBitmap = previousBackdrop?.rawBitmap,
         backdropCrossfadeProgress = 1f,
-        skipHeroCrossfade = coverUrl != null && skipCrossfadeForUrl == coverUrl,
+        skipHeroCrossfade = coverUrl != null && (skipCrossfadeForUrl == coverUrl || swipeCommittedCoverUrl == coverUrl),
         auraColors = auraColors,
         dominantColor = dominantColor,
         accentColor = accentColor,
