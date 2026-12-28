@@ -1265,7 +1265,6 @@ internal class SettingsController(
         if (!effectiveHasPlus) {
             store.clearNonLocalPreloadedNextIfAny()
         }
-        store.persistSettingsNow()
     }
 
     fun setDevShowPerfOverlay(enabled: Boolean) {

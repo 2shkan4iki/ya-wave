@@ -795,6 +795,11 @@ internal object OfflineIndexCodec {
     fun decode(raw: String): List<OfflineTrackMeta> =
         runCatching { json.decodeFromString<List<OfflineTrackMeta>>(raw) }.getOrDefault(emptyList())
 
+    fun encodeLyrics(lyrics: OfflineLyricsData): String = json.encodeToString(lyrics)
+
+    fun decodeLyrics(raw: String): OfflineLyricsData? =
+        runCatching { json.decodeFromString<OfflineLyricsData>(raw) }.getOrNull()
+
     private val SAFE_TRACK_ID_REGEX = Regex("[^A-Za-z0-9._-]")
 
     fun sanitizeTrackId(trackId: String): String =
@@ -859,6 +864,7 @@ internal expect object OfflineMusicStorePlatform {
 object OfflineMusicStore {
     private const val TRACKS_DIR = "tracks"
     private const val ARTWORK_DIR = "artwork"
+    private const val LYRICS_DIR = "lyrics"
     internal const val INDEX_FILE = "index.json"
     internal const val COLLECTIONS_FILE = "offline_collections.json"
 
@@ -891,9 +897,45 @@ object OfflineMusicStore {
 
     private fun persistIndexLocked(baseDir: String): Boolean {
         val sorted = metaById.values.sortedByDescending { it.savedAtMs }
-        val ok = OfflineMusicStorePlatform.writeIndexTextAtomic(baseDir, OfflineIndexCodec.encode(sorted))
+        val indexEntries = sorted.map { entry ->
+            val inlineLyrics = entry.lyrics ?: return@map entry
+            val sidecarPath = lyricsFilePath(baseDir, entry.id)
+            val hasSidecar = OfflineMusicStorePlatform.isRegularFile(sidecarPath) ||
+                writeLyricsSidecarLocked(baseDir, entry.id, inlineLyrics)
+            if (hasSidecar) entry.copy(lyrics = null) else entry
+        }
+        val ok = OfflineMusicStorePlatform.writeIndexTextAtomic(baseDir, OfflineIndexCodec.encode(indexEntries))
         cachedIndex = if (ok) sorted else null
         return ok
+    }
+
+    private fun lyricsFilePath(baseDir: String, trackId: String): String {
+        val dir = OfflineMusicStorePlatform.resolvePath(baseDir, LYRICS_DIR)
+        return OfflineMusicStorePlatform.resolvePath(dir, "${OfflineIndexCodec.sanitizeTrackId(trackId)}.json")
+    }
+
+    private fun writeLyricsSidecarLocked(baseDir: String, trackId: String, lyrics: OfflineLyricsData): Boolean {
+        if (trackId.isBlank()) return false
+        val dir = OfflineMusicStorePlatform.resolvePath(baseDir, LYRICS_DIR)
+        if (!OfflineMusicStorePlatform.ensureDirectory(dir)) return false
+        return OfflineMusicStorePlatform.writeTextFileAtomic(
+            lyricsFilePath(baseDir, trackId),
+            OfflineIndexCodec.encodeLyrics(lyrics),
+        )
+    }
+
+    private fun readLyricsSidecarLocked(baseDir: String, trackId: String): OfflineLyricsData? {
+        if (trackId.isBlank()) return null
+        val raw = OfflineMusicStorePlatform.readTextFile(lyricsFilePath(baseDir, trackId)) ?: return null
+        return OfflineIndexCodec.decodeLyrics(raw)
+    }
+
+    private fun deleteLyricsSidecarIfUnusedLocked(baseDir: String, trackId: String) {
+        if (trackId.isBlank()) return
+        if (metaById.values.any { it.id == trackId }) return
+        val path = lyricsFilePath(baseDir, trackId)
+        OfflineMusicStorePlatform.deleteFile("$path.tmp")
+        OfflineMusicStorePlatform.deleteFile(path)
     }
 
     private fun findUnscopedLocked(trackId: String): OfflineTrackMeta? {
@@ -958,6 +1000,39 @@ object OfflineMusicStore {
         val entry = metaById[key] ?: return@withLock null
         if (accountUid.isBlank() && !entry.hasManualOwnership) return@withLock null
         entry
+    }
+
+    fun trackLyrics(trackId: String, accountUid: String = ""): OfflineLyricsData? = lock.withLock {
+        if (trackId.isBlank()) return@withLock null
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock null
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val entry = metaById[key] ?: return@withLock null
+        if (accountUid.isBlank() && !entry.hasManualOwnership) return@withLock null
+        entry.lyrics ?: readLyricsSidecarLocked(base, trackId)
+    }
+
+    fun updateTrackLyrics(trackId: String, lyrics: OfflineLyricsData?, accountUid: String = ""): Boolean = lock.withLock {
+        if (trackId.isBlank()) return@withLock false
+        ensureLoadedLocked()
+        val base = loadedBaseDir ?: return@withLock false
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val existing = metaById[key] ?: return@withLock false
+        val ok = if (lyrics != null) {
+            writeLyricsSidecarLocked(base, trackId, lyrics)
+        } else {
+            if (metaById.values.none { it.id == trackId && it.accountUid != accountUid }) {
+                val path = lyricsFilePath(base, trackId)
+                OfflineMusicStorePlatform.deleteFile("$path.tmp")
+                OfflineMusicStorePlatform.deleteFile(path)
+            }
+            true
+        }
+        if (ok) {
+            metaById[key] = existing.copy(lyrics = lyrics)
+            cachedIndex = null
+        }
+        ok
     }
 
     /** Retains the audio file until releaseTrack is called, including during cache eviction. */
@@ -1031,6 +1106,7 @@ object OfflineMusicStore {
                     OfflineMusicStorePlatform.deleteFile(target)
                     error("Не удалось сохранить индекс офлайн-хранилища")
                 }
+                meta.lyrics?.let { writeLyricsSidecarLocked(base, meta.id, it) }
                 if (previous != null && previous.fileName != storedName) {
                     deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, previous.fileName))
                 }
@@ -1058,9 +1134,13 @@ object OfflineMusicStore {
         if (!OfflineMusicStorePlatform.isRegularFile(OfflineMusicStorePlatform.resolvePath(tDir, existing.fileName))) {
             return false
         }
+        val updatedLyrics = meta.lyrics ?: existing.lyrics
         metaById[key] = meta.withOwners(owners ?: existing.owners)
-            .copy(fileName = existing.fileName, sizeBytes = existing.sizeBytes)
-        if (persistIndexLocked(base)) return true
+            .copy(fileName = existing.fileName, sizeBytes = existing.sizeBytes, lyrics = updatedLyrics)
+        if (persistIndexLocked(base)) {
+            meta.lyrics?.let { writeLyricsSidecarLocked(base, meta.id, it) }
+            return true
+        }
         metaById[key] = existing
         return false
     }
@@ -1154,6 +1234,7 @@ object OfflineMusicStore {
         }
         val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
         deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, removed.fileName))
+        deleteLyricsSidecarIfUnusedLocked(base, removed.id)
         true
     }
 
@@ -1164,9 +1245,11 @@ object OfflineMusicStore {
             val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
             val colFile = OfflineMusicStorePlatform.resolvePath(base, COLLECTIONS_FILE)
             val artDir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
+            val lyricsDir = OfflineMusicStorePlatform.resolvePath(base, LYRICS_DIR)
             val hadAny = metaById.isNotEmpty() ||
                 OfflineMusicStorePlatform.isRegularFile(colFile) ||
-                OfflineMusicStorePlatform.directoryExists(artDir)
+                OfflineMusicStorePlatform.directoryExists(artDir) ||
+                OfflineMusicStorePlatform.directoryExists(lyricsDir)
             val previousEntries = metaById.values.toList()
             metaById.clear()
             if (!persistIndexLocked(base)) {
@@ -1179,6 +1262,7 @@ object OfflineMusicStore {
             OfflineMusicStorePlatform.deleteFile("$colFile.tmp")
             OfflineMusicStorePlatform.deleteFile(colFile)
             OfflineMusicStorePlatform.deleteDirRecursively(artDir)
+            OfflineMusicStorePlatform.deleteDirRecursively(lyricsDir)
             hadAny
         } ?: return false
         OfflineCollectionsStore.invalidateCache()
@@ -1196,7 +1280,10 @@ object OfflineMusicStore {
             return@withLock false
         }
         val tDir = OfflineMusicStorePlatform.resolvePath(base, TRACKS_DIR)
-        entries.forEach { deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, it.fileName)) }
+        entries.forEach {
+            deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, it.fileName))
+            deleteLyricsSidecarIfUnusedLocked(base, it.id)
+        }
         true
     }
 

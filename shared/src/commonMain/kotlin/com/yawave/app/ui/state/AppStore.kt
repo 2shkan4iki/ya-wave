@@ -5209,6 +5209,29 @@ class AppStore(
         }
         armPlaybackWatchdog()
         streamLoadJob = scope.launch {
+            suspend fun activate(
+                url: String,
+                localFilePath: String?,
+                extension: String,
+                formatLabel: String,
+                expectFlac: Boolean = false,
+            ) = activateResolvedPlaybackSource(
+                track = track,
+                url = url,
+                localFilePath = localFilePath,
+                extension = extension,
+                formatLabel = formatLabel,
+                expectFlac = expectFlac,
+                crossfadeSec = crossfadeSec,
+                djMode = djMode,
+                djSettings = djSettings,
+                seekToSec = seekToSec,
+                outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
+                incomingGainTrim = incomingGainTrim,
+                gen = gen,
+            )
+
             val stForAutoDl = _state.value
             val shouldCheckAutoDl = !stForAutoDl.offlineMode &&
                 stForAutoDl.networkAvailable &&
@@ -5239,27 +5262,11 @@ class AppStore(
                     }
                 }
                 if (preloadHit.formatLabel == "LOCAL") {
-                    if (gen == playbackGeneration) {
-                        currentTrackResolvedUrl = track.id to preloadHit.url
-                        scheduleCurrentTrackAnalysisIfNeeded()
-                    }
-                    if (_state.value.player.currentTrack?.id == track.id) {
-                        _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
-                    }
-                    loadOrMirrorHostTrack(
-                        track = track,
+                    activate(
                         url = preloadHit.url,
                         localFilePath = preloadHit.url,
                         extension = preloadHit.url.substringAfterLast('.', "mp3"),
-                        expectFlac = false,
-                        crossfadeSec = crossfadeSec,
-                        djMode = djMode,
-                        djSettings = djSettings,
-                        seekToSec = seekToSec,
-                        outgoingBpm = outgoingBpm,
-                        incomingBpm = incomingBpm,
-                        incomingGainTrim = incomingGainTrim,
-                        gen = gen,
+                        formatLabel = "LOCAL",
                     )
                     return@launch
                 }
@@ -5268,27 +5275,12 @@ class AppStore(
                     activeUncensoredUrl = preloadHit.url
                     remainingUncensoredUrls.addAll(preloadHit.fallbackUrls)
                 }
-                if (gen == playbackGeneration) {
-                    currentTrackResolvedUrl = track.id to preloadHit.url
-                    scheduleCurrentTrackAnalysisIfNeeded()
-                }
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = preloadHit.url,
                     localFilePath = null,
                     extension = if (preloadHit.expectFlac) "flac" else "mp3",
+                    formatLabel = preloadHit.formatLabel,
                     expectFlac = preloadHit.expectFlac,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
                 )
                 return@launch
             }
@@ -5350,27 +5342,11 @@ class AppStore(
                 if (preloadHit != null && !preloadHit.isLocal) {
                     audioPlayer?.clearPreload()
                 }
-                if (gen == playbackGeneration) {
-                    currentTrackResolvedUrl = track.id to localReplacementPath
-                    scheduleCurrentTrackAnalysisIfNeeded()
-                }
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = localReplacementPath,
                     localFilePath = localReplacementPath,
                     extension = localReplacementPath.substringAfterLast('.', "mp3"),
-                    expectFlac = false,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
+                    formatLabel = "LOCAL",
                 )
                 return@launch
             }
@@ -5381,27 +5357,11 @@ class AppStore(
                     audioPlayer?.clearPreload()
                 }
                 activePlaybackFile = offlinePath
-                if (gen == playbackGeneration) {
-                    currentTrackResolvedUrl = track.id to offlinePath
-                    scheduleCurrentTrackAnalysisIfNeeded()
-                }
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = offlinePath,
                     localFilePath = offlinePath,
                     extension = offlineExt,
-                    expectFlac = false,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
+                    formatLabel = "OFFLINE",
                 )
                 return@launch
             }
@@ -5422,27 +5382,12 @@ class AppStore(
                     activeUncensoredUrl = preloadHit.url
                     remainingUncensoredUrls.addAll(preloadHit.fallbackUrls)
                 }
-                if (gen == playbackGeneration) {
-                    currentTrackResolvedUrl = track.id to preloadHit.url
-                    scheduleCurrentTrackAnalysisIfNeeded()
-                }
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = preloadHit.url,
                     localFilePath = null,
                     extension = if (preloadHit.expectFlac) "flac" else "mp3",
+                    formatLabel = preloadHit.formatLabel,
                     expectFlac = preloadHit.expectFlac,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
                 )
                 return@launch
             }
@@ -5477,26 +5422,11 @@ class AppStore(
                         },
                     )
                 }
-                currentTrackResolvedUrl = track.id to primaryUrl
-                scheduleCurrentTrackAnalysisIfNeeded()
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    val label = if (isHttp) "UNCENSORED" else "LOCAL"
-                    _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = primaryUrl,
                     localFilePath = if (isHttp) null else primaryUrl,
                     extension = if (isHttp) "mp3" else primaryUrl.substringAfterLast('.', "mp3"),
-                    expectFlac = false,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
+                    formatLabel = if (isHttp) "UNCENSORED" else "LOCAL",
                 )
                 return@launch
             }
@@ -5507,25 +5437,12 @@ class AppStore(
                 if (gen != playbackGeneration) return@onSuccess
                 val expectsFlac = stream.expectsFlac()
                 currentStreamExpectsFlac = expectsFlac
-                currentTrackResolvedUrl = track.id to stream.url
-                scheduleCurrentTrackAnalysisIfNeeded()
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = stream.format)) }
-                }
-                loadOrMirrorHostTrack(
-                    track = track,
+                activate(
                     url = stream.url,
                     localFilePath = null,
                     extension = if (expectsFlac) "flac" else "mp3",
+                    formatLabel = stream.format,
                     expectFlac = expectsFlac,
-                    crossfadeSec = crossfadeSec,
-                    djMode = djMode,
-                    djSettings = djSettings,
-                    seekToSec = seekToSec,
-                    outgoingBpm = outgoingBpm,
-                    incomingBpm = incomingBpm,
-                    incomingGainTrim = incomingGainTrim,
-                    gen = gen,
                 )
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
@@ -5575,25 +5492,11 @@ class AppStore(
                 if (fallbackOffline != null) {
                     val (offlinePath, offlineExt) = fallbackOffline
                     activePlaybackFile = offlinePath
-                    currentTrackResolvedUrl = track.id to offlinePath
-                    scheduleCurrentTrackAnalysisIfNeeded()
-                    if (_state.value.player.currentTrack?.id == track.id) {
-                        _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
-                    }
-                    loadOrMirrorHostTrack(
-                        track = track,
+                    activate(
                         url = offlinePath,
                         localFilePath = offlinePath,
                         extension = offlineExt,
-                        expectFlac = false,
-                        crossfadeSec = crossfadeSec,
-                        djMode = djMode,
-                        djSettings = djSettings,
-                        seekToSec = seekToSec,
-                        outgoingBpm = outgoingBpm,
-                        incomingBpm = incomingBpm,
-                        incomingGainTrim = incomingGainTrim,
-                        gen = gen,
+                        formatLabel = "OFFLINE",
                     )
                     return@onFailure
                 }
@@ -5608,6 +5511,46 @@ class AppStore(
                 }
             }
         }
+    }
+
+    private suspend fun activateResolvedPlaybackSource(
+        track: Track,
+        url: String,
+        localFilePath: String?,
+        extension: String,
+        formatLabel: String,
+        expectFlac: Boolean,
+        crossfadeSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        gen: Long,
+    ) {
+        if (gen == playbackGeneration) {
+            currentTrackResolvedUrl = track.id to url
+            scheduleCurrentTrackAnalysisIfNeeded()
+        }
+        if (_state.value.player.currentTrack?.id == track.id) {
+            _state.update { it.copy(player = it.player.copy(formatLabel = formatLabel)) }
+        }
+        loadOrMirrorHostTrack(
+            track = track,
+            url = url,
+            localFilePath = localFilePath,
+            extension = extension,
+            expectFlac = expectFlac,
+            crossfadeSec = crossfadeSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
+            gen = gen,
+        )
     }
 
     private suspend fun resolveSyncOnlineStream(trackId: String): ResolvedSyncTrack? {
@@ -7187,15 +7130,21 @@ class AppStore(
 
     private suspend fun loadLyricsForTrack(track: Track): Lyrics? {
         val uid = _state.value.uid
-        val offlineMeta = withContext(ioDispatcher) {
-            OfflineMusicStore.loadIndex(uid).firstOrNull { it.id == track.id }
+        val cachedLyrics = withContext(ioDispatcher) {
+            OfflineMusicStore.trackLyrics(track.id, uid)
         }
-        offlineMeta?.lyrics?.toLyrics()?.takeIf { it.hasMeaningfulContent() }?.let { return it }
+        cachedLyrics?.toLyrics()?.takeIf { it.hasMeaningfulContent() }?.let { return it }
         if (_state.value.offlineMode || !_state.value.networkAvailable) return null
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
-        if (offlineMeta != null && lyrics.hasMeaningfulContent()) {
+        if (lyrics.hasMeaningfulContent()) {
             withContext(ioDispatcher) {
-                OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
+                if (OfflineMusicStore.isDownloaded(track.id, uid)) {
+                    OfflineMusicStore.updateTrackLyrics(
+                        trackId = track.id,
+                        lyrics = OfflineLyricsData.fromLyrics(lyrics),
+                        accountUid = uid,
+                    )
+                }
             }
         }
         return lyrics
