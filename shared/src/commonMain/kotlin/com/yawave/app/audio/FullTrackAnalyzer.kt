@@ -480,8 +480,10 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         val refinedLag = (bestLag.toFloat() + delta).coerceAtLeast(minLag.toFloat())
         val bpm = (60f * frameRate / refinedLag).coerceIn(65f, 185f)
 
-        val validCombs = (minLag..maxLag).map { combs[it] }.sorted()
-        val medianComb = if (validCombs.isNotEmpty()) validCombs[validCombs.size / 2] else 0f
+        val combCount = maxLag - minLag + 1
+        val validCombs = FloatArray(combCount) { combs[minLag + it] }
+        validCombs.sort()
+        val medianComb = if (combCount > 0) validCombs[combCount / 2] else 0f
         val bestComb = combs[bestLag]
         val rawPeak = acf[bestLag]
         val confidence = (rawPeak * 0.65f + (bestComb - medianComb).coerceAtLeast(0f) * 0.65f)
@@ -770,13 +772,18 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
     }
 
     private fun medianAbove(src: FloatArray, n: Int, threshold: Float): Float {
-        val filtered = ArrayList<Float>(n / 2 + 1)
+        if (n <= 0) return threshold
+        val filtered = FloatArray(n)
+        var count = 0
         for (i in 0 until n) {
-            if (src[i] >= threshold) filtered.add(src[i])
+            val v = src[i]
+            if (v >= threshold) {
+                filtered[count++] = v
+            }
         }
-        if (filtered.isEmpty()) return threshold
-        filtered.sort()
-        return filtered[filtered.size / 2]
+        if (count == 0) return threshold
+        filtered.sort(0, count)
+        return filtered[count / 2]
     }
 
     private fun percentile95(src: FloatArray, n: Int): Float {

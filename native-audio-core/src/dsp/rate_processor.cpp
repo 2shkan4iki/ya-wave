@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace yw {
 
@@ -14,7 +15,9 @@ RateProcessor::RateProcessor()
     : in_buf_(static_cast<size_t>(kInCapacity) * 2, 0.0f),
       hann_(static_cast<size_t>(kWsolaWindow), 0.0f),
       ola_buf_(static_cast<size_t>(kWsolaWindow) * 2, 0.0f),
-      out_buf_(static_cast<size_t>(kOutCapacity) * 2, 0.0f) {
+      out_buf_(static_cast<size_t>(kOutCapacity) * 2, 0.0f),
+      wsola_ref_mono_(static_cast<size_t>(kWsolaDecimWindow), 0.0f),
+      wsola_cand_mono_(static_cast<size_t>(kWsolaSearchMonoSize), 0.0f) {
     /* Periodic Hann window: w[i] + w[i + W/2] == 1.0 exactly (COLA at 50% overlap). */
     for (int32_t i = 0; i < kWsolaWindow; ++i) {
         hann_[static_cast<size_t>(i)] = static_cast<float>(
@@ -303,9 +306,9 @@ RateRenderResult RateProcessor::render_varispeed(
     return {produced, consumed};
 }
 
-int32_t RateProcessor::find_best_wsola_delta(int32_t nominal_pos, int32_t ref_pos) const noexcept {
+int32_t RateProcessor::find_best_wsola_delta(int32_t nominal_pos, int32_t ref_pos) noexcept {
     /* Compare candidate [nominal_pos + delta .. +W) against reference [ref_pos .. +W)
-     * using 4x decimated mono normalized cross-correlation. */
+     * using 4x decimated mono signed squared normalized correlation (avoids per-candidate sqrt). */
     if (ref_pos < 0 || ref_pos + kWsolaWindow > in_count_) {
         return 0;
     }
@@ -322,33 +325,49 @@ int32_t RateProcessor::find_best_wsola_delta(int32_t nominal_pos, int32_t ref_po
         return 0;
     }
 
-    double ref_energy = 0.0;
-    for (int32_t i = 0; i < kWsolaWindow; i += kWsolaDecimation) {
-        const size_t ridx = static_cast<size_t>(ref_pos + i) * 2;
-        const double rm = 0.5 * (static_cast<double>(in_buf_[ridx]) + static_cast<double>(in_buf_[ridx + 1]));
+    float ref_energy = 0.0f;
+    for (int32_t j = 0; j < kWsolaDecimWindow; ++j) {
+        const size_t ridx = static_cast<size_t>(ref_pos + j * kWsolaDecimation) * 2;
+        const float rm = 0.5f * (in_buf_[ridx] + in_buf_[ridx + 1]);
+        wsola_ref_mono_[static_cast<size_t>(j)] = rm;
         ref_energy += rm * rm;
     }
-    if (ref_energy < 1e-12) {
+    if (ref_energy <= 1e-12f) {
         return 0;
     }
 
-    int32_t best_delta = 0;
-    double best_score = -2.0;
+    /* Pre-downmix candidate search span to mono once per hop (covers all integer deltas). */
+    const int32_t cand_base = nominal_pos + min_delta;
+    const int32_t cand_span = (max_delta - min_delta) + (kWsolaDecimWindow - 1) * kWsolaDecimation + 1;
+    for (int32_t i = 0; i < cand_span; ++i) {
+        const size_t cidx = static_cast<size_t>(cand_base + i) * 2;
+        wsola_cand_mono_[static_cast<size_t>(i)] = 0.5f * (in_buf_[cidx] + in_buf_[cidx + 1]);
+    }
 
-    for (int32_t d = min_delta; d <= max_delta; d += 2) {
-        const int32_t cand_pos = nominal_pos + d;
-        double dot = 0.0;
-        double cand_energy = 0.0;
-        for (int32_t i = 0; i < kWsolaWindow; i += kWsolaDecimation) {
-            const size_t ridx = static_cast<size_t>(ref_pos + i) * 2;
-            const size_t cidx = static_cast<size_t>(cand_pos + i) * 2;
-            const double rm = 0.5 * (static_cast<double>(in_buf_[ridx]) + static_cast<double>(in_buf_[ridx + 1]));
-            const double cm = 0.5 * (static_cast<double>(in_buf_[cidx]) + static_cast<double>(in_buf_[cidx + 1]));
+    /* ref_energy is constant across all deltas in this hop, so maximizing signed dot^2 / cand_energy
+     * preserves exact ordering of dot / sqrt(ref_energy * cand_energy) with zero sqrt calls. */
+    auto eval_score = [&](int32_t d) noexcept -> float {
+        const float* cand = wsola_cand_mono_.data() + (d - min_delta);
+        float dot = 0.0f;
+        float cand_energy = 0.0f;
+        for (int32_t j = 0; j < kWsolaDecimWindow; ++j) {
+            const float rm = wsola_ref_mono_[static_cast<size_t>(j)];
+            const float cm = cand[j * kWsolaDecimation];
             dot += rm * cm;
             cand_energy += cm * cm;
         }
-        const double denom = std::sqrt(ref_energy * cand_energy) + 1e-12;
-        const double score = dot / denom;
+        if (cand_energy <= 1e-12f) {
+            return 0.0f;
+        }
+        const float sq = (dot * dot) / cand_energy;
+        return (dot >= 0.0f) ? sq : -sq;
+    };
+
+    int32_t best_delta = 0;
+    float best_score = -std::numeric_limits<float>::infinity();
+
+    for (int32_t d = min_delta; d <= max_delta; d += 2) {
+        const float score = eval_score(d);
         if (score > best_score) {
             best_score = score;
             best_delta = d;
@@ -360,19 +379,7 @@ int32_t RateProcessor::find_best_wsola_delta(int32_t nominal_pos, int32_t ref_po
     const int32_t fine_hi = std::min(max_delta, best_delta + 1);
     for (int32_t d = fine_lo; d <= fine_hi; ++d) {
         if (d == best_delta) continue;
-        const int32_t cand_pos = nominal_pos + d;
-        double dot = 0.0;
-        double cand_energy = 0.0;
-        for (int32_t i = 0; i < kWsolaWindow; i += kWsolaDecimation) {
-            const size_t ridx = static_cast<size_t>(ref_pos + i) * 2;
-            const size_t cidx = static_cast<size_t>(cand_pos + i) * 2;
-            const double rm = 0.5 * (static_cast<double>(in_buf_[ridx]) + static_cast<double>(in_buf_[ridx + 1]));
-            const double cm = 0.5 * (static_cast<double>(in_buf_[cidx]) + static_cast<double>(in_buf_[cidx + 1]));
-            dot += rm * cm;
-            cand_energy += cm * cm;
-        }
-        const double denom = std::sqrt(ref_energy * cand_energy) + 1e-12;
-        const double score = dot / denom;
+        const float score = eval_score(d);
         if (score > best_score) {
             best_score = score;
             best_delta = d;
