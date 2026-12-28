@@ -279,7 +279,7 @@ class AppStore(
     private val artistBriefCache = MutableStateFlow<Map<String, ArtistFull>>(emptyMap())
 
     private val initialPlayerBlurredBg: Boolean =
-        if (getPlatform().isMobile && !initialSettings.devNewFullscreenPlayer) true else initialSettings.playerBlurredBg
+        if (getPlatform().isMobile) true else initialSettings.playerBlurredBg
 
     internal val _state = MutableStateFlow(
         AppUiState(
@@ -375,7 +375,7 @@ class AppStore(
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
             fullscreenV2PromoDismissed = initialSettings.fullscreenV2PromoDismissed,
             fullscreenV2Settings = FullscreenV2Settings(
-                stageStyle = if (initialPlayerBlurredBg) FullscreenV2StageStyle.FluidGlass else FullscreenV2StageStyle.Cinematic,
+                stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
                 lyricsFullscreen = initialSettings.fullscreenV2LyricsFullscreen,
                 autoHideHud = initialSettings.fullscreenV2AutoHideHud,
                 hideControlsBackdrop = true,
@@ -1026,7 +1026,7 @@ class AppStore(
             appIcon = st.appIcon.id,
             appIconUserSelected = st.appIconUserSelected,
             newYearThemeEnabled = st.newYearThemeEnabled,
-            playerBlurredBg = if (getPlatform().isMobile && !st.devNewFullscreenPlayer) true else st.playerBlurredBg,
+            playerBlurredBg = if (getPlatform().isMobile) true else st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = if (getPlatform().isMobile) false else st.playerCoverShake,
             playerControlsBelowCover = if (getPlatform().isMobile) false else st.playerControlsBelowCover,

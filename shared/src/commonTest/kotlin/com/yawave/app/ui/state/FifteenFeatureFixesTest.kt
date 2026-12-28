@@ -359,27 +359,28 @@ class FifteenFeatureFixesTest {
     }
 
     @Test
-    fun playerBlurredBgSyncsBidirectionallyWithV2StageStyle() = runTest {
+    fun playerBlurredBgAndV2StageStyleStayIndependent() = runTest {
         val storage = InMemorySettingsStorage(
             PersistedSettings(
                 devNewFullscreenPlayer = true,
                 playerBlurredBg = false,
+                fullscreenV2StageStyle = com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass.storageKey,
             ),
         )
         val api = mockApi { HttpStatusCode.OK to """{"result":{}}""" }
         val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
 
-        // Initial playerBlurredBg = false -> Cinematic stage style
+        // Initial values load independently from persisted settings
         assertFalse(store.state.value.playerBlurredBg)
         assertEquals(
-            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic,
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass,
             store.state.value.fullscreenV2Settings.stageStyle,
         )
         assertEquals(125, store.state.value.fullscreenV2Settings.playerScalePercent)
         assertTrue(store.state.value.fullscreenV2Settings.hideControlsBackdrop)
         assertFalse(store.state.value.fullscreenV2Settings.controlsProgressiveBlur)
 
-        // Enabling playerBlurredBg -> switches V2 stage to FluidGlass
+        // Changing playerBlurredBg does not alter V2 stageStyle
         store.setPlayerBlurredBg(true)
         assertTrue(store.state.value.playerBlurredBg)
         assertEquals(
@@ -387,9 +388,9 @@ class FifteenFeatureFixesTest {
             store.state.value.fullscreenV2Settings.stageStyle,
         )
 
-        // Switching V2 stage back to Cinematic -> disables playerBlurredBg
+        // Switching V2 stageStyle to Cinematic does not alter playerBlurredBg
         store.setFullscreenV2StageStyle(com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic)
-        assertFalse(store.state.value.playerBlurredBg)
+        assertTrue(store.state.value.playerBlurredBg)
         assertEquals(
             com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic,
             store.state.value.fullscreenV2Settings.stageStyle,

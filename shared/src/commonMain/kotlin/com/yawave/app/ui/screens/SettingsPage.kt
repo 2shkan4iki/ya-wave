@@ -1340,13 +1340,52 @@ internal fun AppearanceSettingsContent(
     val isMobilePlatform = remember { getPlatform().isMobile }
     val showDesktopPlayerToggles = !isMobile && !isMobilePlatform
     SettingSectionGroup(title = strings.settingsFullscreenPlayerGroup) {
-        if (showDesktopPlayerToggles || state.devNewFullscreenPlayer) {
+        if (state.devNewFullscreenPlayer) {
+            val fsV2 = state.fullscreenV2Settings
+            val stageOptions = remember(strings) {
+                listOf(strings.fsV2StageFluidGlass, strings.fsV2StageCinematic)
+            }
+            SettingChipRow(
+                title = strings.fsV2StageStyle,
+                options = stageOptions,
+                selectedIndex = fsV2.stageStyle.ordinal,
+                onSelect = { idx ->
+                    FullscreenV2StageStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2StageStyle)
+                },
+            )
+
+            SettingItemRow(
+                title = strings.fsV2LyricsFullscreen,
+                description = strings.fsV2LyricsFullscreenDesc,
+                toggle = true,
+                checked = fsV2.lyricsFullscreen,
+                onClick = { store.setFullscreenV2LyricsFullscreen(!fsV2.lyricsFullscreen) },
+            )
+
+            if (showDesktopPlayerToggles) {
+                SettingItemRow(
+                    title = strings.fsV2AutoHideHud,
+                    description = strings.fsV2AutoHideHudDesc,
+                    toggle = true,
+                    checked = fsV2.autoHideHud,
+                    onClick = { store.setFullscreenV2AutoHideHud(!fsV2.autoHideHud) },
+                )
+            }
+        } else if (showDesktopPlayerToggles) {
             SettingItemRow(
                 title = strings.settingsPlayerBlurredBg,
                 description = strings.settingsPlayerBlurredBgDesc,
                 toggle = true,
                 checked = state.playerBlurredBg,
                 onClick = { store.setPlayerBlurredBg(!state.playerBlurredBg) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsPlayerControlsBelowCover,
+                description = strings.settingsPlayerControlsBelowCoverDesc,
+                toggle = true,
+                checked = state.playerControlsBelowCover,
+                onClick = { store.setPlayerControlsBelowCover(!state.playerControlsBelowCover) },
             )
         }
 
@@ -1381,16 +1420,6 @@ internal fun AppearanceSettingsContent(
             )
         }
 
-        if (showDesktopPlayerToggles) {
-            SettingItemRow(
-                title = strings.settingsPlayerControlsBelowCover,
-                description = strings.settingsPlayerControlsBelowCoverDesc,
-                toggle = true,
-                checked = state.playerControlsBelowCover,
-                onClick = { store.setPlayerControlsBelowCover(!state.playerControlsBelowCover) },
-            )
-        }
-
         SettingItemRow(
             title = strings.settingsMixTransitionAnimation,
             description = strings.settingsMixTransitionAnimationDesc,
@@ -1399,21 +1428,23 @@ internal fun AppearanceSettingsContent(
             onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
         )
 
-        SettingChipRow(
-            title = strings.settingsCoverTransitionStyle,
-            description = strings.settingsCoverTransitionStyleDesc,
-            options = CoverTransitionStyle.entries.map { style ->
-                when (style) {
-                    CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
-                    CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
-                    CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
-                    CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
-                    CoverTransitionStyle.Spin -> strings.coverTransitionSpin
-                }
-            },
-            selectedIndex = CoverTransitionStyle.entries.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
-            onSelect = { idx -> CoverTransitionStyle.entries.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
-        )
+        if (state.devNewFullscreenPlayer) {
+            SettingChipRow(
+                title = strings.settingsCoverTransitionStyle,
+                description = strings.settingsCoverTransitionStyleDesc,
+                options = CoverTransitionStyle.entries.map { style ->
+                    when (style) {
+                        CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
+                        CoverTransitionStyle.DeckPeel -> strings.coverTransitionDeckPeel
+                        CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
+                        CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
+                        CoverTransitionStyle.Spin -> strings.coverTransitionSpin
+                    }
+                },
+                selectedIndex = CoverTransitionStyle.entries.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
+                onSelect = { idx -> CoverTransitionStyle.entries.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
+            )
+        }
 
         SettingItemRow(
             title = strings.settingsPlayerVideoClips,
@@ -2592,37 +2623,6 @@ internal fun DevToolsSettingsContent(
             checked = state.devNewFullscreenPlayer,
             onClick = { store.setDevNewFullscreenPlayer(!state.devNewFullscreenPlayer) },
         )
-
-        if (state.devNewFullscreenPlayer) {
-            val fsV2 = state.fullscreenV2Settings
-            val stageOptions = remember(strings) {
-                listOf(strings.fsV2StageFluidGlass, strings.fsV2StageCinematic)
-            }
-            SettingChipRow(
-                title = strings.fsV2StageStyle,
-                options = stageOptions,
-                selectedIndex = fsV2.stageStyle.ordinal,
-                onSelect = { idx ->
-                    FullscreenV2StageStyle.entries.getOrNull(idx)?.let(store::setFullscreenV2StageStyle)
-                },
-            )
-
-            SettingItemRow(
-                title = strings.fsV2LyricsFullscreen,
-                description = strings.fsV2LyricsFullscreenDesc,
-                toggle = true,
-                checked = fsV2.lyricsFullscreen,
-                onClick = { store.setFullscreenV2LyricsFullscreen(!fsV2.lyricsFullscreen) },
-            )
-
-            SettingItemRow(
-                title = strings.fsV2AutoHideHud,
-                description = strings.fsV2AutoHideHudDesc,
-                toggle = true,
-                checked = fsV2.autoHideHud,
-                onClick = { store.setFullscreenV2AutoHideHud(!fsV2.autoHideHud) },
-            )
-        }
 
         SettingItemRow(
             title = strings.settingsDevToolsReopenOnboarding,

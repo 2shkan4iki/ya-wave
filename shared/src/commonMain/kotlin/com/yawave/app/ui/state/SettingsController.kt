@@ -415,18 +415,8 @@ internal class SettingsController(
     }
 
     fun setPlayerBlurredBg(enabled: Boolean) {
-        val effectiveEnabled = if (getPlatform().isMobile && !store._state.value.devNewFullscreenPlayer) true else enabled
-        val nextStageStyle = if (effectiveEnabled) {
-            FullscreenV2StageStyle.FluidGlass
-        } else {
-            FullscreenV2StageStyle.Cinematic
-        }
-        store._state.update {
-            it.copy(
-                playerBlurredBg = effectiveEnabled,
-                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = nextStageStyle),
-            )
-        }
+        val effectiveEnabled = if (getPlatform().isMobile) true else enabled
+        store._state.update { it.copy(playerBlurredBg = effectiveEnabled) }
         store.persistSettingsNow()
     }
 
@@ -1296,19 +1286,7 @@ internal class SettingsController(
     }
 
     fun setDevNewFullscreenPlayer(enabled: Boolean) {
-        store._state.update {
-            val effectiveBlurred = if (getPlatform().isMobile && !enabled) true else it.playerBlurredBg
-            val nextStage = if (effectiveBlurred) {
-                FullscreenV2StageStyle.FluidGlass
-            } else {
-                FullscreenV2StageStyle.Cinematic
-            }
-            it.copy(
-                devNewFullscreenPlayer = enabled,
-                playerBlurredBg = effectiveBlurred,
-                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = nextStage),
-            )
-        }
+        store._state.update { it.copy(devNewFullscreenPlayer = enabled) }
         store.persistSettingsNow()
     }
 
@@ -1318,13 +1296,7 @@ internal class SettingsController(
     }
 
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
-        val blurred = style == FullscreenV2StageStyle.FluidGlass
-        store._state.update {
-            it.copy(
-                playerBlurredBg = blurred,
-                fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style),
-            )
-        }
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
         store.persistSettingsNow()
     }
 
