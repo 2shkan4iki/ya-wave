@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +43,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -52,8 +51,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.resolveEffectiveCoverPx
 import com.yawave.app.ui.player.depthDissolveIncomingLayer
 import com.yawave.app.ui.player.depthDissolveOutgoingLayer
 import com.yawave.app.ui.theme.LocalLightMode
@@ -62,6 +67,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.round
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1129,10 +1135,14 @@ internal fun MultiTrackCoverFlowStage(
 ) {
     val lightMode = LocalLightMode.current
     val density = LocalDensity.current
+    val platformContext = LocalPlatformContext.current
     val coroutineScope = rememberCoroutineScope()
 
     val scrollOffsetAnim = remember { Animatable(0f) }
+    var dragOffsetState by remember { mutableFloatStateOf(0f) }
+    var useDragOffset by remember { mutableStateOf(false) }
     var anchorIndex by remember { mutableIntStateOf(currentIndex) }
+    var anchorWorldPos by remember { mutableIntStateOf(currentIndex) }
     var isDragging by remember { mutableStateOf(false) }
     var isSettlingCommit by remember { mutableStateOf(false) }
     var pendingCommitTargetIndex by remember { mutableStateOf<Int?>(null) }
@@ -1153,6 +1163,8 @@ internal fun MultiTrackCoverFlowStage(
     val latestOnFocusedTrackChanged by rememberUpdatedState(onFocusedTrackChanged)
     val latestLightMode by rememberUpdatedState(lightMode)
 
+    fun currentVisualOffset(): Float = if (useDragOffset) dragOffsetState else scrollOffsetAnim.value
+
     fun interruptSettleAndRebase(): Float {
         val job = settleJob
         settleJob = null
@@ -1165,17 +1177,20 @@ internal fun MultiTrackCoverFlowStage(
         isSettlingCommit = false
         isWheelScrolling = false
         wheelTargetDelta = 0
+        val currentOffset = currentVisualOffset()
         return if (td != null && ti != null) {
-            val rebased = scrollOffsetAnim.value - td.toFloat()
+            val rebased = currentOffset - td.toFloat()
             anchorIndex = ti
-            coroutineScope.launch { scrollOffsetAnim.snapTo(rebased) }
+            anchorWorldPos += td
+            dragOffsetState = rebased
+            useDragOffset = true
             rebased
         } else {
-            scrollOffsetAnim.value
+            currentOffset
         }
     }
 
-    fun commitToDelta(targetDelta: Int) {
+    fun commitToDelta(targetDelta: Int, startOffset: Float? = null) {
         wheelCommitJob?.cancel()
         wheelCommitJob = null
         settleJob?.cancel()
@@ -1199,6 +1214,13 @@ internal fun MultiTrackCoverFlowStage(
             isSettlingCommit = false
             settleJob = coroutineScope.launch {
                 try {
+                    if (startOffset != null) {
+                        scrollOffsetAnim.snapTo(startOffset)
+                        useDragOffset = false
+                    } else if (useDragOffset) {
+                        scrollOffsetAnim.snapTo(dragOffsetState)
+                        useDragOffset = false
+                    }
                     if (latestLightMode) {
                         scrollOffsetAnim.snapTo(0f)
                     } else {
@@ -1223,6 +1245,13 @@ internal fun MultiTrackCoverFlowStage(
         settleJob = coroutineScope.launch {
             var completed = false
             try {
+                if (startOffset != null) {
+                    scrollOffsetAnim.snapTo(startOffset)
+                    useDragOffset = false
+                } else if (useDragOffset) {
+                    scrollOffsetAnim.snapTo(dragOffsetState)
+                    useDragOffset = false
+                }
                 if (latestLightMode) {
                     scrollOffsetAnim.snapTo(targetDelta.toFloat())
                 } else {
@@ -1235,7 +1264,9 @@ internal fun MultiTrackCoverFlowStage(
             } finally {
                 if (completed) {
                     anchorIndex = targetIdx
+                    anchorWorldPos += targetDelta
                     scrollOffsetAnim.snapTo(0f)
+                    useDragOffset = false
                     pendingCommitTargetIndex = null
                     activeSettleTargetDelta = null
                     activeSettleTargetIndex = null
@@ -1252,6 +1283,7 @@ internal fun MultiTrackCoverFlowStage(
         if (currentIndex == pendingCommitTargetIndex) {
             if (!isSettlingCommit) {
                 anchorIndex = currentIndex
+                useDragOffset = false
                 scrollOffsetAnim.snapTo(0f)
                 pendingCommitTargetIndex = null
                 latestOnFocusedTrackChanged(null)
@@ -1279,6 +1311,8 @@ internal fun MultiTrackCoverFlowStage(
             }
             val visualDelta = rawDelta.coerceIn(-4, 4)
             anchorIndex = currentIndex
+            anchorWorldPos += visualDelta
+            useDragOffset = false
             if (visualDelta != 0) {
                 scrollOffsetAnim.snapTo(-visualDelta.toFloat())
                 scrollOffsetAnim.animateTo(
@@ -1299,14 +1333,42 @@ internal fun MultiTrackCoverFlowStage(
             isSettlingCommit = false
             isWheelScrolling = false
             wheelTargetDelta = 0
+            useDragOffset = false
             anchorIndex = currentIndex
+            anchorWorldPos = currentIndex
             scrollOffsetAnim.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(anchorIndex, queue.size, coverSize, requestPx, repeatAll, isWaveQueue) {
+        if (queue.isEmpty()) return@LaunchedEffect
+        val densityVal = density.density
+        val safeDensity = if (densityVal.isFinite() && densityVal > 0f) densityVal else 1f
+        val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
+        val effectivePx = resolveEffectiveCoverPx(coverSize, densityVal, requestPx)
+        val decodePx = maxOf((coverSize.value * safeDensity * oversample).roundToInt(), requestPx).coerceIn(64, 1000)
+        val imageLoader = SingletonImageLoader.get(platformContext)
+        for (delta in -5..5) {
+            val idx = resolveCoverFlowQueueIndex(
+                queueSize = queue.size,
+                currentIndex = anchorIndex,
+                delta = delta,
+                repeatAll = repeatAll,
+                isWaveQueue = isWaveQueue,
+            ) ?: continue
+            val url = resolveCoverUrl(queue.getOrNull(idx)?.cover, effectivePx) ?: continue
+            val request = ImageRequest.Builder(platformContext)
+                .data(url)
+                .size(decodePx, decodePx)
+                .precision(Precision.INEXACT)
+                .build()
+            imageLoader.enqueue(request)
         }
     }
 
     val focusedPreviewTrack by remember(queue, repeatAll, isWaveQueue) {
         derivedStateOf {
-            val offset = scrollOffsetAnim.value
+            val offset = currentVisualOffset()
             val active = isDragging || isWheelScrolling || isSettlingCommit || abs(offset) > 0.05f
             if (!active) {
                 null
@@ -1339,7 +1401,7 @@ internal fun MultiTrackCoverFlowStage(
     val coverSizePx = with(density) { coverSize.toPx() }
     val stepPx = with(density) { (coverSize * 0.58f).coerceAtLeast(120.dp).toPx() }
     val latestStepPx by rememberUpdatedState(stepPx)
-    val centerSlot by remember { derivedStateOf { round(scrollOffsetAnim.value).toInt() } }
+    val centerSlot by remember { derivedStateOf { round(currentVisualOffset()).toInt() } }
 
     val stageSizeModifier = if (compact) {
         Modifier.size(coverSize)
@@ -1363,7 +1425,6 @@ internal fun MultiTrackCoverFlowStage(
                     var dragStarted = false
                     var dragCommitted = false
                     var rawOffset = 0f
-                    var lastVisualOffset = 0f
 
                     try {
                         while (true) {
@@ -1381,8 +1442,10 @@ internal fun MultiTrackCoverFlowStage(
                                     dragStarted = true
                                     wheelCommitJob?.cancel()
                                     wheelCommitJob = null
-                                    rawOffset = interruptSettleAndRebase()
-                                    lastVisualOffset = rawOffset
+                                    val startOffset = interruptSettleAndRebase()
+                                    dragOffsetState = startOffset
+                                    useDragOffset = true
+                                    rawOffset = startOffset
                                     isDragging = true
                                     velocityTracker.resetTracking()
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
@@ -1407,12 +1470,12 @@ internal fun MultiTrackCoverFlowStage(
                                     rawOffset > maxD -> maxD + ((rawOffset - maxD) * 0.22f).coerceAtMost(0.32f)
                                     else -> rawOffset
                                 }
-                                lastVisualOffset = visualOffset
-                                coroutineScope.launch { scrollOffsetAnim.snapTo(visualOffset) }
+                                dragOffsetState = visualOffset
                             }
                         }
 
                         if (dragStarted) {
+                            val releaseOffset = dragOffsetState
                             isDragging = false
                             val velocityX = velocityTracker.calculateVelocity().x
                             val velocityTracksPerSec = -velocityX / latestStepPx
@@ -1424,18 +1487,19 @@ internal fun MultiTrackCoverFlowStage(
                                 trailerMode = latestTrailerMode,
                             )
                             val commitDelta = computeCoverFlowCommitDelta(
-                                currentOffset = lastVisualOffset,
+                                currentOffset = releaseOffset,
                                 velocityTracksPerSec = velocityTracksPerSec,
                                 minDelta = minD,
                                 maxDelta = maxD,
                             )
                             dragCommitted = true
-                            commitToDelta(commitDelta)
+                            commitToDelta(commitDelta, startOffset = releaseOffset)
                         }
                     } finally {
                         if (dragStarted && !dragCommitted) {
+                            val cancelOffset = dragOffsetState
                             isDragging = false
-                            commitToDelta(0)
+                            commitToDelta(0, startOffset = cancelOffset)
                         } else if (isDragging) {
                             isDragging = false
                         }
@@ -1472,6 +1536,10 @@ internal fun MultiTrackCoverFlowStage(
                             isWheelScrolling = true
                             wheelCommitJob?.cancel()
                             wheelCommitJob = coroutineScope.launch {
+                                if (useDragOffset) {
+                                    scrollOffsetAnim.snapTo(dragOffsetState)
+                                    useDragOffset = false
+                                }
                                 if (latestLightMode) {
                                     scrollOffsetAnim.snapTo(nextTarget.toFloat())
                                 } else {
@@ -1498,18 +1566,13 @@ internal fun MultiTrackCoverFlowStage(
                 isWaveQueue = isWaveQueue,
             ) ?: continue
             val slotTrack = queue.getOrNull(trackIdx) ?: continue
+            val worldSlot = anchorWorldPos + slot
 
-            key(slot) {
-                val cardZIndex by remember(slot, compact) {
+            key(worldSlot) {
+                val cardZIndex by remember(worldSlot) {
                     derivedStateOf {
-                        evaluateCoverFlowSlot(slot.toFloat() - scrollOffsetAnim.value, compact = compact).zIndex
-                    }
-                }
-                val isSideClickable by remember(slot, compact, interactive) {
-                    derivedStateOf {
-                        if (compact || !interactive || isDragging) return@derivedStateOf false
-                        val offset = slot.toFloat() - scrollOffsetAnim.value
-                        abs(offset) >= 0.45f && evaluateCoverFlowSlot(offset, compact = false).alpha > 0.15f
+                        val offset = (worldSlot - anchorWorldPos).toFloat() - currentVisualOffset()
+                        10f - round(abs(offset)).toFloat()
                     }
                 }
                 val interactionSource = remember { MutableInteractionSource() }
@@ -1519,7 +1582,7 @@ internal fun MultiTrackCoverFlowStage(
                         .zIndex(cardZIndex)
                         .size(coverSize)
                         .graphicsLayer {
-                            val offset = slot.toFloat() - scrollOffsetAnim.value
+                            val offset = (worldSlot - anchorWorldPos).toFloat() - currentVisualOffset()
                             val card = evaluateCoverFlowSlot(offset, compact = compact)
                             val centerWeight = (1f - abs(offset).coerceIn(0f, 1f))
                             val beatScale = 1f + (baseScaleProvider() - 1f) * centerWeight
@@ -1532,32 +1595,23 @@ internal fun MultiTrackCoverFlowStage(
                             cameraDistance = 11f * this.density
                             this.shape = shape
                             clip = true
-                            if (shadowPx > 0f && card.alpha > 0.05f) {
-                                this.shadowElevation = shadowPx * card.scale
+                            this.shadowElevation = if (shadowPx > 0f) shadowPx * card.scale * card.alpha else 0f
+                        }
+                        .clickable(
+                            enabled = !compact && interactive,
+                            interactionSource = interactionSource,
+                            indication = null,
+                        ) {
+                            val slotNow = worldSlot - anchorWorldPos
+                            val off = slotNow.toFloat() - currentVisualOffset()
+                            if (!isDragging && abs(off) >= 0.45f) {
+                                commitToDelta(slotNow)
                             }
                         }
-                        .then(
-                            if (isSideClickable) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null,
-                                    ) {
-                                        if (!isDragging) {
-                                            commitToDelta(slot)
-                                        }
-                                    }
-                            } else {
-                                Modifier
-                            },
-                        )
                         .drawWithContent {
                             drawContent()
-                            val card = evaluateCoverFlowSlot(
-                                slot.toFloat() - scrollOffsetAnim.value,
-                                compact = compact,
-                            )
+                            val offset = (worldSlot - anchorWorldPos).toFloat() - currentVisualOffset()
+                            val card = evaluateCoverFlowSlot(offset, compact = compact)
                             if (card.alpha > 0.005f && card.scrimAlpha > 0.002f) {
                                 drawRect(Color.Black.copy(alpha = card.scrimAlpha))
                             }
