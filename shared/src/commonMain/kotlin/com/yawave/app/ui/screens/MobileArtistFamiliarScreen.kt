@@ -103,7 +103,7 @@ fun MobileArtistFamiliarScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        item(key = "familiar_header_tabs") {
+        item(key = "familiar_header_tabs", contentType = "header_tabs") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (resolvedArtistName.isNotBlank()) {
                     Text(
@@ -138,7 +138,7 @@ fun MobileArtistFamiliarScreen(
 
         when {
             fam.loading && !hasAnyContent -> {
-                item(key = "familiar_loading") {
+                item(key = "familiar_loading", contentType = "loading") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -151,7 +151,7 @@ fun MobileArtistFamiliarScreen(
             }
 
             fam.error != null && !hasAnyContent -> {
-                item(key = "familiar_error") {
+                item(key = "familiar_error", contentType = "error") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -171,7 +171,7 @@ fun MobileArtistFamiliarScreen(
 
             selectedTab == 0 -> {
                 if (visibleCollectionTracks.isEmpty() && fam.collectionAlbums.isEmpty()) {
-                    item(key = "familiar_collection_empty") {
+                    item(key = "familiar_collection_empty", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -189,7 +189,7 @@ fun MobileArtistFamiliarScreen(
                     }
                 } else {
                     if (visibleCollectionTracks.isNotEmpty()) {
-                        item(key = "header_collection_tracks") {
+                        item(key = "header_collection_tracks", contentType = "section_header") {
                             Text(
                                 text = strings.tracksTitle,
                                 fontFamily = typo.headlineFontFamily,
@@ -204,6 +204,7 @@ fun MobileArtistFamiliarScreen(
                         itemsIndexed(
                             items = visibleCollectionTracks,
                             key = { idx, t -> "col_track_${t.id}_$idx" },
+                            contentType = { _, _ -> "track_row" },
                         ) { idx, track ->
                             TrackRow(
                                 track = track,
@@ -232,11 +233,11 @@ fun MobileArtistFamiliarScreen(
 
                     if (fam.collectionAlbums.isNotEmpty()) {
                         if (visibleCollectionTracks.isNotEmpty()) {
-                            item(key = "spacer_collection_albums") {
+                            item(key = "spacer_collection_albums", contentType = "spacer") {
                                 Spacer(Modifier.height(16.dp))
                             }
                         }
-                        item(key = "header_collection_albums") {
+                        item(key = "header_collection_albums", contentType = "section_header") {
                             Text(
                                 text = strings.albumsTitle,
                                 fontFamily = typo.headlineFontFamily,
@@ -251,6 +252,7 @@ fun MobileArtistFamiliarScreen(
                         items(
                             items = fam.collectionAlbums,
                             key = { "col_album_${it.id}" },
+                            contentType = { "album_row" },
                         ) { album ->
                             FamiliarAlbumRow(
                                 album = album,
@@ -263,7 +265,7 @@ fun MobileArtistFamiliarScreen(
 
             else -> {
                 if (visibleWaveTracks.isEmpty()) {
-                    item(key = "familiar_wave_empty") {
+                    item(key = "familiar_wave_empty", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -283,6 +285,7 @@ fun MobileArtistFamiliarScreen(
                     itemsIndexed(
                         items = visibleWaveTracks,
                         key = { idx, t -> "wave_track_${t.id}_$idx" },
+                        contentType = { _, _ -> "track_row" },
                     ) { idx, track ->
                         TrackRow(
                             track = track,

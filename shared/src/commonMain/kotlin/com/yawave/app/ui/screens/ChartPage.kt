@@ -113,7 +113,7 @@ fun ChartPage(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (narrow) {
-                item(key = "chart_listen_cta") {
+                item(key = "chart_listen_cta", contentType = "chart_cta") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -133,25 +133,25 @@ fun ChartPage(
             }
 
             if (chart.loading) {
-                item {
+                item(contentType = "loading") {
                     Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                         YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                     }
                 }
             } else if (chart.error != null && chart.tracks.isEmpty()) {
-                item {
+                item(contentType = "error") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(text = chart.error, color = colors.messageColorErrorTextEnabled)
                     }
                 }
             } else if (chart.tracks.isEmpty()) {
-                item {
+                item(contentType = "empty") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(text = strings.chartEmpty, color = colors.controlsColorPrimaryTextEnabled)
                     }
                 }
             } else {
-                itemsIndexed(visibleEntries, key = { idx, ct -> "${ct.track.id}_$idx" }) { idx, ct ->
+                itemsIndexed(visibleEntries, key = { idx, ct -> "${ct.track.id}_$idx" }, contentType = { _, _ -> "chart_row" }) { idx, ct ->
                     ChartRow(
                         chartTrack = ct,
                         isCurrent = state.player.currentTrack?.id == ct.track.id,

@@ -666,8 +666,10 @@ fun WavePage(
     val clipsApi = remember(store.api) { ClipsApi(store.api.client) }
     var resolvedClipUrl by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf<String?>(null) }
     var nativeClipReady by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf(false) }
+    var jvmClipFrameReady by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf(false) }
     LaunchedEffect(currentTrack?.id, state.waveVideoClips, offlineWave) {
         nativeClipReady = false
+        jvmClipFrameReady = false
         if (offlineWave || !state.waveVideoClips || currentTrack == null) {
             resolvedClipUrl = null
         } else {
@@ -675,10 +677,7 @@ fun WavePage(
         }
     }
     val activeClipUrl = if (state.waveVideoClips && !offlineWave) resolvedClipUrl else null
-    val clipFrame = rememberWaveClipFrame(
-        videoUrl = activeClipUrl,
-        playing = state.player.isPlaying && !state.player.fullscreenOpen,
-    )
+    val clipPlaying = state.player.isPlaying && !state.player.fullscreenOpen
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     var resolvedArtistCutouts by remember(currentTrack?.id) {
@@ -743,7 +742,7 @@ fun WavePage(
         resolveWaveArtistCutoutUrls(nextTrack, cached)
     }
     val lightMode = state.effectiveLightMode || LocalLightMode.current
-    val hasClipMedia = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
+    val hasClipMedia = !lightMode && state.waveVideoClips && (jvmClipFrameReady || nativeClipReady)
     val clipVisibleAlpha by animateFloatAsState(
         targetValue = if (hasClipMedia && state.player.isPlaying) 1f else 0f,
         animationSpec = if (lightMode) {
@@ -860,7 +859,9 @@ fun WavePage(
                     accentRgb = state.activeWaveColor,
                     isPlaying = isPlayingWave,
                     likePulseCount = likePulseCount,
-                    clipFrame = clipFrame,
+                    jvmClipFrameReady = jvmClipFrameReady,
+                    onJvmClipFrameReadyChanged = { jvmClipFrameReady = it },
+                    clipPlaying = clipPlaying,
                     clipVideoUrl = activeClipUrl,
                     nativeClipReady = nativeClipReady,
                     onNativeClipReadyChanged = { nativeClipReady = it },
@@ -1591,7 +1592,9 @@ fun WavePage(
                 accentRgb = state.activeWaveColor,
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
-                clipFrame = clipFrame,
+                jvmClipFrameReady = jvmClipFrameReady,
+                onJvmClipFrameReadyChanged = { jvmClipFrameReady = it },
+                clipPlaying = clipPlaying,
                 clipVideoUrl = activeClipUrl,
                 nativeClipReady = nativeClipReady,
                 onNativeClipReadyChanged = { nativeClipReady = it },
@@ -3622,12 +3625,98 @@ private fun WaveArtistSilhouettesLayer(
 }
 
 @Composable
+private fun WaveBackgroundClipLayer(
+    videoUrl: String?,
+    playing: Boolean,
+    clipVisibleAlpha: Float,
+    stageStartDp: Dp,
+    stageStartFraction: Float,
+    fadeWidthDp: Dp,
+    baseBg: Color,
+    mobileTopFadeHeight: Dp,
+    mobileBottomFadeHeight: Dp,
+    topScrimBrush: Brush,
+    bottomScrimBrush: Brush,
+    onHasFrameChanged: (Boolean) -> Unit,
+) {
+    val clipFrame = rememberWaveClipFrame(
+        videoUrl = videoUrl,
+        playing = playing,
+    )
+    val latestOnHasFrameChanged by rememberUpdatedState(onHasFrameChanged)
+    val hasFrame = clipFrame != null
+    LaunchedEffect(hasFrame) {
+        latestOnHasFrameChanged(hasFrame)
+    }
+    DisposableEffect(videoUrl) {
+        onDispose { latestOnHasFrameChanged(false) }
+    }
+
+    if (clipFrame != null && clipVisibleAlpha > 0.005f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = stageStartDp)
+                .graphicsLayer { alpha = clipVisibleAlpha },
+        ) {
+            Image(
+                bitmap = clipFrame,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (mobileTopFadeHeight > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(mobileTopFadeHeight)
+                        .background(topScrimBrush),
+                )
+            }
+            if (mobileBottomFadeHeight > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(mobileBottomFadeHeight)
+                        .background(bottomScrimBrush),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.38f)),
+            )
+            if (stageStartFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .width(fadeWidthDp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.horizontalGradient(
+                                0.00f to baseBg,
+                                0.16f to baseBg.copy(alpha = 0.95f),
+                                0.38f to baseBg.copy(alpha = 0.74f),
+                                0.66f to baseBg.copy(alpha = 0.40f),
+                                1.00f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WaveBackgroundLayers(
     state: AppUiState,
     accentRgb: ApiRgbColor?,
     isPlaying: Boolean,
     likePulseCount: Int,
-    clipFrame: ImageBitmap?,
+    jvmClipFrameReady: Boolean,
+    onJvmClipFrameReadyChanged: (Boolean) -> Unit,
+    clipPlaying: Boolean,
     clipVideoUrl: String? = null,
     nativeClipReady: Boolean = false,
     onNativeClipReadyChanged: (Boolean) -> Unit = {},
@@ -3660,7 +3749,7 @@ private fun WaveBackgroundLayers(
             state.activeModal == null &&
             !state.trailerSheet.open &&
             !LocalSplashVisible.current
-        val hasClipMedia = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
+        val hasClipMedia = !lightMode && state.waveVideoClips && (jvmClipFrameReady || nativeClipReady)
         val showCover = state.waveTrackCover && coverUrl != null
         val showMediaBeatAura = !lightMode && state.waveAuraPulse && (hasClipMedia || showCover)
         val beatLevelState = rememberBeatLevelState(
@@ -3849,47 +3938,26 @@ private fun WaveBackgroundLayers(
             }
         }
 
-        // 2. JVM video clip overlay fading smoothly over the underlay
-        if (!lightMode && state.waveVideoClips && clipFrame != null && clipVisibleAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = stageStartDp)
-                    .graphicsLayer { alpha = clipVisibleAlpha },
-            ) {
-                Image(
-                    bitmap = clipFrame,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MobileMediaEdgeBlurAndScrim(blurMedia = false) { }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.38f)),
-                )
-                if (stageStartFraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .width(fadeWidthDp)
-                            .fillMaxHeight()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.00f to baseBg,
-                                    0.16f to baseBg.copy(alpha = 0.95f),
-                                    0.38f to baseBg.copy(alpha = 0.74f),
-                                    0.66f to baseBg.copy(alpha = 0.40f),
-                                    1.00f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                }
-            }
+        // 2. JVM video clip overlay fading smoothly over the underlay (isolated so 24 FPS ticks don't recompose WavePage)
+        if (!lightMode && state.waveVideoClips && !clipVideoUrl.isNullOrBlank()) {
+            WaveBackgroundClipLayer(
+                videoUrl = clipVideoUrl,
+                playing = clipPlaying,
+                clipVisibleAlpha = clipVisibleAlpha,
+                stageStartDp = stageStartDp,
+                stageStartFraction = stageStartFraction,
+                fadeWidthDp = fadeWidthDp,
+                baseBg = baseBg,
+                mobileTopFadeHeight = mobileTopFadeHeight,
+                mobileBottomFadeHeight = mobileBottomFadeHeight,
+                topScrimBrush = topScrimBrush,
+                bottomScrimBrush = bottomScrimBrush,
+                onHasFrameChanged = onJvmClipFrameReadyChanged,
+            )
         }
 
         // 3. Native video clip overlay (kept mounted so player stays warm across pause/resume)
-        if (!lightMode && state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
+        if (!lightMode && state.waveVideoClips && !jvmClipFrameReady && !clipVideoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

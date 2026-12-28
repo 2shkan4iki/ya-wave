@@ -34,13 +34,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,13 +79,24 @@ import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
-data class TrackMenuCallbacks(
-    val likedTrackIds: Set<String>,
+@Immutable
+data class TrackMenuDynamicState(
+    val likedTrackIds: Set<String> = emptySet(),
     val dislikedTrackIds: Set<String> = emptySet(),
     val downloadedTrackIds: Set<String> = emptySet(),
     val downloadingTrackIds: Set<String> = emptySet(),
     val currentTrackId: String? = null,
     val ownPlaylists: List<Playlist> = emptyList(),
+)
+
+@Immutable
+class TrackMenuCallbacks(
+    likedTrackIds: Set<String> = emptySet(),
+    dislikedTrackIds: Set<String> = emptySet(),
+    downloadedTrackIds: Set<String> = emptySet(),
+    downloadingTrackIds: Set<String> = emptySet(),
+    currentTrackId: String? = null,
+    ownPlaylists: List<Playlist> = emptyList(),
     val onToggleLike: (Track) -> Unit,
     val onToggleDislike: (Track) -> Unit = {},
     val onStartTrackWave: (Track) -> Unit = {},
@@ -103,9 +117,31 @@ data class TrackMenuCallbacks(
     val onReplaceTrackAudio: (Track) -> Unit = {},
     val onRemoveLocalAudio: (Track) -> Unit = {},
     val onTrackTitleClick: (Track) -> Unit = {},
-)
+    val dynamicState: State<TrackMenuDynamicState>? = null,
+) {
+    private val _likedTrackIds: Set<String> = likedTrackIds
+    private val _dislikedTrackIds: Set<String> = dislikedTrackIds
+    private val _downloadedTrackIds: Set<String> = downloadedTrackIds
+    private val _downloadingTrackIds: Set<String> = downloadingTrackIds
+    private val _currentTrackId: String? = currentTrackId
+    private val _ownPlaylists: List<Playlist> = ownPlaylists
+
+    val likedTrackIds: Set<String>
+        get() = dynamicState?.value?.likedTrackIds ?: _likedTrackIds
+    val dislikedTrackIds: Set<String>
+        get() = dynamicState?.value?.dislikedTrackIds ?: _dislikedTrackIds
+    val downloadedTrackIds: Set<String>
+        get() = dynamicState?.value?.downloadedTrackIds ?: _downloadedTrackIds
+    val downloadingTrackIds: Set<String>
+        get() = dynamicState?.value?.downloadingTrackIds ?: _downloadingTrackIds
+    val currentTrackId: String?
+        get() = dynamicState?.value?.currentTrackId ?: _currentTrackId
+    val ownPlaylists: List<Playlist>
+        get() = dynamicState?.value?.ownPlaylists ?: _ownPlaylists
+}
 
 val LocalTrackMenuCallbacks = compositionLocalOf<TrackMenuCallbacks?> { null }
+val LocalTrackMenuState = staticCompositionLocalOf<State<TrackMenuDynamicState>?> { null }
 
 /**
  * Track context dropdown menu in the style of the original Yandex Music / yamusic-rs.

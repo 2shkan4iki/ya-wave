@@ -138,7 +138,7 @@ fun MobileArtistTracksContent(
         ),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        item(key = "artist_tracks_actions") {
+        item(key = "artist_tracks_actions", contentType = "actions") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -264,7 +264,7 @@ fun MobileArtistTracksContent(
 
         when {
             page.loading && page.tracks.isEmpty() -> {
-                item(key = "artist_tracks_loading") {
+                item(key = "artist_tracks_loading", contentType = "loading") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -277,7 +277,7 @@ fun MobileArtistTracksContent(
             }
 
             page.error != null && page.tracks.isEmpty() -> {
-                item(key = "artist_tracks_error") {
+                item(key = "artist_tracks_error", contentType = "error") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -296,7 +296,7 @@ fun MobileArtistTracksContent(
             }
 
             displayTracks.isEmpty() -> {
-                item(key = "artist_tracks_empty") {
+                item(key = "artist_tracks_empty", contentType = "empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -318,6 +318,7 @@ fun MobileArtistTracksContent(
                 itemsIndexed(
                     items = displayTracks,
                     key = { idx, t -> "${t.id}_$idx" },
+                    contentType = { _, _ -> "track_row" },
                 ) { idx, track ->
                     TrackRow(
                         track = track,

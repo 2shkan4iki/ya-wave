@@ -98,7 +98,7 @@ fun MobileDislikesContent(
         ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item(key = "dislikes_tabs") {
+        item(key = "dislikes_tabs", contentType = "tabs") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -122,7 +122,7 @@ fun MobileDislikesContent(
 
         when {
             page.loading && page.tracks.isEmpty() && page.dislikedArtists.isEmpty() -> {
-                item(key = "dislikes_loading") {
+                item(key = "dislikes_loading", contentType = "loading") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -134,7 +134,7 @@ fun MobileDislikesContent(
                 }
             }
             page.error != null && page.tracks.isEmpty() && page.dislikedArtists.isEmpty() -> {
-                item(key = "dislikes_error") {
+                item(key = "dislikes_error", contentType = "error") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -153,7 +153,7 @@ fun MobileDislikesContent(
             }
             selectedTab == 0 -> {
                 if (page.tracks.isEmpty()) {
-                    item(key = "dislikes_tracks_empty") {
+                    item(key = "dislikes_tracks_empty", contentType = "empty") {
                         DislikesEmptyState(
                             text = strings.emptyHere,
                             bottomOverlay = 0.dp,
@@ -161,7 +161,7 @@ fun MobileDislikesContent(
                         )
                     }
                 } else if (filteredTracks.isEmpty()) {
-                    item(key = "dislikes_tracks_not_found") {
+                    item(key = "dislikes_tracks_not_found", contentType = "empty") {
                         DislikesEmptyState(
                             text = strings.searchNothingFound,
                             bottomOverlay = 0.dp,
@@ -172,6 +172,7 @@ fun MobileDislikesContent(
                     itemsIndexed(
                         items = filteredTracks,
                         key = { idx, track -> "${track.id}_$idx" },
+                        contentType = { _, _ -> "track_row" },
                     ) { idx, track ->
                         Row(
                             modifier = Modifier
@@ -215,7 +216,7 @@ fun MobileDislikesContent(
             }
             else -> {
                 if (page.dislikedArtists.isEmpty()) {
-                    item(key = "dislikes_artists_empty") {
+                    item(key = "dislikes_artists_empty", contentType = "empty") {
                         DislikesEmptyState(
                             text = strings.emptyHere,
                             bottomOverlay = 0.dp,
@@ -226,6 +227,7 @@ fun MobileDislikesContent(
                     items(
                         items = page.dislikedArtists,
                         key = { artist -> artist.id },
+                        contentType = { "artist_row" },
                     ) { artist ->
                         Row(
                             modifier = Modifier

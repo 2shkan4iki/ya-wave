@@ -1406,7 +1406,7 @@ internal fun MobileFullscreenPlayerView(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        items(displayTrackArtists, key = { it.id }) { artist ->
+                                        items(displayTrackArtists, key = { it.id }, contentType = { "artist_card" }) { artist ->
                                             ObserveSloplessArtist(artist.id)
                                             val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
                                             MobilePlayerArtistCard(

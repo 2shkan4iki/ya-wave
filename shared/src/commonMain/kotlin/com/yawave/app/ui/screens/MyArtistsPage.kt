@@ -142,7 +142,7 @@ fun MyArtistsPage(
                     ),
                 ) {
                     if (split.topFive.isNotEmpty()) {
-                        item(key = "mobile_top_header") {
+                        item(key = "mobile_top_header", contentType = "section_header") {
                             Text(
                                 text = strings.yourMonthTop,
                                 fontFamily = typo.headlineFontFamily,
@@ -155,12 +155,12 @@ fun MyArtistsPage(
                             )
                             Spacer(Modifier.height(14.dp))
                         }
-                        item(key = "mobile_top_row") {
+                        item(key = "mobile_top_row", contentType = "top_artists_row") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }) { idx ->
+                                items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }, contentType = { "top_artist_tile" }) { idx ->
                                     val top = split.topFive[idx]
                                     ObserveSloplessArtist(top.artist.id)
                                     val rank = if (top.position > 0) top.position else idx + 1
@@ -239,7 +239,7 @@ fun MyArtistsPage(
                     }
 
                     if (split.remaining.isNotEmpty()) {
-                        item(key = "mobile_liked_header") {
+                        item(key = "mobile_liked_header", contentType = "section_header") {
                             Text(
                                 text = strings.youLiked,
                                 fontFamily = typo.headlineFontFamily,
@@ -252,7 +252,7 @@ fun MyArtistsPage(
                             )
                             Spacer(Modifier.height(10.dp))
                         }
-                        items(split.remaining, key = { "mobile_liked_${it.id}" }) { artist ->
+                        items(split.remaining, key = { "mobile_liked_${it.id}" }, contentType = { "artist_row" }) { artist ->
                             ObserveSloplessArtist(artist.id)
                             Row(
                                 modifier = Modifier
@@ -291,7 +291,7 @@ fun MyArtistsPage(
                     }
 
                     if (page.loading && page.artists.isEmpty()) {
-                        item(key = "mobile_liked_loading") {
+                        item(key = "mobile_liked_loading", contentType = "loading") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -337,7 +337,7 @@ fun MyArtistsPage(
                 verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
             ) {
                 if (visibleTopArtists.isNotEmpty()) {
-                    items(visibleTopArtists.size, key = { "top_${visibleTopArtists[it].artist.id}_$it" }) { idx ->
+                    items(visibleTopArtists.size, key = { "top_${visibleTopArtists[it].artist.id}_$it" }, contentType = { "top_artist_card" }) { idx ->
                         val top = visibleTopArtists[idx]
                         val rank = if (top.position > 0) top.position else idx + 1
                         val isTopOne = idx == 0 || rank == 1
@@ -352,7 +352,7 @@ fun MyArtistsPage(
                     }
                 }
                 val topIds = visibleTopArtists.mapTo(mutableSetOf()) { it.artist.id }
-                items(visibleLikedArtists.filterNot { it.id in topIds }, key = { it.id }) { artist ->
+                items(visibleLikedArtists.filterNot { it.id in topIds }, key = { it.id }, contentType = { "artist_card" }) { artist ->
                     ObserveSloplessArtist(artist.id)
                     CardTile(
                         title = artist.name,

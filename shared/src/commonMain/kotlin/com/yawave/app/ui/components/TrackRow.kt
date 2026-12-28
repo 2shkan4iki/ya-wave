@@ -95,6 +95,8 @@ fun TrackRow(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val menuCallbacks = LocalTrackMenuCallbacks.current
+    val menuDynamicState = LocalTrackMenuState.current ?: menuCallbacks?.dynamicState
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || getPlatform().isMobile
     val interaction = remember { MutableInteractionSource() }
     val interactionHovered by interaction.collectIsHoveredAsState()
@@ -275,7 +277,7 @@ fun TrackRow(
             TrackTitleVersionRow(
                 spacing = 6.dp,
                 title = {
-                    val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
+                    val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: menuCallbacks?.onTrackTitleClick)
                     val titleInteraction = remember { MutableInteractionSource() }
                     val titleHovered by titleInteraction.collectIsHoveredAsState()
 
@@ -366,9 +368,24 @@ fun TrackRow(
             }
         }
 
-        val offlineCallbacks = LocalTrackMenuCallbacks.current
-        val isTrackDownloading = track.id in (offlineCallbacks?.downloadingTrackIds ?: emptySet())
-        val isTrackDownloaded = track.id in (offlineCallbacks?.downloadedTrackIds ?: emptySet())
+        val isTrackDownloading by remember(track.id, menuDynamicState, menuCallbacks) {
+            derivedStateOf {
+                if (menuDynamicState != null) {
+                    track.id in menuDynamicState.value.downloadingTrackIds
+                } else {
+                    track.id in (menuCallbacks?.downloadingTrackIds ?: emptySet())
+                }
+            }
+        }
+        val isTrackDownloaded by remember(track.id, menuDynamicState, menuCallbacks) {
+            derivedStateOf {
+                if (menuDynamicState != null) {
+                    track.id in menuDynamicState.value.downloadedTrackIds
+                } else {
+                    track.id in (menuCallbacks?.downloadedTrackIds ?: emptySet())
+                }
+            }
+        }
 
         if (isTrackDownloading) {
             Box(
@@ -444,7 +461,6 @@ fun TrackRow(
             val showDurationText by remember { derivedStateOf { durationAlphaState.value > 0.01f } }
 
             if (track.durationMs > 0L || onMore != null) {
-                val menuCallbacks = LocalTrackMenuCallbacks.current
                 Box(
                     modifier = Modifier.width(44.dp),
                     contentAlignment = Alignment.Center,
@@ -490,7 +506,6 @@ fun TrackRow(
                 }
             }
         } else if (onMore != null) {
-            val menuCallbacks = LocalTrackMenuCallbacks.current
             Box {
                 YaIconButton(
                     icon = YaIconId.MoreSmall,

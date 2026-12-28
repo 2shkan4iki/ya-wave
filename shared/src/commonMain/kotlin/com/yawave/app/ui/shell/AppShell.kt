@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,8 +100,10 @@ import com.yawave.app.ui.components.AppUpdateBannerOverlay
 import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.LocalTrackMenuState
 import com.yawave.app.ui.components.TextInputFocusTracker
 import com.yawave.app.ui.components.TrackMenuCallbacks
+import com.yawave.app.ui.components.TrackMenuDynamicState
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
@@ -280,25 +283,31 @@ fun AppShell(
             }
         }
     }
+    val nextTrackMenuDynamicState = TrackMenuDynamicState(
+        likedTrackIds = state.likedTrackIds,
+        dislikedTrackIds = state.dislikedTrackIds,
+        downloadedTrackIds = state.downloadedTrackIds,
+        downloadingTrackIds = state.downloadingTrackIds,
+        currentTrackId = state.player.currentTrack?.id,
+        ownPlaylists = ownPlaylists,
+    )
+    val trackMenuDynamicStateHolder = remember { mutableStateOf(nextTrackMenuDynamicState) }
+    SideEffect {
+        if (trackMenuDynamicStateHolder.value != nextTrackMenuDynamicState) {
+            trackMenuDynamicStateHolder.value = nextTrackMenuDynamicState
+        }
+    }
     val trackMenuCallbacks = remember(
-        state.likedTrackIds,
-        state.dislikedTrackIds,
-        state.downloadedTrackIds,
-        state.downloadingTrackIds,
-        state.player.currentTrack?.id,
-        ownPlaylists,
         store,
         platformShare,
         useSystemShare,
         shareTrackAction,
+        clipboard,
+        strings.linkCopied,
+        strings.htmlCodeCopied,
+        trackMenuDynamicStateHolder,
     ) {
         TrackMenuCallbacks(
-            likedTrackIds = state.likedTrackIds,
-            dislikedTrackIds = state.dislikedTrackIds,
-            downloadedTrackIds = state.downloadedTrackIds,
-            downloadingTrackIds = state.downloadingTrackIds,
-            currentTrackId = state.player.currentTrack?.id,
-            ownPlaylists = ownPlaylists,
             onToggleLike = store::toggleLike,
             onToggleDislike = store::toggleDislike,
             onStartTrackWave = store::startTrackWave,
@@ -330,6 +339,7 @@ fun AppShell(
             onReplaceTrackAudio = { track -> store.replaceTrackAudio(track) },
             onRemoveLocalAudio = { track -> store.removeLocalTrackAudio(track) },
             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
+            dynamicState = trackMenuDynamicStateHolder,
         )
     }
 
@@ -348,6 +358,7 @@ fun AppShell(
     CompositionLocalProvider(
         LocalTextInputFocusTracker provides textInputFocusTracker,
         LocalTrackMenuCallbacks provides trackMenuCallbacks,
+        LocalTrackMenuState provides trackMenuDynamicStateHolder,
         LocalArtistCoverLoader provides artistCoverLoader,
         LocalProgressiveBlurDisabled provides state.devDisableProgressiveBlur,
     ) {

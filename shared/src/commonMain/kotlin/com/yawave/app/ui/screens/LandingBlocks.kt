@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -96,7 +98,7 @@ internal fun SpecialBannerBlock(
     val titleColor = Color.White
     val buttonInteraction = remember { MutableInteractionSource() }
     val buttonHovered by buttonInteraction.collectIsHoveredAsState()
-    val buttonBg by animateColorAsState(
+    val buttonBgState = animateColorAsState(
         targetValue = if (buttonHovered) {
             colors.controlsColorPrimaryDefaultHovered
         } else {
@@ -151,7 +153,7 @@ internal fun SpecialBannerBlock(
                     modifier = Modifier
                         .height(40.dp)
                         .clip(RoundedCornerShape(100.dp))
-                        .background(buttonBg)
+                        .drawBehind { drawRect(buttonBgState.value) }
                         .hoverable(buttonInteraction, enabled = !bannerTarget.isNullOrBlank())
                         .then(if (!bannerTarget.isNullOrBlank()) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                         .clickable(
@@ -409,11 +411,12 @@ internal fun WavePillCard(
     val coverUrl = resolveCoverUrl(card.covers.firstOrNull { it.isNotBlank() }, requestPx = 400)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val hoverOverlayAlpha by animateFloatAsState(
+    val hoverOverlayAlphaState = animateFloatAsState(
         targetValue = if (hovered) 1f else 0f,
         animationSpec = tween(durationMillis = if (hovered) 160 else 120, easing = FastOutSlowInEasing),
         label = "wavePillHoverAlpha",
     )
+    val showHoverOverlay by remember { derivedStateOf { hoverOverlayAlphaState.value > 0.01f } }
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -449,11 +452,11 @@ internal fun WavePillCard(
                 filterQuality = FilterQuality.Medium,
             )
         }
-        if (hoverOverlayAlpha > 0.01f) {
+        if (showHoverOverlay) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = hoverOverlayAlpha }
+                    .graphicsLayer { alpha = hoverOverlayAlphaState.value }
                     .background(Color.White.copy(alpha = 0.08f)),
             )
         }
@@ -701,7 +704,7 @@ private fun ConcertPricePill(
     val typo = YaWaveTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val pillBg by animateColorAsState(
+    val pillBgState = animateColorAsState(
         targetValue = if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "concertPricePillBg",
@@ -710,7 +713,7 @@ private fun ConcertPricePill(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(100.dp))
-            .background(pillBg)
+            .drawBehind { drawRect(pillBgState.value) }
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)

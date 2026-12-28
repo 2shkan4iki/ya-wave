@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,12 +96,13 @@ fun CoverImage(
                 .build()
         }
     }
+    var loaded by remember(imageRequest) { mutableStateOf(false) }
 
     val boxModifier = (if (size != null) modifier.size(size) else modifier)
         .then(if (clearBackdrop) Modifier else Modifier.clip(shape).background(colors.controlsColorSecondaryDefaultEnabled))
 
     Box(modifier = boxModifier, contentAlignment = Alignment.Center) {
-        if (!clearBackdrop) {
+        if (!clearBackdrop && !loaded) {
             YaIcon(
                 icon = YaIconId.Note,
                 size = ((size ?: 48.dp) * 0.42f).coerceIn(14.dp, 40.dp),
@@ -114,6 +118,8 @@ fun CoverImage(
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
                 filterQuality = FilterQuality.High,
                 colorFilter = colorFilter,
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
             )
         }
     }

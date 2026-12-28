@@ -1077,7 +1077,7 @@ fun V2LyricsCanvas(
                             }
                         },
                 ) {
-                    item(key = "v2_lyrics_intro") {
+                    item(key = "v2_lyrics_intro", contentType = "v2_lyrics_intro") {
                         when {
                             hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
                                 Box(
@@ -1103,7 +1103,7 @@ fun V2LyricsCanvas(
                     }
 
                     if (!hasSynced) {
-                        itemsIndexed(plain, key = { i, _ -> "v2_plain:$i" }) { _, line ->
+                        itemsIndexed(plain, key = { i, _ -> "v2_plain:$i" }, contentType = { _, line -> if (line.isBlank()) "v2_lyrics_spacer" else "v2_lyrics_plain" }) { _, line ->
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(12.dp))
                             } else {
@@ -1131,7 +1131,7 @@ fun V2LyricsCanvas(
                             }
                         }
                     } else {
-                        itemsIndexed(synced, key = { i, line -> "v2_sync:$i:${line.from}" }) { i, line ->
+                        itemsIndexed(synced, key = { i, line -> "v2_sync:$i:${line.from}" }, contentType = { _, line -> if (line.text.isBlank()) "v2_lyrics_spacer" else "v2_lyrics_synced" }) { i, line ->
                             if (line.text.isBlank()) {
                                 Spacer(Modifier.height(0.dp))
                                 return@itemsIndexed
@@ -1217,7 +1217,7 @@ fun V2LyricsCanvas(
                     }
 
                     if (!lyrics?.writers.isNullOrBlank() || !lyrics?.source.isNullOrBlank()) {
-                        item(key = "v2_lyrics_credits") {
+                        item(key = "v2_lyrics_credits", contentType = "v2_lyrics_credits") {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
                                 horizontalAlignment = columnAlignment,
@@ -1512,7 +1512,7 @@ private fun V2GlassQueueTab(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                itemsIndexed(upcoming, key = { _, (idx, t) -> "v2q:$idx:${t.id}" }) { _, (queueIdx, t) ->
+                itemsIndexed(upcoming, key = { _, (idx, t) -> "v2q:$idx:${t.id}" }, contentType = { _, _ -> "v2_queue_row" }) { _, (queueIdx, t) ->
                     V2QueueTrackRow(
                         track = t,
                         isCurrent = false,

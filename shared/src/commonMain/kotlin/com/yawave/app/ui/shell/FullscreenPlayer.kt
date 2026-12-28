@@ -3366,7 +3366,7 @@ internal fun FullscreenQueuePanel(
                     ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                itemsIndexed(upcoming, key = { _, (idx, t) -> "$idx:${t.id}" }) { _, (queueIdx, t) ->
+                itemsIndexed(upcoming, key = { _, (idx, t) -> "$idx:${t.id}" }, contentType = { _, _ -> "queue_row" }) { _, (queueIdx, t) ->
                     FullscreenQueueRow(
                         track = t,
                         isCurrent = false,
@@ -3662,7 +3662,7 @@ internal fun SyncedLyricsPanel(
                         },
                 ) {
                     // Item 0: intro loader / countdown before first lyric line
-                    item(key = "intro") {
+                    item(key = "intro", contentType = "lyrics_intro") {
                         when {
                             hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
                                 Box(
@@ -3691,7 +3691,7 @@ internal fun SyncedLyricsPanel(
                     }
 
                     if (!hasSynced) {
-                        itemsIndexed(plain, key = { i, _ -> "plain:$i" }) { _, line ->
+                        itemsIndexed(plain, key = { i, _ -> "plain:$i" }, contentType = { _, line -> if (line.isBlank()) "lyrics_spacer" else "lyrics_plain" }) { _, line ->
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                             } else {
@@ -3721,7 +3721,7 @@ internal fun SyncedLyricsPanel(
                     }
 
                     // Items 1..N: synced lyric lines
-                    itemsIndexed(synced, key = { i, line -> "$i:${line.from}" }) { i, line ->
+                    itemsIndexed(synced, key = { i, line -> "$i:${line.from}" }, contentType = { _, line -> if (line.text.isBlank()) "lyrics_spacer" else "lyrics_synced" }) { i, line ->
                         if (line.text.isBlank()) {
                             Spacer(Modifier.height(0.dp))
                             return@itemsIndexed
@@ -3793,7 +3793,7 @@ internal fun SyncedLyricsPanel(
 
                     // Footer: writers & source
                     if (!lyrics?.writers.isNullOrBlank() || !lyrics?.source.isNullOrBlank()) {
-                        item(key = "credits") {
+                        item(key = "credits", contentType = "lyrics_credits") {
                             LyricsCreditsFooter(
                                 writers = lyrics.writers.orEmpty(),
                                 source = lyrics.source.orEmpty(),

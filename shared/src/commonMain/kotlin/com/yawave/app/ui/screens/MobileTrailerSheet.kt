@@ -390,6 +390,7 @@ fun MobileTrailerSheet(
                     itemsIndexed(
                         items = trailerSheet.tracks,
                         key = { idx, track -> "${track.id}_$idx" },
+                        contentType = { _, _ -> "trailer_track_row" },
                     ) { index, track ->
                         val isActive = player.trailerMode && player.currentTrack?.id == track.id
                         val isLiked = track.id in likedTrackIds

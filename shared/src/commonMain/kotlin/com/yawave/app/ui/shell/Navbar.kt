@@ -382,7 +382,7 @@ fun DesktopNavbar(
                 .padding(start = if (collapsed) 8.dp else 6.dp, end = if (collapsed) 8.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(pins, key = { it.target }) { pin ->
+            items(pins, key = { it.target }, contentType = { "nav_pin" }) { pin ->
                 val pinInteraction = remember { MutableInteractionSource() }
                 val interactionHovered by pinInteraction.collectIsHoveredAsState()
                 var pointerHovered by remember(pin.target) { mutableStateOf(false) }
