@@ -34,6 +34,10 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.impl.use
 
 actual object PlatformAssetStorage {
+    private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_FILES = 256
+    private val cachePruneLock = Any()
+
     private val cacheDir: File by lazy {
         val home = System.getProperty("user.home").orEmpty()
         File(home, ".cache/ya-wave/assets").apply { mkdirs() }
@@ -97,6 +101,27 @@ actual object PlatformAssetStorage {
                 Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
             } finally {
                 if (tmp.exists()) tmp.delete()
+            }
+            pruneCacheIfNeeded(cacheDir, dst)
+        }
+    }
+
+    private fun pruneCacheIfNeeded(root: File, keepFile: File) = synchronized(cachePruneLock) {
+        val keepPath = runCatching { keepFile.canonicalPath }.getOrNull()
+        val files = root.walkTopDown()
+            .filter { it.isFile && !it.name.endsWith(".part") }
+            .toMutableList()
+        var totalBytes = files.sumOf { it.length() }
+        if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return@synchronized
+        files.sortBy { it.lastModified() }
+        var remainingFiles = files.size
+        for (file in files) {
+            if (remainingFiles <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) break
+            if (keepPath != null && runCatching { file.canonicalPath }.getOrNull() == keepPath) continue
+            val len = file.length()
+            if (file.delete()) {
+                remainingFiles -= 1
+                totalBytes -= len
             }
         }
     }

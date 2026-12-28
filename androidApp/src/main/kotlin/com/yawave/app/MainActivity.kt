@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var settingsNotificationPermissionHandle: (((Boolean) -> Unit) -> Boolean)? = null
     private var pendingSettingsNotificationCallback: ((Boolean) -> Unit)? = null
     private var localAudioPickerHost: AndroidLocalAudioPickerBridge.Host? = null
+    private var myNotificationRequester: (() -> Unit)? = null
 
     private val openAudioDocumentLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -94,7 +95,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appCtx = applicationContext
-        notificationPermissionRequester = {
+        val requester: () -> Unit = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !notificationPermissionRequested &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -105,6 +106,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        myNotificationRequester = requester
+        notificationPermissionRequester = requester
         val settingsNotifHandler: ((Boolean) -> Unit) -> Boolean = { callback ->
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 callback(true)
@@ -286,7 +289,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        notificationPermissionRequester = null
+        if (notificationPermissionRequester === myNotificationRequester) {
+            notificationPermissionRequester = null
+        }
+        myNotificationRequester = null
         settingsNotificationPermissionHandle?.let {
             AndroidNotificationPermissionBridge.unregister(it)
         }

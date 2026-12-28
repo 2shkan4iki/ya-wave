@@ -10,6 +10,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -652,12 +653,13 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
 #pragma mark - YWNativeAudioEngine
 
 @implementation YWNativeAudioEngine {
-    std::mutex _lifecycleMutex;
+    std::shared_mutex _lifecycleMutex;
     std::unique_ptr<YWHttpBridgeContext> _httpContext;
     yw_engine_t *_engine;
     AVAudioEngine *_audioEngine;
     AVAudioSourceNode *_sourceNode;
     id<NSObject> _engineConfigObserver;
+    NSOperationQueue *_configChangeQueue;
     double _configuredSampleRate;
     BOOL _desiredRunning;
 }
@@ -670,9 +672,13 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
         _audioEngine = nil;
         _sourceNode = nil;
         _engineConfigObserver = nil;
+        _configChangeQueue = [[NSOperationQueue alloc] init];
+        _configChangeQueue.name = @"com.yawave.audio.config-change";
+        _configChangeQueue.maxConcurrentOperationCount = 1;
+        _configChangeQueue.qualityOfService = NSQualityOfServiceUserInitiated;
         _configuredSampleRate = 0.0;
         _desiredRunning = NO;
-        std::lock_guard<std::mutex> lock(_lifecycleMutex);
+        std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
         [self ensureNativeEngineLocked];
     }
     return self;
@@ -701,6 +707,20 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
         yw_engine_set_output_format(_engine, static_cast<int32_t>(std::llround(sr)), 2);
         yw_engine_set_output_latency_ms(_engine, static_cast<float>(latMs));
     }
+    return _engine;
+}
+
+- (yw_engine_t *)acquireNativeEngineWithSharedLock:(std::shared_lock<std::shared_mutex> &)sharedLock {
+    sharedLock.lock();
+    if (_engine) {
+        return _engine;
+    }
+    sharedLock.unlock();
+    {
+        std::unique_lock<std::shared_mutex> uniqueLock(_lifecycleMutex);
+        [self ensureNativeEngineLocked];
+    }
+    sharedLock.lock();
     return _engine;
 }
 
@@ -844,7 +864,7 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
     _engineConfigObserver = [[NSNotificationCenter defaultCenter]
         addObserverForName:AVAudioEngineConfigurationChangeNotification
                     object:audioEngine
-                     queue:[NSOperationQueue mainQueue]
+                     queue:_configChangeQueue
                 usingBlock:^(__unused NSNotification * _Nonnull note) {
                     YWNativeAudioEngine *strongSelf = weakSelf;
                     if (strongSelf) {
@@ -882,8 +902,11 @@ normalizationDb:(float)normalizationDb
 startPositionSec:(float)startPositionSec
           genId:(int64_t)genId
 retireFadeOutMs:(float)retireFadeOutMs {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_load(
         eng,
         url.UTF8String ?: "",
@@ -902,8 +925,11 @@ retireFadeOutMs:(float)retireFadeOutMs {
             expectFlac:(BOOL)expectFlac
        normalizationDb:(float)normalizationDb
       startPositionSec:(float)startPositionSec {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_preload_next(
         eng,
         url.UTF8String ?: "",
@@ -915,7 +941,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)clearPreload {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_clear_preload(_engine);
     }
@@ -926,8 +952,11 @@ retireFadeOutMs:(float)retireFadeOutMs {
                  expectFlac:(BOOL)expectFlac
             normalizationDb:(float)normalizationDb
            startPositionSec:(float)startPositionSec {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_prepare_crossfade(
         eng,
         url.UTF8String ?: "",
@@ -939,7 +968,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (BOOL)commitCrossfadeIfReadyWithNewGenId:(int64_t)newGenId {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine) {
         return NO;
     }
@@ -947,7 +976,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)finishCrossfade {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_finish_crossfade(_engine);
     }
@@ -956,74 +985,95 @@ retireFadeOutMs:(float)retireFadeOutMs {
 #pragma mark - Transport & DSP
 
 - (void)play {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_play(_engine);
     }
 }
 
 - (void)pause {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_pause(_engine);
     }
 }
 
 - (void)stop {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_stop(_engine);
     }
 }
 
 - (void)seekToSeconds:(float)positionSec {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_seek_to(_engine, positionSec);
     }
 }
 
 - (void)setVolume:(float)volume {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_volume(eng, volume);
 }
 
 - (void)setMuted:(BOOL)muted {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_muted(eng, muted ? true : false);
 }
 
 - (void)setDuckGain:(float)duckGain {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_duck_gain(eng, duckGain);
 }
 
 - (void)setNormalizeEnabled:(BOOL)enabled {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_normalize_enabled(eng, enabled ? true : false);
 }
 
 - (void)setTrackNormalizationDb:(float)gainDb {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_track_normalization_db(eng, gainDb);
 }
 
 - (void)setPlaybackRate:(float)rate preservePitch:(BOOL)preservePitch {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_playback_rate(eng, rate, preservePitch ? true : false);
 }
 
 - (void)setEqualizerEnabled:(BOOL)enabled
                      preamp:(float)preamp
                     gainsDb:(NSArray<NSNumber *> *)gainsDb {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_eq_settings_t eq{};
     eq.enabled = enabled ? true : false;
     eq.preamp = preamp;
@@ -1053,8 +1103,11 @@ retireFadeOutMs:(float)retireFadeOutMs {
                       echoDelayMs:(float)echoDelayMs
                    limiterModeRaw:(int32_t)limiterModeRaw
              limiterCeilingLinear:(float)limiterCeilingLinear {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_deck_role_t role = YW_DECK_ACTIVE;
     if (roleRaw == 1) {
         role = YW_DECK_OUTGOING;
@@ -1091,21 +1144,27 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)setPairHeadroom:(float)headroomLinear {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_pair_headroom(eng, headroomLinear);
 }
 
 - (void)setBassTapEnabled:(BOOL)enabled {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
     yw_engine_set_bass_tap_enabled(eng, enabled ? true : false);
 }
 
 #pragma mark - Telemetry & Polling
 
 - (YWNativeSnapshot *)snapshot {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine) {
         return [[YWNativeSnapshot alloc] initWithStatusRaw:YW_STATUS_IDLE
                                                  buffering:NO
@@ -1161,7 +1220,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (int64_t)exactPositionMs {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine) {
         return 0;
     }
@@ -1169,7 +1228,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (NSArray<YWNativeBassSample *> *)drainBassSamplesWithMaxCount:(int32_t)maxCount {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine || maxCount <= 0) {
         return @[];
     }
@@ -1202,7 +1261,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 #pragma mark - Output Lifecycle, Route Changes & Media Services Reset
 
 - (void)ensureOutputStarted {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
     yw_engine_t *eng = [self ensureNativeEngineLocked];
     _desiredRunning = YES;
 
@@ -1218,7 +1277,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)allowOutputIdleSleep {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
     _desiredRunning = NO;
     if (_audioEngine && _audioEngine.isRunning) {
         [_audioEngine pause];
@@ -1226,7 +1285,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)handleRouteOrSampleRateChange {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine) {
         return;
     }
@@ -1249,7 +1308,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)rebuildAudioEngineAfterMediaServicesReset {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
     if (!_engine) {
         return;
     }
@@ -1266,7 +1325,7 @@ retireFadeOutMs:(float)retireFadeOutMs {
 }
 
 - (void)releaseEngine {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
+    std::unique_lock<std::shared_mutex> lock(_lifecycleMutex);
     _desiredRunning = NO;
     // Stop AVAudioEngine and detach AVAudioSourceNode BEFORE destroying yw_engine_t
     // so the real-time render callback can never dereference a freed engine pointer.

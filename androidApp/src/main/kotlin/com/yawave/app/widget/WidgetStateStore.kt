@@ -16,8 +16,10 @@ import android.util.LruCache
 import com.yawave.app.audio.MediaPlaybackSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -47,6 +49,8 @@ internal object WidgetStateStore {
 
     private const val CACHE_DIR_NAME = "widget_cache"
     private const val MAX_DISK_CACHE_FILES = 20
+    private const val MAX_COVER_BYTES = 8 * 1024 * 1024
+    private const val MAX_COVER_DIM_PX = 512
 
     const val COVER_SIZE_PX = 168
     const val TILE_SIZE_PX = 144
@@ -209,8 +213,9 @@ internal object WidgetStateStore {
         if (url.startsWith("file://", ignoreCase = true)) {
             val path = Uri.parse(url).path ?: return null
             val file = File(path)
-            if (!file.exists()) return null
-            return decodeDownsampled(file.readBytes(), targetSizePx)
+            if (!file.exists() || file.length() > MAX_COVER_BYTES) return null
+            val bytes = runCatching { file.inputStream().use { readBoundedBytes(it, MAX_COVER_BYTES) } }.getOrNull() ?: return null
+            return decodeDownsampled(bytes, targetSizePx)
         }
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
             return null
@@ -222,7 +227,8 @@ internal object WidgetStateStore {
             conn.readTimeout = 6000
             conn.instanceFollowRedirects = true
             if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { it.readBytes() }
+            if (conn.contentLengthLong > MAX_COVER_BYTES) return null
+            val bytes = conn.inputStream.use { readBoundedBytes(it, MAX_COVER_BYTES) } ?: return null
             decodeDownsampled(bytes, targetSizePx)
         } catch (_: Throwable) {
             null
@@ -231,15 +237,31 @@ internal object WidgetStateStore {
         }
     }
 
+    private fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     private fun decodeDownsampled(bytes: ByteArray, targetSizePx: Int): Bitmap? {
         if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+        val effectiveTarget = targetSizePx.coerceIn(1, MAX_COVER_DIM_PX)
         var sampleSize = 1
         val minDim = minOf(bounds.outWidth, bounds.outHeight)
-        while (minDim / (sampleSize * 2) >= targetSizePx) {
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (minDim / (sampleSize * 2) >= effectiveTarget || maxDim / sampleSize > MAX_COVER_DIM_PX) {
             sampleSize *= 2
         }
         val opts = BitmapFactory.Options().apply {

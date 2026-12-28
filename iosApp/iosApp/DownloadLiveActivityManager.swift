@@ -9,6 +9,9 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     static let backgroundTaskIdentifier = "com.yawave.app.ya-wave.manual-download"
 
     private let audioKeepAliveQueue = DispatchQueue(label: "com.yawave.download.audio-keepalive", qos: .utility)
+    private let bgTaskLock = NSLock()
+    private var activeBgTaskSemaphore: DispatchSemaphore?
+    private var downloadActiveFlag: Bool = false
 
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var silentKeepAlivePlayer: AVAudioPlayer?
@@ -75,6 +78,9 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
 
         let isNewBatch = isActive && !isDownloadActive
         isDownloadActive = isActive
+        bgTaskLock.lock()
+        downloadActiveFlag = isActive
+        bgTaskLock.unlock()
 
         if isNewBatch {
             audioKeepAliveQueue.async { [weak self] in
@@ -88,6 +94,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 startSilentAudioKeepAliveIfNeeded()
             }
         } else {
+            signalActiveBgTaskWaiter()
             stopSilentAudioKeepAlive(deactivateSession: true, resetFailure: true)
             endBackgroundTaskIfNeeded()
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
@@ -96,6 +103,10 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
 
     func endAllActivitiesSynchronously() {
         isDownloadActive = false
+        bgTaskLock.lock()
+        downloadActiveFlag = false
+        bgTaskLock.unlock()
+        signalActiveBgTaskWaiter()
         stopSilentAudioKeepAlive(deactivateSession: true, resetFailure: true)
         endBackgroundTaskIfNeeded()
     }
@@ -126,23 +137,74 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         }
     }
 
+    private func isDownloadActiveThreadSafe() -> Bool {
+        bgTaskLock.lock()
+        let active = downloadActiveFlag
+        bgTaskLock.unlock()
+        return active
+    }
+
+    private func signalActiveBgTaskWaiter() {
+        bgTaskLock.lock()
+        let semaphore = activeBgTaskSemaphore
+        activeBgTaskSemaphore = nil
+        bgTaskLock.unlock()
+        semaphore?.signal()
+    }
+
     private func handleBackgroundProcessingTask(_ task: BGTask) {
-        if isDownloadActive {
+        if isDownloadActiveThreadSafe() {
             scheduleBackgroundProcessingFallback()
         }
+
+        let finishLock = NSLock()
+        var taskFinished = false
+        let semaphore = DispatchSemaphore(value: 0)
+
+        let finishTask: (Bool) -> Void = { [weak self] success in
+            finishLock.lock()
+            guard !taskFinished else {
+                finishLock.unlock()
+                return
+            }
+            taskFinished = true
+            finishLock.unlock()
+
+            if let self = self {
+                self.bgTaskLock.lock()
+                if self.activeBgTaskSemaphore === semaphore {
+                    self.activeBgTaskSemaphore = nil
+                }
+                self.bgTaskLock.unlock()
+            }
+            task.expirationHandler = nil
+            task.setTaskCompleted(success: success)
+        }
+
+        bgTaskLock.lock()
+        let activeNow = downloadActiveFlag
+        if activeNow {
+            activeBgTaskSemaphore = semaphore
+        }
+        bgTaskLock.unlock()
+
+        if !activeNow {
+            finishTask(true)
+            return
+        }
+
         task.expirationHandler = { [weak self] in
-            if self?.isDownloadActive == true {
+            if self?.isDownloadActiveThreadSafe() == true {
                 self?.scheduleBackgroundProcessingFallback()
             }
-            task.setTaskCompleted(success: false)
+            semaphore.signal()
+            finishTask(false)
         }
-        // Keep the BGProcessingTask open while active downloads continue, then complete.
+
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let deadline = Date().addingTimeInterval(25)
-            while self?.isDownloadActive == true && Date() < deadline {
-                Thread.sleep(forTimeInterval: 1.0)
-            }
-            task.setTaskCompleted(success: self?.isDownloadActive == false)
+            _ = semaphore.wait(timeout: .now() + 25)
+            let success = self?.isDownloadActiveThreadSafe() == false
+            finishTask(success)
         }
     }
 

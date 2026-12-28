@@ -2,6 +2,7 @@
 
 package com.yawave.app.auth
 
+import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.sync.host.SessionTokenValidator
 import kotlin.concurrent.Volatile
@@ -202,11 +203,8 @@ private class IosTokenStorage : TokenStorage {
 actual fun createTokenStorage(): TokenStorage = IosTokenStorage()
 
 actual fun openBrowserUrl(url: String): Boolean {
-    val trimmed = url.trim()
-    if (trimmed.isEmpty()) return false
-    val nsUrl = NSURL.URLWithString(trimmed) ?: return false
-    val scheme = nsUrl.scheme?.lowercase() ?: return false
-    if (scheme != "http" && scheme != "https") return false
+    val safeUrl = ApiCrypto.browserUrl(url) ?: return false
+    val nsUrl = NSURL.URLWithString(safeUrl) ?: return false
 
     val openAction = {
         UIApplication.sharedApplication.openURL(

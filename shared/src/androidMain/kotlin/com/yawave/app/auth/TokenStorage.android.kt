@@ -10,7 +10,9 @@ import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.KeyStoreException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -123,26 +125,54 @@ private class AndroidTokenStorage : TokenStorage {
         }
     }
 
-    private fun getOrCreateKey(): SecretKey = synchronized(keyLock) {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return@synchronized existing
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        keyGen.generateKey()
+    private fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedKey?.let { return@synchronized it }
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) {
+                cachedKey = existing
+                return@synchronized existing
+            }
+            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            keyGen.init(spec)
+            val created = keyGen.generateKey()
+            cachedKey = created
+            created
+        }
+    }
+
+    private fun clearCachedKey() {
+        synchronized(keyLock) {
+            cachedKey = null
+        }
     }
 
     private fun encryptToken(plaintext: String): String {
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val cipher = try {
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            }
+        } catch (e: KeyStoreException) {
+            clearCachedKey()
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            }
+        } catch (e: InvalidKeyException) {
+            clearCachedKey()
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            }
+        }
         val iv = cipher.iv
         require(iv.size == GCM_IV_LENGTH) { "Unexpected GCM IV length: ${iv.size}" }
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
@@ -158,8 +188,22 @@ private class AndroidTokenStorage : TokenStorage {
         if (combined.size <= GCM_IV_LENGTH) return null
         val iv = combined.copyOfRange(0, GCM_IV_LENGTH)
         val ciphertext = combined.copyOfRange(GCM_IV_LENGTH, combined.size)
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
+        val cipher = try {
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, getOrCreateKey(), spec)
+            }
+        } catch (e: KeyStoreException) {
+            clearCachedKey()
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, getOrCreateKey(), spec)
+            }
+        } catch (e: InvalidKeyException) {
+            clearCachedKey()
+            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, getOrCreateKey(), spec)
+            }
+        }
         String(cipher.doFinal(ciphertext), Charsets.UTF_8)
     }.getOrNull()
 
@@ -177,6 +221,8 @@ private class AndroidTokenStorage : TokenStorage {
         const val ENC_PREFIX = "enc:v1:"
         const val GCM_IV_LENGTH = 12
         const val GCM_TAG_LENGTH_BITS = 128
+        @Volatile
+        private var cachedKey: SecretKey? = null
         val keyLock = Any()
         val json = Json { ignoreUnknownKeys = true }
     }

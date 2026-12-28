@@ -23,6 +23,8 @@ import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.audio.MediaPlaybackSnapshot
 import com.yawave.app.audio.needsMediaMetadataUpdate
 import com.yawave.app.audio.needsMediaNotificationUpdate
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -243,12 +245,9 @@ class MediaPlaybackService : Service() {
         }
         try {
             if (conn.responseCode in 200..299) {
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, opts)
-                }
+                if (conn.contentLengthLong > MAX_COVER_BYTES) return@runCatching null
+                val bytes = conn.inputStream.use { readBoundedBytes(it, MAX_COVER_BYTES) } ?: return@runCatching null
+                decodeBoundedBitmap(bytes, MAX_COVER_DIM_PX)
             } else {
                 null
             }
@@ -256,6 +255,37 @@ class MediaPlaybackService : Service() {
             conn.disconnect()
         }
     }.getOrNull()
+
+    private fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeBoundedBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sampleSize > maxDimPx) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
 
     private fun startForegroundCompat(notification: Notification): Boolean =
         runCatching {
@@ -467,6 +497,8 @@ class MediaPlaybackService : Service() {
         private const val CHANNEL_ID = "yawave_playback"
         private const val NOTIFICATION_ID = 1001
         private const val WAKE_LOCK_TIMEOUT_MS = 30_000L
+        private const val MAX_COVER_BYTES = 8 * 1024 * 1024
+        private const val MAX_COVER_DIM_PX = 512
 
         private const val ACTION_SYNC = "com.yawave.app.action.SYNC"
         private const val ACTION_PLAY_PAUSE = "com.yawave.app.action.PLAY_PAUSE"

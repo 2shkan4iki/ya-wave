@@ -32,7 +32,14 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.impl.use
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeRegular
+import platform.Foundation.NSLock
+import platform.Foundation.NSNumber
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
@@ -44,7 +51,13 @@ import platform.zlib.uLongfVar
 import platform.zlib.uncompress
 
 actual object PlatformAssetStorage {
+    private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_FILES = 256
+
+    private val memFallbackLock = NSLock()
+    private val cachePruneLock = NSLock()
     private val memFallback = mutableMapOf<String, ByteArray>()
+    private var memFallbackBytes: Long = 0L
 
     private val cacheRoot: String? by lazy {
         val caches = NSSearchPathForDirectoriesInDomains(
@@ -65,7 +78,14 @@ actual object PlatformAssetStorage {
     actual fun readFromLocalBundle(relativePath: String): ByteArray? = null
 
     actual fun readCached(name: String): ByteArray? {
-        val root = cacheRoot ?: return memFallback[name]
+        val root = cacheRoot ?: run {
+            memFallbackLock.lock()
+            return try {
+                memFallback[name]
+            } finally {
+                memFallbackLock.unlock()
+            }
+        }
         val path = "$root/$name"
         val data = NSData.dataWithContentsOfFile(path) ?: return null
         val length = data.length.toInt()
@@ -80,7 +100,21 @@ actual object PlatformAssetStorage {
     actual fun writeCached(name: String, bytes: ByteArray) {
         val root = cacheRoot
         if (root == null) {
-            memFallback[name] = bytes
+            memFallbackLock.lock()
+            try {
+                memFallback.remove(name)?.let { memFallbackBytes -= it.size.toLong() }
+                memFallback[name] = bytes
+                memFallbackBytes += bytes.size.toLong()
+                val it = memFallback.entries.iterator()
+                while ((memFallback.size > MAX_CACHE_FILES || memFallbackBytes > MAX_CACHE_BYTES) && it.hasNext()) {
+                    val evicted = it.next()
+                    if (evicted.key == name) continue
+                    memFallbackBytes -= evicted.value.size.toLong()
+                    it.remove()
+                }
+            } finally {
+                memFallbackLock.unlock()
+            }
             return
         }
         val path = "$root/$name"
@@ -101,6 +135,42 @@ actual object PlatformAssetStorage {
             }
         }
         nsData.writeToFile(path, atomically = true)
+        pruneCacheIfNeeded(root, path)
+    }
+
+    private data class CachedFileEntry(val path: String, val size: Long, val mtime: Double)
+
+    private fun pruneCacheIfNeeded(root: String, keepPath: String) {
+        cachePruneLock.lock()
+        try {
+            val fm = NSFileManager.defaultManager
+            val enumerator = fm.enumeratorAtPath(root) ?: return
+            val entries = mutableListOf<CachedFileEntry>()
+            var totalBytes = 0L
+            while (true) {
+                val rel = enumerator.nextObject() as? String ?: break
+                val fullPath = "$root/$rel"
+                val attrs = fm.attributesOfItemAtPath(fullPath, error = null) ?: continue
+                if (attrs[NSFileType] as? String != NSFileTypeRegular) continue
+                val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+                val mtime = (attrs[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
+                entries.add(CachedFileEntry(fullPath, size, mtime))
+                totalBytes += size
+            }
+            if (entries.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
+            entries.sortBy { it.mtime }
+            var remainingFiles = entries.size
+            for (entry in entries) {
+                if (remainingFiles <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) break
+                if (entry.path == keepPath) continue
+                if (fm.removeItemAtPath(entry.path, error = null)) {
+                    remainingFiles -= 1
+                    totalBytes -= entry.size
+                }
+            }
+        } finally {
+            cachePruneLock.unlock()
+        }
     }
 }
 

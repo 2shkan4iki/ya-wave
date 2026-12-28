@@ -6,12 +6,16 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 
 actual object ErrorLogStorage {
+    private const val MAX_LOG_BYTES = 1L * 1024L * 1024L
+    private const val PLACEHOLDER_CHECK_MAX_BYTES = 128L
+
     private val COOKIE_REGEX = Regex("""(?i)(\bCookie:\s*)[^\r\n]+""")
     private val JSON_SECRET_REGEX = Regex(
         """(?i)("(?:access_token|refresh_token|client_secret)"\s*:\s*")[^"\r\n]+(")""",
@@ -79,18 +83,39 @@ actual object ErrorLogStorage {
     actual fun hasErrors(): Boolean {
         val path = logPath()
         if (!Files.isRegularFile(path)) return false
-        val text = runCatching { Files.readString(path).trim() }.getOrNull().orEmpty()
-        if (text.isEmpty() || text == "Ошибок не зафиксировано." || text == "No errors recorded.") {
+        val size = runCatching { Files.size(path) }.getOrNull() ?: return false
+        if (size == 0L) {
             runCatching { Files.deleteIfExists(path) }.let {}
             return false
         }
+        if (size <= PLACEHOLDER_CHECK_MAX_BYTES) {
+            val text = runCatching { Files.readString(path).trim() }.getOrNull().orEmpty()
+            if (text.isEmpty() || text == "Ошибок не зафиксировано." || text == "No errors recorded.") {
+                runCatching { Files.deleteIfExists(path) }.let {}
+                return false
+            }
+        }
         return true
+    }
+
+    private fun rotateIfNeeded(path: Path) {
+        if (!Files.isRegularFile(path)) return
+        val size = runCatching { Files.size(path) }.getOrNull() ?: return
+        if (size < MAX_LOG_BYTES) return
+        val backup = path.resolveSibling("${path.fileName}.1")
+        runCatching {
+            Files.move(path, backup, StandardCopyOption.REPLACE_EXISTING)
+            restrictPermissions(backup, OWNER_FILE_PERMS)
+        }.onFailure {
+            runCatching { Files.deleteIfExists(path) }
+        }
     }
 
     actual fun appendError(message: String) {
         val line = "[${Instant.now()}] ${sanitize(message.trim())}\n"
         runCatching {
             val path = logPath()
+            rotateIfNeeded(path)
             ensurePrivateLogFile(path)
             Files.writeString(
                 path,
