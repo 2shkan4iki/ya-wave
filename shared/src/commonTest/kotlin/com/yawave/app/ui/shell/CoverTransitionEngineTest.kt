@@ -15,6 +15,7 @@ class CoverTransitionEngineTest {
             val textSpec = trackTextAutoAnimationSpec(style)
             assertNotNull(textSpec, "Missing text spec for $style")
             assertTrue(textSpec is TweenSpec<*>, "Expected zero-overshoot TweenSpec for $style text, got $textSpec")
+            assertTrue(textSpec.durationMillis <= 220, "Expected fast text swap for $style, got ${textSpec.durationMillis}ms")
         }
         assertNotNull(coverTransitionAutoAnimationSpec(CoverTransitionStyle.DepthDissolve))
     }
@@ -167,7 +168,11 @@ class CoverTransitionEngineTest {
     }
 
     @Test
-    fun trackTextTransitionAdaptsToAllCoverStylesWithCleanRestStatesAndSymmetry() {
+    fun trackTextTransitionIsFastCrispAndStyleIndependentWithCleanRestStates() {
+        val referenceStart = evaluateTrackTextTransition(CoverTransitionStyle.DepthDissolve, 0f, MiniPlayerCoverSpinDirection.Left)
+        val referenceMid = evaluateTrackTextTransition(CoverTransitionStyle.DepthDissolve, 0.5f, MiniPlayerCoverSpinDirection.Left)
+        val referenceEnd = evaluateTrackTextTransition(CoverTransitionStyle.DepthDissolve, 1f, MiniPlayerCoverSpinDirection.Left)
+
         for (style in CoverTransitionStyle.entries) {
             val start = evaluateTrackTextTransition(style, 0f, MiniPlayerCoverSpinDirection.Left)
             assertEquals(1f, start.outgoingAlpha, 0.0001f, "$style start outgoingAlpha")
@@ -175,6 +180,20 @@ class CoverTransitionEngineTest {
             assertEquals(0f, start.outgoingTxDp, 0.0001f, "$style start outgoingTxDp")
             assertEquals(0f, start.outgoingTyDp, 0.0001f, "$style start outgoingTyDp")
             assertEquals(1f, start.outgoingScale, 0.0001f, "$style start outgoingScale")
+            assertEquals(0f, start.outgoingRotationXDeg, 0.0001f, "$style start outgoingRotationXDeg")
+            assertEquals(referenceStart, start, "$style start should be style-independent")
+
+            val mid = evaluateTrackTextTransition(style, 0.5f, MiniPlayerCoverSpinDirection.Right)
+            assertEquals(0f, mid.outgoingAlpha, 0.0001f, "$style mid outgoingAlpha should already be faded out")
+            assertTrue(mid.incomingAlpha in 0.1f..0.9f, "$style mid incomingAlpha expected smooth fade-in, got ${mid.incomingAlpha}")
+            assertEquals(0f, mid.outgoingTxDp, 0.0001f, "$style mid outgoingTxDp")
+            assertEquals(0f, mid.incomingTxDp, 0.0001f, "$style mid incomingTxDp")
+            assertEquals(1f, mid.outgoingScale, 0.0001f, "$style mid outgoingScale")
+            assertEquals(1f, mid.incomingScale, 0.0001f, "$style mid incomingScale")
+            assertEquals(0f, mid.outgoingRotationXDeg, 0.0001f, "$style mid outgoingRotationXDeg")
+            assertEquals(0f, mid.incomingRotationXDeg, 0.0001f, "$style mid incomingRotationXDeg")
+            assertTrue(mid.outgoingTyDp < 0f && mid.incomingTyDp > 0f, "$style mid subtle vertical lift")
+            assertEquals(referenceMid, mid, "$style mid should be style- and direction-independent")
 
             val end = evaluateTrackTextTransition(style, 1f, MiniPlayerCoverSpinDirection.Left)
             assertEquals(0f, end.outgoingAlpha, 0.0001f, "$style end outgoingAlpha")
@@ -183,30 +202,16 @@ class CoverTransitionEngineTest {
             assertEquals(0f, end.incomingTyDp, 0.0001f, "$style end incomingTyDp")
             assertEquals(1f, end.incomingScale, 0.0001f, "$style end incomingScale")
             assertEquals(0f, end.incomingRotationXDeg, 0.0001f, "$style end incomingRotationXDeg")
+            assertEquals(referenceEnd, end, "$style end should be style-independent")
         }
 
-        // Directional styles mirror horizontally between Left and Right
-        for (style in listOf(CoverTransitionStyle.CinemaWipe, CoverTransitionStyle.CoverFlow)) {
-            val leftMid = evaluateTrackTextTransition(style, 0.5f, MiniPlayerCoverSpinDirection.Left)
-            val rightMid = evaluateTrackTextTransition(style, 0.5f, MiniPlayerCoverSpinDirection.Right)
-            assertEquals(-leftMid.outgoingTxDp, rightMid.outgoingTxDp, 0.001f)
-            assertEquals(-leftMid.incomingTxDp, rightMid.incomingTxDp, 0.001f)
-        }
+        // Compact mode scales down vertical displacement
+        val compactMid = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.5f, compact = true)
+        assertEquals(referenceMid.outgoingTyDp * 0.6f, compactMid.outgoingTyDp, 0.0001f)
+        assertEquals(referenceMid.incomingTyDp * 0.6f, compactMid.incomingTyDp, 0.0001f)
 
-        // DepthDissolve scales subtly in depth with zero horizontal travel
-        val depthMid = evaluateTrackTextTransition(CoverTransitionStyle.DepthDissolve, 0.5f)
-        assertEquals(0f, depthMid.outgoingTxDp, 0.0001f)
-        assertEquals(0f, depthMid.incomingTxDp, 0.0001f)
-        assertTrue(depthMid.outgoingScale > 1f)
-        assertTrue(depthMid.incomingScale < 1f)
-
-        // Spin smoothly rolls vertically with overlapping crossover around t=0.38..0.52 (no hard cut)
-        val spinBefore = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.25f)
-        val spinCross = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.45f)
-        val spinAfter = evaluateTrackTextTransition(CoverTransitionStyle.Spin, 0.75f)
-        assertTrue(spinBefore.outgoingAlpha > 0f && spinBefore.incomingAlpha == 0f)
-        assertTrue(spinCross.outgoingAlpha > 0f && spinCross.incomingAlpha > 0f, "Expected smooth Spin alpha crossover at t=0.45")
-        assertTrue(spinAfter.outgoingAlpha == 0f && spinAfter.incomingAlpha > 0f)
-        assertTrue(spinBefore.outgoingRotationXDeg < 0f && spinAfter.incomingRotationXDeg > 0f)
+        // Clamping beyond [0, 1]
+        assertEquals(referenceStart, evaluateTrackTextTransition(CoverTransitionStyle.Spin, -0.5f))
+        assertEquals(referenceEnd, evaluateTrackTextTransition(CoverTransitionStyle.Spin, 1.5f))
     }
 }

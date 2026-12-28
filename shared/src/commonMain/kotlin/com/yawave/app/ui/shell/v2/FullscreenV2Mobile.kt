@@ -1292,7 +1292,6 @@ private fun V2MobileTrackMetadataRow(
 ) {
     val strings = LocalStrings.current
     val effectivePageWidth = stageWidthPx.coerceAtLeast(1f)
-    val queueIds = remember(player.queue) { player.queue.map { it.id } }
 
     val showPrevText by remember(prevTrack?.id, track?.id) {
         derivedStateOf {
@@ -1350,12 +1349,7 @@ private fun V2MobileTrackMetadataRow(
             if (track != null) {
                 AutoAnimatedTrackText(
                     track = track,
-                    trackIndex = player.index,
-                    queueIds = queueIds,
                     style = coverTransitionStyle,
-                    activeMixVisual = activeMixVisual,
-                    mixTransitionAnimation = mixTransitionAnimation,
-                    mixSyncProgressState = mixSyncProgressState,
                     skipAnimation = isSwipingText || skipHeroCrossfade,
                     compact = false,
                     contentAlignment = Alignment.CenterStart,

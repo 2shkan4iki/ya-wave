@@ -113,16 +113,13 @@ import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.AnimatedCoverStage
-import com.yawave.app.ui.shell.AnimatedTrackTextStage
 import com.yawave.app.ui.shell.AutoAnimatedTrackText
 import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.dampBeatCoverScale
-import com.yawave.app.ui.shell.rememberLockedInteractiveTracks
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
 import com.yawave.app.ui.shell.coverTransitionAutoAnimationSpec
-import com.yawave.app.ui.shell.trackTextAutoAnimationSpec
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
 import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
@@ -138,10 +135,8 @@ import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.time.TimeSource
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 /**
  * Desktop Fullscreen Player V2 view.
@@ -1172,12 +1167,9 @@ private fun V2DesktopCoverHero(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
-    var outgoingTrack by remember { mutableStateOf(track) }
-    var incomingTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     var isMixDrivenSpin by remember { mutableStateOf(false) }
     val posterSpinAnim = remember { Animatable(1f) }
-    val textTransitionAnim = remember { Animatable(1f) }
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
@@ -1198,7 +1190,6 @@ private fun V2DesktopCoverHero(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (posterSpinAnim.value >= 0.5f) incomingCover else outgoingCover
-        val prevTrackDisplayed = incomingTrack ?: outgoingTrack
         val mix = latestActiveMixVisual
         val mixActiveForSwitch = latestMixTransitionAnimation &&
             !lightMode &&
@@ -1212,52 +1203,28 @@ private fun V2DesktopCoverHero(
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingTrack = track
-            incomingTrack = track
             posterSpinAnim.snapTo(1f)
-            textTransitionAnim.snapTo(1f)
         } else if (prevId != newId && initialMixP != null && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
-            outgoingTrack = prevTrackDisplayed
-            incomingTrack = track
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
-            val clampedMixP = initialMixP.coerceIn(0f, 1f)
-            posterSpinAnim.snapTo(clampedMixP)
-            textTransitionAnim.snapTo(clampedMixP)
+            posterSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
-            outgoingTrack = prevTrackDisplayed
-            incomingTrack = track
             activeSpinDir = dir
             posterSpinAnim.snapTo(0f)
-            textTransitionAnim.snapTo(0f)
-            coroutineScope {
-                launch {
-                    posterSpinAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
-                    )
-                }
-                launch {
-                    textTransitionAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = trackTextAutoAnimationSpec(latestCoverTransitionStyle),
-                    )
-                }
-            }
-            outgoingTrack = track
+            posterSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingTrack = track
-            incomingTrack = track
             posterSpinAnim.snapTo(1f)
-            textTransitionAnim.snapTo(1f)
         }
     }
 
@@ -1265,9 +1232,7 @@ private fun V2DesktopCoverHero(
     LaunchedEffect(mixSyncValue, spinActive) {
         if (!spinActive) {
             posterSpinAnim.snapTo(1f)
-            textTransitionAnim.snapTo(1f)
             outgoingCover = incomingCover
-            outgoingTrack = incomingTrack
             isMixDrivenSpin = false
             return@LaunchedEffect
         }
@@ -1277,66 +1242,29 @@ private fun V2DesktopCoverHero(
                 isMixDrivenSpin = true
                 if (mixSyncValue >= 0.999f) {
                     posterSpinAnim.snapTo(1f)
-                    textTransitionAnim.snapTo(1f)
                     outgoingCover = incomingCover
-                    outgoingTrack = incomingTrack
                     isMixDrivenSpin = false
                 } else {
-                    val clampedMixP = mixSyncValue.coerceIn(0f, 1f)
-                    posterSpinAnim.snapTo(clampedMixP)
-                    textTransitionAnim.snapTo(clampedMixP)
+                    posterSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
                 }
             }
         } else if (isMixDrivenSpin) {
             isMixDrivenSpin = false
-            coroutineScope {
-                launch {
-                    if (posterSpinAnim.value < 0.999f) {
-                        posterSpinAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
-                        )
-                    } else {
-                        posterSpinAnim.snapTo(1f)
-                    }
-                }
-                launch {
-                    if (textTransitionAnim.value < 0.999f) {
-                        textTransitionAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = trackTextAutoAnimationSpec(latestCoverTransitionStyle),
-                        )
-                    } else {
-                        textTransitionAnim.snapTo(1f)
-                    }
-                }
+            if (posterSpinAnim.value < 0.999f) {
+                posterSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+                )
+            } else {
+                posterSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
-            outgoingTrack = incomingTrack
-        } else if (
-            (posterSpinAnim.value < 0.999f && !posterSpinAnim.isRunning) ||
-            (textTransitionAnim.value < 0.999f && !textTransitionAnim.isRunning)
-        ) {
-            coroutineScope {
-                if (posterSpinAnim.value < 0.999f && !posterSpinAnim.isRunning) {
-                    launch {
-                        posterSpinAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
-                        )
-                    }
-                }
-                if (textTransitionAnim.value < 0.999f && !textTransitionAnim.isRunning) {
-                    launch {
-                        textTransitionAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = trackTextAutoAnimationSpec(latestCoverTransitionStyle),
-                        )
-                    }
-                }
-            }
+        } else if (posterSpinAnim.value < 0.999f && !posterSpinAnim.isRunning) {
+            posterSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
+            )
             outgoingCover = incomingCover
-            outgoingTrack = incomingTrack
         }
     }
 
@@ -1519,44 +1447,10 @@ private fun V2DesktopCoverHero(
 
         Spacer(Modifier.height(22.dp))
 
-        // Track title + version + badges (adapted to cover transition style & progress)
-        if (track != null && incomingTrack?.id == track.id && incomingTrack != track) {
-            incomingTrack = track
-            if (outgoingTrack?.id == track.id) {
-                outgoingTrack = track
-            }
-        }
-        val (lockedHeroTrack, lockedHeroPrev, lockedHeroNext) = rememberLockedInteractiveTracks(
-            isInteracting = spinController.isInteracting,
+        // Track title + version + badges (fast independent swap)
+        AutoAnimatedTrackText(
             track = track,
-            prevTrack = prevTrack,
-            nextTrack = nextTrack,
-        )
-        val textOutgoingTrack = if (spinController.isInteracting) lockedHeroTrack else outgoingTrack
-        val textIncomingTrack = if (spinController.isInteracting) {
-            val preview = if (spinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                lockedHeroNext
-            } else {
-                lockedHeroPrev
-            }
-            preview ?: lockedHeroTrack
-        } else {
-            incomingTrack
-        }
-        AnimatedTrackTextStage(
             style = coverTransitionStyle,
-            progressProvider = {
-                when {
-                    spinController.isInteracting -> spinController.dragProgress
-                    isMixDrivenSpin -> mixSyncProgressState.value ?: textTransitionAnim.value
-                    else -> textTransitionAnim.value
-                }
-            },
-            directionProvider = {
-                if (spinController.isInteracting) spinController.dragDirection else activeSpinDir
-            },
-            outgoingTrack = textOutgoingTrack,
-            incomingTrack = textIncomingTrack,
             compact = false,
             contentAlignment = Alignment.Center,
             modifier = Modifier.widthIn(max = maxMetaWidth).fillMaxWidth(),
@@ -1592,20 +1486,13 @@ private fun V2CinematicEditorialInfo(
     onOpenAlbum: (String, String) -> Unit,
     onArtistClick: (String) -> Unit,
 ) {
-    val queueIds = remember(player.queue) { player.queue.map { it.id } }
     Column(
         modifier = Modifier.widthIn(max = 680.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AutoAnimatedTrackText(
             track = track,
-            trackIndex = player.index,
-            queueIds = queueIds,
             style = coverTransitionStyle,
-            pendingDir = pendingSpinDir,
-            activeMixVisual = activeMixVisual,
-            mixTransitionAnimation = mixTransitionAnimation,
-            mixSyncProgressState = mixSyncProgressState,
             compact = false,
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier.fillMaxWidth(),
@@ -1907,12 +1794,9 @@ private fun V2DesktopBottomDock(
     var lastTrackIndex by remember { mutableIntStateOf(player.index) }
     var outgoingCover by remember { mutableStateOf(track?.cover) }
     var incomingCover by remember { mutableStateOf(track?.cover) }
-    var outgoingMiniTrack by remember { mutableStateOf(track) }
-    var incomingMiniTrack by remember { mutableStateOf(track) }
     var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
     var isMixDrivenSpin by remember { mutableStateOf(false) }
     val miniSpinAnim = remember { Animatable(1f) }
-    val miniTextAnim = remember { Animatable(1f) }
     val latestPendingSpinDir by rememberUpdatedState(pendingSpinDir)
     val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
@@ -1932,7 +1816,6 @@ private fun V2DesktopBottomDock(
             explicitSwipeDir = latestPendingSpinDir,
         )
         val prevCover = if (miniSpinAnim.value >= 0.5f) incomingCover else outgoingCover
-        val prevTrackDisplayed = incomingMiniTrack ?: outgoingMiniTrack
         val mix = latestActiveMixVisual
         val mixActiveForSwitch = latestMixTransitionAnimation &&
             !lightMode &&
@@ -1946,52 +1829,28 @@ private fun V2DesktopBottomDock(
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingMiniTrack = track
-            incomingMiniTrack = track
             miniSpinAnim.snapTo(1f)
-            miniTextAnim.snapTo(1f)
         } else if (prevId != newId && initialMixP != null && fullscreenCoverSpinEnabled && !lightMode && prevCover != null && prevCover != newCover) {
             isMixDrivenSpin = true
             outgoingCover = prevCover
             incomingCover = newCover
-            outgoingMiniTrack = prevTrackDisplayed
-            incomingMiniTrack = track
             activeSpinDir = dir ?: MiniPlayerCoverSpinDirection.Left
-            val clampedMixP = initialMixP.coerceIn(0f, 1f)
-            miniSpinAnim.snapTo(clampedMixP)
-            miniTextAnim.snapTo(clampedMixP)
+            miniSpinAnim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else if (dir != null && fullscreenCoverSpinEnabled && !lightMode) {
             isMixDrivenSpin = false
             outgoingCover = prevCover
             incomingCover = newCover
-            outgoingMiniTrack = prevTrackDisplayed
-            incomingMiniTrack = track
             activeSpinDir = dir
             miniSpinAnim.snapTo(0f)
-            miniTextAnim.snapTo(0f)
-            coroutineScope {
-                launch {
-                    miniSpinAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
-                    )
-                }
-                launch {
-                    miniTextAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = trackTextAutoAnimationSpec(CoverTransitionStyle.Spin),
-                    )
-                }
-            }
-            outgoingMiniTrack = track
+            miniSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+            )
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
             incomingCover = newCover
-            outgoingMiniTrack = track
-            incomingMiniTrack = track
             miniSpinAnim.snapTo(1f)
-            miniTextAnim.snapTo(1f)
         }
     }
 
@@ -1999,9 +1858,7 @@ private fun V2DesktopBottomDock(
     LaunchedEffect(mixSyncValue, spinActive) {
         if (!spinActive) {
             miniSpinAnim.snapTo(1f)
-            miniTextAnim.snapTo(1f)
             outgoingCover = incomingCover
-            outgoingMiniTrack = incomingMiniTrack
             isMixDrivenSpin = false
             return@LaunchedEffect
         }
@@ -2011,66 +1868,29 @@ private fun V2DesktopBottomDock(
                 isMixDrivenSpin = true
                 if (mixSyncValue >= 0.999f) {
                     miniSpinAnim.snapTo(1f)
-                    miniTextAnim.snapTo(1f)
                     outgoingCover = incomingCover
-                    outgoingMiniTrack = incomingMiniTrack
                     isMixDrivenSpin = false
                 } else {
-                    val clampedMixP = mixSyncValue.coerceIn(0f, 1f)
-                    miniSpinAnim.snapTo(clampedMixP)
-                    miniTextAnim.snapTo(clampedMixP)
+                    miniSpinAnim.snapTo(mixSyncValue.coerceIn(0f, 1f))
                 }
             }
         } else if (isMixDrivenSpin) {
             isMixDrivenSpin = false
-            coroutineScope {
-                launch {
-                    if (miniSpinAnim.value < 0.999f) {
-                        miniSpinAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
-                        )
-                    } else {
-                        miniSpinAnim.snapTo(1f)
-                    }
-                }
-                launch {
-                    if (miniTextAnim.value < 0.999f) {
-                        miniTextAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = trackTextAutoAnimationSpec(CoverTransitionStyle.Spin),
-                        )
-                    } else {
-                        miniTextAnim.snapTo(1f)
-                    }
-                }
+            if (miniSpinAnim.value < 0.999f) {
+                miniSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+                )
+            } else {
+                miniSpinAnim.snapTo(1f)
             }
             outgoingCover = incomingCover
-            outgoingMiniTrack = incomingMiniTrack
-        } else if (
-            (miniSpinAnim.value < 0.999f && !miniSpinAnim.isRunning) ||
-            (miniTextAnim.value < 0.999f && !miniTextAnim.isRunning)
-        ) {
-            coroutineScope {
-                if (miniSpinAnim.value < 0.999f && !miniSpinAnim.isRunning) {
-                    launch {
-                        miniSpinAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
-                        )
-                    }
-                }
-                if (miniTextAnim.value < 0.999f && !miniTextAnim.isRunning) {
-                    launch {
-                        miniTextAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = trackTextAutoAnimationSpec(CoverTransitionStyle.Spin),
-                        )
-                    }
-                }
-            }
+        } else if (miniSpinAnim.value < 0.999f && !miniSpinAnim.isRunning) {
+            miniSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+            )
             outgoingCover = incomingCover
-            outgoingMiniTrack = incomingMiniTrack
         }
     }
 
@@ -2249,43 +2069,8 @@ private fun V2DesktopBottomDock(
                                     )
                                 }
                             }
-                            if (incomingMiniTrack?.id == track.id && incomingMiniTrack != track) {
-                                incomingMiniTrack = track
-                                if (outgoingMiniTrack?.id == track.id) {
-                                    outgoingMiniTrack = track
-                                }
-                            }
-                            val (lockedMiniTrack, lockedMiniPrev, lockedMiniNext) = rememberLockedInteractiveTracks(
-                                isInteracting = miniSpinController.isInteracting,
+                            AutoAnimatedTrackText(
                                 track = track,
-                                prevTrack = prevTrack,
-                                nextTrack = nextTrack,
-                            )
-                            val miniTextOut = if (miniSpinController.isInteracting) lockedMiniTrack else outgoingMiniTrack
-                            val miniTextIn = if (miniSpinController.isInteracting) {
-                                val preview = if (miniSpinController.dragDirection == MiniPlayerCoverSpinDirection.Left) {
-                                    lockedMiniNext
-                                } else {
-                                    lockedMiniPrev
-                                }
-                                preview ?: lockedMiniTrack
-                            } else {
-                                incomingMiniTrack
-                            }
-                            AnimatedTrackTextStage(
-                                style = CoverTransitionStyle.Spin,
-                                progressProvider = {
-                                    when {
-                                        miniSpinController.isInteracting -> miniSpinController.dragProgress
-                                        isMixDrivenSpin -> mixSyncProgressState.value ?: miniTextAnim.value
-                                        else -> miniTextAnim.value
-                                    }
-                                },
-                                directionProvider = {
-                                    if (miniSpinController.isInteracting) miniSpinController.dragDirection else activeSpinDir
-                                },
-                                outgoingTrack = miniTextOut,
-                                incomingTrack = miniTextIn,
                                 compact = true,
                                 contentAlignment = Alignment.CenterStart,
                                 modifier = Modifier.weight(1f),

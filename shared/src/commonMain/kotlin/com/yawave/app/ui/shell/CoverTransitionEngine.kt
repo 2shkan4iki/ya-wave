@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,7 +40,6 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.player.depthDissolveIncomingLayer
 import com.yawave.app.ui.player.depthDissolveOutgoingLayer
-import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
@@ -65,24 +62,10 @@ internal fun coverTransitionAutoAnimationSpec(style: CoverTransitionStyle): Anim
     }
 
 internal fun trackTextAutoAnimationSpec(style: CoverTransitionStyle): AnimationSpec<Float> =
-    when (style) {
-        CoverTransitionStyle.DepthDissolve -> tween(
-            durationMillis = 760,
-            easing = CubicBezierEasing(0.35f, 0f, 0.2f, 1f),
-        )
-        CoverTransitionStyle.CinemaWipe -> tween(
-            durationMillis = 440,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-        )
-        CoverTransitionStyle.CoverFlow -> tween(
-            durationMillis = 460,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-        )
-        CoverTransitionStyle.Spin -> tween(
-            durationMillis = 420,
-            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-        )
-    }
+    tween(
+        durationMillis = 175,
+        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+    )
 
 private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
     val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
@@ -1010,8 +993,8 @@ internal data class TrackTextTransitionFrame(
 )
 
 /**
- * Evaluates style-matched track title/artist typography motion synchronized with
- * [CoverTransitionStyle] so text transitions mirror the cover animation.
+ * Evaluates a fast, crisp track title/artist crossfade with subtle vertical lift,
+ * independent of [CoverTransitionStyle] and direction.
  */
 internal fun evaluateTrackTextTransition(
     style: CoverTransitionStyle,
@@ -1020,81 +1003,20 @@ internal fun evaluateTrackTextTransition(
     compact: Boolean = false,
 ): TrackTextTransitionFrame {
     val t = progress.coerceIn(0f, 1f)
-    val sign = if (direction == MiniPlayerCoverSpinDirection.Left) -1f else 1f
-    val k = if (compact) 0.55f else 1f
+    val k = if (compact) 0.6f else 1f
 
-    return when (style) {
-        CoverTransitionStyle.DepthDissolve -> {
-            val outAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0f, 0.62f, t))
-            val inAlpha = if (t <= 0.002f) 0f else smoothstep(0.24f, 0.95f, t)
-            val scaleDelta = if (compact) 0.015f else 0.025f
-            TrackTextTransitionFrame(
-                outgoingAlpha = outAlpha,
-                outgoingTxDp = 0f,
-                outgoingTyDp = -5f * k * t,
-                outgoingScale = 1f + scaleDelta * t,
-                outgoingRotationXDeg = 0f,
-                incomingAlpha = inAlpha,
-                incomingTxDp = 0f,
-                incomingTyDp = 6f * k * (1f - t),
-                incomingScale = (1f - scaleDelta) + scaleDelta * t,
-                incomingRotationXDeg = 0f,
-            )
-        }
-
-        CoverTransitionStyle.CinemaWipe -> {
-            val outAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0f, 0.54f, t))
-            val inAlpha = if (t <= 0.002f) 0f else smoothstep(0.20f, 0.88f, t)
-            TrackTextTransitionFrame(
-                outgoingAlpha = outAlpha,
-                outgoingTxDp = sign * 34f * k * t,
-                outgoingTyDp = 0f,
-                outgoingScale = 1f,
-                outgoingRotationXDeg = 0f,
-                incomingAlpha = inAlpha,
-                incomingTxDp = -sign * 34f * k * (1f - t),
-                incomingTyDp = 0f,
-                incomingScale = 1f,
-                incomingRotationXDeg = 0f,
-            )
-        }
-
-        CoverTransitionStyle.CoverFlow -> {
-            val outAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0f, 0.58f, t))
-            val inAlpha = if (t <= 0.002f) 0f else smoothstep(0.22f, 0.92f, t)
-            TrackTextTransitionFrame(
-                outgoingAlpha = outAlpha,
-                outgoingTxDp = sign * 40f * k * t,
-                outgoingTyDp = 0f,
-                outgoingScale = 1f - 0.06f * t,
-                outgoingRotationXDeg = 0f,
-                incomingAlpha = inAlpha,
-                incomingTxDp = -sign * 40f * k * (1f - t),
-                incomingTyDp = 0f,
-                incomingScale = 0.94f + 0.06f * t,
-                incomingRotationXDeg = 0f,
-            )
-        }
-
-        CoverTransitionStyle.Spin -> {
-            val outAlpha = if (t >= 0.52f) 0f else (1f - smoothstep(0f, 0.48f, t))
-            val inAlpha = if (t <= 0.38f) 0f else smoothstep(0.42f, 0.92f, t)
-            val outRotT = (t / 0.52f).coerceIn(0f, 1f)
-            val inRotT = ((t - 0.38f) / 0.62f).coerceIn(0f, 1f)
-            TrackTextTransitionFrame(
-                outgoingAlpha = outAlpha,
-                outgoingTxDp = 0f,
-                outgoingTyDp = -6f * k * outRotT,
-                outgoingScale = 1f - 0.04f * outRotT,
-                outgoingRotationXDeg = -38f * outRotT,
-                incomingAlpha = inAlpha,
-                incomingTxDp = 0f,
-                incomingTyDp = 6f * k * (1f - inRotT),
-                incomingScale = 0.96f + 0.04f * inRotT,
-                incomingRotationXDeg = 38f * (1f - inRotT),
-            )
-        }
-    }
+    return TrackTextTransitionFrame(
+        outgoingAlpha = if (t >= 0.998f) 0f else (1f - smoothstep(0f, 0.45f, t)),
+        outgoingTxDp = 0f,
+        outgoingTyDp = -4f * k * t,
+        outgoingScale = 1f,
+        outgoingRotationXDeg = 0f,
+        incomingAlpha = if (t <= 0.002f) 0f else smoothstep(0.25f, 1f, t),
+        incomingTxDp = 0f,
+        incomingTyDp = 5f * k * (1f - t),
+        incomingScale = 1f,
+        incomingRotationXDeg = 0f,
+    )
 }
 
 /**
@@ -1182,50 +1104,13 @@ internal fun AnimatedTrackTextStage(
 }
 
 /**
- * Snapshots `(track, prevTrack, nextTrack)` at the moment an interactive cover drag begins
- * and holds them frozen across the 0.5f commit point until [isInteracting] returns to `false`,
- * preventing track text from flashing track N+2 during the second half of the settle animation.
- */
-@Composable
-internal fun rememberLockedInteractiveTracks(
-    isInteracting: Boolean,
-    track: Track?,
-    prevTrack: Track?,
-    nextTrack: Track?,
-): Triple<Track?, Track?, Track?> {
-    var wasInteracting by remember { mutableStateOf(false) }
-    var lockedCurrent by remember { mutableStateOf(track) }
-    var lockedPrev by remember { mutableStateOf(prevTrack) }
-    var lockedNext by remember { mutableStateOf(nextTrack) }
-    if (isInteracting) {
-        if (!wasInteracting) {
-            lockedCurrent = track
-            lockedPrev = prevTrack
-            lockedNext = nextTrack
-            wasInteracting = true
-        }
-        return Triple(lockedCurrent, lockedPrev, lockedNext)
-    }
-    if (wasInteracting) {
-        wasInteracting = false
-    }
-    return Triple(track, prevTrack, nextTrack)
-}
-
-/**
- * Self-animating track text transition for views without a paired cover Animatable
- * (e.g., Cinematic editorial info or mobile metadata row on programmatic/mix switches).
+ * Self-animating track text transition that always swaps crisply (175ms),
+ * independent of cover transition style/duration or DJ mix progress.
  */
 @Composable
 internal fun AutoAnimatedTrackText(
     track: Track?,
-    trackIndex: Int,
-    queueIds: List<String>,
-    style: CoverTransitionStyle,
-    pendingDir: MiniPlayerCoverSpinDirection? = null,
-    activeMixVisual: ActiveMixVisual? = null,
-    mixTransitionAnimation: Boolean = true,
-    mixSyncProgressState: State<Float?> = remember { mutableStateOf(null) },
+    style: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     skipAnimation: Boolean = false,
     compact: Boolean = false,
     contentAlignment: Alignment = Alignment.CenterStart,
@@ -1234,101 +1119,31 @@ internal fun AutoAnimatedTrackText(
 ) {
     val lightMode = LocalLightMode.current
     var lastTrackId by remember { mutableStateOf(track?.id) }
-    var lastTrackIndex by remember { mutableIntStateOf(trackIndex) }
     var outgoingTrack by remember { mutableStateOf(track) }
     var incomingTrack by remember { mutableStateOf(track) }
-    var activeDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
-    var isMixDriven by remember { mutableStateOf(false) }
     val anim = remember { Animatable(1f) }
 
-    val latestPendingDir by rememberUpdatedState(pendingDir)
-    val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
-    val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestStyle by rememberUpdatedState(style)
     val latestSkip by rememberUpdatedState(skipAnimation)
 
     LaunchedEffect(track?.id, lightMode) {
         val newId = track?.id
         val prevId = lastTrackId
-        val dir = resolveMiniPlayerCoverSpinDirection(
-            prevTrackId = prevId,
-            nextTrackId = newId,
-            prevIndex = lastTrackIndex,
-            nextIndex = trackIndex,
-            queueIds = queueIds,
-            explicitSwipeDir = latestPendingDir,
-        )
         val prevDisplayed = incomingTrack ?: outgoingTrack
-        val mix = latestActiveMixVisual
-        val mixActive = latestMixTransitionAnimation &&
-            !lightMode &&
-            mix != null &&
-            !mix.isLeadIn &&
-            (mix.incomingTrackId.isEmpty() || mix.incomingTrackId == newId)
-        val initialMixP = if (mixActive) mixSyncProgressState.value else null
         lastTrackId = newId
-        lastTrackIndex = trackIndex
         if (lightMode || latestSkip || prevId == null || prevId == newId || prevDisplayed == null || track == null) {
-            isMixDriven = false
             outgoingTrack = track
             incomingTrack = track
             anim.snapTo(1f)
-        } else if (initialMixP != null) {
-            isMixDriven = true
-            outgoingTrack = prevDisplayed
-            incomingTrack = track
-            activeDir = dir ?: MiniPlayerCoverSpinDirection.Left
-            anim.snapTo(initialMixP.coerceIn(0f, 1f))
         } else {
-            isMixDriven = false
             outgoingTrack = prevDisplayed
             incomingTrack = track
-            activeDir = dir ?: MiniPlayerCoverSpinDirection.Left
             anim.snapTo(0f)
             anim.animateTo(
                 targetValue = 1f,
                 animationSpec = trackTextAutoAnimationSpec(latestStyle),
             )
             outgoingTrack = track
-        }
-    }
-
-    val mixSyncValue = mixSyncProgressState.value
-    LaunchedEffect(mixSyncValue, lightMode) {
-        if (lightMode) {
-            anim.snapTo(1f)
-            outgoingTrack = incomingTrack
-            isMixDriven = false
-            return@LaunchedEffect
-        }
-        if (mixSyncValue != null) {
-            if (outgoingTrack?.id != incomingTrack?.id) {
-                isMixDriven = true
-                if (mixSyncValue >= 0.999f) {
-                    anim.snapTo(1f)
-                    outgoingTrack = incomingTrack
-                    isMixDriven = false
-                } else {
-                    anim.snapTo(mixSyncValue.coerceIn(0f, 1f))
-                }
-            }
-        } else if (isMixDriven) {
-            isMixDriven = false
-            if (anim.value < 0.999f) {
-                anim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = trackTextAutoAnimationSpec(latestStyle),
-                )
-            } else {
-                anim.snapTo(1f)
-            }
-            outgoingTrack = incomingTrack
-        } else if (anim.value < 0.999f && !anim.isRunning) {
-            anim.animateTo(
-                targetValue = 1f,
-                animationSpec = trackTextAutoAnimationSpec(latestStyle),
-            )
-            outgoingTrack = incomingTrack
         }
     }
 
@@ -1342,7 +1157,7 @@ internal fun AutoAnimatedTrackText(
     AnimatedTrackTextStage(
         style = style,
         progressProvider = { anim.value },
-        directionProvider = { activeDir },
+        directionProvider = { MiniPlayerCoverSpinDirection.Left },
         outgoingTrack = outgoingTrack,
         incomingTrack = incomingTrack,
         compact = compact,
