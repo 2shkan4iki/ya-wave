@@ -467,7 +467,7 @@ jobs:
     name: Build iOS (Unsigned IPA, optional)
     needs: prepare
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     continue-on-error: true
     steps:
       - name: Checkout repository
@@ -485,6 +485,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
+      - name: Cache Kotlin/Native (konan)
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            konan-${{ runner.os }}-
+      
       - name: Cache iOS audio-only FFmpeg XCFramework
         uses: actions/cache@v4
         with:
@@ -497,6 +505,9 @@ jobs:
           ./scripts/audio/build-ffmpeg-ios.sh --device-only
 
       - name: Build unsigned iOS app
+        id: build_ios_app
+        timeout-minutes: 75
+        continue-on-error: true
         env:
           ORG_GRADLE_PROJECT_appVersion: ${{ needs.prepare.outputs.version_name }}
           ORG_GRADLE_PROJECT_appVersionCode: ${{ needs.prepare.outputs.version_code }}
@@ -518,6 +529,7 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build/ios-output"
 
       - name: Package and verify unsigned IPA
+        if: steps.build_ios_app.outcome == 'success'
         env:
           SAFE_VERSION: ${{ needs.prepare.outputs.safe_version }}
         run: |
@@ -536,6 +548,7 @@ jobs:
           ls -lh "dist/ios/$IPA_NAME"
 
       - name: Upload iOS artifact
+        if: steps.build_ios_app.outcome == 'success'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: dist-ios
