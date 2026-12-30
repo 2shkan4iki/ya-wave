@@ -29,16 +29,21 @@ void PagedHttpStream::close() {
         prefetch_thread_.join();
     }
 
-    std::lock_guard<std::mutex> lock(cache_mutex_);
-    lru_.clear();
-    page_map_.clear();
-    seq_buf_.clear();
-    seq_offset_ = 0;
-    seq_eof_ = false;
-    total_length_.store(-1, std::memory_order_release);
-    seekable_ = false;
-    accept_ranges_ = false;
-    cursor_.store(0, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        lru_.clear();
+        page_map_.clear();
+        main_in_flight_ = {};
+        prefetch_in_flight_ = {};
+        seq_buf_.clear();
+        seq_offset_ = 0;
+        seq_eof_ = false;
+        total_length_.store(-1, std::memory_order_release);
+        seekable_ = false;
+        accept_ranges_ = false;
+        cursor_.store(0, std::memory_order_relaxed);
+    }
+    in_flight_cv_.notify_all();
 }
 
 void PagedHttpStream::notify_prefetch() {
@@ -58,6 +63,10 @@ void PagedHttpStream::cancel() {
         std::lock_guard<std::mutex> lock(prefetch_mutex_);
     }
     prefetch_cv_.notify_all();
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+    }
+    in_flight_cv_.notify_all();
 
     if (http_cb_.cancel_request) {
         const uint64_t main_tok = main_token_id_.load(std::memory_order_seq_cst);
@@ -77,7 +86,39 @@ std::string PagedHttpStream::error_message() const {
 }
 
 bool PagedHttpStream::open(const std::string& url, const std::string& user_agent, bool expect_flac) {
-    close();
+    if (cancelled_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        error_msg_ = "HTTP open cancelled";
+        return false;
+    }
+
+    /* Stop any prior prefetch worker and clear prior state without poisoning cancelled_. */
+    {
+        std::lock_guard<std::mutex> lock(prefetch_mutex_);
+        prefetch_stop_ = true;
+    }
+    prefetch_cv_.notify_all();
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+    }
+    in_flight_cv_.notify_all();
+    if (prefetch_thread_.joinable()) {
+        prefetch_thread_.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        lru_.clear();
+        page_map_.clear();
+        main_in_flight_ = {};
+        prefetch_in_flight_ = {};
+        seq_buf_.clear();
+        seq_offset_ = 0;
+        seq_eof_ = false;
+        total_length_.store(-1, std::memory_order_release);
+        seekable_ = false;
+        accept_ranges_ = false;
+        cursor_.store(0, std::memory_order_relaxed);
+    }
 
     if (!http_cb_.read_range) {
         std::lock_guard<std::mutex> lock(cache_mutex_);
@@ -85,7 +126,12 @@ bool PagedHttpStream::open(const std::string& url, const std::string& user_agent
         return false;
     }
 
-    cancelled_.store(false, std::memory_order_release);
+    if (cancelled_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        error_msg_ = "HTTP open cancelled";
+        return false;
+    }
+
     {
         std::lock_guard<std::mutex> lock(prefetch_mutex_);
         prefetch_stop_ = false;
@@ -209,6 +255,21 @@ bool PagedHttpStream::fetch_and_store_pages(
     int64_t page_count,
     std::atomic<uint64_t>& active_token_slot
 ) {
+    InFlightRange& slot = (&active_token_slot == &prefetch_token_id_)
+                              ? prefetch_in_flight_
+                              : main_in_flight_;
+    struct InFlightGuard {
+        PagedHttpStream* self;
+        InFlightRange* slot;
+        ~InFlightGuard() {
+            {
+                std::lock_guard<std::mutex> lock(self->cache_mutex_);
+                *slot = {};
+            }
+            self->in_flight_cv_.notify_all();
+        }
+    } guard{this, &slot};
+
     if (start_page < 0 || page_count <= 0) return false;
 
     const int64_t offset = start_page * kPageSize;
@@ -222,6 +283,14 @@ bool PagedHttpStream::fetch_and_store_pages(
         length = std::min(length, total_len - offset);
     }
     if (length <= 0) return true;
+
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        if (slot.count <= 0) {
+            slot.start = start_page;
+            slot.count = (length + kPageSize - 1) / kPageSize;
+        }
+    }
 
     std::vector<uint8_t> buf(static_cast<size_t>(length));
     const yw_http_response_t resp = fetch_range_with_retry(offset, length, buf.data(), active_token_slot);
@@ -334,14 +403,40 @@ void PagedHttpStream::prefetch_loop() {
         const int64_t max_target = std::min(cur_page + kPrefetchAheadPages, total_pages - 1);
 
         int64_t missing_page = -1;
+        int64_t aligned_start = 0;
+        int64_t pages_to_fetch = 0;
+        bool wait_main_in_flight = false;
         {
-            std::lock_guard<std::mutex> lock(cache_mutex_);
+            std::unique_lock<std::mutex> lock(cache_mutex_);
             for (int64_t p = cur_page; p <= max_target; ++p) {
                 if (page_map_.find(p) == page_map_.end()) {
                     missing_page = p;
                     break;
                 }
             }
+            if (missing_page >= 0) {
+                aligned_start = missing_page & ~(kCoalescedFetchPages - 1);
+                pages_to_fetch = kCoalescedFetchPages;
+                if (total_len >= 0) {
+                    pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
+                }
+                if (pages_to_fetch > 0) {
+                    if (overlaps_in_flight_locked(main_in_flight_, aligned_start, pages_to_fetch)) {
+                        wait_main_in_flight = true;
+                        in_flight_cv_.wait(lock, [this, aligned_start, pages_to_fetch]() {
+                            return cancelled_.load(std::memory_order_acquire) ||
+                                   !overlaps_in_flight_locked(main_in_flight_, aligned_start, pages_to_fetch);
+                        });
+                    } else {
+                        prefetch_in_flight_.start = aligned_start;
+                        prefetch_in_flight_.count = pages_to_fetch;
+                    }
+                }
+            }
+        }
+
+        if (wait_main_in_flight) {
+            continue;
         }
 
         if (missing_page < 0) {
@@ -358,11 +453,6 @@ void PagedHttpStream::prefetch_loop() {
             continue;
         }
 
-        const int64_t aligned_start = missing_page & ~(kCoalescedFetchPages - 1);
-        int64_t pages_to_fetch = kCoalescedFetchPages;
-        if (total_len >= 0) {
-            pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
-        }
         if (pages_to_fetch > 0) {
             bool ok = fetch_and_store_pages(aligned_start, pages_to_fetch, prefetch_token_id_);
             if (ok) {
@@ -471,11 +561,21 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
     const int64_t page_idx = cur / kPageSize;
     const int64_t page_off = cur % kPageSize;
 
-    /* Fast path: check LRU cache */
+    /* Fast path: check LRU cache, or wait if prefetch is already fetching this page */
+    const int64_t aligned_start = page_idx & ~(kCoalescedFetchPages - 1);
+    int64_t pages_to_fetch = kCoalescedFetchPages;
+    if (total_len >= 0) {
+        const int64_t total_pages = (total_len + kPageSize - 1) / kPageSize;
+        pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
+    }
+    pages_to_fetch = std::max<int64_t>(1, pages_to_fetch);
+
     {
-        std::lock_guard<std::mutex> lock(cache_mutex_);
-        auto it = page_map_.find(page_idx);
-        if (it != page_map_.end()) {
+        auto try_read_hit_locked = [&](int& out_res) -> bool {
+            auto it = page_map_.find(page_idx);
+            if (it == page_map_.end()) {
+                return false;
+            }
             lru_.splice(lru_.begin(), lru_, it->second);
             const auto& page_data = it->second->data;
             if (static_cast<size_t>(page_off) < page_data.size()) {
@@ -484,23 +584,49 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
                 std::memcpy(dst, page_data.data() + page_off, to_copy);
                 cursor_.store(cur + static_cast<int64_t>(to_copy), std::memory_order_release);
                 cache_hits_.fetch_add(1, std::memory_order_relaxed);
-                notify_prefetch();
-                return static_cast<int>(to_copy);
+                out_res = static_cast<int>(to_copy);
+                return true;
             }
-            return AVERROR_EOF;
+            out_res = AVERROR_EOF;
+            return true;
+        };
+
+        std::unique_lock<std::mutex> lock(cache_mutex_);
+        int hit_res = 0;
+        if (try_read_hit_locked(hit_res)) {
+            lock.unlock();
+            if (hit_res > 0) {
+                notify_prefetch();
+            }
+            return hit_res;
         }
+
+        if (is_page_in_flight_locked(prefetch_in_flight_, page_idx)) {
+            in_flight_cv_.wait(lock, [this, page_idx]() {
+                return cancelled_.load(std::memory_order_acquire) ||
+                       !is_page_in_flight_locked(prefetch_in_flight_, page_idx);
+            });
+            if (cancelled_.load(std::memory_order_acquire)) {
+                return AVERROR_EXIT;
+            }
+            if (try_read_hit_locked(hit_res)) {
+                lock.unlock();
+                if (hit_res > 0) {
+                    notify_prefetch();
+                }
+                return hit_res;
+            }
+        }
+
+        /* Claim in-flight range before releasing cache_mutex_ so prefetch skips duplicates. */
+        main_in_flight_.start = aligned_start;
+        main_in_flight_.count = pages_to_fetch;
     }
 
     /* Cache miss: coalesced 256 KB aligned Range fetch */
     cache_misses_.fetch_add(1, std::memory_order_relaxed);
-    const int64_t aligned_start = page_idx & ~(kCoalescedFetchPages - 1);
-    int64_t pages_to_fetch = kCoalescedFetchPages;
-    if (total_len >= 0) {
-        const int64_t total_pages = (total_len + kPageSize - 1) / kPageSize;
-        pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
-    }
 
-    if (!fetch_and_store_pages(aligned_start, std::max<int64_t>(1, pages_to_fetch), main_token_id_)) {
+    if (!fetch_and_store_pages(aligned_start, pages_to_fetch, main_token_id_)) {
         if (cancelled_.load(std::memory_order_acquire)) {
             return AVERROR_EXIT;
         }

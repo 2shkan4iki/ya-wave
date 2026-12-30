@@ -3,6 +3,7 @@ package com.yawave.app.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,9 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.PointerIcon
 import com.yawave.app.ui.components.DesktopDownloadActionButton
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -92,6 +98,7 @@ import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.player.disableHardwareBitmaps
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -104,6 +111,7 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.ListPageUiState
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.LocalYaWaveTheme
 import com.yawave.app.ui.theme.YaWaveAccent
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -360,11 +368,16 @@ fun ListPage(
     val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
+    val topBarBlurThresholdPx = with(density) { 24.dp.roundToPx() }
+    val topBarScrolled by remember(listState, topBarBlurThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > topBarBlurThresholdPx }
+    }
 
     ListPageMobileTopBarRegistration(
         enabled = narrow,
         page = page,
         scrolledPastHeader = scrolledPastHeader,
+        topBarScrolled = topBarScrolled,
         hasDarkHero = heroTheme.hasDarkHero,
         entityMeta = entityMeta,
         actions = actions,
@@ -377,7 +390,28 @@ fun ListPage(
         },
     )
 
-    Column(
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactorState = remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactorState = animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "listBottomBlurFactor",
+    )
+    val desktopHeaderHeight = 72.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .then(
@@ -394,31 +428,27 @@ fun ListPage(
                 },
             ),
     ) {
-        if (!narrow) {
-            ListPageDesktopTopBar(
-                state = state,
-                store = store,
-                title = page.title,
-                isLikes = isLikes,
-                heroTheme = heroTheme,
-                scrolledPastHeader = scrolledPastHeader,
-                listenEnabled = filtered.isNotEmpty(),
-                onListenClick = actions.onPlayFiltered,
-            )
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = if (narrow) 0.dp else 24.dp,
-                    end = if (narrow) 0.dp else 24.dp,
-                    top = if (narrow) 0.dp else 4.dp,
-                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            contentPadding = PaddingValues(
+                start = if (narrow) 0.dp else 24.dp,
+                end = if (narrow) 0.dp else 24.dp,
+                top = if (narrow) 0.dp else desktopHeaderHeight + 4.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
                 item(key = "list_header", contentType = "header") {
                     if (narrow) {
                         ListPageMobileHero(
@@ -486,14 +516,76 @@ fun ListPage(
                 )
             }
 
-            LazyColumnScrollbar(
-                listState = listState,
-                topPadding = if (narrow) topOverlay + 6.dp else 8.dp,
-                bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
-                startAfterItemKey = if (!narrow && page.tracks.size > 5) "list_filter_bar" else "list_header",
-                modifier = Modifier.align(Alignment.CenterEnd),
+        if (!narrow) {
+            val baseBg = colors.backgroundColorPrimaryEnabledContent
+            val topVeilColor = heroTheme.headerTint.compositeOver(baseBg)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val topBlurFactor = topBlurFactorState.value
+                        if (topBlurFactor > 0.005f) {
+                            val extraBottomPx = 18.dp.toPx()
+                            val veilHeight = size.height + extraBottomPx
+                            val brush = if (lightMode) {
+                                Brush.verticalGradient(
+                                    0.00f to topVeilColor.copy(alpha = 0.90f * topBlurFactor),
+                                    0.65f to topVeilColor.copy(alpha = 0.78f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to topVeilColor.copy(alpha = 0.62f * topBlurFactor),
+                                    0.60f to topVeilColor.copy(alpha = 0.28f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            }
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, veilHeight),
+                            )
+                        }
+                    },
+            ) {
+                ListPageDesktopTopBar(
+                    state = state,
+                    store = store,
+                    title = page.title,
+                    isLikes = isLikes,
+                    heroTheme = heroTheme,
+                    scrolledPastHeader = scrolledPastHeader,
+                    listenEnabled = filtered.isNotEmpty(),
+                    onListenClick = actions.onPlayFiltered,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .graphicsLayer { alpha = bottomBlurFactorState.value }
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            1.00f to baseBg.copy(alpha = if (lightMode) 0.72f else 0.34f),
+                        ),
+                    ),
             )
         }
+
+        LazyColumnScrollbar(
+            listState = listState,
+            topPadding = if (narrow) topOverlay + 6.dp else desktopHeaderHeight + 8.dp,
+            bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
+            startAfterItemKey = if (!narrow && page.tracks.size > 5) "list_filter_bar" else "list_header",
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
@@ -738,7 +830,15 @@ private fun rememberListPageHeroTheme(
         } ?: appTheme
     }
     val isWinter = YaWaveTheme.isNewYearTheme
-    val targetHeaderTint = remember(isLikes, entityRgb, isAlbum, isDark, isWinter, colors.controlsColorSecondaryDefaultEnabled) {
+    val targetHeaderTint = remember(
+        isLikes,
+        entityRgb,
+        isAlbum,
+        isDark,
+        isWinter,
+        colors.controlsColorSecondaryDefaultEnabled,
+        colors.backgroundColorPrimaryEnabledContent,
+    ) {
         when {
             isLikes -> Color(0xFF8C1D24)
             entityRgb != null -> Color(
@@ -747,7 +847,7 @@ private fun rememberListPageHeroTheme(
                 blue = (entityRgb.b * 0.55f).toInt().coerceIn(24, 150),
             )
             isAlbum && isDark -> if (isWinter) Color(0xFF12263D) else Color(0xFF2A2A30)
-            else -> colors.controlsColorSecondaryDefaultEnabled
+            else -> colors.controlsColorSecondaryDefaultEnabled.compositeOver(colors.backgroundColorPrimaryEnabledContent)
         }
     }
     val headerTint by animateColorAsState(
@@ -769,6 +869,7 @@ private fun ListPageMobileTopBarRegistration(
     enabled: Boolean,
     page: ListPageUiState,
     scrolledPastHeader: Boolean,
+    topBarScrolled: Boolean,
     hasDarkHero: Boolean,
     entityMeta: ListPageEntityMeta,
     actions: ListPageActionHandlers,
@@ -780,7 +881,7 @@ private fun ListPageMobileTopBarRegistration(
     RegisterMobileTopBar(
         enabled = enabled,
         title = if (scrolledPastHeader) page.title.ifEmpty { strings.trackListFallback } else "",
-        transparentBackground = !scrolledPastHeader,
+        transparentBackground = !topBarScrolled,
         lightIconsOnTransparent = hasDarkHero,
         onTitleClick = if (scrolledPastHeader) onScrollToTop else null,
         searchConfig = if (page.tracks.size > 5 || page.filterQuery.isNotEmpty()) {

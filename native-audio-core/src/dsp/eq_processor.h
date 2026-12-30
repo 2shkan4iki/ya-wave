@@ -52,6 +52,8 @@ private:
     float sample_rate_{48000.0f};
     yw_eq_settings_t settings_{};
     Biquad filters_[kBandCount]{};
+    int active_bands_[kBandCount]{};
+    int active_count_{0};
     /* Direct Form I state: [channel 0..1][band 0..9][x1, x2, y1, y2] */
     float state_[2][kBandCount][4]{};
 };

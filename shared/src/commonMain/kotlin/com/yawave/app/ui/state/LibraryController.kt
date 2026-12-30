@@ -42,63 +42,99 @@ internal class LibraryController(
 ) {
     private var trailerLoadGen: Long = 0L
     private var trailerLoadJob: Job? = null
+    private val reactionToggleGenerations = mutableMapOf<String, Long>()
+
+    private fun toggleOptimisticSetReaction(
+        generationKey: String,
+        applyOptimistic: (AppUiState) -> AppUiState,
+        beforeRemote: () -> Boolean,
+        remoteCall: suspend () -> Result<*>,
+        onRemoteSuccess: suspend () -> Unit = {},
+        shouldRevertOnFailure: (Throwable) -> Boolean = { true },
+        revertState: (AppUiState) -> AppUiState,
+        onReverted: () -> Unit = {},
+        failureToast: ((Throwable) -> String)? = null,
+    ) {
+        val gen = (reactionToggleGenerations[generationKey] ?: 0L) + 1L
+        reactionToggleGenerations[generationKey] = gen
+        store._state.update(applyOptimistic)
+        if (!beforeRemote()) return
+        store.scope.launch {
+            try {
+                remoteCall().onSuccess {
+                    onRemoteSuccess()
+                }.onFailure { err ->
+                    if (!shouldRevertOnFailure(err)) return@onFailure
+                    if (reactionToggleGenerations[generationKey] != gen) return@onFailure
+                    store._state.update(revertState)
+                    onReverted()
+                    failureToast?.let { store.showToast(it(err)) }
+                }
+            } finally {
+                if (reactionToggleGenerations[generationKey] == gen) {
+                    reactionToggleGenerations.remove(generationKey)
+                }
+            }
+        }
+    }
+
     fun toggleLike(track: Track) {
         store.reactionEditGeneration++
         val uid = store._state.value.uid
         val currentlyLiked = track.id in store._state.value.likedTrackIds
         val desiredLiked = !currentlyLiked
-        store._state.update { st ->
-            val next = st.likedTrackIds.toMutableSet()
-            if (currentlyLiked) next.remove(track.id) else next.add(track.id)
-            val nextListPage = when {
-                !currentlyLiked && store.offlineReactions != null && st.listPage.target == "likes" ->
-                    st.listPage.copy(tracks = st.listPage.tracks.filterNot { it.id == track.id })
-                else -> st.listPage
-            }
-            val updatedListPage = if (nextListPage.target == "likes" || (isLikesTarget(nextListPage.target) && nextListPage.playlist?.uid == uid)) {
-                updateLikesPageTracks(nextListPage, track, desiredLiked)
-            } else {
-                nextListPage
-            }
-            var updatedCached = if (!currentlyLiked && store.offlineReactions != null) {
-                st.cachedListPages["dislikes"]?.let { page ->
-                    st.cachedListPages + ("dislikes" to page.copy(tracks = page.tracks.filterNot { it.id == track.id }))
-                } ?: st.cachedListPages
-            } else {
-                st.cachedListPages
-            }
-            updatedCached["likes"]?.let { likesPage ->
-                updatedCached = updatedCached + ("likes" to updateLikesPageTracks(likesPage, track, desiredLiked))
-            }
-            st.copy(
-                likedTrackIds = next,
-                dislikedTrackIds = if (!currentlyLiked && store.offlineReactions != null) {
-                    st.dislikedTrackIds - track.id
-                } else st.dislikedTrackIds,
-                listPage = updatedListPage,
-                cachedListPages = updatedCached,
-            )
-        }
-        store.rebuildDownloadedPlaylistsForLikes()
-        store.recordWaveFeedback(if (currentlyLiked) "unlike" else "like", track)
-        if (persistTrackReaction(track)) return
-        if (desiredLiked) {
-            store.onTrackLikedForAutoDownload(track)
-        }
-        if (uid.isNotEmpty()) {
-            if (FckCensorService.isVirtualTrack(track.id)) return
-            store.scope.launch {
-                store.api.like(uid, track.fullId(), remove = currentlyLiked).onFailure { err ->
-                    if (!currentlyLiked && isPermanentTrackRejection(err)) return@onFailure
-                    store._state.update { st ->
-                        val revert = st.likedTrackIds.toMutableSet()
-                        if (currentlyLiked) revert.add(track.id) else revert.remove(track.id)
-                        st.copy(likedTrackIds = revert)
-                    }
-                    store.rebuildDownloadedPlaylistsForLikes()
+        toggleOptimisticSetReaction(
+            generationKey = "track:${track.id}",
+            applyOptimistic = { st ->
+                val next = st.likedTrackIds.toMutableSet()
+                if (currentlyLiked) next.remove(track.id) else next.add(track.id)
+                val nextListPage = when {
+                    !currentlyLiked && store.offlineReactions != null && st.listPage.target == "likes" ->
+                        st.listPage.copy(tracks = st.listPage.tracks.filterNot { it.id == track.id })
+                    else -> st.listPage
                 }
-            }
-        }
+                val updatedListPage = if (nextListPage.target == "likes" || (isLikesTarget(nextListPage.target) && nextListPage.playlist?.uid == uid)) {
+                    updateLikesPageTracks(nextListPage, track, desiredLiked)
+                } else {
+                    nextListPage
+                }
+                var updatedCached = if (!currentlyLiked && store.offlineReactions != null) {
+                    st.cachedListPages["dislikes"]?.let { page ->
+                        st.cachedListPages + ("dislikes" to page.copy(tracks = page.tracks.filterNot { it.id == track.id }))
+                    } ?: st.cachedListPages
+                } else {
+                    st.cachedListPages
+                }
+                updatedCached["likes"]?.let { likesPage ->
+                    updatedCached = updatedCached + ("likes" to updateLikesPageTracks(likesPage, track, desiredLiked))
+                }
+                st.copy(
+                    likedTrackIds = next,
+                    dislikedTrackIds = if (!currentlyLiked && store.offlineReactions != null) {
+                        st.dislikedTrackIds - track.id
+                    } else st.dislikedTrackIds,
+                    listPage = updatedListPage,
+                    cachedListPages = updatedCached,
+                )
+            },
+            beforeRemote = {
+                store.rebuildDownloadedPlaylistsForLikes()
+                store.recordWaveFeedback(if (currentlyLiked) "unlike" else "like", track)
+                if (persistTrackReaction(track)) return@toggleOptimisticSetReaction false
+                if (desiredLiked) {
+                    store.onTrackLikedForAutoDownload(track)
+                }
+                uid.isNotEmpty() && !FckCensorService.isVirtualTrack(track.id)
+            },
+            remoteCall = { store.api.like(uid, track.fullId(), remove = currentlyLiked) },
+            shouldRevertOnFailure = { err -> !(!currentlyLiked && isPermanentTrackRejection(err)) },
+            revertState = { st ->
+                val revert = st.likedTrackIds.toMutableSet()
+                if (currentlyLiked) revert.add(track.id) else revert.remove(track.id)
+                st.copy(likedTrackIds = revert)
+            },
+            onReverted = { store.rebuildDownloadedPlaylistsForLikes() },
+        )
     }
 
     private fun updateLikesPageTracks(
@@ -124,71 +160,72 @@ internal class LibraryController(
         val wasOnDislikes = store._state.value.listPage.target == "dislikes"
         val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
         val previousListTracks = store._state.value.listPage.tracks
-        store._state.update { st ->
-            val next = st.dislikedTrackIds.toMutableSet()
-            if (currentlyDisliked) next.remove(track.id) else next.add(track.id)
-            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
-                st.listPage.copy(
-                    tracks = st.listPage.tracks.filterNot { it.id == track.id },
-                )
-            } else {
-                st.listPage
-            }
-            val nextCachedListPages = if (currentlyDisliked) {
-                val cachedDislikes = st.cachedListPages["dislikes"]
-                if (cachedDislikes != null) {
-                    st.cachedListPages + (
-                        "dislikes" to cachedDislikes.copy(
-                            tracks = cachedDislikes.tracks.filterNot { it.id == track.id },
-                        )
+        toggleOptimisticSetReaction(
+            generationKey = "track:${track.id}",
+            applyOptimistic = { st ->
+                val next = st.dislikedTrackIds.toMutableSet()
+                if (currentlyDisliked) next.remove(track.id) else next.add(track.id)
+                val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                    st.listPage.copy(
+                        tracks = st.listPage.tracks.filterNot { it.id == track.id },
                     )
+                } else {
+                    st.listPage
+                }
+                val nextCachedListPages = if (currentlyDisliked) {
+                    val cachedDislikes = st.cachedListPages["dislikes"]
+                    if (cachedDislikes != null) {
+                        st.cachedListPages + (
+                            "dislikes" to cachedDislikes.copy(
+                                tracks = cachedDislikes.tracks.filterNot { it.id == track.id },
+                            )
+                        )
+                    } else {
+                        st.cachedListPages
+                    }
                 } else {
                     st.cachedListPages
                 }
-            } else {
-                st.cachedListPages
-            }
-            st.copy(
-                dislikedTrackIds = next,
-                likedTrackIds = if (!currentlyDisliked && store.offlineReactions != null) {
-                    st.likedTrackIds - track.id
-                } else st.likedTrackIds,
-                listPage = nextListPage,
-                cachedListPages = nextCachedListPages,
-            )
-        }
-        if (store.offlineReactions != null) store.rebuildDownloadedPlaylistsForLikes()
-        store.recordWaveFeedback(if (currentlyDisliked) "undislike" else "dislike", track)
-        if (persistTrackReaction(track)) return
-        if (uid.isNotEmpty()) {
-            store.scope.launch {
-                store.api.dislike(uid, track.fullId(), remove = currentlyDisliked).onFailure { err ->
-                    store._state.update { st ->
-                        val revert = st.dislikedTrackIds.toMutableSet()
-                        if (currentlyDisliked) revert.add(track.id) else revert.remove(track.id)
-                        val revertedListPage = if (currentlyDisliked && wasOnDislikes && st.listPage.target == "dislikes") {
-                            st.listPage.copy(tracks = previousListTracks)
-                        } else {
-                            st.listPage
-                        }
-                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
-                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
-                        } else {
-                            st.cachedListPages
-                        }
-                        st.copy(
-                            dislikedTrackIds = revert,
-                            listPage = revertedListPage,
-                            cachedListPages = revertedCached,
-                        )
-                    }
-                    store.showToast(
-                        err.message?.takeIf { it.isNotBlank() }
-                            ?: if (currentlyDisliked) store.strings.removeFromDisliked else store.strings.dislike,
-                    )
+                st.copy(
+                    dislikedTrackIds = next,
+                    likedTrackIds = if (!currentlyDisliked && store.offlineReactions != null) {
+                        st.likedTrackIds - track.id
+                    } else st.likedTrackIds,
+                    listPage = nextListPage,
+                    cachedListPages = nextCachedListPages,
+                )
+            },
+            beforeRemote = {
+                if (store.offlineReactions != null) store.rebuildDownloadedPlaylistsForLikes()
+                store.recordWaveFeedback(if (currentlyDisliked) "undislike" else "dislike", track)
+                if (persistTrackReaction(track)) return@toggleOptimisticSetReaction false
+                uid.isNotEmpty()
+            },
+            remoteCall = { store.api.dislike(uid, track.fullId(), remove = currentlyDisliked) },
+            revertState = { st ->
+                val revert = st.dislikedTrackIds.toMutableSet()
+                if (currentlyDisliked) revert.add(track.id) else revert.remove(track.id)
+                val revertedListPage = if (currentlyDisliked && wasOnDislikes && st.listPage.target == "dislikes") {
+                    st.listPage.copy(tracks = previousListTracks)
+                } else {
+                    st.listPage
                 }
-            }
-        }
+                val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                    st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                } else {
+                    st.cachedListPages
+                }
+                st.copy(
+                    dislikedTrackIds = revert,
+                    listPage = revertedListPage,
+                    cachedListPages = revertedCached,
+                )
+            },
+            failureToast = { err ->
+                err.message?.takeIf { it.isNotBlank() }
+                    ?: if (currentlyDisliked) store.strings.removeFromDisliked else store.strings.dislike
+            },
+        )
     }
 
     private fun persistTrackReaction(track: Track): Boolean {
@@ -258,37 +295,37 @@ internal class LibraryController(
         val uid = store._state.value.uid
         val currentlyLiked = album.id in store._state.value.likedAlbumIds
         val delta = if (currentlyLiked) -1L else 1L
-        store._state.update { st ->
-            val nextIds = st.likedAlbumIds.toMutableSet()
-            if (currentlyLiked) nextIds.remove(album.id) else nextIds.add(album.id)
-            val updatedListPage = if (st.listPage.album?.id == album.id) {
-                val curAlbum = st.listPage.album
-                st.listPage.copy(album = curAlbum.copy(likes = (curAlbum.likes + delta).coerceAtLeast(0L)))
-            } else {
-                st.listPage
-            }
-            st.copy(likedAlbumIds = nextIds, listPage = updatedListPage)
-        }
-        if (uid.isNotEmpty()) {
-            store.scope.launch {
-                store.api.likeEntity(uid, "albums", album.id, remove = currentlyLiked).onSuccess {
-                    store.showToast(if (currentlyLiked) store.strings.albumRemovedFromCollection else store.strings.albumAddedToCollection)
-                }.onFailure { err ->
-                    store._state.update { st ->
-                        val revertIds = st.likedAlbumIds.toMutableSet()
-                        if (currentlyLiked) revertIds.add(album.id) else revertIds.remove(album.id)
-                        val revertedListPage = if (st.listPage.album?.id == album.id) {
-                            val curAlbum = st.listPage.album
-                            st.listPage.copy(album = curAlbum.copy(likes = (curAlbum.likes - delta).coerceAtLeast(0L)))
-                        } else {
-                            st.listPage
-                        }
-                        st.copy(likedAlbumIds = revertIds, listPage = revertedListPage)
-                    }
-                    store.showToast(err.message ?: store.strings.albumLikeUpdateFailed)
+        toggleOptimisticSetReaction(
+            generationKey = "album:${album.id}",
+            applyOptimistic = { st ->
+                val nextIds = st.likedAlbumIds.toMutableSet()
+                if (currentlyLiked) nextIds.remove(album.id) else nextIds.add(album.id)
+                val updatedListPage = if (st.listPage.album?.id == album.id) {
+                    val curAlbum = st.listPage.album
+                    st.listPage.copy(album = curAlbum.copy(likes = (curAlbum.likes + delta).coerceAtLeast(0L)))
+                } else {
+                    st.listPage
                 }
-            }
-        }
+                st.copy(likedAlbumIds = nextIds, listPage = updatedListPage)
+            },
+            beforeRemote = { uid.isNotEmpty() },
+            remoteCall = { store.api.likeEntity(uid, "albums", album.id, remove = currentlyLiked) },
+            onRemoteSuccess = {
+                store.showToast(if (currentlyLiked) store.strings.albumRemovedFromCollection else store.strings.albumAddedToCollection)
+            },
+            revertState = { st ->
+                val revertIds = st.likedAlbumIds.toMutableSet()
+                if (currentlyLiked) revertIds.add(album.id) else revertIds.remove(album.id)
+                val revertedListPage = if (st.listPage.album?.id == album.id) {
+                    val curAlbum = st.listPage.album
+                    st.listPage.copy(album = curAlbum.copy(likes = (curAlbum.likes - delta).coerceAtLeast(0L)))
+                } else {
+                    st.listPage
+                }
+                st.copy(likedAlbumIds = revertIds, listPage = revertedListPage)
+            },
+            failureToast = { err -> err.message ?: store.strings.albumLikeUpdateFailed },
+        )
     }
 
     fun toggleLikePlaylist(playlist: Playlist) {
@@ -296,37 +333,37 @@ internal class LibraryController(
         val key = ApiTarget.playlist(playlist.uid, playlist.kind)
         val currentlyLiked = key in store._state.value.likedPlaylistKeys
         val delta = if (currentlyLiked) -1L else 1L
-        store._state.update { st ->
-            val nextKeys = st.likedPlaylistKeys.toMutableSet()
-            if (currentlyLiked) nextKeys.remove(key) else nextKeys.add(key)
-            val curPl = st.listPage.playlist
-            val updatedListPage = if (curPl != null && curPl.uid == playlist.uid && curPl.kind == playlist.kind) {
-                st.listPage.copy(playlist = curPl.copy(likes = (curPl.likes + delta).coerceAtLeast(0L)))
-            } else {
-                st.listPage
-            }
-            st.copy(likedPlaylistKeys = nextKeys, listPage = updatedListPage)
-        }
-        if (uid.isNotEmpty()) {
-            store.scope.launch {
-                store.api.likeEntity(uid, "playlists", "${playlist.uid}:${playlist.kind}", remove = currentlyLiked).onSuccess {
-                    store.showToast(if (currentlyLiked) store.strings.playlistRemovedFromCollection else store.strings.playlistAddedToCollection)
-                }.onFailure { err ->
-                    store._state.update { st ->
-                        val revertKeys = st.likedPlaylistKeys.toMutableSet()
-                        if (currentlyLiked) revertKeys.add(key) else revertKeys.remove(key)
-                        val curPl = st.listPage.playlist
-                        val revertedListPage = if (curPl != null && curPl.uid == playlist.uid && curPl.kind == playlist.kind) {
-                            st.listPage.copy(playlist = curPl.copy(likes = (curPl.likes - delta).coerceAtLeast(0L)))
-                        } else {
-                            st.listPage
-                        }
-                        st.copy(likedPlaylistKeys = revertKeys, listPage = revertedListPage)
-                    }
-                    store.showToast(err.message ?: store.strings.playlistLikeUpdateFailed)
+        toggleOptimisticSetReaction(
+            generationKey = "playlist:$key",
+            applyOptimistic = { st ->
+                val nextKeys = st.likedPlaylistKeys.toMutableSet()
+                if (currentlyLiked) nextKeys.remove(key) else nextKeys.add(key)
+                val curPl = st.listPage.playlist
+                val updatedListPage = if (curPl != null && curPl.uid == playlist.uid && curPl.kind == playlist.kind) {
+                    st.listPage.copy(playlist = curPl.copy(likes = (curPl.likes + delta).coerceAtLeast(0L)))
+                } else {
+                    st.listPage
                 }
-            }
-        }
+                st.copy(likedPlaylistKeys = nextKeys, listPage = updatedListPage)
+            },
+            beforeRemote = { uid.isNotEmpty() },
+            remoteCall = { store.api.likeEntity(uid, "playlists", "${playlist.uid}:${playlist.kind}", remove = currentlyLiked) },
+            onRemoteSuccess = {
+                store.showToast(if (currentlyLiked) store.strings.playlistRemovedFromCollection else store.strings.playlistAddedToCollection)
+            },
+            revertState = { st ->
+                val revertKeys = st.likedPlaylistKeys.toMutableSet()
+                if (currentlyLiked) revertKeys.add(key) else revertKeys.remove(key)
+                val curPl = st.listPage.playlist
+                val revertedListPage = if (curPl != null && curPl.uid == playlist.uid && curPl.kind == playlist.kind) {
+                    st.listPage.copy(playlist = curPl.copy(likes = (curPl.likes - delta).coerceAtLeast(0L)))
+                } else {
+                    st.listPage
+                }
+                st.copy(likedPlaylistKeys = revertKeys, listPage = revertedListPage)
+            },
+            failureToast = { err -> err.message ?: store.strings.playlistLikeUpdateFailed },
+        )
     }
 
     fun toggleLikeArtist(artistId: String, artistName: String = "") {
@@ -338,35 +375,35 @@ internal class LibraryController(
         val uid = store._state.value.uid
         val currentlyLiked = artistId in store._state.value.likedArtistIds
         val wasDisliked = artistId in store._state.value.dislikedArtistIds
-        store._state.update { st ->
-            val nextLiked = st.likedArtistIds.toMutableSet()
-            val nextDisliked = st.dislikedArtistIds.toMutableSet()
-            if (currentlyLiked) {
-                nextLiked.remove(artistId)
-            } else {
-                nextLiked.add(artistId)
-                nextDisliked.remove(artistId)
-            }
-            st.copy(likedArtistIds = nextLiked, dislikedArtistIds = nextDisliked)
-        }
-        if (uid.isNotEmpty()) {
-            store.scope.launch {
-                store.api.likeEntity(uid, "artists", artistId, remove = currentlyLiked).onSuccess {
-                    store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
-                    val label = artistName.ifBlank { store.strings.artist }
-                    store.showToast(if (currentlyLiked) store.strings.artistRemovedFromCollection(label) else store.strings.artistAddedToCollection(label))
-                }.onFailure { err ->
-                    store._state.update { st ->
-                        val revertLiked = st.likedArtistIds.toMutableSet()
-                        val revertDisliked = st.dislikedArtistIds.toMutableSet()
-                        if (currentlyLiked) revertLiked.add(artistId) else revertLiked.remove(artistId)
-                        if (wasDisliked) revertDisliked.add(artistId)
-                        st.copy(likedArtistIds = revertLiked, dislikedArtistIds = revertDisliked)
-                    }
-                    store.showToast(err.message ?: store.strings.artistLikeUpdateFailed)
+        toggleOptimisticSetReaction(
+            generationKey = "artist:$artistId",
+            applyOptimistic = { st ->
+                val nextLiked = st.likedArtistIds.toMutableSet()
+                val nextDisliked = st.dislikedArtistIds.toMutableSet()
+                if (currentlyLiked) {
+                    nextLiked.remove(artistId)
+                } else {
+                    nextLiked.add(artistId)
+                    nextDisliked.remove(artistId)
                 }
-            }
-        }
+                st.copy(likedArtistIds = nextLiked, dislikedArtistIds = nextDisliked)
+            },
+            beforeRemote = { uid.isNotEmpty() },
+            remoteCall = { store.api.likeEntity(uid, "artists", artistId, remove = currentlyLiked) },
+            onRemoteSuccess = {
+                store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
+                val label = artistName.ifBlank { store.strings.artist }
+                store.showToast(if (currentlyLiked) store.strings.artistRemovedFromCollection(label) else store.strings.artistAddedToCollection(label))
+            },
+            revertState = { st ->
+                val revertLiked = st.likedArtistIds.toMutableSet()
+                val revertDisliked = st.dislikedArtistIds.toMutableSet()
+                if (currentlyLiked) revertLiked.add(artistId) else revertLiked.remove(artistId)
+                if (wasDisliked) revertDisliked.add(artistId)
+                st.copy(likedArtistIds = revertLiked, dislikedArtistIds = revertDisliked)
+            },
+            failureToast = { err -> err.message ?: store.strings.artistLikeUpdateFailed },
+        )
     }
 
     fun toggleDislikeArtist(artistId: String, artistName: String = "") {
@@ -380,76 +417,76 @@ internal class LibraryController(
         val wasLiked = artistId in store._state.value.likedArtistIds
         val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
         val previousListDislikedArtists = store._state.value.listPage.dislikedArtists
-        store._state.update { st ->
-            val nextDisliked = st.dislikedArtistIds.toMutableSet()
-            val nextLiked = st.likedArtistIds.toMutableSet()
-            if (currentlyDisliked) {
-                nextDisliked.remove(artistId)
-            } else {
-                nextDisliked.add(artistId)
-                nextLiked.remove(artistId)
-            }
-            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
-                st.listPage.copy(
-                    dislikedArtists = st.listPage.dislikedArtists.filterNot { it.id == artistId },
-                )
-            } else {
-                st.listPage
-            }
-            val nextCachedListPages = if (currentlyDisliked) {
-                val cachedDislikes = st.cachedListPages["dislikes"]
-                if (cachedDislikes != null) {
-                    st.cachedListPages + (
-                        "dislikes" to cachedDislikes.copy(
-                            dislikedArtists = cachedDislikes.dislikedArtists.filterNot { it.id == artistId },
-                        )
+        toggleOptimisticSetReaction(
+            generationKey = "artist:$artistId",
+            applyOptimistic = { st ->
+                val nextDisliked = st.dislikedArtistIds.toMutableSet()
+                val nextLiked = st.likedArtistIds.toMutableSet()
+                if (currentlyDisliked) {
+                    nextDisliked.remove(artistId)
+                } else {
+                    nextDisliked.add(artistId)
+                    nextLiked.remove(artistId)
+                }
+                val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                    st.listPage.copy(
+                        dislikedArtists = st.listPage.dislikedArtists.filterNot { it.id == artistId },
                     )
+                } else {
+                    st.listPage
+                }
+                val nextCachedListPages = if (currentlyDisliked) {
+                    val cachedDislikes = st.cachedListPages["dislikes"]
+                    if (cachedDislikes != null) {
+                        st.cachedListPages + (
+                            "dislikes" to cachedDislikes.copy(
+                                dislikedArtists = cachedDislikes.dislikedArtists.filterNot { it.id == artistId },
+                            )
+                        )
+                    } else {
+                        st.cachedListPages
+                    }
                 } else {
                     st.cachedListPages
                 }
-            } else {
-                st.cachedListPages
-            }
-            st.copy(
-                dislikedArtistIds = nextDisliked,
-                likedArtistIds = nextLiked,
-                listPage = nextListPage,
-                cachedListPages = nextCachedListPages,
-            )
-        }
-        if (uid.isNotEmpty()) {
-            store.scope.launch {
-                store.api.dislikeArtist(uid, artistId, remove = currentlyDisliked).onSuccess {
-                    store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
-                    val label = artistName.ifBlank { store.strings.artist }
-                    store.showToast(if (currentlyDisliked) store.strings.artistUndisliked(label) else store.strings.artistDisliked(label))
-                }.onFailure { err ->
-                    store._state.update { st ->
-                        val revertDisliked = st.dislikedArtistIds.toMutableSet()
-                        val revertLiked = st.likedArtistIds.toMutableSet()
-                        if (currentlyDisliked) revertDisliked.add(artistId) else revertDisliked.remove(artistId)
-                        if (wasLiked) revertLiked.add(artistId)
-                        val revertedListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
-                            st.listPage.copy(dislikedArtists = previousListDislikedArtists)
-                        } else {
-                            st.listPage
-                        }
-                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
-                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
-                        } else {
-                            st.cachedListPages
-                        }
-                        st.copy(
-                            dislikedArtistIds = revertDisliked,
-                            likedArtistIds = revertLiked,
-                            listPage = revertedListPage,
-                            cachedListPages = revertedCached,
-                        )
-                    }
-                    store.showToast(err.message ?: store.strings.artistDislikeUpdateFailed)
+                st.copy(
+                    dislikedArtistIds = nextDisliked,
+                    likedArtistIds = nextLiked,
+                    listPage = nextListPage,
+                    cachedListPages = nextCachedListPages,
+                )
+            },
+            beforeRemote = { uid.isNotEmpty() },
+            remoteCall = { store.api.dislikeArtist(uid, artistId, remove = currentlyDisliked) },
+            onRemoteSuccess = {
+                store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
+                val label = artistName.ifBlank { store.strings.artist }
+                store.showToast(if (currentlyDisliked) store.strings.artistUndisliked(label) else store.strings.artistDisliked(label))
+            },
+            revertState = { st ->
+                val revertDisliked = st.dislikedArtistIds.toMutableSet()
+                val revertLiked = st.likedArtistIds.toMutableSet()
+                if (currentlyDisliked) revertDisliked.add(artistId) else revertDisliked.remove(artistId)
+                if (wasLiked) revertLiked.add(artistId)
+                val revertedListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                    st.listPage.copy(dislikedArtists = previousListDislikedArtists)
+                } else {
+                    st.listPage
                 }
-            }
-        }
+                val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                    st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                } else {
+                    st.cachedListPages
+                }
+                st.copy(
+                    dislikedArtistIds = revertDisliked,
+                    likedArtistIds = revertLiked,
+                    listPage = revertedListPage,
+                    cachedListPages = revertedCached,
+                )
+            },
+            failureToast = { err -> err.message ?: store.strings.artistDislikeUpdateFailed },
+        )
     }
 
     fun playTrailer(path: String, fallbackTitle: String = store.strings.trailer) {
@@ -751,13 +788,20 @@ internal class LibraryController(
 
     fun editPlaylist(uid: String, kind: String, title: String, description: String) {
         if (kind == "3") return
+        val cleanTitle = title.trim()
+        val cleanDescription = description.trim()
         store.scope.launch {
-            store.api.setPlaylistField(uid, kind, "name", title.trim())
-            store.api.setPlaylistField(uid, kind, "description", description.trim())
+            val titleResult = store.api.setPlaylistField(uid, kind, "name", cleanTitle)
+            val descResult = store.api.setPlaylistField(uid, kind, "description", cleanDescription)
+            val error = titleResult.exceptionOrNull() ?: descResult.exceptionOrNull()
+            if (error != null) {
+                store.showToast(error.message ?: store.strings.loadingError)
+                return@launch
+            }
             store.closeModal()
             store.showToast(store.strings.playlistUpdated)
             store.refreshUserPlaylists()
-            store.loadListPage(ApiTarget.playlist(uid, kind), title.trim())
+            store.loadListPage(ApiTarget.playlist(uid, kind), cleanTitle)
         }
     }
 
@@ -770,6 +814,8 @@ internal class LibraryController(
                 store.refreshUserPlaylists()
                 loadCollection()
                 store.navigate(AppRoute.Collection)
+            }.onFailure { err ->
+                store.showToast(err.message ?: store.strings.loadingError)
             }
         }
     }

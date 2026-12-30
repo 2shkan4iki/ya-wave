@@ -2,12 +2,17 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.notifications.DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES
+import com.yawave.app.notifications.normalizeNotificationCheckIntervalMinutes
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.CoverTransitionStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
+import com.yawave.app.ui.shell.v2.V2_PLAYER_SCALE_DEFAULT_PERCENT
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -82,6 +87,8 @@ val WAVE_FPS_OPTIONS = listOf(15, 30, 60, 90, 120, 144, WAVE_FPS_VSYNC)
 fun normalizeWaveFps(fps: Int): Int =
     if (fps in WAVE_FPS_OPTIONS) fps else DEFAULT_WAVE_FPS
 
+internal fun defaultNotificationsEnabled(): Boolean = com.yawave.app.getPlatform().isMobile
+
 @Serializable
 data class PersistedSettings(
     val volume: Float = 0.8f,
@@ -120,7 +127,9 @@ data class PersistedSettings(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
+    val coverTransitionStyle: String = CoverTransitionStyle.DepthDissolve.storageKey,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,
@@ -163,6 +172,28 @@ data class PersistedSettings(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
+    val notificationsEnabled: Boolean = defaultNotificationsEnabled(),
+    val notifyNewReleases: Boolean = true,
+    val notifyReleasesFavoriteArtistsOnly: Boolean = true,
+    val notifyConcerts: Boolean = true,
+    val notifyPodcasts: Boolean = true,
+    val notifyRecommendations: Boolean = false,
+    val notifyTrackSwitch: Boolean = true,
+    val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
+    val devForceNewYearTheme: Boolean? = null,
+    val devForceHasPlus: Boolean? = null,
+    val devShowPerfOverlay: Boolean = false,
+    val devDisableProgressiveBlur: Boolean = false,
+    val devFullscreenCoverSpin: Boolean = false,
+    val devFullscreenCoverSpinAttachedControls: Boolean = false,
+    val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2PromoDismissed: Boolean = false,
+    val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
+    val fullscreenV2LyricsFullscreen: Boolean = false,
+    val fullscreenV2AutoHideHud: Boolean = true,
+    val fullscreenV2HideControlsBackdrop: Boolean = true,
+    val fullscreenV2ControlsProgressiveBlur: Boolean = false,
+    val fullscreenV2PlayerScalePercent: Int = V2_PLAYER_SCALE_DEFAULT_PERCENT,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -200,6 +231,20 @@ data class PersistedSettings(
         offlineRoomTransportMode = parsedOfflineRoomTransportMode().name,
         offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
+        notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
+        fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
+        coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle)
+            .let { parsed ->
+                if (!devFullscreenCoverSpin && parsed == CoverTransitionStyle.Spin) {
+                    CoverTransitionStyle.DepthDissolve
+                } else {
+                    parsed
+                }
+            }
+            .storageKey,
+        fullscreenV2HideControlsBackdrop = true,
+        fullscreenV2ControlsProgressiveBlur = false,
+        fullscreenV2PlayerScalePercent = V2_PLAYER_SCALE_DEFAULT_PERCENT,
     )
 
     fun parsedRepeatMode(): RepeatMode =

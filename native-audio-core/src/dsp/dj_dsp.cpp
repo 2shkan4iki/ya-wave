@@ -17,9 +17,30 @@ inline float finite_or(float v, float fallback) noexcept {
 }  // namespace
 
 DjDspProcessor::DjDspProcessor()
-    : echo_buf_l_(kMaxEchoCapacity, 0.0f),
-      echo_buf_r_(kMaxEchoCapacity, 0.0f) {
+    : echo_buf_l_(kDefaultEchoCapacity, 0.0f),
+      echo_buf_r_(kDefaultEchoCapacity, 0.0f) {
     prepare(48000.0);
+}
+
+int32_t DjDspProcessor::echo_capacity() const noexcept {
+    return static_cast<int32_t>(std::min(echo_buf_l_.size(), echo_buf_r_.size()));
+}
+
+void DjDspProcessor::ensure_capacity_for_sample_rate(double sample_rate) {
+    const double sr = std::isfinite(sample_rate)
+                          ? std::clamp(sample_rate, 8000.0, 192000.0)
+                          : 48000.0;
+    if (sr <= 48000.0) return;
+    const int32_t needed = std::clamp(
+        static_cast<int32_t>(std::ceil(kMaxEchoSeconds * sr)) + 16,
+        64,
+        kMaxEchoCapacity
+    );
+    if (needed > echo_capacity()) {
+        echo_buf_l_.assign(static_cast<size_t>(needed), 0.0f);
+        echo_buf_r_.assign(static_cast<size_t>(needed), 0.0f);
+        prepare(sr);
+    }
 }
 
 yw_deck_dsp_frame_t DjDspProcessor::neutral_frame() noexcept {
@@ -56,7 +77,8 @@ void DjDspProcessor::prepare(double sample_rate) noexcept {
         0.25f
     );
     const int32_t needed = static_cast<int32_t>(std::ceil(kMaxEchoSeconds * sr)) + 16;
-    echo_buffer_len_ = std::clamp(needed, 64, kMaxEchoCapacity);
+    const int32_t cap = std::min(kMaxEchoCapacity, echo_capacity());
+    echo_buffer_len_ = (cap >= 64) ? std::clamp(needed, 64, cap) : std::max(0, cap);
     current_low_cross_hz_ = -1.0f;
     current_high_cross_hz_ = -1.0f;
     reset();
@@ -68,9 +90,13 @@ void DjDspProcessor::reset() noexcept {
     std::memset(lp_high_z_, 0, sizeof(lp_high_z_));
     std::memset(hp_high_z_, 0, sizeof(hp_high_z_));
     std::memset(color_z_, 0, sizeof(color_z_));
-    if (echo_buffer_len_ > 0) {
-        std::memset(echo_buf_l_.data(), 0, static_cast<size_t>(echo_buffer_len_) * sizeof(float));
-        std::memset(echo_buf_r_.data(), 0, static_cast<size_t>(echo_buffer_len_) * sizeof(float));
+    const size_t clear_len = std::min<size_t>(
+        static_cast<size_t>(std::max(0, echo_buffer_len_)),
+        std::min(echo_buf_l_.size(), echo_buf_r_.size())
+    );
+    if (clear_len > 0) {
+        std::memset(echo_buf_l_.data(), 0, clear_len * sizeof(float));
+        std::memset(echo_buf_r_.data(), 0, clear_len * sizeof(float));
     }
     echo_write_pos_ = 0;
     smoothing_initialized_ = false;
@@ -103,9 +129,9 @@ void DjDspProcessor::process_interleaved(
     if (!frame.enabled || !interleaved_stereo || frame_count <= 0) return;
     ensure_crossover_coeffs(frame);
     sync_smoothing_on_first_frame(frame);
+    const float delay_samples = compute_delay_samples(frame.echo_delay_ms);
     for (int32_t f = 0; f < frame_count; ++f) {
         step_control_and_smoothing(frame);
-        const float delay_samples = compute_delay_samples(frame.echo_delay_ms);
         float& l = interleaved_stereo[f * 2];
         float& r = interleaved_stereo[f * 2 + 1];
         l = process_sample_internal(l, 0, frame, delay_samples, apply_deck_limiter);
@@ -147,25 +173,30 @@ float DjDspProcessor::process_sample_internal(
 
     // 3. Stereo feedback echo ring buffer with fractional linear interpolation
     float* buf = (ch == 0) ? echo_buf_l_.data() : echo_buf_r_.data();
+    const int32_t buf_cap = echo_capacity();
+    const int32_t eff_len = std::min(echo_buffer_len_, buf_cap);
     float wet_out = dry;
-    if (smooth_echo_wet_ > 1e-5f || smooth_echo_feedback_ > 1e-5f) {
-        float read_pos = static_cast<float>(echo_write_pos_) - delay_samples;
-        if (read_pos < 0.0f) {
-            read_pos += static_cast<float>(echo_buffer_len_);
+    if (eff_len >= 2 && echo_write_pos_ >= 0 && echo_write_pos_ < eff_len) {
+        if (smooth_echo_wet_ > 1e-5f || smooth_echo_feedback_ > 1e-5f) {
+            const float clamped_delay = std::clamp(delay_samples, 1.0f, static_cast<float>(eff_len - 1));
+            float read_pos = static_cast<float>(echo_write_pos_) - clamped_delay;
+            if (read_pos < 0.0f) {
+                read_pos += static_cast<float>(eff_len);
+            }
+            const float floored = std::floor(read_pos);
+            const int32_t idx0 = std::clamp(static_cast<int32_t>(floored) % eff_len, 0, eff_len - 1);
+            const int32_t idx1 = (idx0 + 1) % eff_len;
+            const float frac = read_pos - floored;
+            const float delayed = buf[idx0] * (1.0f - frac) + buf[idx1] * frac;
+
+            const float fb = std::clamp(smooth_echo_feedback_, 0.0f, 0.75f);
+            const float to_store = static_cast<float>(std::tanh(static_cast<double>(dry + delayed * fb)));
+            buf[echo_write_pos_] = std::isfinite(to_store) ? to_store : 0.0f;
+
+            wet_out = dry + delayed * smooth_echo_wet_;
+        } else {
+            buf[echo_write_pos_] = 0.0f;
         }
-        const float floored = std::floor(read_pos);
-        const int32_t idx0 = static_cast<int32_t>(floored) % echo_buffer_len_;
-        const int32_t idx1 = (idx0 + 1) % echo_buffer_len_;
-        const float frac = read_pos - floored;
-        const float delayed = buf[idx0] * (1.0f - frac) + buf[idx1] * frac;
-
-        const float fb = std::clamp(smooth_echo_feedback_, 0.0f, 0.75f);
-        const float to_store = static_cast<float>(std::tanh(static_cast<double>(dry + delayed * fb)));
-        buf[echo_write_pos_] = std::isfinite(to_store) ? to_store : 0.0f;
-
-        wet_out = dry + delayed * smooth_echo_wet_;
-    } else {
-        buf[echo_write_pos_] = 0.0f;
     }
 
     if (apply_deck_limiter) {
@@ -346,14 +377,19 @@ DjDspProcessor::BiquadCoeffs DjDspProcessor::compute_bandpass(double fc, double 
 
 float DjDspProcessor::compute_delay_samples(float echo_delay_ms) const noexcept {
     const float ms = std::clamp(finite_or(echo_delay_ms, 320.0f), 10.0f, 620.0f);
+    const float max_delay = std::max(1.0f, static_cast<float>(echo_buffer_len_ - 2));
     return std::clamp(
         static_cast<float>(static_cast<double>(ms) * 0.001 * sample_rate_),
         1.0f,
-        static_cast<float>(echo_buffer_len_ - 2)
+        max_delay
     );
 }
 
 void DjDspProcessor::advance_echo_write_pos() noexcept {
+    if (echo_buffer_len_ <= 0) {
+        echo_write_pos_ = 0;
+        return;
+    }
     ++echo_write_pos_;
     if (echo_write_pos_ >= echo_buffer_len_) {
         echo_write_pos_ = 0;

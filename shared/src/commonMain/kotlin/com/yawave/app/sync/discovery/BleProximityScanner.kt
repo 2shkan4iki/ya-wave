@@ -43,6 +43,42 @@ class BleProximityScanner(
     private val resolvedRoomCodesByPeer = HashMap<String, String>()
     private val inFlightEnrichPeers = HashSet<String>()
 
+    private companion object {
+        const val MAX_TRACKED_PEERS = 256
+        const val PEER_STALE_TTL_MS = 60_000L
+    }
+
+    private fun pruneMapsLocked(nowMs: Long) {
+        val peerIt = peerStates.entries.iterator()
+        while (peerIt.hasNext()) {
+            val entry = peerIt.next()
+            if ((nowMs - entry.value.lastSeenMs) >= PEER_STALE_TTL_MS) {
+                resolvedRoomCodesByPeer.remove(entry.key)
+                peerIt.remove()
+            }
+        }
+        val dismissedIt = dismissedRoomsCache.entries.iterator()
+        while (dismissedIt.hasNext()) {
+            val entry = dismissedIt.next()
+            if ((nowMs - entry.value) >= config.dismissCooldownMs) {
+                dismissedIt.remove()
+            }
+        }
+        while (peerStates.size >= MAX_TRACKED_PEERS) {
+            val oldest = peerStates.entries.minByOrNull { it.value.lastSeenMs }?.key ?: break
+            peerStates.remove(oldest)
+            resolvedRoomCodesByPeer.remove(oldest)
+        }
+        while (dismissedRoomsCache.size >= MAX_TRACKED_PEERS) {
+            val oldest = dismissedRoomsCache.entries.minByOrNull { it.value }?.key ?: break
+            dismissedRoomsCache.remove(oldest)
+        }
+        while (resolvedRoomCodesByPeer.size >= MAX_TRACKED_PEERS) {
+            val key = resolvedRoomCodesByPeer.keys.firstOrNull() ?: break
+            resolvedRoomCodesByPeer.remove(key)
+        }
+    }
+
     private var scanJob: Job? = null
     private var activeScope: CoroutineScope? = null
 
@@ -117,6 +153,7 @@ class BleProximityScanner(
         val nowMs = clock.nowMs()
 
         val enrichContext = stateMutex.withLock {
+            pruneMapsLocked(nowMs)
             val roomCode = beacon?.roomCode?.takeIf { it.isNotBlank() }
                 ?: resolvedRoomCodesByPeer[peer.peerId]
                 ?: peer.peerId.take(6)

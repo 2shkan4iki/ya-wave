@@ -79,21 +79,58 @@ internal suspend fun downloadOfflineReserveTrack(
     if (!canContinue()) throw CancellationException("Automatic download policy changed")
     check(!api.offlineMode) { "Offline mode" }
 
-    var localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = uncensoredTracks)
-    var localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
-    if (localBytes == null) {
-        api.protectionGuard.acquire(RequestClass.BackgroundAuto)
-        if (uncensoredTracks) {
-            runCatching { FckCensorService.ensureLoaded(api.client, force = true) }
-                .onFailure { if (it is CancellationException) throw it }
-            localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = true)
-            localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
+    suspend fun tryCopyLocalReplacement(path: String): OfflineReserveDownload? {
+        currentCoroutineContext().ensureActive()
+        if (!canContinue()) throw CancellationException("Automatic download policy changed")
+        var file: OfflineReserveStagingFile? = null
+        var succeeded = false
+        val magicPrefix = ByteArray(32)
+        var prefixLen = 0
+        try {
+            val totalBytes = LocalAudioReplacements.streamLocalAudio(path) { chunk, length ->
+                currentCoroutineContext().ensureActive()
+                if (!canContinue()) throw CancellationException("Automatic download policy changed")
+                val target = file ?: withContext(NonCancellable) { stagingFile() }.also { file = it }
+                if (prefixLen < magicPrefix.size && length > 0) {
+                    val toCopy = minOf(magicPrefix.size - prefixLen, length)
+                    chunk.copyInto(magicPrefix, destinationOffset = prefixLen, startIndex = 0, endIndex = toCopy)
+                    prefixLen += toCopy
+                }
+                target.append(chunk, length)
+                true
+            } ?: return null
+            if (totalBytes <= 0L) return null
+            val staged = file ?: return null
+            onProgress(1f)
+            staged.close()
+            val extension = detectReserveAudioExtension(magicPrefix.copyOf(prefixLen), "LOCAL", path)
+            val metadata = OfflineTrackMeta.fromTrack(
+                track, "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$extension", "LOCAL", totalBytes, currentEpochMillis(),
+                isAutoDownloaded = true,
+            ).copy(accountUid = uid, owners = setOf(owner))
+            succeeded = true
+            return OfflineReserveDownload(metadata, staged.path)
+        } finally {
+            file?.let { staged ->
+                withContext(NonCancellable) {
+                    try { staged.close() } finally { if (!succeeded) staged.delete() }
+                }
+            }
         }
     }
 
-    val (candidateUrls, formatLabel) = if (localBytes != null) {
-        emptyList<String>() to "LOCAL"
-    } else {
+    var localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = uncensoredTracks)
+    localPath?.let { tryCopyLocalReplacement(it) }?.let { return it }
+
+    api.protectionGuard.acquire(RequestClass.BackgroundAuto)
+    if (uncensoredTracks) {
+        runCatching { FckCensorService.ensureLoaded(api.client, force = true) }
+            .onFailure { if (it is CancellationException) throw it }
+        localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = true)
+        localPath?.let { tryCopyLocalReplacement(it) }?.let { return it }
+    }
+
+    val (candidateUrls, formatLabel) = run {
         val uncensoredUrls = if (uncensoredTracks) {
             FckCensorService.remoteReplacementUrls(track.id, allowWhenDisabled = true)
         } else {
@@ -112,29 +149,6 @@ internal suspend fun downloadOfflineReserveTrack(
     var succeeded = false
     try {
         currentCoroutineContext().ensureActive()
-        if (localBytes != null) {
-            val chunkSize = 32 * 1024
-            val buffer = ByteArray(minOf(chunkSize, localBytes.size))
-            var offset = 0
-            while (offset < localBytes.size) {
-                currentCoroutineContext().ensureActive()
-                if (!canContinue()) throw CancellationException("Automatic download policy changed")
-                val length = minOf(chunkSize, localBytes.size - offset)
-                localBytes.copyInto(buffer, startIndex = offset, endIndex = offset + length)
-                file.append(buffer, length)
-                offset += length
-            }
-            onProgress(1f)
-            file.close()
-            val extension = detectReserveAudioExtension(localBytes, "LOCAL", localPath)
-            val metadata = OfflineTrackMeta.fromTrack(
-                track, "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$extension", "LOCAL", localBytes.size.toLong(), currentEpochMillis(),
-                isAutoDownloaded = true,
-            ).copy(accountUid = uid, owners = setOf(owner))
-            succeeded = true
-            return OfflineReserveDownload(metadata, file.path)
-        }
-
         var size = 0L
         var expectedTotalLength = -1L
         val prefix = mutableListOf<Byte>()

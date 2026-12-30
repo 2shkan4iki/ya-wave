@@ -347,6 +347,8 @@ class WindowsWindowChromeController {
     @Volatile
     private var frameHook: WndProcHook? = null
     private val childHooks = ConcurrentHashMap<Long, WndProcHook>()
+    @Volatile
+    private var lastChildSyncMs: Long = 0L
     private var taskbarButtonCreatedMsg: Int = 0
     private var singleInstanceTagged: Boolean = false
 
@@ -865,7 +867,11 @@ class WindowsWindowChromeController {
                 }
                 WM_NCHITTEST -> {
                     if (childHooks.isEmpty()) {
-                        syncChildSubclasses()
+                        val now = System.currentTimeMillis()
+                        if (now - lastChildSyncMs >= CHILD_SYNC_THROTTLE_MS) {
+                            lastChildSyncMs = now
+                            syncChildSubclasses()
+                        }
                     }
                     val (screenX, screenY) = unpackSignedScreenCoords(lParam)
                     Pointer(computeHitTestForWindow(u32, hWnd, screenX, screenY).toLong())
@@ -1175,6 +1181,7 @@ private const val WM_NCCALCSIZE = 0x0083
 private const val ICON_BIG = 1L
 private const val DIB_RGB_COLORS = 0
 private const val WM_NCHITTEST = 0x0084
+private const val CHILD_SYNC_THROTTLE_MS = 1_000L
 private const val WM_NCMOUSEMOVE = 0x00A0
 private const val WM_NCLBUTTONDOWN = 0x00A1
 private const val WM_NCLBUTTONUP = 0x00A2

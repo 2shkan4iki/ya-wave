@@ -123,8 +123,10 @@ fun OnboardingOverlay(
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.Notifications -> strings.settingsNotifications
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
+        SettingsSection.DevTools -> strings.settingsDevTools
     }
 
     CompositionLocalProvider(
@@ -404,8 +406,10 @@ fun OnboardingOverlay(
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
                         SettingsSection.Storage -> StorageSettingsContent(state, store)
                         SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
+                        SettingsSection.Notifications -> NotificationsSettingsContent(state, store)
                         SettingsSection.System -> SystemSettingsContent(state, store)
                         SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
+                        SettingsSection.DevTools -> DevToolsSettingsContent(state, store)
                     }
                 }
             }

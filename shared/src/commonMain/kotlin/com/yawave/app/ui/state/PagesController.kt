@@ -54,6 +54,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 3): Map<K, V> {
+    if (size <= maxEntries && entries.lastOrNull()?.let { it.key == key && it.value == value } == true) {
+        return this
+    }
     val next = LinkedHashMap<K, V>(size + 1)
     for ((k, v) in this) {
         if (k != key) next[k] = v
@@ -71,20 +74,25 @@ internal class PagesController(
 ) {
     private var searchLandingBeforeOffline: com.yawave.app.network.model.SearchLanding? = null
     private var chartBeforeOffline: List<com.yawave.app.network.model.ChartTrack>? = null
+    private var searchLandingJob: Job? = null
+    private var searchHistoryJob: Job? = null
+    private var myArtistsJob: Job? = null
     private var searchJob: Job? = null
     private var lastSearchFeedbackJob: Job? = null
     private var listJob: Job? = null
     private var artistJob: Job? = null
     private var artistFamiliarJob: Job? = null
     private var pendingNonMusicTabQuery: String? = null
+    private val landingJobs = mutableMapOf<String, Job>()
     private val landingBlockSemaphore = Semaphore(4)
     private val inFlightLandingBlocks = mutableSetOf<Pair<String, String>>()
 
     fun loadSearchLanding() {
+        searchLandingJob?.cancel()
         if (store._state.value.offlineMode) {
             searchLandingBeforeOffline = searchLandingBeforeOffline ?: store._state.value.search.landing
             store._state.update { st ->
-                val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+                val downloadedIds = st.downloadedTrackIds
                 st.copy(
                     search = st.search.copy(
                         landing = st.search.landing?.copy(chart = st.search.landing.chart.filter { it.track.id in downloadedIds }),
@@ -101,7 +109,7 @@ internal class PagesController(
             return
         }
         store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
-        store.scope.launch {
+        searchLandingJob = store.scope.launch {
             store.api.searchLanding().onSuccess { landing ->
                 store._state.update { it.copy(search = it.search.copy(landing = landing, loading = false)) }
             }.onFailure { err ->
@@ -112,9 +120,10 @@ internal class PagesController(
     }
 
     fun loadSearchHistory() {
+        searchHistoryJob?.cancel()
         if (store._state.value.offlineMode) {
             store._state.update { st ->
-                val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+                val downloadedIds = st.downloadedTrackIds
                 st.copy(search = st.search.copy(
                     historyTracks = st.search.historyTracks.filter { it.id in downloadedIds },
                     historyLoading = false,
@@ -125,7 +134,7 @@ internal class PagesController(
         val uid = store._state.value.uid
         if (uid.isEmpty()) return
         store._state.update { it.copy(search = it.search.copy(historyLoading = true)) }
-        store.scope.launch {
+        searchHistoryJob = store.scope.launch {
             lastSearchFeedbackJob?.join()
             store.api.searchHistory(uid).onSuccess { (tracks, cards) ->
                 store._state.update {
@@ -1186,6 +1195,7 @@ internal class PagesController(
     }
 
     fun loadMyArtists() {
+        myArtistsJob?.cancel()
         if (store._state.value.offlineMode) {
             store._state.update { st ->
                 val artists = st.downloadedArtists.map { summary ->
@@ -1203,7 +1213,7 @@ internal class PagesController(
         val uid = store._state.value.uid
         if (uid.isEmpty()) return
         store._state.update { it.copy(myArtists = it.myArtists.copy(loading = true, error = null)) }
-        store.scope.launch {
+        myArtistsJob = store.scope.launch {
             store.api.likedArtists(uid).onSuccess { list ->
                 store._state.update { it.copy(myArtists = MyArtistsUiState(artists = list)) }
             }.onFailure { err ->
@@ -1217,6 +1227,7 @@ internal class PagesController(
     fun loadLanding(skeletonId: String, forceRefresh: Boolean = false) {
         val existing = store._state.value.landings[skeletonId]
         if (store._state.value.offlineMode) {
+            landingJobs.remove(skeletonId)?.cancel()
             val hasCachedContent = existing?.skeleton != null || !existing?.blocks.isNullOrEmpty()
             val page = existing?.copy(
                 loading = false,
@@ -1229,35 +1240,136 @@ internal class PagesController(
             return
         }
         if ((!forceRefresh && existing?.skeleton != null) || (!forceRefresh && existing?.loading == true)) return
+        landingJobs.remove(skeletonId)?.cancel()
         store._state.update {
             it.copy(landings = it.landings.putBounded(skeletonId, LandingPageUiState(skeletonId = skeletonId, loading = true), maxEntries = 3))
         }
-        if (skeletonId == "concerts") {
-            store.scope.launch {
-                val skeleton = com.yawave.app.network.model.Skeleton(
-                    title = store.strings.navConcerts,
-                    head = listOf(
-                        com.yawave.app.network.model.BlockDef(
-                            id = "CONCERTS_BIG",
-                            kind = "CONCERTS_BIG",
-                            title = store.strings.topForYou,
-                            desc = "",
-                            uri = "/concerts/feed",
+        val job = store.scope.launch {
+            val selfJob = coroutineContext[Job]
+            try {
+                if (skeletonId == "concerts") {
+                    val skeleton = com.yawave.app.network.model.Skeleton(
+                        title = store.strings.navConcerts,
+                        head = listOf(
+                            com.yawave.app.network.model.BlockDef(
+                                id = "CONCERTS_BIG",
+                                kind = "CONCERTS_BIG",
+                                title = store.strings.topForYou,
+                                desc = "",
+                                uri = "/concerts/feed",
+                            ),
+                            com.yawave.app.network.model.BlockDef(
+                                id = "CONCERTS_GRID",
+                                kind = "CONCERTS_GRID",
+                                title = store.strings.concertsForYou,
+                                desc = "",
+                                uri = "/concerts/feed",
+                            ),
                         ),
-                        com.yawave.app.network.model.BlockDef(
-                            id = "CONCERTS_GRID",
-                            kind = "CONCERTS_GRID",
-                            title = store.strings.concertsForYou,
-                            desc = "",
-                            uri = "/concerts/feed",
-                        ),
-                    ),
-                )
-                store.api.landingBlock("CONCERTS_BIG", "/concerts/feed").onSuccess { feed ->
-                    val blocks = mapOf(
-                        "CONCERTS_BIG" to feed.copy(cards = feed.cards.take(5)),
-                        "CONCERTS_GRID" to feed.copy(cards = feed.cards.drop(5)),
                     )
+                    store.api.landingBlock("CONCERTS_BIG", "/concerts/feed").onSuccess { feed ->
+                        val blocks = mapOf(
+                            "CONCERTS_BIG" to feed.copy(cards = feed.cards.take(5)),
+                            "CONCERTS_GRID" to feed.copy(cards = feed.cards.drop(5)),
+                        )
+                        store._state.update {
+                            it.copy(
+                                landings = it.landings.putBounded(
+                                    skeletonId,
+                                    LandingPageUiState(
+                                        skeletonId = skeletonId,
+                                        skeleton = skeleton,
+                                        blocks = blocks,
+                                        loading = false,
+                                    ),
+                                    maxEntries = 3,
+                                ),
+                            )
+                        }
+                    }.onFailure { err ->
+                        store._state.update {
+                            it.copy(
+                                landings = it.landings.putBounded(
+                                    skeletonId,
+                                    LandingPageUiState(
+                                        skeletonId = skeletonId,
+                                        loading = false,
+                                        error = err.message,
+                                    ),
+                                    maxEntries = 3,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                if (skeletonId.startsWith("nm-category:")) {
+                    val catId = skeletonId.removePrefix("nm-category:")
+                    val blockId = "nm_cat_$catId"
+                    val skeleton = com.yawave.app.network.model.Skeleton(
+                        title = (store._state.value.route as? AppRoute.Landing)?.title?.ifBlank { store.strings.categoryFallback } ?: store.strings.categoryFallback,
+                        head = listOf(
+                            com.yawave.app.network.model.BlockDef(
+                                id = blockId,
+                                kind = "NON_MUSIC_CATEGORY",
+                                title = (store._state.value.route as? AppRoute.Landing)?.title.orEmpty(),
+                                desc = "",
+                                uri = "/non-music/category/$catId/albums",
+                            ),
+                        ),
+                    )
+                    store.api.landingBlock("NON_MUSIC_CATEGORY", "/non-music/category/$catId/albums").onSuccess { loaded ->
+                        store._state.update {
+                            it.copy(
+                                landings = it.landings.putBounded(
+                                    skeletonId,
+                                    LandingPageUiState(
+                                        skeletonId = skeletonId,
+                                        skeleton = skeleton,
+                                        blocks = mapOf(blockId to loaded),
+                                        loading = false,
+                                    ),
+                                    maxEntries = 3,
+                                ),
+                            )
+                        }
+                    }.onFailure { err ->
+                        store._state.update {
+                            it.copy(
+                                landings = it.landings.putBounded(
+                                    skeletonId,
+                                    LandingPageUiState(
+                                        skeletonId = skeletonId,
+                                        loading = false,
+                                        error = err.message,
+                                    ),
+                                    maxEntries = 3,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val skeletonResult = if (skeletonId.startsWith("tag:")) {
+                    val tagId = skeletonId.removePrefix("tag:")
+                    store.api.landingSkeleton("metatag_$tagId").recoverCatching {
+                        store.api.landingSkeleton(tagId).getOrThrow()
+                    }
+                } else {
+                    store.api.landingSkeleton(skeletonId)
+                }
+                skeletonResult.onSuccess { skeleton ->
+                    val initialBlocks = skeleton.inline
+                    val pendingQuery = if (skeletonId == "non_music") {
+                        pendingNonMusicTabQuery?.also { pendingNonMusicTabQuery = null }
+                    } else {
+                        null
+                    }
+                    val initialSelectedTab = if (pendingQuery != null && skeleton.tabs.isNotEmpty()) {
+                        findLandingTabIndex(skeleton.tabs, pendingQuery)
+                    } else {
+                        skeleton.selected.coerceAtLeast(0)
+                    }
                     store._state.update {
                         it.copy(
                             landings = it.landings.putBounded(
@@ -1265,14 +1377,20 @@ internal class PagesController(
                                 LandingPageUiState(
                                     skeletonId = skeletonId,
                                     skeleton = skeleton,
-                                    blocks = blocks,
+                                    blocks = initialBlocks,
+                                    selectedTab = initialSelectedTab,
                                     loading = false,
                                 ),
                                 maxEntries = 3,
                             ),
                         )
                     }
+                    val selectedTabBlocks = skeleton.tabs.getOrNull(initialSelectedTab)?.blocks.orEmpty()
+                    loadLandingBlocks(skeletonId, skeleton.head + selectedTabBlocks)
                 }.onFailure { err ->
+                    if (skeletonId == "non_music") {
+                        pendingNonMusicTabQuery = null
+                    }
                     store._state.update {
                         it.copy(
                             landings = it.landings.putBounded(
@@ -1287,114 +1405,14 @@ internal class PagesController(
                         )
                     }
                 }
+            } finally {
+                if (landingJobs[skeletonId] === selfJob) {
+                    landingJobs.remove(skeletonId)
+                }
             }
-            return
         }
-        if (skeletonId.startsWith("nm-category:")) {
-            val catId = skeletonId.removePrefix("nm-category:")
-            store.scope.launch {
-                val blockId = "nm_cat_$catId"
-                val skeleton = com.yawave.app.network.model.Skeleton(
-                    title = (store._state.value.route as? AppRoute.Landing)?.title?.ifBlank { store.strings.categoryFallback } ?: store.strings.categoryFallback,
-                    head = listOf(
-                        com.yawave.app.network.model.BlockDef(
-                            id = blockId,
-                            kind = "NON_MUSIC_CATEGORY",
-                            title = (store._state.value.route as? AppRoute.Landing)?.title.orEmpty(),
-                            desc = "",
-                            uri = "/non-music/category/$catId/albums",
-                        ),
-                    ),
-                )
-                store.api.landingBlock("NON_MUSIC_CATEGORY", "/non-music/category/$catId/albums").onSuccess { loaded ->
-                    store._state.update {
-                        it.copy(
-                            landings = it.landings.putBounded(
-                                skeletonId,
-                                LandingPageUiState(
-                                    skeletonId = skeletonId,
-                                    skeleton = skeleton,
-                                    blocks = mapOf(blockId to loaded),
-                                    loading = false,
-                                ),
-                                maxEntries = 3,
-                            ),
-                        )
-                    }
-                }.onFailure { err ->
-                    store._state.update {
-                        it.copy(
-                            landings = it.landings.putBounded(
-                                skeletonId,
-                                LandingPageUiState(
-                                    skeletonId = skeletonId,
-                                    loading = false,
-                                    error = err.message,
-                                ),
-                                maxEntries = 3,
-                            ),
-                        )
-                    }
-                }
-            }
-            return
-        }
-        store.scope.launch {
-            val skeletonResult = if (skeletonId.startsWith("tag:")) {
-                val tagId = skeletonId.removePrefix("tag:")
-                store.api.landingSkeleton("metatag_$tagId").recoverCatching {
-                    store.api.landingSkeleton(tagId).getOrThrow()
-                }
-            } else {
-                store.api.landingSkeleton(skeletonId)
-            }
-            skeletonResult.onSuccess { skeleton ->
-                val initialBlocks = skeleton.inline
-                val pendingQuery = if (skeletonId == "non_music") {
-                    pendingNonMusicTabQuery?.also { pendingNonMusicTabQuery = null }
-                } else {
-                    null
-                }
-                val initialSelectedTab = if (pendingQuery != null && skeleton.tabs.isNotEmpty()) {
-                    findLandingTabIndex(skeleton.tabs, pendingQuery)
-                } else {
-                    skeleton.selected.coerceAtLeast(0)
-                }
-                store._state.update {
-                    it.copy(
-                        landings = it.landings.putBounded(
-                            skeletonId,
-                            LandingPageUiState(
-                                skeletonId = skeletonId,
-                                skeleton = skeleton,
-                                blocks = initialBlocks,
-                                selectedTab = initialSelectedTab,
-                                loading = false,
-                            ),
-                            maxEntries = 3,
-                        ),
-                    )
-                }
-                val selectedTabBlocks = skeleton.tabs.getOrNull(initialSelectedTab)?.blocks.orEmpty()
-                loadLandingBlocks(skeletonId, skeleton.head + selectedTabBlocks)
-            }.onFailure { err ->
-                if (skeletonId == "non_music") {
-                    pendingNonMusicTabQuery = null
-                }
-                store._state.update {
-                    it.copy(
-                        landings = it.landings.putBounded(
-                            skeletonId,
-                            LandingPageUiState(
-                                skeletonId = skeletonId,
-                                loading = false,
-                                error = err.message,
-                            ),
-                            maxEntries = 3,
-                        ),
-                    )
-                }
-            }
+        if (job.isActive) {
+            landingJobs[skeletonId] = job
         }
     }
 

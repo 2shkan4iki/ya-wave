@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -19,11 +20,13 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.components.FullScreenWindowPopupPositionProvider
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.components.shouldDismissBottomSheetDrag
+import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.MobileLyricsDisplayMode
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
@@ -34,6 +37,7 @@ import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.shell.computeSleepTimerDialGeometry
 import com.yawave.app.ui.shell.computeSplashStageSize
 import com.yawave.app.ui.shell.computeTrackRemainingSec
+import com.yawave.app.ui.shell.evaluateMiniPlayerCoverSpin
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.formatSleepTimerDialText
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
@@ -42,7 +46,10 @@ import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileSwipeBackEnabled
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
+import com.yawave.app.ui.shell.miniPlayerProgressAccentColor
+import com.yawave.app.ui.shell.miniPlayerSwipeHintAlpha
 import com.yawave.app.ui.shell.miniPlayerTintColor
+import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.resolveMobileLyricsDisplayMode
 import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
 import com.yawave.app.ui.shell.resolveTrackSwipeDirection
@@ -69,6 +76,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -203,7 +211,7 @@ class MobileLayoutLogicTest {
         val tall = computeWaveMobileStageMetrics(availableHeight = 680.dp, hasTrack = true)
         assertFalse(tall.compactTitle)
         assertEquals(82.dp, tall.playButtonSize)
-        assertEquals(176.dp, tall.wheelHeight)
+        assertEquals(182.dp, tall.wheelHeight)
 
         val tight = computeWaveMobileStageMetrics(availableHeight = 520.dp, hasTrack = true)
         assertTrue(tight.compactTitle)
@@ -214,6 +222,45 @@ class MobileLayoutLogicTest {
         assertTrue(veryTight.compactTitle)
         assertTrue(veryTight.playButtonSize < tight.playButtonSize)
         assertTrue(veryTight.wheelHeight < tight.wheelHeight)
+    }
+
+    @Test
+    fun shouldShowMobileWaveBlobHidesPresetsAndControlItemsAndShowsEntityWaves() {
+        val backToFamiliar = WheelItem(
+            name = "Назад к привычному",
+            controlAccent = true,
+            seeds = listOf("user:onyourwave"),
+        )
+        val reshuffle = WheelItem(
+            name = "Встряхнуть",
+            seeds = listOf("diversity:reshuffle"),
+        )
+        val defaultWave = WheelItem(
+            name = "Моя волна",
+            seeds = emptyList(),
+        )
+        val artistWave = WheelItem(
+            name = "Soltwine",
+            description = "В стиле артиста",
+            round = true,
+            entityType = "artist",
+            seeds = listOf("artist:12345"),
+        )
+        val favoriteWave = WheelItem(
+            name = "Любимое",
+            seeds = listOf("diversity:favorite"),
+        )
+        val genreWave = WheelItem(
+            name = "Электроника",
+            seeds = listOf("genre:electronics"),
+        )
+
+        assertFalse(shouldShowMobileWaveBlob(backToFamiliar))
+        assertFalse(shouldShowMobileWaveBlob(reshuffle))
+        assertFalse(shouldShowMobileWaveBlob(defaultWave))
+        assertTrue(shouldShowMobileWaveBlob(artistWave))
+        assertTrue(shouldShowMobileWaveBlob(favoriteWave))
+        assertTrue(shouldShowMobileWaveBlob(genreWave))
     }
 
     @Test
@@ -836,6 +883,163 @@ class MobileLayoutLogicTest {
         assertTrue(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 24f, totalDy = 4f, touchSlop = 8f))
         assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 5f, totalDy = 2f, touchSlop = 8f))
         assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 12f, totalDy = 20f, touchSlop = 8f))
+    }
+
+    @Test
+    fun miniPlayerProgressAccentColorFallsBackAndMaintainsContrast() {
+        val fallback = Color(0xFFFFDB4D)
+        assertEquals(fallback, miniPlayerProgressAccentColor(null, fallback, isDark = true))
+        assertEquals(fallback, miniPlayerProgressAccentColor(null, fallback, isDark = false))
+
+        // Deep dark blue gets lifted for legibility on dark cards
+        val darkBlue = miniPlayerProgressAccentColor(RgbColor(0, 0, 180), fallback, isDark = true)
+        assertTrue(darkBlue.luminance() >= 0.20f, "Expected lifted dark-mode accent luminance, got ${darkBlue.luminance()}")
+        assertTrue(darkBlue.blue > darkBlue.red && darkBlue.blue > darkBlue.green)
+
+        // Very bright pale yellow gets darkened for contrast on light cards
+        val brightYellow = miniPlayerProgressAccentColor(RgbColor(250, 245, 210), fallback, isDark = false)
+        assertTrue(brightYellow.luminance() <= 0.72f, "Expected darkened light-mode accent luminance, got ${brightYellow.luminance()}")
+
+        // Vivid mid-tone preserves dominant hue
+        val vividRedDark = miniPlayerProgressAccentColor(RgbColor(220, 60, 80), fallback, isDark = true)
+        val vividRedLight = miniPlayerProgressAccentColor(RgbColor(220, 60, 80), fallback, isDark = false)
+        assertTrue(vividRedDark.red > vividRedDark.green && vividRedDark.red > vividRedDark.blue)
+        assertTrue(vividRedLight.red > vividRedLight.green && vividRedLight.red > vividRedLight.blue)
+    }
+
+    @Test
+    fun miniPlayerSwipeHintAlphaRampsSmoothlyAndGuardsZeroThreshold() {
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 50f, thresholdPx = 0f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 50f, thresholdPx = -10f), 0.0001f)
+
+        // Within 25% deadzone -> 0
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 0f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = 25f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0f, miniPlayerSwipeHintAlpha(offsetXPx = -25f, thresholdPx = 100f), 0.0001f)
+
+        // Mid-drag ramps symmetrically
+        val midPos = miniPlayerSwipeHintAlpha(offsetXPx = 55f, thresholdPx = 100f)
+        val midNeg = miniPlayerSwipeHintAlpha(offsetXPx = -55f, thresholdPx = 100f)
+        assertEquals(0.4f, midPos, 0.001f)
+        assertEquals(midPos, midNeg, 0.0001f)
+
+        // Caps at 0.85 at and beyond threshold
+        assertEquals(0.85f, miniPlayerSwipeHintAlpha(offsetXPx = 100f, thresholdPx = 100f), 0.0001f)
+        assertEquals(0.85f, miniPlayerSwipeHintAlpha(offsetXPx = -160f, thresholdPx = 100f), 0.0001f)
+    }
+
+    @Test
+    fun resolveMiniPlayerCoverSpinDirectionHandlesInitialWrapAndSwipeOverride() {
+        val queue = listOf("t1", "t2", "t3")
+
+        // Initial load or same track -> null
+        assertNull(resolveMiniPlayerCoverSpinDirection(null, "t1", -1, 0, queue))
+        assertNull(resolveMiniPlayerCoverSpinDirection("t1", null, 0, -1, queue))
+        assertNull(resolveMiniPlayerCoverSpinDirection("t1", "t1", 0, 0, queue))
+
+        // Forward and backward in queue
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Left,
+            resolveMiniPlayerCoverSpinDirection("t1", "t2", 0, 1, queue),
+        )
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Right,
+            resolveMiniPlayerCoverSpinDirection("t2", "t1", 1, 0, queue),
+        )
+
+        // Wrap-around on queue with > 2 items
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Left,
+            resolveMiniPlayerCoverSpinDirection("t3", "t1", 2, 0, queue),
+        )
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Right,
+            resolveMiniPlayerCoverSpinDirection("t1", "t3", 0, 2, queue),
+        )
+
+        // Explicit swipe direction takes precedence even when indices match
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Right,
+            resolveMiniPlayerCoverSpinDirection(
+                prevTrackId = "a",
+                nextTrackId = "b",
+                prevIndex = 0,
+                nextIndex = 0,
+                queueIds = emptyList(),
+                explicitSwipeDir = MiniPlayerCoverSpinDirection.Right,
+            ),
+        )
+        assertEquals(
+            MiniPlayerCoverSpinDirection.Left,
+            resolveMiniPlayerCoverSpinDirection(
+                prevTrackId = "t2",
+                nextTrackId = "t1",
+                prevIndex = 1,
+                nextIndex = 0,
+                queueIds = queue,
+                explicitSwipeDir = MiniPlayerCoverSpinDirection.Left,
+            ),
+        )
+    }
+
+    @Test
+    fun evaluateMiniPlayerCoverSpinRotatesSwapsAndSettlesWithScaleDip() {
+        // Left (next): 0 -> -90 outgoing, +90 -> 0 incoming
+        val leftStart = evaluateMiniPlayerCoverSpin(0f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(0f, leftStart.rotationYDeg, 0.001f)
+        assertFalse(leftStart.showIncoming)
+        assertEquals(1f, leftStart.scale, 0.001f)
+
+        val leftOutMid = evaluateMiniPlayerCoverSpin(0.25f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(-45f, leftOutMid.rotationYDeg, 0.001f)
+        assertFalse(leftOutMid.showIncoming)
+        assertEquals(0.925f, leftOutMid.scale, 0.001f)
+
+        val leftOutEnd = evaluateMiniPlayerCoverSpin(0.499f, MiniPlayerCoverSpinDirection.Left)
+        assertTrue(leftOutEnd.rotationYDeg < -89f)
+        assertFalse(leftOutEnd.showIncoming)
+
+        val leftMid = evaluateMiniPlayerCoverSpin(0.5f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(90f, leftMid.rotationYDeg, 0.001f)
+        assertTrue(leftMid.showIncoming)
+        assertEquals(0.85f, leftMid.scale, 0.001f)
+
+        val leftInMid = evaluateMiniPlayerCoverSpin(0.75f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(45f, leftInMid.rotationYDeg, 0.001f)
+        assertTrue(leftInMid.showIncoming)
+        assertEquals(0.925f, leftInMid.scale, 0.001f)
+
+        val leftEnd = evaluateMiniPlayerCoverSpin(1f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(0f, leftEnd.rotationYDeg, 0.001f)
+        assertTrue(leftEnd.showIncoming)
+        assertEquals(1f, leftEnd.scale, 0.001f)
+
+        // Slight spring overshoot > 1f settles past 0 and pops scale above 1f (clamped at 1.018f max)
+        val leftOvershoot = evaluateMiniPlayerCoverSpin(1.02f, MiniPlayerCoverSpinDirection.Left)
+        assertTrue(leftOvershoot.rotationYDeg < 0f)
+        assertTrue(leftOvershoot.showIncoming)
+        assertEquals(1.006f, leftOvershoot.scale, 0.001f)
+
+        // Right (prev): 0 -> +90 outgoing, -90 -> 0 incoming
+        val rightOutMid = evaluateMiniPlayerCoverSpin(0.25f, MiniPlayerCoverSpinDirection.Right)
+        assertEquals(45f, rightOutMid.rotationYDeg, 0.001f)
+        assertFalse(rightOutMid.showIncoming)
+        assertEquals(0.925f, rightOutMid.scale, 0.001f)
+
+        val rightMid = evaluateMiniPlayerCoverSpin(0.5f, MiniPlayerCoverSpinDirection.Right)
+        assertEquals(-90f, rightMid.rotationYDeg, 0.001f)
+        assertTrue(rightMid.showIncoming)
+        assertEquals(0.85f, rightMid.scale, 0.001f)
+
+        val rightInMid = evaluateMiniPlayerCoverSpin(0.75f, MiniPlayerCoverSpinDirection.Right)
+        assertEquals(-45f, rightInMid.rotationYDeg, 0.001f)
+        assertTrue(rightInMid.showIncoming)
+        assertEquals(0.925f, rightInMid.scale, 0.001f)
+
+        val rightEnd = evaluateMiniPlayerCoverSpin(1f, MiniPlayerCoverSpinDirection.Right)
+        assertEquals(0f, rightEnd.rotationYDeg, 0.001f)
+        assertTrue(rightEnd.showIncoming)
+        assertEquals(1f, rightEnd.scale, 0.001f)
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

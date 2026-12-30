@@ -6,6 +6,8 @@ import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.notifications.DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES
+import com.yawave.app.notifications.NotificationPermissionState
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
@@ -36,6 +38,8 @@ import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.shell.CoverTransitionStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2Settings
 import com.yawave.app.ui.theme.ColorExtractor
 
 enum class RepeatMode { Off, All, One }
@@ -101,6 +105,7 @@ data class CloudSyncUiState(
     val v1IncompatibleActiveDevice: Boolean = false,
     val lastErrorMessage: String? = null,
     val protectionRetryAtMs: Long? = null,
+    val simultaneousPlaybackEnabled: Boolean = false,
 ) {
     val isRemoteControlling: Boolean
         get() = enabled &&
@@ -333,6 +338,8 @@ data class ActiveMixVisual(
     val incomingTrackId: String = "",
     val isLeadIn: Boolean = false,
     val djStyle: com.yawave.app.audio.DjTransitionStyle? = null,
+    val crossfadeStartedAtMs: Long = startedAtMs,
+    val crossfadeDurationMs: Long = durationMs,
 )
 
 internal fun resolveEffectiveLightMode(
@@ -387,7 +394,9 @@ data class AppUiState(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val playerVideoClips: Boolean = false,
     val mixTransitionAnimation: Boolean = true,
+    val coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.DepthDissolve,
     val activeMixVisual: ActiveMixVisual? = null,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
@@ -482,12 +491,33 @@ data class AppUiState(
     val cloudSyncPrivateGroup: Boolean = false,
     val cloudSyncDeviceName: String = "",
     val cloudSyncReportPlays: Boolean = true,
+    val notificationsEnabled: Boolean = defaultNotificationsEnabled(),
+    val notifyNewReleases: Boolean = true,
+    val notifyReleasesFavoriteArtistsOnly: Boolean = true,
+    val notifyConcerts: Boolean = true,
+    val notifyPodcasts: Boolean = true,
+    val notifyRecommendations: Boolean = false,
+    val notifyTrackSwitch: Boolean = true,
+    val notificationsCheckIntervalMinutes: Int = DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES,
+    val notificationPermissionState: NotificationPermissionState = NotificationPermissionState.NotDetermined,
+    val notificationsChecking: Boolean = false,
+    val notificationsLastCheckResult: String? = null,
+    val devForceNewYearTheme: Boolean? = null,
+    val devForceHasPlus: Boolean? = null,
+    val devShowPerfOverlay: Boolean = false,
+    val devDisableProgressiveBlur: Boolean = false,
+    val devFullscreenCoverSpin: Boolean = false,
+    val devFullscreenCoverSpinAttachedControls: Boolean = false,
+    val devNewFullscreenPlayer: Boolean = false,
+    val fullscreenV2PromoDismissed: Boolean = false,
+    val fullscreenV2Settings: FullscreenV2Settings = FullscreenV2Settings(),
+    val devLastActionMessage: String? = null,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
 
     val isNewYearThemeActive: Boolean
-        get() = isNewYearSeason && newYearThemeEnabled
+        get() = devForceNewYearTheme ?: (isNewYearSeason && newYearThemeEnabled)
 
     val effectiveLightMode: Boolean
         get() = resolveEffectiveLightMode(
@@ -511,11 +541,11 @@ data class AppUiState(
             ?: likesCover?.takeIf { it.isNotBlank() }
             ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
 
-    private val pinnedTargetSet: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+    private val pinnedTargetSet: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         pins.mapTo(HashSet(pins.size)) { it.target }
     }
 
-    private val hasLikesPin: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+    private val hasLikesPin: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
         pins.any { isLikesTarget(it.target) }
     }
 

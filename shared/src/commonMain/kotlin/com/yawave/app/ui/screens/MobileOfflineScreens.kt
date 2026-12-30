@@ -1,5 +1,7 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -35,17 +38,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +89,7 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
@@ -91,6 +100,7 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.OfflineSection
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -152,12 +162,17 @@ private fun MobileOfflineHubScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
         }
     }
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+        }
+    }
 
     if (narrow) {
         RegisterMobileTopBar(
             enabled = true,
             title = if (scrolledPastHeader) strings.offlineHubTitle else "",
-            transparentBackground = !scrolledPastHeader,
+            transparentBackground = !isScrolled,
             searchConfig = MobileTopBarSearchConfig(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -248,39 +263,31 @@ private fun MobileOfflineHubScreen(
         }
     }
 
-    Column(
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
+    val desktopHeaderHeight = 74.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
+            .background(baseBg),
     ) {
-        if (!narrow) {
-            DesktopOfflineHeader(
-                title = strings.offlineHubTitle,
-                state = state,
-                store = store,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
-                trailingAction = if (state.downloadedTracks.isNotEmpty()) {
-                    {
-                        YaPillButton(
-                            text = strings.offlineClearAll,
-                            icon = YaIconId.BucketSmall,
-                            onClick = store::clearOfflineDownloads,
-                            height = 38.dp,
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
+                ),
             contentPadding = PaddingValues(
-                top = if (narrow) topOverlay else 4.dp,
+                top = if (narrow) topOverlay else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 16.dp else 24.dp,
             ),
         ) {
@@ -521,6 +528,38 @@ private fun MobileOfflineHubScreen(
             }
         }
         }
+
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineHubTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
+                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = if (state.downloadedTracks.isNotEmpty()) {
+                    {
+                        YaPillButton(
+                            text = strings.offlineClearAll,
+                            icon = YaIconId.BucketSmall,
+                            onClick = store::clearOfflineDownloads,
+                            height = 38.dp,
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+            OfflineDesktopBottomVeil(
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
@@ -693,7 +732,7 @@ private fun MobileOfflineTracksScreen(
     val coroutineScope = rememberCoroutineScope()
     val isScrolled by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
         }
     }
 
@@ -751,56 +790,46 @@ private fun MobileOfflineTracksScreen(
         sorted.map(OfflineTrackMeta::toTrack)
     }
     val visibleTracks = rememberSloplessFilteredTracks(displayedTracks)
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
+    val desktopHeaderHeight = 122.dp
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
+            .background(baseBg),
     ) {
-        if (!narrow) {
-            DesktopOfflineHeader(
-                title = strings.offlineTracksTitle,
-                state = state,
-                store = store,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
-                trailingAction = {
-                    OfflineSortButton(
-                        selectedSort = selectedSort,
-                        options = listOf(
-                            OfflineSortOption.Recent,
-                            OfflineSortOption.ByArtist,
-                            OfflineSortOption.Alphabetical,
-                        ),
-                        onSelectSort = { selectedSort = it },
-                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                    )
-                },
-            )
-        } else {
-            Spacer(Modifier.height(topOverlay + 8.dp))
-        }
-
-        OfflineFilterChipsRow(
-            selected = selectedFilter,
-            onSelect = { selectedFilter = it },
+        LazyColumn(
+            state = listState,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = hPad)
-                .padding(bottom = 12.dp),
-        )
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = 4.dp,
-                    bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
                 ),
-            ) {
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
+            if (narrow) {
+                item(key = "offline_tracks_filter", contentType = "filter_chips") {
+                    OfflineFilterChipsRow(
+                        selected = selectedFilter,
+                        onSelect = { selectedFilter = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(bottom = 12.dp),
+                    )
+                }
+            }
 
         if (visibleTracks.isEmpty()) {
             item(key = "tracks_empty", contentType = "empty") {
@@ -845,10 +874,52 @@ private fun MobileOfflineTracksScreen(
 
         LazyColumnScrollbar(
             listState = listState,
-            topPadding = 6.dp,
+            topPadding = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 6.dp,
             bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
             modifier = Modifier.align(Alignment.CenterEnd),
         )
+
+        if (!narrow) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
+                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+            ) {
+                DesktopOfflineHeader(
+                    title = strings.offlineTracksTitle,
+                    state = state,
+                    store = store,
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    trailingAction = {
+                        OfflineSortButton(
+                            selectedSort = selectedSort,
+                            options = listOf(
+                                OfflineSortOption.Recent,
+                                OfflineSortOption.ByArtist,
+                                OfflineSortOption.Alphabetical,
+                            ),
+                            onSelectSort = { selectedSort = it },
+                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                OfflineFilterChipsRow(
+                    selected = selectedFilter,
+                    onSelect = { selectedFilter = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OfflineDesktopBottomVeil(
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
@@ -908,53 +979,48 @@ private fun MobileOfflinePlaylistsScreen(
     }
 
     val listState = rememberRestorableLazyListState("offline_playlists")
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
+    val desktopHeaderHeight = 122.dp
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
+            .background(baseBg),
     ) {
-        if (!narrow) {
-            DesktopOfflineHeader(
-                title = strings.offlinePlaylistsTitle,
-                state = state,
-                store = store,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
-                trailingAction = {
-                    OfflineSortButton(
-                        selectedSort = selectedSort,
-                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                        onSelectSort = { selectedSort = it },
-                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                    )
-                },
-            )
-        } else {
-            Spacer(Modifier.height(topOverlay + 8.dp))
-        }
-
-        OfflineTwoPillTabs(
-            leftLabel = strings.offlinePlaylistTabCollected,
-            rightLabel = strings.offlinePlaylistTabLiked,
-            selectedIndex = selectedTab,
-            onSelect = { selectedTab = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = hPad)
-                .padding(bottom = 12.dp),
-        )
-
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
+                ),
             contentPadding = PaddingValues(
-                top = 4.dp,
+                top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
             ),
         ) {
+            if (narrow) {
+                item(key = "offline_playlists_tabs", contentType = "playlist_tabs") {
+                    OfflineTwoPillTabs(
+                        leftLabel = strings.offlinePlaylistTabCollected,
+                        rightLabel = strings.offlinePlaylistTabLiked,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(bottom = 12.dp),
+                    )
+                }
+            }
 
         if (displayedPlaylists.isEmpty()) {
             item(key = "playlists_empty", contentType = "empty") {
@@ -987,6 +1053,47 @@ private fun MobileOfflinePlaylistsScreen(
             }
         }
         }
+
+        if (!narrow) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
+                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+            ) {
+                DesktopOfflineHeader(
+                    title = strings.offlinePlaylistsTitle,
+                    state = state,
+                    store = store,
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    trailingAction = {
+                        OfflineSortButton(
+                            selectedSort = selectedSort,
+                            options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                            onSelectSort = { selectedSort = it },
+                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                OfflineTwoPillTabs(
+                    leftLabel = strings.offlinePlaylistTabCollected,
+                    rightLabel = strings.offlinePlaylistTabLiked,
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OfflineDesktopBottomVeil(
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
@@ -1013,12 +1120,17 @@ private fun MobileOfflineAlbumsScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
         }
     }
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+        }
+    }
 
     if (narrow) {
         RegisterMobileTopBar(
             enabled = true,
             title = if (scrolledPastHeader) strings.offlineAlbumsTitle else "",
-            transparentBackground = !scrolledPastHeader,
+            transparentBackground = !isScrolled,
             searchConfig = MobileTopBarSearchConfig(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -1060,40 +1172,31 @@ private fun MobileOfflineAlbumsScreen(
         }
     }
 
-    Column(
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
+    val desktopHeaderHeight = 74.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
+            .background(baseBg),
     ) {
-        if (!narrow) {
-            DesktopOfflineHeader(
-                title = strings.offlineAlbumsTitle,
-                state = state,
-                store = store,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
-                trailingAction = {
-                    OfflineSortButton(
-                        selectedSort = selectedSort,
-                        options = listOf(
-                            OfflineSortOption.Recent,
-                            OfflineSortOption.ByArtist,
-                            OfflineSortOption.Alphabetical,
-                        ),
-                        onSelectSort = { selectedSort = it },
-                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                    )
-                },
-            )
-        }
-
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
+                ),
             contentPadding = PaddingValues(
-                top = if (narrow) topOverlay else 4.dp,
+                top = if (narrow) topOverlay else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
             ),
         ) {
@@ -1140,6 +1243,39 @@ private fun MobileOfflineAlbumsScreen(
                 )
             }
         }
+        }
+
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineAlbumsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
+                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(
+                            OfflineSortOption.Recent,
+                            OfflineSortOption.ByArtist,
+                            OfflineSortOption.Alphabetical,
+                        ),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
+            OfflineDesktopBottomVeil(
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
@@ -1205,37 +1341,31 @@ private fun MobileOfflineArtistsScreen(
     }
 
     val listState = rememberRestorableLazyListState("offline_artists")
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val (topBlurFactorState, bottomBlurFactorState) = rememberOfflineBlurFactors(listState)
+    val desktopHeaderHeight = 74.dp
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
+            .background(baseBg),
     ) {
-        if (!narrow) {
-            DesktopOfflineHeader(
-                title = strings.offlineArtistsTitle,
-                state = state,
-                store = store,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { searchQuery = it },
-                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
-                trailingAction = {
-                    OfflineSortButton(
-                        selectedSort = selectedSort,
-                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                        onSelectSort = { selectedSort = it },
-                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                    )
-                },
-            )
-        }
-
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp,
+                    bottomMaxRadius = 18.dp,
+                    enabled = !narrow && !lightMode,
+                    topStrengthProvider = { topBlurFactorState.value },
+                    bottomStrengthProvider = { bottomBlurFactorState.value },
+                ),
             contentPadding = PaddingValues(
-                top = if (narrow) topOverlay + 8.dp else 4.dp,
+                top = if (narrow) topOverlay + 8.dp else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
             ),
         ) {
@@ -1270,7 +1400,115 @@ private fun MobileOfflineArtistsScreen(
             }
         }
         }
+
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineArtistsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
+                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
+            OfflineDesktopBottomVeil(
+                bottomBlurFactorProvider = { bottomBlurFactorState.value },
+                lightMode = lightMode,
+                baseBg = baseBg,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
+}
+
+@Composable
+private fun rememberOfflineBlurFactors(listState: LazyListState): Pair<State<Float>, State<Float>> {
+    val density = LocalDensity.current
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactorState = remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactorState = animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "offlineBottomBlurFactor",
+    )
+    return topBlurFactorState to bottomBlurFactorState
+}
+
+private fun Modifier.offlineDesktopHeaderVeil(
+    topBlurFactorProvider: () -> Float,
+    lightMode: Boolean,
+    baseBg: Color,
+): Modifier = drawBehind {
+    val topBlurFactor = topBlurFactorProvider()
+    if (topBlurFactor > 0.005f) {
+        val extraBottomPx = 18.dp.toPx()
+        val veilHeight = size.height + extraBottomPx
+        val brush = if (lightMode) {
+            Brush.verticalGradient(
+                0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = veilHeight,
+            )
+        } else {
+            Brush.verticalGradient(
+                0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = veilHeight,
+            )
+        }
+        drawRect(
+            brush = brush,
+            topLeft = Offset.Zero,
+            size = Size(size.width, veilHeight),
+        )
+    }
+}
+
+@Composable
+private fun OfflineDesktopBottomVeil(
+    bottomBlurFactorProvider: () -> Float,
+    lightMode: Boolean,
+    baseBg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .graphicsLayer { alpha = bottomBlurFactorProvider() }
+            .background(
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    1.00f to baseBg.copy(alpha = if (lightMode) 0.72f else 0.34f),
+                ),
+            ),
+    )
 }
 
 @Composable

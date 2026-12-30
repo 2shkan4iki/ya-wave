@@ -1,5 +1,7 @@
 package com.yawave.app.sync.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,13 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,6 +86,7 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -89,6 +96,7 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -132,61 +140,140 @@ fun SyncRoomScreen(
         )
     }
 
-    Column(
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val topBlurFadePx = with(density) { 32.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(scrollState, topBlurFadePx) {
+        derivedStateOf { (scrollState.value / topBlurFadePx).coerceIn(0f, 1f) }
+    }
+    val canScrollForward by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "syncRoomBottomBlurFactor",
+    )
+    val desktopHeaderHeight = 70.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent)
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (isMobile) 16.dp else 24.dp,
-                end = if (isMobile) 16.dp else 24.dp,
-                top = if (isMobile) topOverlay + 12.dp else 24.dp,
-                bottom = if (isMobile) bottomOverlay + 32.dp else 32.dp,
-            ),
+            .background(baseBg),
     ) {
-        if (!isMobile) {
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                YaCircleButton(
-                    icon = YaIconId.ArrowLeftSmall,
-                    onClick = onBack,
-                    size = 34.dp,
-                    iconSize = 16.dp,
-                    contentDescription = strings.back,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = desktopHeaderHeight + 20.dp,
+                    bottomHeight = 36.dp,
+                    topMaxRadius = 20.dp * topBlurFactor,
+                    bottomMaxRadius = 18.dp * bottomBlurFactor,
+                    enabled = !isMobile && !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
                 )
-                Text(
-                    text = strings.settingsOfflineRoom,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeHeadlineL,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                YaCircleButton(
-                    icon = YaIconId.Settings,
-                    onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    contentDescription = strings.offlineRoomOpenSettingsButton,
-                )
-            }
-            Spacer(Modifier.height(24.dp))
+                .verticalScroll(scrollState)
+                .padding(
+                    start = if (isMobile) 16.dp else 24.dp,
+                    end = if (isMobile) 16.dp else 24.dp,
+                    top = if (isMobile) topOverlay + 12.dp else desktopHeaderHeight + 12.dp,
+                    bottom = if (isMobile) bottomOverlay + 32.dp else 32.dp,
+                ),
+        ) {
+            SyncRoomControlsContent(
+                store = store,
+                uiState = uiState,
+                showBluetoothSliderInTelemetry = true,
+                showDisabledCard = true,
+                modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp)),
+            )
         }
 
-        SyncRoomControlsContent(
-            store = store,
-            uiState = uiState,
-            showBluetoothSliderInTelemetry = true,
-            showDisabledCard = true,
-            modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp)),
-        )
+        if (!isMobile) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (topBlurFactor > 0.005f) {
+                            val extraBottomPx = 18.dp.toPx()
+                            val veilHeight = size.height + extraBottomPx
+                            val brush = if (lightMode) {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                    0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                    0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                    1.00f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = veilHeight,
+                                )
+                            }
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, veilHeight),
+                            )
+                        }
+                    }
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    YaCircleButton(
+                        icon = YaIconId.ArrowLeftSmall,
+                        onClick = onBack,
+                        size = 34.dp,
+                        iconSize = 16.dp,
+                        contentDescription = strings.back,
+                    )
+                    Text(
+                        text = strings.settingsOfflineRoom,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeHeadlineL,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    YaCircleButton(
+                        icon = YaIconId.Settings,
+                        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        contentDescription = strings.offlineRoomOpenSettingsButton,
+                    )
+                }
+            }
+
+            if (bottomBlurFactor > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                            ),
+                        ),
+                )
+            }
+        }
     }
 }
 

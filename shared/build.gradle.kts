@@ -170,6 +170,12 @@ kotlin {
     }
 }
 
+compose {
+    dependencyCompatibility {
+        exclude("io.coil-kt.coil3")
+    }
+}
+
 tasks.withType<Test>().configureEach {
     systemProperty("liveTest", System.getProperty("liveTest") ?: "false")
     if (System.getProperty("liveTest") == "true") {

@@ -465,6 +465,14 @@ interface AppStrings {
     val settingsPlayerPulseSharpness: String
     val settingsMixTransitionAnimation: String
     val settingsMixTransitionAnimationDesc: String
+    val settingsCoverTransitionStyle: String
+    val settingsCoverTransitionStyleDesc: String
+    val coverTransitionDepthDissolve: String
+    val coverTransitionCinemaWipe: String
+    val coverTransitionCoverFlow: String
+    val coverTransitionSpin: String
+    val settingsPlayerVideoClips: String
+    val settingsPlayerVideoClipsDesc: String
     val settingsMyWaveScreenGroup: String
     val settingsWaveLiveAura: String
     val settingsWaveLiveAuraDesc: String
@@ -852,6 +860,11 @@ interface AppStrings {
     fun ynisonPlayingOnDevice(name: String): String
     val ynisonThisDevice: String
     val ynisonSwitchHere: String
+    val ynisonSimultaneousTitle: String
+    val ynisonSimultaneousDesc: String
+    val ynisonSimultaneousKeepOnTransferTitle: String
+    val ynisonSimultaneousKeepOnTransferDesc: String
+    val ynisonSimultaneousBadge: String
     val ynisonTransferPlaybackHere: String
     val ynisonOtherDevices: String
     val ynisonNoOtherDevices: String
@@ -884,6 +897,110 @@ interface AppStrings {
     val cloudSyncActiveDeviceLabel: String
     val cloudSyncDeviceIdLabel: String
     val cloudSyncOpenSettings: String
+
+    // Notifications
+    val settingsNotifications: String
+    val settingsNotificationsSummaryDisabled: String
+    fun settingsNotificationsSummaryEnabled(categoriesCount: Int): String
+    val settingsNotificationsMainGroup: String
+    val settingsNotificationsMasterTitle: String
+    val settingsNotificationsMasterDesc: String
+    val settingsNotificationsPermissionDeniedTitle: String
+    val settingsNotificationsPermissionDeniedDesc: String
+    val settingsNotificationsGrantPermission: String
+    val settingsNotificationsGrantPermissionDesc: String
+    val settingsNotificationsIosSideloadTitle: String
+    val settingsNotificationsIosSideloadDesc: String
+    val settingsNotificationsCategoriesGroup: String
+    val settingsNotifNewReleases: String
+    val settingsNotifNewReleasesDesc: String
+    val settingsNotifFavoriteArtistsOnly: String
+    val settingsNotifFavoriteArtistsOnlyDesc: String
+    val settingsNotifConcerts: String
+    val settingsNotifConcertsDesc: String
+    val settingsNotifPodcasts: String
+    val settingsNotifPodcastsDesc: String
+    val settingsNotifRecommendations: String
+    val settingsNotifRecommendationsDesc: String
+    val settingsNotificationsPlaybackGroup: String
+    val settingsNotifTrackSwitch: String
+    val settingsNotifTrackSwitchDesc: String
+    val settingsNotificationsScheduleGroup: String
+    val settingsNotificationsIntervalTitle: String
+    val settingsNotificationsIntervalDesc: String
+    fun settingsNotificationsIntervalOption(hours: Int): String
+    val settingsNotificationsCheckNow: String
+    val settingsNotificationsChecking: String
+    val settingsNotificationsCheckNoEvents: String
+    fun settingsNotificationsCheckFound(count: Int): String
+    val settingsNotificationsCheckSeeded: String
+    val settingsNotificationsCheckOffline: String
+    val settingsNotificationsSendTest: String
+    val settingsNotificationsSendTestDesc: String
+    val settingsNotificationsTestTitle: String
+    val settingsNotificationsTestBody: String
+    val settingsNotificationsTestSent: String
+    val settingsNotificationsTestFailed: String
+    val settingsDevTools: String
+    val settingsDevToolsNotifGroup: String
+    val settingsDevToolsResetSeen: String
+    val settingsDevToolsResetSeenDesc: String
+    val settingsDevToolsResetSeenDone: String
+    val settingsDevToolsOverridesGroup: String
+    val settingsDevToolsForceNewYear: String
+    val settingsDevToolsForceNewYearDesc: String
+    val settingsDevToolsForceNewYearAuto: String
+    val settingsDevToolsForceNewYearOn: String
+    val settingsDevToolsForceNewYearOff: String
+    val settingsDevToolsForcePlus: String
+    val settingsDevToolsForcePlusDesc: String
+    val settingsDevToolsPlusOn: String
+    val settingsDevToolsPlusOff: String
+    val settingsDevToolsPerfOverlay: String
+    val settingsDevToolsPerfOverlayDesc: String
+    val settingsDevToolsDisableBlur: String
+    val settingsDevToolsDisableBlurDesc: String
+    val settingsDevToolsFullscreenCoverSpin: String
+    val settingsDevToolsFullscreenCoverSpinDesc: String
+    val settingsDevToolsFullscreenCoverSpinAttachedControls: String
+    val settingsDevToolsFullscreenCoverSpinAttachedControlsDesc: String
+    val settingsDevNewFullscreenPlayer: String
+    val settingsDevNewFullscreenPlayerDesc: String
+    val tryNewFullscreenPlayer: String
+    val switchToClassicFullscreenPlayer: String
+    val switchToNewFullscreenPlayer: String
+    val fsV2StageStyle: String
+    val fsV2StageFluidGlass: String
+    val fsV2StageCinematic: String
+    val fsV2LyricsFullscreen: String
+    val fsV2LyricsFullscreenDesc: String
+    val fsV2AutoHideHud: String
+    val fsV2AutoHideHudDesc: String
+    val fsV2UpNext: String
+    val fsV2TabQueue: String
+    val fsV2TabInfo: String
+    val fsV2TrackWave: String
+    val fsV2NoLyrics: String
+    val fsV2ArtistsSection: String
+    val fsV2QuickActions: String
+    val settingsDevToolsReopenOnboarding: String
+    val settingsDevToolsReopenOnboardingDesc: String
+    val settingsDevToolsDiagnosticsGroup: String
+    val settingsDevToolsResetCooldown: String
+    val settingsDevToolsResetCooldownDesc: String
+    val settingsDevToolsResetCooldownDone: String
+    val settingsDevToolsReconnectYnison: String
+    val settingsDevToolsReconnectYnisonDesc: String
+    val settingsDevToolsClearCaches: String
+    val settingsDevToolsClearCachesDesc: String
+    val settingsDevToolsForceRefresh: String
+    val settingsDevToolsForceRefreshDesc: String
+    val notifTitleNewRelease: String
+    val notifTitleConcert: String
+    val notifTitlePodcast: String
+    val notifTitleRecommendation: String
+    val notifTitleSummary: String
+    fun notifMoreItemsBody(count: Int): String
 }
 
 fun stringsForLang(lang: String): AppStrings =

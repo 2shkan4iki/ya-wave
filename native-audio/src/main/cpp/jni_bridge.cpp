@@ -2,6 +2,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -12,7 +13,7 @@
 
 namespace {
 
-JavaVM* g_vm = nullptr;
+std::atomic<JavaVM*> g_vm{nullptr};
 pthread_key_t g_jni_detach_key{};
 bool g_jni_detach_key_created = false;
 
@@ -28,19 +29,23 @@ jfieldID g_rr_accept_ranges_fid = nullptr;
 jfieldID g_rr_error_code_fid = nullptr;
 jfieldID g_rr_data_fid = nullptr;
 
+jclass g_pcm_callback_cls = nullptr;
+jmethodID g_pcm_on_chunk_mid = nullptr;
+
 void detach_thread_on_exit(void* value) {
     auto* vm = static_cast<JavaVM*>(value);
-    if (vm != nullptr) {
+    if (vm != nullptr && g_vm.load(std::memory_order_acquire) == vm) {
         vm->DetachCurrentThread();
     }
 }
 
 JNIEnv* get_jni_env() {
-    if (g_vm == nullptr) {
+    JavaVM* vm = g_vm.load(std::memory_order_acquire);
+    if (vm == nullptr) {
         return nullptr;
     }
     JNIEnv* env = nullptr;
-    const jint status = g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    const jint status = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     if (status == JNI_OK && env != nullptr) {
         return env;
     }
@@ -49,9 +54,9 @@ JNIEnv* get_jni_env() {
         args.version = JNI_VERSION_1_6;
         args.name = "YaWave-NativeHttp";
         args.group = nullptr;
-        if (g_vm->AttachCurrentThread(&env, &args) == JNI_OK && env != nullptr) {
+        if (vm->AttachCurrentThread(&env, &args) == JNI_OK && env != nullptr) {
             if (g_jni_detach_key_created) {
-                pthread_setspecific(g_jni_detach_key, g_vm);
+                pthread_setspecific(g_jni_detach_key, vm);
             }
             return env;
         }
@@ -60,10 +65,17 @@ JNIEnv* get_jni_env() {
 }
 
 std::string jstring_to_utf8(JNIEnv* env, jstring jstr) {
-    if (jstr == nullptr) {
+    if (env == nullptr || jstr == nullptr) {
         return {};
     }
     const char* chars = env->GetStringUTFChars(jstr, nullptr);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (chars != nullptr) {
+            env->ReleaseStringUTFChars(jstr, chars);
+        }
+        return {};
+    }
     if (chars == nullptr) {
         return {};
     }
@@ -137,7 +149,8 @@ yw_http_response_t jni_http_read_range(
         resp.error_code = env->GetIntField(result, g_rr_error_code_fid);
 
         auto data = static_cast<jbyteArray>(env->GetObjectField(result, g_rr_data_fid));
-        if (data != nullptr && dst_buf != nullptr && reported_bytes > 0 && length > 0) {
+        if (!env->ExceptionCheck() && data != nullptr && dst_buf != nullptr &&
+            reported_bytes > 0 && length > 0) {
             const jsize arr_len = env->GetArrayLength(data);
             const int64_t clamped = std::min<int64_t>(
                 reported_bytes,
@@ -150,7 +163,9 @@ yw_http_response_t jni_http_read_range(
                     static_cast<jsize>(clamped),
                     reinterpret_cast<jbyte*>(dst_buf)
                 );
-                resp.bytes_read = clamped;
+                if (!env->ExceptionCheck()) {
+                    resp.bytes_read = clamped;
+                }
             }
         }
         if (env->ExceptionCheck()) {
@@ -169,6 +184,12 @@ void jni_http_cancel_request(void* /*user_data*/, uint64_t cancel_token_id) {
     if (!env || !g_http_stream_cls || !g_cancel_request_mid) {
         return;
     }
+    if (env->PushLocalFrame(8) != JNI_OK) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return;
+    }
     env->CallStaticVoidMethod(
         g_http_stream_cls,
         g_cancel_request_mid,
@@ -177,20 +198,104 @@ void jni_http_cancel_request(void* /*user_data*/, uint64_t cancel_token_id) {
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
     }
+    env->PopLocalFrame(nullptr);
+}
+
+struct AnalyzePcmContext {
+    JNIEnv* env = nullptr;
+    jobject callback = nullptr;
+    jmethodID on_pcm_mid = nullptr;
+    jshortArray reusable_buf = nullptr;
+    jsize reusable_cap = 0;
+};
+
+bool jni_analyze_pcm_callback(
+    void* user_data,
+    const int16_t* samples,
+    int32_t sample_count
+) {
+    auto* ctx = static_cast<AnalyzePcmContext*>(user_data);
+    if (!ctx || !ctx->env || !ctx->callback || !ctx->on_pcm_mid) {
+        return false;
+    }
+    if (samples == nullptr || sample_count <= 0) {
+        return true;
+    }
+
+    JNIEnv* env = ctx->env;
+    if (ctx->reusable_buf == nullptr || static_cast<jsize>(sample_count) > ctx->reusable_cap) {
+        if (ctx->reusable_buf != nullptr) {
+            env->DeleteLocalRef(ctx->reusable_buf);
+            ctx->reusable_buf = nullptr;
+            ctx->reusable_cap = 0;
+        }
+        ctx->reusable_buf = env->NewShortArray(static_cast<jsize>(sample_count));
+        if (env->ExceptionCheck() || ctx->reusable_buf == nullptr) {
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            return false;
+        }
+        ctx->reusable_cap = static_cast<jsize>(sample_count);
+    }
+
+    env->SetShortArrayRegion(
+        ctx->reusable_buf,
+        0,
+        static_cast<jsize>(sample_count),
+        reinterpret_cast<const jshort*>(samples)
+    );
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+
+    if (env->PushLocalFrame(8) != JNI_OK) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return false;
+    }
+
+    const jboolean cont = env->CallBooleanMethod(
+        ctx->callback,
+        ctx->on_pcm_mid,
+        ctx->reusable_buf,
+        static_cast<jint>(sample_count)
+    );
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->PopLocalFrame(nullptr);
+        return false;
+    }
+
+    env->PopLocalFrame(nullptr);
+    return cont == JNI_TRUE;
 }
 
 void set_string_element_if_non_empty(JNIEnv* env, jobjectArray arr, jsize idx, const char* cstr) {
     if (cstr != nullptr && cstr[0] != '\0') {
         jstring jstr = env->NewStringUTF(cstr);
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
+        if (env->ExceptionCheck() || jstr == nullptr) {
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
             env->SetObjectArrayElement(arr, idx, nullptr);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
             return;
         }
         env->SetObjectArrayElement(arr, idx, jstr);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
         env->DeleteLocalRef(jstr);
     } else {
         env->SetObjectArrayElement(arr, idx, nullptr);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
     }
 }
 
@@ -199,40 +304,79 @@ void set_string_element_if_non_empty(JNIEnv* env, jobjectArray arr, jsize idx, c
 extern "C" {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
-    g_vm = vm;
+    g_vm.store(vm, std::memory_order_release);
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
+        g_vm.store(nullptr, std::memory_order_release);
         return JNI_ERR;
     }
+
+    auto clear_and_fail = [env]() -> jint {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        if (g_http_stream_cls != nullptr) {
+            env->DeleteGlobalRef(g_http_stream_cls);
+            g_http_stream_cls = nullptr;
+        }
+        if (g_range_result_cls != nullptr) {
+            env->DeleteGlobalRef(g_range_result_cls);
+            g_range_result_cls = nullptr;
+        }
+        if (g_pcm_callback_cls != nullptr) {
+            env->DeleteGlobalRef(g_pcm_callback_cls);
+            g_pcm_callback_cls = nullptr;
+        }
+        g_pcm_on_chunk_mid = nullptr;
+        if (g_jni_detach_key_created) {
+            pthread_key_delete(g_jni_detach_key);
+            g_jni_detach_key_created = false;
+        }
+        g_vm.store(nullptr, std::memory_order_release);
+        return JNI_ERR;
+    };
 
     if (pthread_key_create(&g_jni_detach_key, detach_thread_on_exit) == 0) {
         g_jni_detach_key_created = true;
     }
 
     jclass local_http_cls = env->FindClass("com/yawave/audio/nativeengine/OkHttpRangeStream");
-    if (local_http_cls == nullptr) {
-        return JNI_ERR;
+    if (env->ExceptionCheck() || local_http_cls == nullptr) {
+        return clear_and_fail();
     }
     g_http_stream_cls = static_cast<jclass>(env->NewGlobalRef(local_http_cls));
     env->DeleteLocalRef(local_http_cls);
+    if (g_http_stream_cls == nullptr) {
+        return clear_and_fail();
+    }
 
     g_read_range_mid = env->GetStaticMethodID(
         g_http_stream_cls,
         "readRange",
         "(JLjava/lang/String;Ljava/lang/String;JJ)Lcom/yawave/audio/nativeengine/OkHttpRangeStream$RangeResult;"
     );
+    if (env->ExceptionCheck() || g_read_range_mid == nullptr) {
+        return clear_and_fail();
+    }
+
     g_cancel_request_mid = env->GetStaticMethodID(
         g_http_stream_cls,
         "cancelRequest",
         "(J)V"
     );
+    if (env->ExceptionCheck() || g_cancel_request_mid == nullptr) {
+        return clear_and_fail();
+    }
 
     jclass local_rr_cls = env->FindClass("com/yawave/audio/nativeengine/OkHttpRangeStream$RangeResult");
-    if (local_rr_cls == nullptr) {
-        return JNI_ERR;
+    if (env->ExceptionCheck() || local_rr_cls == nullptr) {
+        return clear_and_fail();
     }
     g_range_result_cls = static_cast<jclass>(env->NewGlobalRef(local_rr_cls));
     env->DeleteLocalRef(local_rr_cls);
+    if (g_range_result_cls == nullptr) {
+        return clear_and_fail();
+    }
 
     g_rr_http_status_fid = env->GetFieldID(g_range_result_cls, "httpStatus", "I");
     g_rr_total_length_fid = env->GetFieldID(g_range_result_cls, "totalLength", "J");
@@ -241,11 +385,31 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     g_rr_error_code_fid = env->GetFieldID(g_range_result_cls, "errorCode", "I");
     g_rr_data_fid = env->GetFieldID(g_range_result_cls, "data", "[B");
 
-    if (!g_http_stream_cls || !g_read_range_mid || !g_cancel_request_mid ||
-        !g_range_result_cls || !g_rr_http_status_fid || !g_rr_total_length_fid ||
+    if (env->ExceptionCheck() || !g_rr_http_status_fid || !g_rr_total_length_fid ||
         !g_rr_bytes_read_fid || !g_rr_accept_ranges_fid || !g_rr_error_code_fid ||
         !g_rr_data_fid) {
-        return JNI_ERR;
+        return clear_and_fail();
+    }
+
+    jclass local_pcm_cls = env->FindClass("com/yawave/audio/nativeengine/NativePcmCallback");
+    if (env->ExceptionCheck() || local_pcm_cls == nullptr) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    } else {
+        g_pcm_callback_cls = static_cast<jclass>(env->NewGlobalRef(local_pcm_cls));
+        env->DeleteLocalRef(local_pcm_cls);
+        if (g_pcm_callback_cls != nullptr) {
+            g_pcm_on_chunk_mid = env->GetMethodID(g_pcm_callback_cls, "onPcmChunk", "([SI)Z");
+            if (env->ExceptionCheck() || g_pcm_on_chunk_mid == nullptr) {
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                env->DeleteGlobalRef(g_pcm_callback_cls);
+                g_pcm_callback_cls = nullptr;
+                g_pcm_on_chunk_mid = nullptr;
+            }
+        }
     }
 
     return JNI_VERSION_1_6;
@@ -262,12 +426,17 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void* /*reserved*/) {
             env->DeleteGlobalRef(g_range_result_cls);
             g_range_result_cls = nullptr;
         }
+        if (g_pcm_callback_cls != nullptr) {
+            env->DeleteGlobalRef(g_pcm_callback_cls);
+            g_pcm_callback_cls = nullptr;
+        }
+        g_pcm_on_chunk_mid = nullptr;
     }
     if (g_jni_detach_key_created) {
         pthread_key_delete(g_jni_detach_key);
         g_jni_detach_key_created = false;
     }
-    g_vm = nullptr;
+    g_vm.store(nullptr, std::memory_order_release);
 }
 
 JNIEXPORT jlong JNICALL
@@ -542,6 +711,10 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeSetEqualizer(
         const jsize len = std::min<jsize>(env->GetArrayLength(gainsDb), 10);
         if (len > 0) {
             env->GetFloatArrayRegion(gainsDb, 0, len, eq.gains_db);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                return;
+            }
         }
     }
     yw_engine_set_equalizer(eng->core(), &eq);
@@ -658,6 +831,9 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeGetSnapshot(
             snap.preload_failed ? 1 : 0,
         };
         env->SetIntArrayRegion(intFields, 0, 6, ints);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
     }
 
     if (longFields != nullptr && env->GetArrayLength(longFields) >= 5) {
@@ -669,11 +845,17 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeGetSnapshot(
             static_cast<jlong>(snap.preload_duration_ms),
         };
         env->SetLongArrayRegion(longFields, 0, 5, longs);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
     }
 
     if (floatFields != nullptr && env->GetArrayLength(floatFields) >= 1) {
         const jfloat floats[1] = {snap.playback_rate};
         env->SetFloatArrayRegion(floatFields, 0, 1, floats);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
     }
 
     if (stringFields != nullptr && env->GetArrayLength(stringFields) >= 4) {
@@ -737,6 +919,10 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeDrainBassSamples(
     }
 
     env->SetFloatArrayRegion(outTriples, 0, count * 3, flat);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return 0;
+    }
     return count;
 }
 
@@ -771,6 +957,90 @@ Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeEstimatedOutputLatencyMs
     auto* eng = from_handle(handle);
     if (!eng) return 0;
     return static_cast<jlong>(eng->estimatedLatencyMs());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeCreateCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(yw_cancel_token_create()));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeTriggerCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_cancel(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeDestroyCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_destroy(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_yawave_audio_nativeengine_NativeAudioJni_nativeAnalyzeAudioMonoS16le(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jstring url,
+    jstring userAgent,
+    jint targetSampleRate,
+    jobject callback,
+    jlong cancelToken
+) {
+    if (env == nullptr || url == nullptr || callback == nullptr || targetSampleRate <= 0 ||
+        g_pcm_on_chunk_mid == nullptr) {
+        return -1;
+    }
+
+    const std::string url_str = jstring_to_utf8(env, url);
+    if (url_str.empty()) {
+        return -1;
+    }
+    const std::string ua_str = jstring_to_utf8(env, userAgent);
+
+    yw_http_callbacks_t cb{};
+    cb.user_data = nullptr;
+    cb.read_range = jni_http_read_range;
+    cb.cancel_request = jni_http_cancel_request;
+
+    AnalyzePcmContext ctx{};
+    ctx.env = env;
+    ctx.callback = callback;
+    ctx.on_pcm_mid = g_pcm_on_chunk_mid;
+
+    auto* token_ptr = cancelToken != 0
+        ? reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(cancelToken))
+        : nullptr;
+
+    char err_buf[256] = {};
+    const int32_t rc = yw_analyze_audio_mono_s16le(
+        url_str.c_str(),
+        ua_str.c_str(),
+        static_cast<int32_t>(targetSampleRate),
+        &cb,
+        jni_analyze_pcm_callback,
+        &ctx,
+        token_ptr,
+        err_buf,
+        sizeof(err_buf)
+    );
+
+    if (ctx.reusable_buf != nullptr) {
+        env->DeleteLocalRef(ctx.reusable_buf);
+        ctx.reusable_buf = nullptr;
+    }
+
+    return static_cast<jint>(rc);
 }
 
 }  // extern "C"

@@ -12,6 +12,15 @@ data class LocalZipStats(
 expect object LocalAudioReplacements {
     fun localAudioPath(trackId: String): String?
     fun readLocalAudioBytes(path: String): ByteArray?
+    /**
+     * Streams a local audio file (or Android content URI) in bounded chunks without loading the full file into memory.
+     * Stops early and returns `null` if [onChunk] returns `false` or if the source cannot be read.
+     */
+    suspend fun streamLocalAudio(
+        path: String,
+        chunkSize: Int = 64 * 1024,
+        onChunk: suspend (ByteArray, Int) -> Boolean,
+    ): Long?
     fun hasLocalAudio(trackId: String): Boolean
     fun hasAnyLocalReplacements(): Boolean
     fun replaceTrackAudio(trackId: String, sourcePath: String): Result<String>

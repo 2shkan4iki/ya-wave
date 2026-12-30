@@ -309,6 +309,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     g_vm.store(vm, std::memory_order_release);
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
+        g_vm.store(nullptr, std::memory_order_release);
         return JNI_ERR;
     }
 
@@ -316,6 +317,22 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
         }
+        if (g_http_stream_cls != nullptr) {
+            env->DeleteGlobalRef(g_http_stream_cls);
+            g_http_stream_cls = nullptr;
+        }
+        if (g_range_result_cls != nullptr) {
+            env->DeleteGlobalRef(g_range_result_cls);
+            g_range_result_cls = nullptr;
+        }
+        if (g_pcm_callback_cls != nullptr) {
+            env->DeleteGlobalRef(g_pcm_callback_cls);
+            g_pcm_callback_cls = nullptr;
+        }
+        g_read_range_mid = nullptr;
+        g_cancel_request_mid = nullptr;
+        g_pcm_on_chunk_mid = nullptr;
+        g_vm.store(nullptr, std::memory_order_release);
         return JNI_ERR;
     };
 
@@ -325,6 +342,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     }
     g_http_stream_cls = static_cast<jclass>(env->NewGlobalRef(local_http_cls));
     env->DeleteLocalRef(local_http_cls);
+    if (g_http_stream_cls == nullptr) {
+        return clear_and_fail();
+    }
 
     g_read_range_mid = env->GetStaticMethodID(
         g_http_stream_cls,
@@ -350,6 +370,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     }
     g_range_result_cls = static_cast<jclass>(env->NewGlobalRef(local_rr_cls));
     env->DeleteLocalRef(local_rr_cls);
+    if (g_range_result_cls == nullptr) {
+        return clear_and_fail();
+    }
 
     g_rr_http_status_fid = env->GetFieldID(g_range_result_cls, "httpStatus", "I");
     g_rr_total_length_fid = env->GetFieldID(g_range_result_cls, "totalLength", "J");
@@ -369,6 +392,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     }
     g_pcm_callback_cls = static_cast<jclass>(env->NewGlobalRef(local_pcm_cls));
     env->DeleteLocalRef(local_pcm_cls);
+    if (g_pcm_callback_cls == nullptr) {
+        return clear_and_fail();
+    }
 
     g_pcm_on_chunk_mid = env->GetMethodID(g_pcm_callback_cls, "onPcmChunk", "([SI)Z");
     if (env->ExceptionCheck() || g_pcm_on_chunk_mid == nullptr) {

@@ -1,5 +1,7 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,9 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,18 +34,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -61,19 +71,32 @@ import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.shell.shouldUseDirectSystemShare
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
-data class TrackMenuCallbacks(
-    val likedTrackIds: Set<String>,
+@Immutable
+data class TrackMenuDynamicState(
+    val likedTrackIds: Set<String> = emptySet(),
     val dislikedTrackIds: Set<String> = emptySet(),
     val downloadedTrackIds: Set<String> = emptySet(),
     val downloadingTrackIds: Set<String> = emptySet(),
     val currentTrackId: String? = null,
     val ownPlaylists: List<Playlist> = emptyList(),
+)
+
+@Immutable
+class TrackMenuCallbacks(
+    likedTrackIds: Set<String> = emptySet(),
+    dislikedTrackIds: Set<String> = emptySet(),
+    downloadedTrackIds: Set<String> = emptySet(),
+    downloadingTrackIds: Set<String> = emptySet(),
+    currentTrackId: String? = null,
+    ownPlaylists: List<Playlist> = emptyList(),
     val onToggleLike: (Track) -> Unit,
     val onToggleDislike: (Track) -> Unit = {},
     val onStartTrackWave: (Track) -> Unit = {},
@@ -94,9 +117,31 @@ data class TrackMenuCallbacks(
     val onReplaceTrackAudio: (Track) -> Unit = {},
     val onRemoveLocalAudio: (Track) -> Unit = {},
     val onTrackTitleClick: (Track) -> Unit = {},
-)
+    val dynamicState: State<TrackMenuDynamicState>? = null,
+) {
+    private val _likedTrackIds: Set<String> = likedTrackIds
+    private val _dislikedTrackIds: Set<String> = dislikedTrackIds
+    private val _downloadedTrackIds: Set<String> = downloadedTrackIds
+    private val _downloadingTrackIds: Set<String> = downloadingTrackIds
+    private val _currentTrackId: String? = currentTrackId
+    private val _ownPlaylists: List<Playlist> = ownPlaylists
+
+    val likedTrackIds: Set<String>
+        get() = dynamicState?.value?.likedTrackIds ?: _likedTrackIds
+    val dislikedTrackIds: Set<String>
+        get() = dynamicState?.value?.dislikedTrackIds ?: _dislikedTrackIds
+    val downloadedTrackIds: Set<String>
+        get() = dynamicState?.value?.downloadedTrackIds ?: _downloadedTrackIds
+    val downloadingTrackIds: Set<String>
+        get() = dynamicState?.value?.downloadingTrackIds ?: _downloadingTrackIds
+    val currentTrackId: String?
+        get() = dynamicState?.value?.currentTrackId ?: _currentTrackId
+    val ownPlaylists: List<Playlist>
+        get() = dynamicState?.value?.ownPlaylists ?: _ownPlaylists
+}
 
 val LocalTrackMenuCallbacks = compositionLocalOf<TrackMenuCallbacks?> { null }
+val LocalTrackMenuState = staticCompositionLocalOf<State<TrackMenuDynamicState>?> { null }
 
 /**
  * Track context dropdown menu in the style of the original Yandex Music / yamusic-rs.
@@ -109,6 +154,8 @@ fun TrackDropdownMenu(
     callbacks: TrackMenuCallbacks,
     preferAbove: Boolean = false,
     horizontalAlignment: Alignment.Horizontal = Alignment.End,
+    fullscreenPlayerSwitchLabel: String? = null,
+    onToggleFullscreenPlayerVersion: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -165,6 +212,8 @@ fun TrackDropdownMenu(
                 onRemoveDownloadedTrack = { callbacks.onRemoveDownloadedTrack(track) },
                 onReplaceTrackAudio = { callbacks.onReplaceTrackAudio(track) },
                 onRemoveLocalAudio = { callbacks.onRemoveLocalAudio(track) },
+                fullscreenPlayerSwitchLabel = fullscreenPlayerSwitchLabel,
+                onToggleFullscreenPlayerVersion = onToggleFullscreenPlayerVersion,
             )
         }
         return
@@ -402,6 +451,18 @@ fun TrackDropdownMenu(
                 onClick = {
                     onDismiss()
                     callbacks.onRemoveLocalAudio(track)
+                },
+            )
+        }
+
+        if (fullscreenPlayerSwitchLabel != null && onToggleFullscreenPlayerVersion != null) {
+            YaMenuDivider()
+            YaDropdownMenuItem(
+                text = fullscreenPlayerSwitchLabel,
+                icon = YaIconId.Fullscreen,
+                onClick = {
+                    onDismiss()
+                    onToggleFullscreenPlayerVersion()
                 },
             )
         }
@@ -1837,31 +1898,42 @@ fun WaveTuneDropdown(
         val sheetBg = colors.backgroundColorPrimaryEnabledPopover
         val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
         val secondaryInk = colors.controlsColorPrimaryTextEnabled
+        val lightMode = LocalLightMode.current
         YaMobileBottomSheetOverlay(
             expanded = expanded,
             onDismissRequest = onDismiss,
             backgroundColor = sheetBg,
             maxHeightFraction = 0.90f,
+            edgeToEdgeContent = true,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .padding(bottom = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Text(
-                    text = strings.tuneWave,
-                    fontFamily = typo.headlineFontFamily,
-                    color = primaryInk,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val scrollState = rememberScrollState()
+            val showTopBlur by remember(scrollState) {
+                derivedStateOf { scrollState.value > 2 }
+            }
+            val showBottomBlur by remember(scrollState) {
+                derivedStateOf { scrollState.maxValue > 0 && scrollState.value < scrollState.maxValue - 2 }
+            }
+            val topBlurFactorState = animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && showTopBlur) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "waveTuneTopBlur",
+            )
+            val bottomBlurFactorState = animateFloatAsState(
+                targetValue = if (settingGroups.isNotEmpty() && showBottomBlur) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "waveTuneBottomBlur",
+            )
 
+            Box(modifier = Modifier.fillMaxWidth()) {
                 if (settingGroups.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 82.dp, bottom = navBottom + 28.dp, start = 20.dp, end = 20.dp)
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         if (error != null && !loading) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1889,12 +1961,23 @@ fun WaveTuneDropdown(
                 } else {
                     Column(
                         modifier = Modifier
-                            .weight(1f, fill = false)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
+                            .progressiveEdgeBlur(
+                                topHeight = 92.dp,
+                                bottomHeight = navBottom + 44.dp,
+                                topMaxRadius = 20.dp,
+                                bottomMaxRadius = 20.dp,
+                                enabled = !lightMode,
+                                topStrengthProvider = { topBlurFactorState.value },
+                                bottomStrengthProvider = { bottomBlurFactorState.value },
+                            )
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(22.dp),
                     ) {
+                        Spacer(Modifier.height(60.dp))
+
                         settingGroups.forEachIndexed { groupIdx, group ->
                             val groupHasSelected = group.options.any { !it.any && it.seed in selectedSettings }
                             Column(
@@ -1996,8 +2079,53 @@ fun WaveTuneDropdown(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
+
+                        Spacer(Modifier.height(navBottom + 6.dp))
                     }
                 }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to sheetBg.copy(alpha = if (lightMode) 0.96f else 0.80f),
+                                0.65f to sheetBg.copy(alpha = if (lightMode) 0.85f else 0.45f),
+                                1.00f to Color.Transparent,
+                            ),
+                        )
+                        .padding(top = 34.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.tuneWave,
+                        fontFamily = typo.headlineFontFamily,
+                        color = primaryInk,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(navBottom + 42.dp)
+                        .graphicsLayer { alpha = bottomBlurFactorState.value }
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.45f to sheetBg.copy(
+                                    alpha = if (lightMode) 0.60f else 0.36f,
+                                ),
+                                1.00f to sheetBg.copy(
+                                    alpha = if (lightMode) 0.92f else 0.72f,
+                                ),
+                            ),
+                        ),
+                )
             }
         }
         return
@@ -2187,6 +2315,8 @@ fun MobileTrackMenuSheetContent(
     onReplaceTrackAudio: (() -> Unit)? = null,
     onRemoveLocalAudio: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    fullscreenPlayerSwitchLabel: String? = null,
+    onToggleFullscreenPlayerVersion: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -2608,6 +2738,18 @@ fun MobileTrackMenuSheetContent(
                     onClick = {
                         onDismiss()
                         onRemoveLocalAudio()
+                    },
+                )
+            }
+
+            if (fullscreenPlayerSwitchLabel != null && onToggleFullscreenPlayerVersion != null) {
+                YaMenuDivider()
+                YaDropdownMenuItem(
+                    text = fullscreenPlayerSwitchLabel,
+                    icon = YaIconId.Fullscreen,
+                    onClick = {
+                        onDismiss()
+                        onToggleFullscreenPlayerVersion()
                     },
                 )
             }

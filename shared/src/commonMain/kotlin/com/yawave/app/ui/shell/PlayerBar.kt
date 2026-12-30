@@ -2,6 +2,8 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -14,7 +16,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -56,6 +60,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,13 +72,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -88,8 +99,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
@@ -100,6 +113,7 @@ import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.TrackTitleVersionRow
 import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
@@ -114,6 +128,8 @@ import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.WinterPalette
@@ -124,6 +140,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 internal const val SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC = 0.5f
@@ -338,6 +355,7 @@ fun DesktopPlayerBar(
     isDisliked: Boolean,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
+    onPrevForce: () -> Unit = onPrev,
     onNext: () -> Unit,
     onSeek: (Float) -> Unit,
     onSeekBy: (Float) -> Unit = {},
@@ -368,13 +386,129 @@ fun DesktopPlayerBar(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val lightMode = LocalLightMode.current
     val track = player.currentTrack
+    val prevTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, -1)
+    }
+    val nextTrack = remember(player.queue, player.index, player.repeatMode, player.trailerMode, player.isWaveQueue) {
+        resolveAdjacentQueueTrack(player, +1)
+    }
+    val coverSpinController = rememberInteractiveCoverSpinController()
+    var pendingDesktopBarSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingDesktopBarSpinDir) {
+        if (pendingDesktopBarSpinDir != null) {
+            delay(1200L)
+            pendingDesktopBarSpinDir = null
+        }
+    }
+    var desktopBarLastTrackId by remember { mutableStateOf(track?.id) }
+    var desktopBarLastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var desktopBarOutgoingCover by remember { mutableStateOf(track?.cover) }
+    var desktopBarIncomingCover by remember { mutableStateOf(track?.cover) }
+    var desktopBarSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val desktopBarCoverSpinAnim = remember { Animatable(1f) }
+    val mixSyncProgressState = rememberMixSyncedTransitionProgress(
+        activeMix = activeMixVisual,
+        currentTrackId = track?.id,
+        isPlaying = player.isPlaying && isAnimationActive,
+        enabled = mixTransitionAnimation && !lightMode,
+    )
+    var isDesktopBarMixDrivenSpin by remember { mutableStateOf(false) }
+    LaunchedEffect(track?.id, lightMode) {
+        val prevTrackId = desktopBarLastTrackId
+        val newCover = track?.cover
+        if (lightMode && coverSpinController.isInteracting) {
+            coverSpinController.resetImmediate()
+        }
+        if (coverSpinController.consumeCommittedFromTrackId(prevTrackId)) {
+            pendingDesktopBarSpinDir = null
+            desktopBarLastTrackId = track?.id
+            desktopBarLastTrackIndex = player.index
+            desktopBarOutgoingCover = newCover
+            desktopBarIncomingCover = newCover
+            isDesktopBarMixDrivenSpin = false
+            desktopBarCoverSpinAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = prevTrackId,
+            nextTrackId = track?.id,
+            prevIndex = desktopBarLastTrackIndex,
+            nextIndex = player.index,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = pendingDesktopBarSpinDir,
+        )
+        pendingDesktopBarSpinDir = null
+        desktopBarLastTrackId = track?.id
+        desktopBarLastTrackIndex = player.index
+        if (dir != null && !lightMode && isAnimationActive) {
+            val currentShown = if (desktopBarCoverSpinAnim.value >= 0.5f) desktopBarIncomingCover else desktopBarOutgoingCover
+            desktopBarOutgoingCover = currentShown
+            desktopBarIncomingCover = newCover
+            desktopBarSpinDir = dir
+            val mixMatches = mixTransitionAnimation &&
+                activeMixVisual != null &&
+                !activeMixVisual.isLeadIn &&
+                (activeMixVisual.incomingTrackId.isEmpty() || activeMixVisual.incomingTrackId == track?.id)
+            val initialMixP = if (mixMatches) mixSyncProgressState.value else null
+            if (initialMixP != null) {
+                isDesktopBarMixDrivenSpin = true
+                desktopBarCoverSpinAnim.snapTo(initialMixP)
+            } else {
+                isDesktopBarMixDrivenSpin = false
+                desktopBarCoverSpinAnim.snapTo(0f)
+                desktopBarCoverSpinAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+                )
+            }
+        } else {
+            isDesktopBarMixDrivenSpin = false
+            desktopBarOutgoingCover = newCover
+            desktopBarIncomingCover = newCover
+            desktopBarCoverSpinAnim.snapTo(1f)
+        }
+    }
+    LaunchedEffect(track?.id) {
+        snapshotFlow { mixSyncProgressState.value }.collectLatest { syncP ->
+            if (syncP != null) {
+                if (isDesktopBarMixDrivenSpin && !coverSpinController.isInteracting) {
+                    desktopBarCoverSpinAnim.snapTo(syncP)
+                    if (syncP >= 1f) {
+                        isDesktopBarMixDrivenSpin = false
+                        desktopBarOutgoingCover = desktopBarIncomingCover
+                    }
+                }
+            } else if (isDesktopBarMixDrivenSpin) {
+                isDesktopBarMixDrivenSpin = false
+                if (desktopBarCoverSpinAnim.value < 0.999f) {
+                    desktopBarCoverSpinAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
+                    )
+                } else {
+                    desktopBarCoverSpinAnim.snapTo(1f)
+                }
+                desktopBarOutgoingCover = desktopBarIncomingCover
+            }
+        }
+    }
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == desktopBarLastTrackId) {
+            desktopBarIncomingCover = track?.cover
+            if (desktopBarCoverSpinAnim.value >= 1f) {
+                desktopBarOutgoingCover = track?.cover
+            }
+        }
+    }
     var showVolumePopup by remember { mutableStateOf(false) }
     var showDevicesPopup by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -486,6 +620,8 @@ fun DesktopPlayerBar(
                 activeDevice = remoteActiveDevice,
                 onOpenDevices = { showDevicesPopup = true },
                 onSwitchHere = onTakeOverHere,
+                simultaneousPlaybackEnabled = cloudSync.simultaneousPlaybackEnabled,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -584,93 +720,142 @@ fun DesktopPlayerBar(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverImage(
-                    url = track?.cover,
-                    size = coverSize,
-                    cornerRadius = sizes.radiusSizeS,
-                    requestPx = 200,
+                Box(
                     modifier = Modifier
+                        .size(coverSize)
                         .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(enabled = track != null, onClick = onOpenFullscreen),
-                )
+                        .clickable(enabled = track != null, onClick = onOpenFullscreen)
+                        .interactiveCoverSpin(
+                            enabled = !lightMode && track != null,
+                            controller = coverSpinController,
+                            currentTrackId = track?.id,
+                            currentCoverUrl = track?.cover,
+                            prevCoverUrl = prevTrack?.cover,
+                            nextCoverUrl = nextTrack?.cover,
+                            canPrev = prevTrack != null,
+                            canNext = nextTrack != null,
+                            dragSpanPx = with(density) { 96.dp.toPx() },
+                            onPrev = onPrevForce,
+                            onNext = onNext,
+                            allowMultiTurn = false,
+                        ),
+                ) {
+                    AnimatedCoverStage(
+                        style = CoverTransitionStyle.Spin,
+                        progressProvider = {
+                            val mixP = mixSyncProgressState.value
+                            when {
+                                coverSpinController.isInteracting -> coverSpinController.dragProgress
+                                isDesktopBarMixDrivenSpin && mixP != null -> mixP
+                                else -> desktopBarCoverSpinAnim.value
+                            }
+                        },
+                        directionProvider = {
+                            if (coverSpinController.isInteracting) {
+                                coverSpinController.dragDirection
+                            } else {
+                                desktopBarSpinDir
+                            }
+                        },
+                        isInteractive = coverSpinController.isInteracting,
+                        outgoingCoverUrl = if (coverSpinController.isInteracting) {
+                            coverSpinController.lockedOutgoingCoverUrl ?: track?.cover ?: desktopBarIncomingCover
+                        } else {
+                            desktopBarOutgoingCover
+                        },
+                        incomingCoverUrl = if (coverSpinController.isInteracting) {
+                            coverSpinController.previewCoverUrl
+                        } else {
+                            desktopBarIncomingCover
+                        },
+                        prevNeighborCoverUrl = prevTrack?.cover,
+                        nextNeighborCoverUrl = nextTrack?.cover,
+                        size = coverSize,
+                        cornerRadius = sizes.radiusSizeS,
+                        requestPx = 200,
+                        compact = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 Spacer(Modifier.width(if (tightBar) 6.dp else if (compactBar) 8.dp else 12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (tightBar) 4.dp else 6.dp),
-                    ) {
-                        val titleInteraction = remember { MutableInteractionSource() }
-                        val titleHovered by titleInteraction.collectIsHoveredAsState()
-                        Text(
-                            text = track?.title ?: strings.nothingPlaying,
-                            color = Color.White,
-                            fontSize = typo.fontSizeLabelM,
-                            lineHeight = typo.fontLineHeightLabelM,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textDecoration = if (track != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .then(
-                                    if (track != null) {
-                                        Modifier
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(interactionSource = titleInteraction, indication = null) {
-                                                onTrackTitleClick(track)
-                                            }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
-                        if (!track?.version.isNullOrEmpty()) {
+                    val versionText = track?.version?.takeIf { it.isNotEmpty() }
+                    TrackTitleVersionRow(
+                        spacing = if (tightBar) 4.dp else 6.dp,
+                        title = {
+                            val titleInteraction = remember { MutableInteractionSource() }
+                            val titleHovered by titleInteraction.collectIsHoveredAsState()
                             Text(
-                                text = track.version,
-                                color = Color.White.copy(alpha = 0.55f),
+                                text = track?.title ?: strings.nothingPlaying,
+                                color = Color.White,
                                 fontSize = typo.fontSizeLabelM,
                                 lineHeight = typo.fontLineHeightLabelM,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (track?.explicit == true) {
-                            ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
-                        }
-                        if (track != null && track.id in LocalSloplessAiTrackIds.current) {
-                            AiBadge()
-                        }
-                        if (track != null) {
-                            Box {
-                                YaIconButton(
-                                    icon = YaIconId.MoreSmall,
-                                    onClick = {
-                                        if (trackMenuCallbacks != null) {
-                                            showTrackMenu = !showTrackMenu
-                                        } else {
-                                            onOpenTrackMenu(track)
+                                textDecoration = if (track != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                                modifier = if (track != null) {
+                                    Modifier
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(interactionSource = titleInteraction, indication = null) {
+                                            onTrackTitleClick(track)
                                         }
-                                    },
-                                    size = if (tightBar) 24.dp else 28.dp,
-                                    iconSize = if (tightBar) 16.dp else 20.dp,
-                                    tint = barIconTint,
-                                    hoverTint = barIconHoverTint,
-                                    hoverBackground = barIconHoverBg,
-                                    contentDescription = strings.trackMenu,
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        },
+                        version = versionText?.let { text ->
+                            {
+                                Text(
+                                    text = text,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = typo.fontSizeLabelM,
+                                    lineHeight = typo.fontLineHeightLabelM,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                if (trackMenuCallbacks != null) {
-                                    TrackDropdownMenu(
-                                        track = track,
-                                        expanded = showTrackMenu,
-                                        onDismiss = { showTrackMenu = false },
-                                        callbacks = trackMenuCallbacks,
-                                        preferAbove = true,
-                                        horizontalAlignment = Alignment.Start,
+                            }
+                        },
+                        trailing = track?.let { currentTrack ->
+                            {
+                                if (currentTrack.explicit) {
+                                    ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                                }
+                                if (currentTrack.id in LocalSloplessAiTrackIds.current) {
+                                    AiBadge()
+                                }
+                                Box {
+                                    YaIconButton(
+                                        icon = YaIconId.MoreSmall,
+                                        onClick = {
+                                            if (trackMenuCallbacks != null) {
+                                                showTrackMenu = !showTrackMenu
+                                            } else {
+                                                onOpenTrackMenu(currentTrack)
+                                            }
+                                        },
+                                        size = if (tightBar) 24.dp else 28.dp,
+                                        iconSize = if (tightBar) 16.dp else 20.dp,
+                                        tint = barIconTint,
+                                        hoverTint = barIconHoverTint,
+                                        hoverBackground = barIconHoverBg,
+                                        contentDescription = strings.trackMenu,
                                     )
+                                    if (trackMenuCallbacks != null) {
+                                        TrackDropdownMenu(
+                                            track = currentTrack,
+                                            expanded = showTrackMenu,
+                                            onDismiss = { showTrackMenu = false },
+                                            callbacks = trackMenuCallbacks,
+                                            preferAbove = true,
+                                            horizontalAlignment = Alignment.Start,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
+                        },
+                    )
                     if (!track?.artists.isNullOrEmpty()) {
                         val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
                         var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
@@ -755,7 +940,10 @@ fun DesktopPlayerBar(
                 ) {
                     YaIconButton(
                         icon = YaIconId.Prev,
-                        onClick = onPrev,
+                        onClick = {
+                            pendingDesktopBarSpinDir = MiniPlayerCoverSpinDirection.Right
+                            onPrev()
+                        },
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(-0.5f) },
                         size = actionBtnSize,
@@ -798,7 +986,10 @@ fun DesktopPlayerBar(
                     }
                     YaIconButton(
                         icon = YaIconId.Next,
-                        onClick = onNext,
+                        onClick = {
+                            pendingDesktopBarSpinDir = MiniPlayerCoverSpinDirection.Left
+                            onNext()
+                        },
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(0.5f) },
                         size = actionBtnSize,
@@ -845,15 +1036,17 @@ fun DesktopPlayerBar(
                 horizontalArrangement = Arrangement.spacedBy(rightGap, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val lyricsButtonEnabled = track != null &&
+                    (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading || player.sidePanel == PlayerSidePanel.Lyrics)
                 YaIconButton(
                     icon = YaIconId.Lyrics,
                     onClick = onOpenLyrics,
-                    enabled = track != null,
+                    enabled = lyricsButtonEnabled,
                     active = player.sidePanel == PlayerSidePanel.Lyrics,
                     size = rightBtnSize,
                     iconSize = playerIconSize,
                     tint = when {
-                        track == null -> barIconDisabledTint
+                        !lyricsButtonEnabled -> barIconDisabledTint
                         player.sidePanel == PlayerSidePanel.Lyrics -> Color.White
                         else -> barIconTint
                     },
@@ -892,15 +1085,11 @@ fun DesktopPlayerBar(
                     val devicesAccent = cloudSync.isRemoteControlling ||
                         cloudSync.v1IncompatibleActiveDevice ||
                         cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                    val devicesConnected = cloudSync.enabled &&
-                        cloudSync.connectionState == CloudSyncConnectionState.Connected
                     val devicesInteraction = remember { MutableInteractionSource() }
                     val devicesHovered by devicesInteraction.collectIsHoveredAsState()
                     val devicesTint = when {
-                        devicesAccent -> colors.controlsColorPrimaryDefaultEnabled
-                        showDevicesPopup -> Color.White
+                        devicesAccent || showDevicesPopup -> colors.controlsColorPrimaryDefaultEnabled
                         devicesHovered -> barIconHoverTint
-                        devicesConnected -> Color.White.copy(alpha = 0.82f)
                         else -> barIconTint
                     }
                     Box(
@@ -947,6 +1136,7 @@ fun DesktopPlayerBar(
                         onTogglePrivateGroup = onTogglePrivateGroup,
                         onReconnect = onReconnectSync,
                         onOpenSettings = onOpenSyncSettings,
+                        onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
                         preferAbove = true,
                     )
                 }
@@ -1266,6 +1456,93 @@ internal fun miniPlayerTintColor(
     )
 }
 
+internal fun miniPlayerProgressAccentColor(
+    rgb: RgbColor?,
+    fallbackAccent: Color,
+    isDark: Boolean,
+): Color {
+    if (rgb == null) return fallbackAccent
+    val raw = ColorExtractor.accentFromRgb(ApiRgbColor(rgb.r, rgb.g, rgb.b)).primary
+    val lum = raw.luminance()
+    return when {
+        isDark && lum < 0.25f -> {
+            val blend = (((0.25f - lum) / 0.25f) * 0.48f).coerceIn(0.18f, 0.48f)
+            lerp(raw, Color.White, blend)
+        }
+        !isDark && lum > 0.72f -> {
+            val blend = (((lum - 0.72f) / 0.28f) * 0.36f + 0.14f).coerceIn(0.14f, 0.48f)
+            lerp(raw, Color.Black, blend)
+        }
+        else -> raw
+    }
+}
+
+internal fun miniPlayerSwipeHintAlpha(
+    offsetXPx: Float,
+    thresholdPx: Float,
+): Float {
+    if (thresholdPx <= 0f) return 0f
+    return ((abs(offsetXPx) - thresholdPx * 0.25f) / (thresholdPx * 0.75f)).coerceIn(0f, 0.85f)
+}
+
+internal enum class MiniPlayerCoverSpinDirection { Left, Right }
+
+internal fun resolveMiniPlayerCoverSpinDirection(
+    prevTrackId: String?,
+    nextTrackId: String?,
+    prevIndex: Int,
+    nextIndex: Int,
+    queueIds: List<String>,
+    explicitSwipeDir: MiniPlayerCoverSpinDirection? = null,
+): MiniPlayerCoverSpinDirection? {
+    if (prevTrackId == null || nextTrackId == null || prevTrackId == nextTrackId) return null
+    if (explicitSwipeDir != null) return explicitSwipeDir
+    val prevIdxInQueue = queueIds.indexOf(prevTrackId)
+    val nextIdxInQueue = queueIds.indexOf(nextTrackId)
+    val (effPrev, effNext) = if (prevIdxInQueue >= 0 && nextIdxInQueue >= 0) {
+        prevIdxInQueue to nextIdxInQueue
+    } else if (prevIndex >= 0 && nextIndex >= 0 && prevIndex != nextIndex) {
+        prevIndex to nextIndex
+    } else {
+        return MiniPlayerCoverSpinDirection.Left
+    }
+    if (queueIds.size > 2 && effPrev == queueIds.lastIndex && effNext == 0) {
+        return MiniPlayerCoverSpinDirection.Left
+    }
+    if (queueIds.size > 2 && effPrev == 0 && effNext == queueIds.lastIndex) {
+        return MiniPlayerCoverSpinDirection.Right
+    }
+    return if (effNext < effPrev) MiniPlayerCoverSpinDirection.Right else MiniPlayerCoverSpinDirection.Left
+}
+
+internal data class MiniPlayerCoverSpinFrame(
+    val rotationYDeg: Float,
+    val showIncoming: Boolean,
+    val scale: Float,
+)
+
+internal fun evaluateMiniPlayerCoverSpin(
+    progress: Float,
+    direction: MiniPlayerCoverSpinDirection,
+): MiniPlayerCoverSpinFrame {
+    val sign = if (direction == MiniPlayerCoverSpinDirection.Left) -1f else 1f
+    return if (progress < 0.5f) {
+        val halfT = (progress / 0.5f).coerceIn(0f, 1f)
+        MiniPlayerCoverSpinFrame(
+            rotationYDeg = sign * 90f * halfT,
+            showIncoming = false,
+            scale = 1f - 0.15f * halfT,
+        )
+    } else {
+        val halfT = (progress - 0.5f) / 0.5f
+        MiniPlayerCoverSpinFrame(
+            rotationYDeg = -sign * 90f * (1f - halfT),
+            showIncoming = true,
+            scale = 0.85f + 0.15f * halfT.coerceIn(0f, 1.12f),
+        )
+    }
+}
+
 internal const val MINI_PLAYER_HOLD_SCRUB_MS = 260L
 
 internal enum class MiniPlayerGestureMode {
@@ -1307,6 +1584,7 @@ fun MiniPlayer(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1314,16 +1592,22 @@ fun MiniPlayer(
     val typo = YaWaveTheme.typography
     val isDark = YaWaveTheme.isDark
     val isNewYearTheme = YaWaveTheme.isNewYearTheme
+    val lightMode = LocalLightMode.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val track = player.currentTrack
     var showDevicesSheet by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(20.dp)
     val trackRgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
-    val targetBgColor = remember(trackRgb, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
+    val miniFallbackBg = if (!isDark && !isNewYearTheme) {
+        colors.backgroundColorPrimaryEnabledBasic
+    } else {
+        colors.backgroundColorPrimaryEnabledPlayer
+    }
+    val targetBgColor = remember(trackRgb, miniFallbackBg, isDark) {
         miniPlayerTintColor(
             rgb = trackRgb,
-            fallback = colors.backgroundColorPrimaryEnabledPlayer,
+            fallback = miniFallbackBg,
             isDark = isDark,
         )
     }
@@ -1332,15 +1616,35 @@ fun MiniPlayer(
         animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         label = "miniPlayerBgTint",
     )
-    val borderColor = if (isNewYearTheme) {
-        if (isDark) Color(0x2EB8E4FF) else Color(0x2E1B4D7A)
-    } else if (isDark) {
-        Color.White.copy(alpha = 0.12f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
+    val targetAccentColor = remember(trackRgb, colors.controlsColorPrimaryDefaultEnabled, isDark) {
+        miniPlayerProgressAccentColor(
+            rgb = trackRgb,
+            fallbackAccent = colors.controlsColorPrimaryDefaultEnabled,
+            isDark = isDark,
+        )
     }
+    val accentColor by animateColorAsState(
+        targetValue = targetAccentColor,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "miniPlayerAccent",
+    )
+    val cardBase = if (isDark) {
+        bgColor.compositeOver(colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.94f))
+    } else {
+        bgColor.compositeOver(Color.White.copy(alpha = 0.96f))
+    }
+    val radianceBrush = Brush.horizontalGradient(
+        0.0f to accentColor.copy(alpha = if (isDark) 0.20f else 0.12f),
+        0.45f to accentColor.copy(alpha = if (isDark) 0.06f else 0.04f),
+        1.0f to Color.Transparent,
+    )
+    val bevelBrush = Brush.verticalGradient(
+        0.0f to (if (isDark) Color.White.copy(alpha = if (isNewYearTheme) 0.24f else 0.18f) else Color.White.copy(alpha = 0.75f)),
+        1.0f to (if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.08f)),
+    )
     val swipeController = rememberTrackSwipeController()
     var miniWidthPx by remember { mutableFloatStateOf(1f) }
+    var actionClusterWidthPx by remember { mutableFloatStateOf(0f) }
     var scrubActive by remember(track?.id) { mutableStateOf(false) }
     var scrubProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
 
@@ -1366,38 +1670,180 @@ fun MiniPlayer(
     val shownProgressProvider: () -> Float = {
         (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f) ?: smoothProgressState.value
     }
-    val topBarHeight by animateDpAsState(
-        targetValue = if (scrubActive) 4.dp else 2.dp,
+    val progressBarHeight by animateDpAsState(
+        targetValue = if (scrubActive) 4.dp else 2.5.dp,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "miniScrubBarHeight",
     )
+    var pendingSwipeSpinDir by remember { mutableStateOf<MiniPlayerCoverSpinDirection?>(null) }
+    LaunchedEffect(pendingSwipeSpinDir) {
+        if (pendingSwipeSpinDir != null) {
+            delay(1200L)
+            pendingSwipeSpinDir = null
+        }
+    }
+    var lastTrackId by remember { mutableStateOf(track?.id) }
+    var lastTrackIndex by remember { mutableIntStateOf(player.index) }
+    var outgoingCover by remember { mutableStateOf(track?.cover) }
+    var incomingCover by remember { mutableStateOf(track?.cover) }
+    var activeSpinDir by remember { mutableStateOf(MiniPlayerCoverSpinDirection.Left) }
+    val coverSpinAnim = remember { Animatable(1f) }
 
-    Column(
+    LaunchedEffect(track?.id) {
+        val dir = resolveMiniPlayerCoverSpinDirection(
+            prevTrackId = lastTrackId,
+            nextTrackId = track?.id,
+            prevIndex = lastTrackIndex,
+            nextIndex = player.index,
+            queueIds = player.queue.map { it.id },
+            explicitSwipeDir = pendingSwipeSpinDir,
+        )
+        pendingSwipeSpinDir = null
+        lastTrackId = track?.id
+        lastTrackIndex = player.index
+        if (dir != null && !lightMode && isAnimationActive) {
+            val currentShown = if (coverSpinAnim.value >= 0.5f) incomingCover else outgoingCover
+            outgoingCover = currentShown
+            incomingCover = track?.cover
+            activeSpinDir = dir
+            coverSpinAnim.snapTo(0f)
+            coverSpinAnim.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
+            )
+            coverSpinAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+            )
+        } else {
+            outgoingCover = track?.cover
+            incomingCover = track?.cover
+            coverSpinAnim.snapTo(1f)
+        }
+    }
+    LaunchedEffect(track?.id, track?.cover) {
+        if (track?.id == lastTrackId) {
+            incomingCover = track?.cover
+            if (coverSpinAnim.value >= 1f) {
+                outgoingCover = track?.cover
+            }
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        val remoteActiveDevice = cloudSync.activeDevice
-        if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
-            RemoteDeviceBannerStrip(
-                activeDevice = remoteActiveDevice,
-                onOpenDevices = { showDevicesSheet = true },
-                onSwitchHere = onTakeOverHere,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .onSizeChanged { miniWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .clip(shape)
-                .background(bgColor, shape)
-                .border(1.dp, borderColor, shape)
-                .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                .pointerInput(track?.id, distThresholdPx, velThresholdPx, maxVisualPx) {
+                .shadow(
+                    elevation = if (isDark) 12.dp else 8.dp,
+                    shape = cardShape,
+                    clip = true,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.16f),
+                )
+                .background(cardBase, cardShape)
+                .background(radianceBrush, cardShape)
+                .border(0.8.dp, bevelBrush, cardShape),
+        ) {
+            val remoteActiveDevice = cloudSync.activeDevice
+            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+                val remoteAccent = colors.controlsColorPrimaryDefaultEnabled
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(remoteAccent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { showDevicesSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = YnisonIcons.iconForDeviceType(remoteActiveDevice.type),
+                        contentDescription = null,
+                        tint = remoteAccent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = strings.ynisonPlayingOnDevice(remoteActiveDevice.title),
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (cloudSync.simultaneousPlaybackEnabled) {
+                                    remoteAccent.copy(alpha = if (isDark) 0.28f else 0.18f)
+                                } else if (isDark) {
+                                    Color.White.copy(alpha = 0.08f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.06f)
+                                },
+                            )
+                            .border(
+                                width = 0.8.dp,
+                                color = if (cloudSync.simultaneousPlaybackEnabled) {
+                                    remoteAccent.copy(alpha = 0.70f)
+                                } else if (isDark) {
+                                    Color.White.copy(alpha = 0.12f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.10f)
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                            )
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { onToggleSimultaneousPlayback(!cloudSync.simultaneousPlaybackEnabled) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = strings.ynisonSimultaneousBadge,
+                            color = if (cloudSync.simultaneousPlaybackEnabled) remoteAccent else colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(remoteAccent)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(onClick = onTakeOverHere)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = strings.ynisonSwitchHere,
+                            color = colors.controlsColorPrimaryOnDefaultEnabled,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .onSizeChanged { miniWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                    .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                    .pointerInput(track?.id, distThresholdPx, velThresholdPx, maxVisualPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
                         if (!currentHasTrack.value) return@awaitEachGesture
@@ -1411,12 +1857,18 @@ fun MiniPlayer(
                         var latestX = down.position.x
                         var stillDown = true
 
-                        val holdJob = coroutineScope.launch {
-                            delay(MINI_PLAYER_HOLD_SCRUB_MS)
-                            if (stillDown && mode == MiniPlayerGestureMode.Idle && currentCanScrub.value) {
-                                mode = MiniPlayerGestureMode.Scrubbing
-                                scrubActive = true
-                                scrubProgress = computeMiniPlayerScrubProgress(latestX, miniWidthPx)
+                        val inActionCluster = actionClusterWidthPx > 0f &&
+                            down.position.x > size.width - actionClusterWidthPx - 10.dp.toPx()
+                        val holdJob = if (inActionCluster) {
+                            null
+                        } else {
+                            coroutineScope.launch {
+                                delay(MINI_PLAYER_HOLD_SCRUB_MS)
+                                if (stillDown && mode == MiniPlayerGestureMode.Idle && currentCanScrub.value) {
+                                    mode = MiniPlayerGestureMode.Scrubbing
+                                    scrubActive = true
+                                    scrubProgress = computeMiniPlayerScrubProgress(latestX, miniWidthPx)
+                                }
                             }
                         }
 
@@ -1428,14 +1880,16 @@ fun MiniPlayer(
 
                                 if (!change.pressed) {
                                     stillDown = false
-                                    holdJob.cancel()
+                                    holdJob?.cancel()
                                     when (mode) {
                                         MiniPlayerGestureMode.Scrubbing -> {
                                             val target = computeMiniPlayerScrubProgress(change.position.x, miniWidthPx)
                                             scrubActive = false
                                             scrubProgress = null
-                                            change.consume()
-                                            currentOnSeek.value(target)
+                                            if (!change.isConsumed) {
+                                                change.consume()
+                                                currentOnSeek.value(target)
+                                            }
                                         }
                                         MiniPlayerGestureMode.Swiping -> {
                                             if (!change.isConsumed) {
@@ -1459,7 +1913,7 @@ fun MiniPlayer(
 
                                 if (change.isConsumed && mode != MiniPlayerGestureMode.Scrubbing) {
                                     stillDown = false
-                                    holdJob.cancel()
+                                    holdJob?.cancel()
                                     break
                                 }
 
@@ -1480,7 +1934,7 @@ fun MiniPlayer(
                                         val totalDx = change.position.x - down.position.x
                                         val totalDy = change.position.y - down.position.y
                                         if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
-                                            holdJob.cancel()
+                                            holdJob?.cancel()
                                             if (shouldStartMiniPlayerSwipe(totalDx, totalDy, touchSlop)) {
                                                 mode = MiniPlayerGestureMode.Swiping
                                                 change.consume()
@@ -1498,7 +1952,7 @@ fun MiniPlayer(
                             }
                         } finally {
                             stillDown = false
-                            holdJob.cancel()
+                            holdJob?.cancel()
                             if (scrubActive) {
                                 scrubActive = false
                                 scrubProgress = null
@@ -1516,8 +1970,14 @@ fun MiniPlayer(
                                         velocityThresholdPxPerSec = velThresholdPx,
                                     )
                                 ) {
-                                    TrackSwipeDirection.Next -> currentOnNext.value()
-                                    TrackSwipeDirection.Prev -> currentOnPrev.value()
+                                    TrackSwipeDirection.Next -> {
+                                        pendingSwipeSpinDir = MiniPlayerCoverSpinDirection.Left
+                                        currentOnNext.value()
+                                    }
+                                    TrackSwipeDirection.Prev -> {
+                                        pendingSwipeSpinDir = MiniPlayerCoverSpinDirection.Right
+                                        currentOnPrev.value()
+                                    }
                                     TrackSwipeDirection.None -> Unit
                                 }
                             }
@@ -1532,7 +1992,7 @@ fun MiniPlayer(
                 },
         ) {
             if (scrubActive) {
-                val scrubWashColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)
+                val scrubWashColor = accentColor.copy(alpha = if (isDark) 0.22f else 0.16f)
                 Spacer(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1554,69 +2014,114 @@ fun MiniPlayer(
                 surface = MixVisualSurface.MiniBar,
                 modifier = Modifier.fillMaxSize(),
             )
-            Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val coverShape = RoundedCornerShape(10.dp)
+                val showOutgoingCover by remember { derivedStateOf { coverSpinAnim.value < 0.5f } }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(topBarHeight)
-                        .background(colors.sliderColorPrimaryProgress),
-                ) {
-                    val progressBarColor = colors.controlsColorPrimaryDefaultEnabled
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                val progress = shownProgressProvider().coerceIn(0f, 1f)
-                                if (progress > 0f) {
-                                    drawRect(
-                                        color = progressBarColor,
-                                        size = Size(size.width * progress, size.height),
-                                    )
-                                }
-                            },
-                    )
-                    if (track != null && transitionStartFraction != null) {
-                        val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val markerX = (size.width * clampedMarker)
-                                .coerceIn(1.5.dp.toPx(), (size.width - 1.5.dp.toPx()).coerceAtLeast(1.5.dp.toPx()))
-                            drawRect(
-                                color = Color.White.copy(alpha = 0.24f),
-                                topLeft = Offset(markerX, 0f),
-                                size = Size((size.width - markerX).coerceAtLeast(0f), size.height),
-                            )
+                        .size(44.dp)
+                        .graphicsLayer {
+                            val spinFrame = evaluateMiniPlayerCoverSpin(coverSpinAnim.value, activeSpinDir)
+                            rotationY = spinFrame.rotationYDeg
+                            scaleX = spinFrame.scale
+                            scaleY = spinFrame.scale
+                            cameraDistance = 8.5f * this.density
                         }
+                        .shadow(4.dp, coverShape, clip = true)
+                        .border(
+                            width = 0.5.dp,
+                            color = Color.White.copy(alpha = if (isDark) 0.14f else 0.06f),
+                            shape = coverShape,
+                        ),
+                ) {
+                    CoverImage(
+                        url = incomingCover,
+                        size = 44.dp,
+                        cornerRadius = 10.dp,
+                        requestPx = 128,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (coverSpinAnim.value >= 0.5f || outgoingCover == incomingCover) 1f else 0f
+                        },
+                    )
+                    if (showOutgoingCover && outgoingCover != incomingCover) {
+                        CoverImage(
+                            url = outgoingCover,
+                            size = 44.dp,
+                            cornerRadius = 10.dp,
+                            requestPx = 128,
+                        )
                     }
                 }
-                Row(
+                Spacer(Modifier.width(12.dp))
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .drawWithContent {
+                            clipRect(
+                                left = 0f,
+                                top = -8.dp.toPx(),
+                                right = size.width,
+                                bottom = size.height + 8.dp.toPx(),
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { translationX = swipeController.offsetX.value },
-                        verticalAlignment = Alignment.CenterVertically,
+                            .align(Alignment.CenterStart)
+                            .padding(start = 2.dp)
+                            .graphicsLayer {
+                                val ox = swipeController.offsetX.value
+                                alpha = if (ox > 0f) miniPlayerSwipeHintAlpha(ox, maxVisualPx) else 0f
+                            },
                     ) {
-                        CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        YaIcon(
+                            icon = YaIconId.Prev,
+                            size = 16.dp,
+                            tint = colors.controlsColorPrimaryTextEnabledVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp)
+                            .graphicsLayer {
+                                val ox = swipeController.offsetX.value
+                                alpha = if (ox < 0f) miniPlayerSwipeHintAlpha(ox, maxVisualPx) else 0f
+                            },
+                    ) {
+                        YaIcon(
+                            icon = YaIconId.Next,
+                            size = 16.dp,
+                            tint = colors.controlsColorPrimaryTextEnabledVariant,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { translationX = swipeController.offsetX.value },
+                    ) {
                             if (scrubActive && player.durationSec > 0f) {
                                 PlaybackTimeLabel(
                                     progressProvider = shownProgressProvider,
                                     durationSec = player.durationSec,
                                     color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = typo.fontSizeLabelM,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = track?.title ?: strings.myWave,
                                     color = colors.controlsColorPrimaryTextEnabled,
-                                    fontSize = typo.fontSizeLabelXs,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1628,11 +2133,27 @@ fun MiniPlayer(
                                     Text(
                                         text = track?.title ?: strings.myWave,
                                         color = colors.controlsColorPrimaryTextEnabledVariant,
-                                        fontSize = typo.fontSizeLabelM,
-                                        fontWeight = FontWeight.Medium,
+                                        fontFamily = typo.headlineFontFamily,
+                                        fontSize = 14.sp,
+                                        lineHeight = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .then(
+                                                if (lightMode || !isAnimationActive) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier.basicMarquee(
+                                                        iterations = Int.MAX_VALUE,
+                                                        repeatDelayMillis = 1600,
+                                                        initialDelayMillis = 1600,
+                                                        spacing = MarqueeSpacing(36.dp),
+                                                        velocity = 32.dp,
+                                                    )
+                                                },
+                                            ),
                                     )
                                     if (track?.explicit == true) {
                                         ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
@@ -1645,119 +2166,141 @@ fun MiniPlayer(
                                     Text(
                                         text = track.artists,
                                         color = colors.controlsColorPrimaryTextEnabled,
-                                        fontSize = typo.fontSizeLabelXs,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
-                        }
                     }
-            if (cloudSync.enabled) {
-                val devicesAccent = cloudSync.isRemoteControlling ||
-                    cloudSync.v1IncompatibleActiveDevice ||
-                    cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { showDevicesSheet = true },
-                    contentAlignment = Alignment.Center,
+                }
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    modifier = Modifier.onSizeChanged { actionClusterWidthPx = it.width.toFloat() },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = YnisonIcons.Devices,
-                        contentDescription = strings.ynisonDevicesButtonDesc,
-                        tint = if (devicesAccent) {
-                            colors.controlsColorPrimaryDefaultEnabled
-                        } else {
-                            colors.controlsColorPrimaryTextEnabled
-                        },
-                        modifier = Modifier.size(19.dp),
-                    )
-                    if (devicesAccent) {
+                    if (track != null) {
+                        val miniLikeInteraction = remember { MutableInteractionSource() }
+                        val miniLikePressed by miniLikeInteraction.collectIsPressedAsState()
+                        val miniLikeScale by animateFloatAsState(
+                            targetValue = if (miniLikePressed) 0.88f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                            label = "miniLikeScale",
+                        )
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 5.dp, end = 5.dp)
-                                .size(5.dp)
+                                .size(36.dp)
+                                .scale(miniLikeScale)
                                 .clip(CircleShape)
-                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(
+                                    interactionSource = miniLikeInteraction,
+                                    indication = null,
+                                    onClick = onToggleLike,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                size = 20.dp,
+                                tint = if (isLiked) Color(0xFFFF3B30) else colors.controlsColorPrimaryTextEnabled,
+                                contentDescription = if (isLiked) strings.unlike else strings.like,
+                            )
+                        }
+                    }
+                    val miniPlayInteraction = remember { MutableInteractionSource() }
+                    val miniPlayPressed by miniPlayInteraction.collectIsPressedAsState()
+                    val miniPlayScale by animateFloatAsState(
+                        targetValue = if (miniPlayPressed) 0.90f else 1f,
+                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                        label = "miniPlayScale",
+                    )
+                    val playBg = if (track != null) {
+                        if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+                    } else {
+                        colors.controlsColorPrimaryDefaultEnabled
+                    }
+                    val playIconTint = if (track != null) {
+                        colors.controlsColorPrimaryTextEnabledVariant
+                    } else {
+                        colors.controlsColorPrimaryOnDefaultEnabled
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .scale(miniPlayScale)
+                            .clip(CircleShape)
+                            .background(playBg, CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedContent(
+                            targetState = player.isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                                    .togetherWith(
+                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                                    )
+                            },
+                            label = "miniPlayPauseIcon",
+                        ) { playing ->
+                            YaIcon(
+                                icon = if (playing) YaIconId.Pause else YaIconId.Play,
+                                size = 20.dp,
+                                tint = playIconTint,
+                                contentDescription = if (playing) strings.pause else strings.play,
+                            )
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 3.dp)
+                    .height(progressBarHeight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)),
+            ) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val progress = shownProgressProvider().coerceIn(0f, 1f)
+                            if (progress > 0f) {
+                                drawRect(
+                                    color = accentColor,
+                                    size = Size(size.width * progress, size.height),
+                                )
+                            }
+                        },
+                )
+                if (track != null && transitionStartFraction != null) {
+                    val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                    val markerBase = if (isDark) Color.White else Color.Black
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val markerX = (size.width * clampedMarker)
+                            .coerceIn(1.dp.toPx(), (size.width - 1.dp.toPx()).coerceAtLeast(1.dp.toPx()))
+                        drawRect(
+                            color = markerBase.copy(alpha = 0.24f),
+                            topLeft = Offset(markerX, 0f),
+                            size = Size((size.width - markerX).coerceAtLeast(0f), size.height),
+                        )
+                        val tickWidth = 2.dp.toPx()
+                        drawRect(
+                            color = markerBase.copy(alpha = 0.85f),
+                            topLeft = Offset((markerX - tickWidth * 0.5f).coerceAtLeast(0f), 0f),
+                            size = Size(tickWidth, size.height),
                         )
                     }
                 }
             }
-            if (track != null) {
-                YaIconButton(
-                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                    onClick = onToggleLike,
-                    tint = if (isLiked) Color(0xFFFF3B30) else colors.controlsColorPrimaryTextEnabled,
-                )
-            }
-            val miniPlayInteraction = remember { MutableInteractionSource() }
-            val miniPlayPressed by miniPlayInteraction.collectIsPressedAsState()
-
-            val miniPlayScale by animateFloatAsState(
-                targetValue = if (miniPlayPressed) 0.92f else 1f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-            )
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .scale(miniPlayScale)
-                    .clip(CircleShape)
-                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
-                contentAlignment = Alignment.Center,
-            ) {
-                AnimatedContent(
-                    targetState = player.isPlaying,
-                    transitionSpec = {
-                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                            .togetherWith(
-                                fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                            )
-                    },
-                    label = "miniPlayPauseIcon",
-                ) { playing ->
-                    YaIcon(
-                        icon = if (playing) YaIconId.Pause else YaIconId.Play,
-                        size = 18.dp,
-                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                        contentDescription = if (playing) strings.pause else strings.play,
-                    )
-                }
-            }
         }
-        }
-            if (track != null && transitionStartFraction != null) {
-                val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
-                Canvas(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(7.dp),
-                ) {
-                    val markerX = (size.width * clampedMarker)
-                        .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
-                    val tickBottom = if (scrubActive) 7.dp.toPx() else 5.5.dp.toPx()
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        start = Offset(markerX, 0f),
-                        end = Offset(markerX, tickBottom),
-                        strokeWidth = 3.2.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(markerX, 0f),
-                        end = Offset(markerX, tickBottom),
-                        strokeWidth = 1.8.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
         }
     }
 
@@ -1771,6 +2314,7 @@ fun MiniPlayer(
             onTogglePrivateGroup = onTogglePrivateGroup,
             onReconnect = onReconnectSync,
             onOpenSettings = onOpenSyncSettings,
+            onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
         )
     }
 }

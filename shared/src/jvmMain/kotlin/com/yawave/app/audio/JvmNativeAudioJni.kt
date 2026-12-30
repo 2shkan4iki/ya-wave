@@ -1,5 +1,7 @@
 package com.yawave.app.audio
 
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import java.io.File
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -36,6 +38,11 @@ data class JvmNativeSnapshotRaw(
  */
 class JvmNativeAudioJni {
     private val lock = ReentrantReadWriteLock()
+    private val pollLock = SyncReLock()
+    private val pollInts = IntArray(6)
+    private val pollLongs = LongArray(5)
+    private val pollFloats = FloatArray(1)
+    private val pollStrings = arrayOfNulls<String>(4)
     private var handle: Long
 
     init {
@@ -181,29 +188,34 @@ class JvmNativeAudioJni {
         withHandle(Unit) { h -> nativeSetBassTapEnabled(h, enabled) }
 
     fun getSnapshot(): JvmNativeSnapshotRaw = withHandle(EMPTY_SNAPSHOT) { h ->
-        val ints = IntArray(6)
-        val longs = LongArray(5)
-        val floats = FloatArray(1)
-        val strings = arrayOfNulls<String>(4)
-        nativeGetSnapshot(h, ints, longs, floats, strings)
-        JvmNativeSnapshotRaw(
-            statusCode = ints[0],
-            buffering = ints[1] != 0,
-            hasAudibleOutput = ints[2] != 0,
-            outgoingActive = ints[3] != 0,
-            preloadReady = ints[4] != 0,
-            preloadFailed = ints[5] != 0,
-            activeGenId = longs[0],
-            positionMs = longs[1],
-            durationMs = longs[2],
-            bufferedMs = longs[3],
-            playbackRate = floats[0],
-            audioCodec = strings[0].orEmpty(),
-            errorMessage = strings[1],
-            preloadCodec = strings[2].orEmpty(),
-            preloadDurationMs = longs[4],
-            preloadError = strings[3],
-        )
+        pollLock.withLock {
+            try {
+                nativeGetSnapshot(h, pollInts, pollLongs, pollFloats, pollStrings)
+                JvmNativeSnapshotRaw(
+                    statusCode = pollInts[0],
+                    buffering = pollInts[1] != 0,
+                    hasAudibleOutput = pollInts[2] != 0,
+                    outgoingActive = pollInts[3] != 0,
+                    preloadReady = pollInts[4] != 0,
+                    preloadFailed = pollInts[5] != 0,
+                    activeGenId = pollLongs[0],
+                    positionMs = pollLongs[1],
+                    durationMs = pollLongs[2],
+                    bufferedMs = pollLongs[3],
+                    playbackRate = pollFloats[0],
+                    audioCodec = pollStrings[0].orEmpty(),
+                    errorMessage = pollStrings[1],
+                    preloadCodec = pollStrings[2].orEmpty(),
+                    preloadDurationMs = pollLongs[4],
+                    preloadError = pollStrings[3],
+                )
+            } finally {
+                pollStrings[0] = null
+                pollStrings[1] = null
+                pollStrings[2] = null
+                pollStrings[3] = null
+            }
+        }
     }
 
     fun exactPositionMs(): Long = withHandle(0L) { h -> nativeExactPositionMs(h) }

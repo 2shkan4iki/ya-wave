@@ -5,6 +5,7 @@ package com.yawave.app.offline
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSData
@@ -28,7 +29,7 @@ private class IosOfflineWaveStore : OfflineWaveStore {
 
     private val delegate = JsonOfflineWaveStore(
         read = { key ->
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 val path = "$directory/$key.json"
                 if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
                     NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
@@ -37,7 +38,7 @@ private class IosOfflineWaveStore : OfflineWaveStore {
             }
         },
         write = { key, payload ->
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 check(NSFileManager.defaultManager.createDirectoryAtPath(
                     path = directory,
                     withIntermediateDirectories = true,
@@ -53,7 +54,7 @@ private class IosOfflineWaveStore : OfflineWaveStore {
             }
         },
         readBinary = { name ->
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 val path = "$directory/$name"
                 val data = NSData.dataWithContentsOfFile(path) ?: return@withContext null
                 val length = data.length.toInt()
@@ -65,7 +66,7 @@ private class IosOfflineWaveStore : OfflineWaveStore {
             }
         },
         writeBinary = { name, bytes ->
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 check(NSFileManager.defaultManager.createDirectoryAtPath(
                     path = directory,
                     withIntermediateDirectories = true,
@@ -85,7 +86,7 @@ private class IosOfflineWaveStore : OfflineWaveStore {
             }
         },
         deleteBinary = { name ->
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 NSFileManager.defaultManager.removeItemAtPath("$directory/$name", error = null)
             }
         },

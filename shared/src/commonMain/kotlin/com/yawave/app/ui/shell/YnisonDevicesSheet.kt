@@ -1,5 +1,7 @@
 package com.yawave.app.ui.shell
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,12 +28,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,20 +47,27 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.ynison.YnisonDeviceType
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.SettingsSliderTrack
 import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YnisonIcons
+import kotlin.math.abs
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncDeviceUi
 import com.yawave.app.ui.state.CloudSyncMode
 import com.yawave.app.ui.state.CloudSyncUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveColors
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -103,6 +111,7 @@ fun YnisonDevicesContent(
     onTogglePrivateGroup: (Boolean) -> Unit,
     onReconnect: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -129,10 +138,33 @@ fun YnisonDevicesContent(
         cloudSync.devices.filter { !it.isSelf && it.canBePlayer && !it.isOffline }
     }
 
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val topBlurFadePx = with(density) { 24.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(scrollState, topBlurFadePx) {
+        derivedStateOf { (scrollState.value / topBlurFadePx).coerceIn(0f, 1f) }
+    }
+    val canScrollForward by remember(scrollState) {
+        derivedStateOf { scrollState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "ynisonDevicesBottomBlurFactor",
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .progressiveEdgeBlur(
+                topHeight = 24.dp,
+                bottomHeight = 24.dp,
+                topMaxRadius = 16.dp * topBlurFactor,
+                bottomMaxRadius = 16.dp * bottomBlurFactor,
+                enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+            )
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Header: title + status dot/label
@@ -236,6 +268,25 @@ fun YnisonDevicesContent(
                 volume = activeDevice.volume,
                 onVolumeChange = { vol -> onDeviceVolumeChange(activeDevice.id, vol) },
             )
+        }
+
+        // Simultaneous multi-device playback toggle
+        if (cloudSync.enabled && cloudSync.mode == CloudSyncMode.Standard) {
+            if (cloudSync.isRemoteControlling) {
+                SimultaneousPlaybackToggleRow(
+                    title = strings.ynisonSimultaneousTitle,
+                    description = strings.ynisonSimultaneousDesc,
+                    checked = cloudSync.simultaneousPlaybackEnabled,
+                    onCheckedChange = onToggleSimultaneousPlayback,
+                )
+            } else if (selfIsActive && otherDevices.isNotEmpty()) {
+                SimultaneousPlaybackToggleRow(
+                    title = strings.ynisonSimultaneousKeepOnTransferTitle,
+                    description = strings.ynisonSimultaneousKeepOnTransferDesc,
+                    checked = cloudSync.simultaneousPlaybackEnabled,
+                    onCheckedChange = onToggleSimultaneousPlayback,
+                )
+            }
         }
 
         // Other online playable devices
@@ -448,6 +499,64 @@ private fun YnisonNoticeCard(
 }
 
 private const val REMOTE_VOLUME_DRAG_THROTTLE_MS = 75L
+private const val REMOTE_VOLUME_PENDING_HOLD_MS = 1_800L
+
+@Composable
+private fun SimultaneousPlaybackToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val accent = colors.controlsColorPrimaryDefaultEnabled
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (checked) accent.copy(alpha = 0.14f)
+                else colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (checked) accent.copy(alpha = 0.42f) else Color.Transparent,
+                shape = shape,
+            )
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = description,
+                color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.8f),
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        YaSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
 
 @Composable
 private fun RemoteDeviceVolumeSlider(
@@ -460,10 +569,24 @@ private fun RemoteDeviceVolumeSlider(
     var isDragging by remember(deviceId) { mutableStateOf(false) }
     var localVolume by remember(deviceId) { mutableFloatStateOf(volume.coerceIn(0f, 1f)) }
     var lastSentAtMs by remember(deviceId) { mutableLongStateOf(0L) }
-    LaunchedEffect(volume, isDragging) {
-        if (!isDragging) {
-            localVolume = volume.coerceIn(0f, 1f)
+    var pendingTargetVolume by remember(deviceId) { mutableStateOf<Float?>(null) }
+    var pendingUntilMs by remember(deviceId) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(volume, isDragging, pendingTargetVolume, pendingUntilMs) {
+        if (isDragging) return@LaunchedEffect
+        val incoming = volume.coerceIn(0f, 1f)
+        val pending = pendingTargetVolume
+        val now = currentEpochMillis()
+        if (pending != null && now < pendingUntilMs) {
+            if (abs(incoming - pending) <= 0.025f) {
+                pendingTargetVolume = null
+                pendingUntilMs = 0L
+                localVolume = incoming
+            }
+            return@LaunchedEffect
         }
+        pendingTargetVolume = null
+        localVolume = incoming
     }
 
     Column(
@@ -472,49 +595,61 @@ private fun RemoteDeviceVolumeSlider(
             .clip(RoundedCornerShape(12.dp))
             .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f))
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Text(
+            text = strings.ynisonRemoteVolume,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = strings.ynisonRemoteVolume,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+            YaIcon(
+                icon = if (localVolume <= 0.001f) YaIconId.VolumeOff else YaIconId.Volume,
+                size = 16.dp,
+                tint = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            SettingsSliderTrack(
+                fraction = localVolume,
+                onFractionChange = { next ->
+                    val clamped = next.coerceIn(0f, 1f)
+                    localVolume = clamped
+                    pendingTargetVolume = clamped
+                    val now = currentEpochMillis()
+                    pendingUntilMs = now + REMOTE_VOLUME_PENDING_HOLD_MS
+                    if (now - lastSentAtMs >= REMOTE_VOLUME_DRAG_THROTTLE_MS) {
+                        lastSentAtMs = now
+                        onVolumeChange(clamped)
+                    }
+                },
+                pointerInputKey = deviceId,
+                onDragStart = {
+                    isDragging = true
+                },
+                onChangeFinished = { finalFraction ->
+                    val clamped = finalFraction.coerceIn(0f, 1f)
+                    isDragging = false
+                    localVolume = clamped
+                    pendingTargetVolume = clamped
+                    val now = currentEpochMillis()
+                    lastSentAtMs = now
+                    pendingUntilMs = now + REMOTE_VOLUME_PENDING_HOLD_MS
+                    onVolumeChange(clamped)
+                },
+                modifier = Modifier.weight(1f),
             )
             Text(
                 text = "${(localVolume * 100f).roundToInt()}%",
                 color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(34.dp),
             )
         }
-        Slider(
-            value = localVolume,
-            onValueChange = { next ->
-                isDragging = true
-                localVolume = next.coerceIn(0f, 1f)
-                val now = currentEpochMillis()
-                if (now - lastSentAtMs >= REMOTE_VOLUME_DRAG_THROTTLE_MS) {
-                    lastSentAtMs = now
-                    onVolumeChange(localVolume)
-                }
-            },
-            onValueChangeFinished = {
-                isDragging = false
-                lastSentAtMs = currentEpochMillis()
-                onVolumeChange(localVolume)
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = colors.controlsColorPrimaryDefaultEnabled,
-                activeTrackColor = colors.controlsColorPrimaryDefaultEnabled,
-                inactiveTrackColor = colors.controlsColorPrimaryDefaultDisabled,
-            ),
-            modifier = Modifier.fillMaxWidth().height(28.dp),
-        )
     }
 }
 
@@ -529,6 +664,7 @@ fun YnisonDevicesPopup(
     onTogglePrivateGroup: (Boolean) -> Unit,
     onReconnect: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     preferAbove: Boolean = true,
 ) {
     val colors = YaWaveTheme.colors
@@ -573,6 +709,7 @@ fun YnisonDevicesPopup(
                     onDismissRequest()
                     onOpenSettings()
                 },
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
             )
         }
     }
@@ -589,6 +726,7 @@ fun YnisonDevicesBottomSheet(
     onTogglePrivateGroup: (Boolean) -> Unit,
     onReconnect: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
 ) {
     val colors = YaWaveTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -626,6 +764,7 @@ fun YnisonDevicesBottomSheet(
                 onDismissRequest()
                 onOpenSettings()
             },
+            onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
             modifier = Modifier
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -638,6 +777,8 @@ fun RemoteDeviceBannerStrip(
     activeDevice: CloudSyncDeviceUi,
     onOpenDevices: () -> Unit,
     onSwitchHere: () -> Unit,
+    simultaneousPlaybackEnabled: Boolean = false,
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -671,6 +812,30 @@ fun RemoteDeviceBannerStrip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (simultaneousPlaybackEnabled) accent.copy(alpha = 0.28f)
+                    else colors.controlsColorSecondaryDefaultEnabled,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (simultaneousPlaybackEnabled) accent else colors.outlineColorPrimaryDisabled,
+                    shape = RoundedCornerShape(999.dp),
+                )
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable { onToggleSimultaneousPlayback(!simultaneousPlaybackEnabled) }
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = strings.ynisonSimultaneousBadge,
+                color = if (simultaneousPlaybackEnabled) accent else colors.controlsColorPrimaryTextEnabled,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))

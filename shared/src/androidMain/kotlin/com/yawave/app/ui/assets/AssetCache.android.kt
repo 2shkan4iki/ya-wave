@@ -8,11 +8,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Typeface as ComposeTypeface
 import coil3.ComponentRegistry
 import java.io.File
-import java.util.zip.Inflater
 import java.util.zip.ZipFile
 
 actual object PlatformAssetStorage {
     private const val YANDEX_MUSIC_PACKAGE = "ru.yandex.music"
+    private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_FILES = 256
+    private val cachePruneLock = Any()
 
     @Volatile
     private var appContext: Context? = null
@@ -90,34 +92,38 @@ actual object PlatformAssetStorage {
 
     actual fun writeCached(name: String, bytes: ByteArray) {
         runCatching {
-            val dst = File(resolveCacheDir(), name)
+            val root = resolveCacheDir()
+            val dst = File(root, name)
             dst.parentFile?.mkdirs()
             val tmp = File(dst.parentFile, "${dst.name}.part")
             tmp.writeBytes(bytes)
             tmp.renameTo(dst)
+            pruneCacheIfNeeded(root, dst)
+        }
+    }
+
+    private fun pruneCacheIfNeeded(root: File, keepFile: File) = synchronized(cachePruneLock) {
+        val sfntDir = File(root, "sfnt").canonicalPath
+        val keepPath = runCatching { keepFile.canonicalPath }.getOrNull()
+        val files = root.walkTopDown()
+            .onEnter { dir -> dir.canonicalPath != sfntDir }
+            .filter { it.isFile && !it.name.endsWith(".part") }
+            .toMutableList()
+        var totalBytes = files.sumOf { it.length() }
+        if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return@synchronized
+        files.sortBy { it.lastModified() }
+        var remainingFiles = files.size
+        for (file in files) {
+            if (remainingFiles <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) break
+            if (keepPath != null && runCatching { file.canonicalPath }.getOrNull() == keepPath) continue
+            val len = file.length()
+            if (file.delete()) {
+                remainingFiles -= 1
+                totalBytes -= len
+            }
         }
     }
 }
-
-actual fun inflateZlib(compressed: ByteArray, expectedSize: Int): ByteArray? = runCatching {
-    val inflater = Inflater()
-    try {
-        inflater.setInput(compressed)
-        val out = ByteArray(expectedSize)
-        var total = 0
-        while (total < expectedSize && !inflater.finished()) {
-            val read = inflater.inflate(out, total, expectedSize - total)
-            if (read == 0) {
-                if (inflater.needsInput() || inflater.needsDictionary()) break
-            } else {
-                total += read
-            }
-        }
-        if (total == expectedSize) out else null
-    } finally {
-        inflater.end()
-    }
-}.getOrNull()
 
 actual fun createFontFamilyFromSfnt(
     familyName: String,

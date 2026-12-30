@@ -7,16 +7,28 @@ import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.getPlatform
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
+import com.yawave.app.network.runSuspendCatching
 import com.yawave.app.network.search
+import com.yawave.app.notifications.ContentNotificationChecker
+import com.yawave.app.notifications.LocalNotificationPayload
+import com.yawave.app.notifications.NotificationCategory
+import com.yawave.app.notifications.NotificationPermissionState
+import com.yawave.app.notifications.PlatformLocalNotifications
+import com.yawave.app.notifications.YaMusicNotificationDataSource
+import com.yawave.app.notifications.normalizeNotificationCheckIntervalMinutes
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.ui.shell.CoverTransitionStyle
+import com.yawave.app.ui.shell.v2.FullscreenV2StageStyle
 import com.yawave.app.ui.theme.ColorExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -27,6 +39,7 @@ internal class SettingsController(
 ) {
     private var toastJob: Job? = null
     private var storageScanJob: Job? = null
+    private var notificationCheckJob: Job? = null
 
     private companion object {
         val HEX_COLOR_REGEX = Regex("^#[0-9A-F]{6}$")
@@ -34,6 +47,7 @@ internal class SettingsController(
 
     fun setOfflineMode(enabled: Boolean) {
         store.setManualOfflineMode(enabled)
+        store.refreshNotificationSchedule()
     }
 
     fun setAutoDownloadListened(enabled: Boolean) {
@@ -448,6 +462,17 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setCoverTransitionStyle(style: CoverTransitionStyle) {
+        val effectiveStyle = if (style == CoverTransitionStyle.Spin && !store._state.value.devFullscreenCoverSpin) {
+            CoverTransitionStyle.DepthDissolve
+        } else {
+            style
+        }
+        if (store._state.value.coverTransitionStyle == effectiveStyle) return
+        store._state.update { it.copy(coverTransitionStyle = effectiveStyle) }
+        store.persistSettingsNow()
+    }
+
     fun setWaveLiveAura(enabled: Boolean) {
         // Wave aura was removed from the Wave screen; always keep disabled.
         store._state.update { it.copy(waveLiveAura = false) }
@@ -455,13 +480,7 @@ internal class SettingsController(
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
-        store._state.update {
-            if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
-                it
-            } else {
-                it.copy(waveAuraPulse = enabled)
-            }
-        }
+        store._state.update { it.copy(waveAuraPulse = enabled) }
         syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
@@ -471,9 +490,14 @@ internal class SettingsController(
             it.copy(
                 waveVideoClips = enabled,
                 waveLiveAura = if (enabled) false else it.waveLiveAura,
-                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
             )
         }
+        store.persistSettingsNow()
+    }
+
+    fun setPlayerVideoClips(enabled: Boolean) {
+        if (store._state.value.playerVideoClips == enabled) return
+        store._state.update { it.copy(playerVideoClips = enabled) }
         store.persistSettingsNow()
     }
 
@@ -482,7 +506,6 @@ internal class SettingsController(
             it.copy(
                 waveTrackCover = enabled,
                 waveLiveAura = if (enabled) false else it.waveLiveAura,
-                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
             )
         }
         store.persistSettingsNow()
@@ -678,7 +701,7 @@ internal class SettingsController(
         store._state.update { it.copy(storageBreakdown = it.storageBreakdown.copy(loading = true)) }
         val uid = store._state.value.uid
         storageScanJob = store.scope.launch {
-            val scanned = runCatching { scanAppStorageBreakdown(uid) }
+            val scanned = runSuspendCatching { scanAppStorageBreakdown(uid) }
                 .getOrElse { store._state.value.storageBreakdown.copy(loading = false) }
             val current = store._state.value
             val normalized = scanned.copy(
@@ -700,7 +723,7 @@ internal class SettingsController(
                     store.clearOfflineDownloads()
                 }
                 store.scope.launch {
-                    runCatching { clearPlatformAudioTempCaches() }
+                    runSuspendCatching { clearPlatformAudioTempCaches() }
                     refreshStorageBreakdown()
                 }
                 if (!hadDownloads) {
@@ -709,7 +732,7 @@ internal class SettingsController(
             }
             AppStorageCategory.Photos -> {
                 store.scope.launch {
-                    runCatching { clearPlatformPhotoCaches() }
+                    runSuspendCatching { clearPlatformPhotoCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -731,14 +754,14 @@ internal class SettingsController(
                     )
                 }
                 store.scope.launch {
-                    runCatching { clearPlatformTextAndLogCaches() }
+                    runSuspendCatching { clearPlatformTextAndLogCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
             }
             AppStorageCategory.Other -> {
                 store.scope.launch {
-                    runCatching { clearPlatformOtherCaches() }
+                    runSuspendCatching { clearPlatformOtherCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -764,10 +787,10 @@ internal class SettingsController(
         }
         showToast(store.strings.cacheCleared)
         store.scope.launch {
-            runCatching { clearPlatformPhotoCaches() }
-            runCatching { clearPlatformAudioTempCaches() }
-            runCatching { clearPlatformTextAndLogCaches() }
-            runCatching { clearPlatformOtherCaches() }
+            runSuspendCatching { clearPlatformPhotoCaches() }
+            runSuspendCatching { clearPlatformAudioTempCaches() }
+            runSuspendCatching { clearPlatformTextAndLogCaches() }
+            runSuspendCatching { clearPlatformOtherCaches() }
             if (store._state.value.storageBreakdown.scanned) {
                 refreshStorageBreakdown()
             }
@@ -1010,6 +1033,303 @@ internal class SettingsController(
         store._state.update { it.copy(cloudSyncReportPlays = enabled) }
         store.persistSettingsNow()
         store.cloudSyncController.onSettingsChanged()
+    }
+
+    fun refreshNotificationPermission() {
+        store.scope.launch {
+            val state = runSuspendCatching { PlatformLocalNotifications.permissionState() }
+                .getOrDefault(NotificationPermissionState.NotDetermined)
+            store._state.update { it.copy(notificationPermissionState = state) }
+            if (store._state.value.notificationsEnabled) {
+                store.refreshNotificationSchedule()
+            }
+        }
+    }
+
+    fun openNotificationSystemSettings() {
+        PlatformLocalNotifications.openSystemSettings()
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            notificationCheckJob?.cancel()
+            store._state.update {
+                it.copy(
+                    notificationsEnabled = false,
+                    notificationsChecking = false,
+                    notificationsLastCheckResult = null,
+                )
+            }
+            store.persistSettingsNow()
+            store.refreshNotificationSchedule()
+            return
+        }
+        store._state.update { it.copy(notificationsEnabled = true) }
+        store.persistSettingsNow()
+        store.scope.launch {
+            val current = runSuspendCatching { PlatformLocalNotifications.permissionState() }
+                .getOrDefault(NotificationPermissionState.NotDetermined)
+            val resolved = if (current == NotificationPermissionState.Granted) {
+                current
+            } else {
+                runSuspendCatching { PlatformLocalNotifications.requestPermission() }
+                    .getOrDefault(NotificationPermissionState.Denied)
+            }
+            store._state.update { it.copy(notificationPermissionState = resolved) }
+            store.refreshNotificationSchedule()
+            if (resolved == NotificationPermissionState.Granted) {
+                checkNotificationsNow(silent = true)
+            }
+        }
+    }
+
+    fun setNotifyNewReleases(enabled: Boolean) {
+        store._state.update { it.copy(notifyNewReleases = enabled) }
+        store.persistSettingsNow()
+        store.refreshNotificationSchedule()
+    }
+
+    fun setNotifyReleasesFavoriteArtistsOnly(enabled: Boolean) {
+        store._state.update { it.copy(notifyReleasesFavoriteArtistsOnly = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setNotifyConcerts(enabled: Boolean) {
+        store._state.update { it.copy(notifyConcerts = enabled) }
+        store.persistSettingsNow()
+        store.refreshNotificationSchedule()
+    }
+
+    fun setNotifyPodcasts(enabled: Boolean) {
+        store._state.update { it.copy(notifyPodcasts = enabled) }
+        store.persistSettingsNow()
+        store.refreshNotificationSchedule()
+    }
+
+    fun setNotifyRecommendations(enabled: Boolean) {
+        store._state.update { it.copy(notifyRecommendations = enabled) }
+        store.persistSettingsNow()
+        store.refreshNotificationSchedule()
+    }
+
+    fun setNotifyTrackSwitch(enabled: Boolean) {
+        store._state.update { it.copy(notifyTrackSwitch = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setNotificationsCheckIntervalMinutes(minutes: Int) {
+        val normalized = normalizeNotificationCheckIntervalMinutes(minutes)
+        store._state.update { it.copy(notificationsCheckIntervalMinutes = normalized) }
+        store.persistSettingsNow()
+        store.refreshNotificationSchedule()
+    }
+
+    fun checkNotificationsNow(silent: Boolean = false) {
+        if (notificationCheckJob?.isActive == true) return
+        val st = store._state.value
+        val strings = store.strings
+        if (st.offlineMode || !st.networkAvailable) {
+            if (!silent) {
+                store._state.update {
+                    it.copy(notificationsLastCheckResult = strings.settingsNotificationsCheckOffline)
+                }
+            }
+            return
+        }
+        notificationCheckJob = store.scope.launch {
+            if (!silent) {
+                store._state.update {
+                    it.copy(
+                        notificationsChecking = true,
+                        notificationsLastCheckResult = null,
+                    )
+                }
+            }
+            try {
+                val latest = store._state.value
+                val checker = ContentNotificationChecker(
+                    dataSource = YaMusicNotificationDataSource(store.api),
+                    seenStore = store.notificationSeenStore,
+                )
+                val result = checker.check(
+                    uid = latest.uid,
+                    settings = store.currentPersistedSettings(),
+                    isOffline = latest.offlineMode || !latest.networkAvailable,
+                )
+                if (!silent) {
+                    val statusText = when {
+                        result.skippedReason == "offline" -> strings.settingsNotificationsCheckOffline
+                        result.seededBaseline -> strings.settingsNotificationsCheckSeeded
+                        result.newItemCount > 0 -> strings.settingsNotificationsCheckFound(result.newItemCount)
+                        else -> strings.settingsNotificationsCheckNoEvents
+                    }
+                    store._state.update {
+                        it.copy(
+                            notificationsChecking = false,
+                            notificationsLastCheckResult = statusText,
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (!silent) {
+                    store._state.update {
+                        it.copy(
+                            notificationsChecking = false,
+                            notificationsLastCheckResult = strings.settingsNotificationsCheckNoEvents,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun sendTestNotification() {
+        store.scope.launch {
+            val strings = store.strings
+            val current = runCatching { PlatformLocalNotifications.permissionState() }
+                .getOrDefault(NotificationPermissionState.NotDetermined)
+            val resolved = if (current == NotificationPermissionState.Granted) {
+                current
+            } else {
+                runCatching { PlatformLocalNotifications.requestPermission() }
+                    .getOrDefault(NotificationPermissionState.Denied)
+            }
+            store._state.update { it.copy(notificationPermissionState = resolved) }
+            val sent = if (resolved == NotificationPermissionState.Granted) {
+                PlatformLocalNotifications.show(
+                    LocalNotificationPayload(
+                        id = "yawave-test-${com.yawave.app.auth.currentEpochMillis()}",
+                        category = NotificationCategory.NewReleases,
+                        title = strings.settingsNotificationsTestTitle,
+                        body = strings.settingsNotificationsTestBody,
+                        deepLinkUrl = "yandexmusic://new-releases",
+                    ),
+                )
+            } else {
+                false
+            }
+            val msg = if (sent) strings.settingsNotificationsTestSent else strings.settingsNotificationsTestFailed
+            store._state.update { it.copy(notificationsLastCheckResult = msg) }
+            store.showToast(msg)
+        }
+    }
+
+    fun resetNotificationSeenState() {
+        store.scope.launch {
+            val uid = store._state.value.uid
+            runCatching { store.notificationSeenStore.clear(uid) }
+            val msg = store.strings.settingsDevToolsResetSeenDone
+            store._state.update {
+                it.copy(
+                    notificationsLastCheckResult = msg,
+                    devLastActionMessage = msg,
+                )
+            }
+            store.showToast(msg)
+        }
+    }
+
+    fun setDevForceNewYearTheme(value: Boolean?) {
+        store._state.update { it.copy(devForceNewYearTheme = value) }
+        store.persistSettingsNow()
+    }
+
+    fun setDevForceHasPlus(override: Boolean?) {
+        val effectiveTier = when (override) {
+            true -> SubscriptionTier.Plus
+            false -> SubscriptionTier.Free
+            null -> store.realSubscriptionTier
+        }
+        val effectiveHasPlus = effectiveTier == SubscriptionTier.Plus
+        val label = when (override) {
+            true -> store.strings.settingsDevToolsPlusOn
+            false -> store.strings.settingsDevToolsPlusOff
+            null -> store.strings.settingsDevToolsForceNewYearAuto
+        }
+        val msg = "${store.strings.settingsDevToolsForcePlus}: $label ($effectiveTier)"
+        store._state.update { cur ->
+            val clampedQuality = if (!effectiveHasPlus && cur.audioQuality == 0) 1 else cur.audioQuality
+            cur.copy(
+                devForceHasPlus = override,
+                hasPlus = effectiveHasPlus,
+                subscriptionTier = effectiveTier,
+                audioQuality = clampedQuality,
+                devLastActionMessage = msg,
+            )
+        }
+        store.api.setSubscriptionTier(effectiveTier)
+        val st = store._state.value
+        store.api.quality = if (!effectiveHasPlus && st.audioQuality == 0) 1 else st.audioQuality
+        if (!effectiveHasPlus) {
+            store.clearNonLocalPreloadedNextIfAny()
+        }
+    }
+
+    fun setDevShowPerfOverlay(enabled: Boolean) {
+        store._state.update { it.copy(devShowPerfOverlay = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setDevDisableProgressiveBlur(enabled: Boolean) {
+        store._state.update { it.copy(devDisableProgressiveBlur = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setDevFullscreenCoverSpin(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                devFullscreenCoverSpin = enabled,
+                coverTransitionStyle = if (!enabled && it.coverTransitionStyle == CoverTransitionStyle.Spin) {
+                    CoverTransitionStyle.DepthDissolve
+                } else {
+                    it.coverTransitionStyle
+                },
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) {
+        store._state.update { it.copy(devFullscreenCoverSpinAttachedControls = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setDevNewFullscreenPlayer(enabled: Boolean) {
+        store._state.update { it.copy(devNewFullscreenPlayer = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2PromoDismissed(dismissed: Boolean) {
+        store._state.update { it.copy(fullscreenV2PromoDismissed = dismissed) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(stageStyle = style)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2AutoHideHud(enabled: Boolean) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(autoHideHud = enabled)) }
+        store.persistSettingsNow()
+    }
+
+    fun setFullscreenV2LyricsFullscreen(enabled: Boolean) {
+        store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(lyricsFullscreen = enabled)) }
+        store.persistSettingsNow()
+    }
+
+    fun reopenOnboarding() {
+        store._state.update { it.copy(showOnboarding = true) }
+    }
+
+    fun devResetApiProtectionGuard() {
+        store.api.protectionGuard.clearCooldownManually()
+        val msg = store.strings.settingsDevToolsResetCooldownDone
+        store._state.update { it.copy(devLastActionMessage = msg) }
+        store.showToast(msg)
     }
 
 }

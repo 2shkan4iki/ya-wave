@@ -1,5 +1,6 @@
 package com.yawave.app.ui.player
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -19,6 +20,7 @@ private class ProgressiveBottomBlurCache(
     effect: RuntimeEffect,
 ) {
     private val builder = RuntimeShaderBuilder(effect)
+    private var closed: Boolean = false
     private var cachedWidthPx: Int = -1
     private var cachedHeightPx: Int = -1
     private var cachedStartMilli: Int = -1
@@ -31,6 +33,7 @@ private class ProgressiveBottomBlurCache(
         clampedStart: Float,
         safeRadius: Float,
     ): RenderEffect? {
+        if (closed) return null
         if (
             !width.isFinite() ||
             !height.isFinite() ||
@@ -75,6 +78,17 @@ private class ProgressiveBottomBlurCache(
         cachedRenderEffect = next
         return next
     }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        cachedWidthPx = -1
+        cachedHeightPx = -1
+        cachedStartMilli = -1
+        cachedRadiusHalfPx = -1
+        cachedRenderEffect = null
+        runCatching { builder.close() }
+    }
 }
 
 actual fun Modifier.progressiveBottomBlur(
@@ -83,6 +97,9 @@ actual fun Modifier.progressiveBottomBlur(
 ): Modifier = composed {
     val effect = cachedProgressiveBlurEffect ?: return@composed this
     val cache = remember(effect) { ProgressiveBottomBlurCache(effect) }
+    DisposableEffect(cache) {
+        onDispose { cache.close() }
+    }
     val clampedStart = startYFraction.coerceIn(0f, 0.999f)
     val safeRadius = maxRadiusPx.coerceAtLeast(0f)
 

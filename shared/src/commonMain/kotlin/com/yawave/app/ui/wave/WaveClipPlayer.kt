@@ -26,4 +26,8 @@ expect fun WaveClipVideoSurface(
     playing: Boolean,
     modifier: Modifier = Modifier,
     onReadyChanged: (Boolean) -> Unit = {},
+    blurProgress: Float = 0f,
+    blurTopEndFraction: Float = 0f,
+    blurBottomStartFraction: Float = 1f,
+    alpha: Float = 1f,
 ): Boolean

@@ -95,12 +95,12 @@ private fun CardOverlayCircleButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val bg by animateColorAsState(
+    val bgState = animateColorAsState(
         targetValue = if (hovered) Color.Black.copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.48f),
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "cardOverlayBtnBg",
     )
-    val btnScale by animateFloatAsState(
+    val btnScaleState = animateFloatAsState(
         targetValue = if (hovered) 1.06f else 1f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "cardOverlayBtnScale",
@@ -110,11 +110,12 @@ private fun CardOverlayCircleButton(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
-                scaleX = btnScale
-                scaleY = btnScale
+                val s = btnScaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(CircleShape)
-            .background(bg)
+            .drawBehind { drawRect(bgState.value) }
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -673,27 +674,28 @@ fun ArtistAvatarHoverOverlay(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
 ) {
-    val overlayAlpha by animateFloatAsState(
+    val overlayAlphaState = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = tween(durationMillis = if (visible) 160 else 120, easing = FastOutSlowInEasing),
         label = "artistOverlayAlpha",
     )
-    val overlayScale by animateFloatAsState(
+    val overlayScaleState = animateFloatAsState(
         targetValue = if (visible) 1f else 0.94f,
         animationSpec = tween(durationMillis = if (visible) 160 else 120, easing = FastOutSlowInEasing),
         label = "artistOverlayScale",
     )
-    if (overlayAlpha <= 0.01f) return
+    val showOverlay by remember { derivedStateOf { overlayAlphaState.value > 0.01f } }
+    if (!showOverlay) return
 
     val strings = LocalStrings.current
     val playBtnInteraction = remember { MutableInteractionSource() }
     val playBtnHovered by playBtnInteraction.collectIsHoveredAsState()
-    val playBtnTint by animateColorAsState(
-        targetValue = if (playBtnHovered) Color.White else Color.White.copy(alpha = 0.90f),
+    val playBtnAlphaState = animateFloatAsState(
+        targetValue = if (playBtnHovered) 1f else 0.90f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "artistPlayTint",
+        label = "artistPlayAlpha",
     )
-    val playBtnScale by animateFloatAsState(
+    val playBtnScaleState = animateFloatAsState(
         targetValue = if (playBtnHovered) 1.06f else 1f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "artistPlayScale",
@@ -705,9 +707,10 @@ fun ArtistAvatarHoverOverlay(
         modifier = modifier
             .size(size)
             .graphicsLayer {
-                alpha = overlayAlpha
-                scaleX = overlayScale
-                scaleY = overlayScale
+                alpha = overlayAlphaState.value
+                val s = overlayScaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.18f)),
@@ -718,8 +721,10 @@ fun ArtistAvatarHoverOverlay(
                 .padding(bottom = bottomPad)
                 .size(buttonSize)
                 .graphicsLayer {
-                    scaleX = playBtnScale
-                    scaleY = playBtnScale
+                    val s = playBtnScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = playBtnAlphaState.value
                 }
                 .clip(CircleShape)
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -733,7 +738,7 @@ fun ArtistAvatarHoverOverlay(
             YaIcon(
                 icon = YaIconId.PlayFilled,
                 size = buttonSize,
-                tint = playBtnTint,
+                tint = Color.White,
                 contentDescription = strings.listen,
             )
         }

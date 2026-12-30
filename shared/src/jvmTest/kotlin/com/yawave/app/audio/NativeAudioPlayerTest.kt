@@ -384,7 +384,7 @@ class NativeAudioPlayerTest {
     }
 
     @Test
-    fun standardCrossfadeBuffersAdvancesFreezesOnPauseAndCompletes() = runTest {
+    fun standardCrossfadeBuffersAdvancesAndCancelsOnPause() = runTest {
         val (player, backend) = createPlayer()
         try {
             player.load("https://example.com/out.mp3", autoPlay = true)
@@ -435,27 +435,29 @@ class NativeAudioPlayerTest {
             assertTrue(midOut.volume in 0.5f..0.95f, "Expected outgoing volume mid-fade, got ${midOut.volume}")
             assertTrue(midIn.volume in 0.35f..0.85f, "Expected incoming volume mid-fade, got ${midIn.volume}")
             assertEquals(0, backend.finishCrossfadeCount)
+            assertTrue(DjTelemetryBus.isTransitionActive)
 
-            // Pause must FREEZE the crossfade envelope even after waiting > durationSec
+            // Pause mid-committed crossfade -> immediately finishes/cancels transition & resets DSP
             player.pause()
-            advanceTimeBy(2_000L)
-            runCurrent()
-            assertEquals(PlaybackStatus.Paused, player.state.value.status)
-            assertEquals(0, backend.finishCrossfadeCount)
-
-            // Resume -> remaining ~600ms completes the crossfade
-            player.play()
             advanceTimeBy(200L)
             runCurrent()
-            assertEquals(0, backend.finishCrossfadeCount, "Crossfade should still be in progress right after resume")
-
-            advanceTimeBy(500L)
-            runCurrent()
+            assertEquals(PlaybackStatus.Paused, player.state.value.status)
             assertEquals(1, backend.finishCrossfadeCount)
             assertNull(backend.dspFrames[NativeDeckRole.Active])
             assertNull(backend.dspFrames[NativeDeckRole.Outgoing])
             assertEquals(1f, backend.headroomHistory.last())
             assertEquals(1f to true, backend.lastPlaybackRate)
+            assertFalse(DjTelemetryBus.isTransitionActive)
+
+            // Resume -> plays cleanly on the incoming track with NO active crossfade/DSP
+            player.play()
+            advanceTimeBy(500L)
+            runCurrent()
+            assertEquals(PlaybackStatus.Playing, player.state.value.status)
+            assertEquals(1, backend.finishCrossfadeCount)
+            assertNull(backend.dspFrames[NativeDeckRole.Active])
+            assertNull(backend.dspFrames[NativeDeckRole.Outgoing])
+            assertFalse(DjTelemetryBus.isTransitionActive)
         } finally {
             player.release()
         }
@@ -760,21 +762,50 @@ class NativeAudioPlayerTest {
     }
 
     @Test
-    fun pauseDuringCrossfadePreloadDefersCommitUntilPlay() = runTest {
+    fun pauseDuringCrossfadePreloadCancelsTransitionAndLoadsPaused() = runTest {
         val (player, backend) = createPlayer()
         try {
             player.load("https://example.com/out.mp3", autoPlay = true)
             advanceTimeBy(60L)
             runCurrent()
 
-            player.crossfadeTo("https://example.com/in.mp3", durationSec = 2.0f, djMode = false)
+            player.crossfadeTo(
+                url = "https://example.com/in.mp3",
+                userAgent = "YaWaveTest/1.0",
+                expectFlac = true,
+                durationSec = 2.0f,
+                djMode = false,
+                djSettings = DjMixSettings(),
+                seekToSec = 7.5f,
+                outgoingBpm = null,
+                incomingBpm = null,
+                incomingGainTrim = null,
+                normalizationGainDb = -3.0f,
+            )
+            val incomingGenId = player.state.value.playbackInstanceId
+            assertTrue(DjTelemetryBus.isTransitionActive)
+
             player.pause()
             assertEquals(PlaybackStatus.Paused, player.state.value.status)
+            assertFalse(player.state.value.buffering)
+            assertEquals(7.5f, player.state.value.positionSec)
+            assertEquals(incomingGenId, player.state.value.playbackInstanceId)
+            assertTrue(backend.clearPreloadCount >= 1)
+            assertFalse(DjTelemetryBus.isTransitionActive)
 
-            // Incoming becomes ready while userPaused == true -> must NOT commit crossfade
+            val lastLoad = backend.loadCalls.last()
+            assertEquals("https://example.com/in.mp3", lastLoad.url)
+            assertEquals("YaWaveTest/1.0", lastLoad.userAgent)
+            assertFalse(lastLoad.autoPlay)
+            assertTrue(lastLoad.expectFlac)
+            assertEquals(-3.0f, lastLoad.normalizationGainDb)
+            assertEquals(7.5f, lastLoad.startPositionSec)
+            assertEquals(incomingGenId, lastLoad.genId)
+
+            // Even if preloadReady toggles later, no crossfade commits
             backend.currentSnapshot = backend.currentSnapshot.copy(
                 preloadReady = true,
-                preloadCodec = "MP3",
+                preloadCodec = "FLAC",
                 preloadDurationMs = 210_000L,
             )
             advanceTimeBy(500L)
@@ -782,12 +813,13 @@ class NativeAudioPlayerTest {
             assertEquals(0, backend.commitCrossfadeCount)
             assertEquals(PlaybackStatus.Paused, player.state.value.status)
 
-            // Resuming via play() commits the crossfade
+            // Resuming via play() plays cleanly with NO crossfade
             player.play()
-            advanceTimeBy(32L)
+            advanceTimeBy(64L)
             runCurrent()
-            assertEquals(1, backend.commitCrossfadeCount)
+            assertEquals(0, backend.commitCrossfadeCount)
             assertEquals(PlaybackStatus.Playing, player.state.value.status)
+            assertFalse(DjTelemetryBus.isTransitionActive)
         } finally {
             player.release()
         }

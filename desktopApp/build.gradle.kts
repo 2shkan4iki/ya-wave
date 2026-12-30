@@ -133,6 +133,10 @@ compose.desktop {
             "-XX:G1PeriodicGCInterval=30000",
             "-XX:SoftRefLRUPolicyMSPerMB=0",
             "-XX:+UseStringDeduplication",
+            "-XX:ReservedCodeCacheSize=64m",
+            "-XX:MaxDirectMemorySize=64m",
+            "-Xss512k",
+            "-XX:CICompilerCount=2",
         )
         buildTypes.release.proguard {
             // The optimizer emits unverifiable Okio bytecode; retain shrinking only.

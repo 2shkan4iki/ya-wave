@@ -2,13 +2,12 @@ package com.yawave.app.ui.player
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import coil3.Image
 import coil3.request.ImageRequest
 import coil3.toBitmap
+import org.jetbrains.skia.Bitmap as SkiaBitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.ImageInfo
 
 actual fun ImageRequest.Builder.disableHardwareBitmaps(): ImageRequest.Builder = this
@@ -32,5 +31,10 @@ internal actual fun intArrayToImageBitmap(pixels: IntArray, width: Int, height: 
         bytes[outIdx++] = ((argb ushr 24) and 0xFF).toByte()
     }
     val info = ImageInfo(safeW, safeH, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
-    return SkiaImage.makeRaster(info, bytes, safeW * 4).toComposeImageBitmap()
+    return SkiaBitmap().apply {
+        if (!installPixels(info, bytes, safeW * 4)) {
+            allocPixels(info)
+        }
+        setImmutable()
+    }.asComposeImageBitmap()
 }

@@ -1,8 +1,18 @@
 package com.yawave.audio.nativeengine
 
+import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
+import kotlin.concurrent.withLock
 import kotlin.concurrent.write
+
+/**
+ * Callback invoked by `libyawave_audio.so` (`jni_bridge.cpp`) during
+ * in-process mono PCM16 track analysis. Returning `false` cancels decoding immediately.
+ */
+fun interface NativePcmCallback {
+    fun onPcmChunk(samples: ShortArray, count: Int): Boolean
+}
 
 /**
  * Snapshot carrier populated by [NativeAudioJni.getSnapshot].
@@ -34,6 +44,11 @@ data class NativeSnapshotRaw(
  */
 class NativeAudioJni {
     private val lock = ReentrantReadWriteLock()
+    private val pollLock = ReentrantLock()
+    private val pollInts = IntArray(6)
+    private val pollLongs = LongArray(5)
+    private val pollFloats = FloatArray(1)
+    private val pollStrings = arrayOfNulls<String>(4)
     private var handle: Long = nativeCreate()
 
     private inline fun <T> withHandle(defaultValue: T, block: (Long) -> T): T =
@@ -172,29 +187,34 @@ class NativeAudioJni {
         withHandle(Unit) { h -> nativeSetBassTapEnabled(h, enabled) }
 
     fun getSnapshot(): NativeSnapshotRaw = withHandle(EMPTY_SNAPSHOT) { h ->
-        val ints = IntArray(6)
-        val longs = LongArray(5)
-        val floats = FloatArray(1)
-        val strings = arrayOfNulls<String>(4)
-        nativeGetSnapshot(h, ints, longs, floats, strings)
-        NativeSnapshotRaw(
-            statusCode = ints[0],
-            buffering = ints[1] != 0,
-            hasAudibleOutput = ints[2] != 0,
-            outgoingActive = ints[3] != 0,
-            preloadReady = ints[4] != 0,
-            preloadFailed = ints[5] != 0,
-            activeGenId = longs[0],
-            positionMs = longs[1],
-            durationMs = longs[2],
-            bufferedMs = longs[3],
-            playbackRate = floats[0],
-            audioCodec = strings[0].orEmpty(),
-            errorMessage = strings[1],
-            preloadCodec = strings[2].orEmpty(),
-            preloadDurationMs = longs[4],
-            preloadError = strings[3],
-        )
+        pollLock.withLock {
+            try {
+                nativeGetSnapshot(h, pollInts, pollLongs, pollFloats, pollStrings)
+                NativeSnapshotRaw(
+                    statusCode = pollInts[0],
+                    buffering = pollInts[1] != 0,
+                    hasAudibleOutput = pollInts[2] != 0,
+                    outgoingActive = pollInts[3] != 0,
+                    preloadReady = pollInts[4] != 0,
+                    preloadFailed = pollInts[5] != 0,
+                    activeGenId = pollLongs[0],
+                    positionMs = pollLongs[1],
+                    durationMs = pollLongs[2],
+                    bufferedMs = pollLongs[3],
+                    playbackRate = pollFloats[0],
+                    audioCodec = pollStrings[0].orEmpty(),
+                    errorMessage = pollStrings[1],
+                    preloadCodec = pollStrings[2].orEmpty(),
+                    preloadDurationMs = pollLongs[4],
+                    preloadError = pollStrings[3],
+                )
+            } finally {
+                pollStrings[0] = null
+                pollStrings[1] = null
+                pollStrings[2] = null
+                pollStrings[3] = null
+            }
+        }
     }
 
     fun exactPositionMs(): Long = withHandle(0L) { h -> nativeExactPositionMs(h) }
@@ -322,6 +342,46 @@ class NativeAudioJni {
         init {
             System.loadLibrary("yawave_audio")
         }
+
+        fun createCancelToken(): Long = nativeCreateCancelToken()
+
+        fun cancelToken(token: Long) {
+            if (token != 0L) {
+                nativeTriggerCancelToken(token)
+            }
+        }
+
+        fun destroyCancelToken(token: Long) {
+            if (token != 0L) {
+                nativeDestroyCancelToken(token)
+            }
+        }
+
+        fun analyzeAudioMonoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long = 0L,
+        ): Int = nativeAnalyzeAudioMonoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
+
+        @JvmStatic
+        private external fun nativeCreateCancelToken(): Long
+
+        @JvmStatic
+        private external fun nativeTriggerCancelToken(token: Long)
+
+        @JvmStatic
+        private external fun nativeDestroyCancelToken(token: Long)
+
+        @JvmStatic
+        private external fun nativeAnalyzeAudioMonoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long,
+        ): Int
 
         private val EMPTY_SNAPSHOT = NativeSnapshotRaw(
             statusCode = 0,

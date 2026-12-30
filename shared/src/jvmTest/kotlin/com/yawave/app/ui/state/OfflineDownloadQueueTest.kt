@@ -144,14 +144,14 @@ class OfflineDownloadQueueTest {
             store.cancelAllOfflineDownloads()
             runCurrent()
 
-            // Downgrading to Free caps effective concurrency to 1 even if maxParallelDownloads is 4.
+            // Downgrading to Free caps effective concurrency to 2 even if maxParallelDownloads is 4.
             store.updateAccountStatus(AccountStatusResult(account = AccountInfo(uid = 777L), plus = PlusInfo(hasPlus = false)), verified = true)
             store.setMaxParallelDownloads(4)
             assertEquals(4, store.state.value.maxParallelDownloads)
             store.downloadTracks(tracks)
             runCurrent()
-            assertEquals(tracks.take(1).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(1).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
             store.cancelAllOfflineDownloads()
             runCurrent()

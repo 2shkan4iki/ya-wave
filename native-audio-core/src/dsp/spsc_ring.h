@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <vector>
+#include <memory>
 
 #include "yawave_audio.h"
 
@@ -80,20 +80,42 @@ class PcmRingBuffer {
 public:
     static constexpr size_t kDefaultCapacityFrames = 262144;
 
-    explicit PcmRingBuffer(size_t capacity_frames = kDefaultCapacityFrames)
+    explicit PcmRingBuffer(size_t capacity_frames = kDefaultCapacityFrames, bool allocate_now = true)
         : capacity_(next_power_of_two(capacity_frames)),
-          mask_(capacity_ - 1),
-          data_(capacity_ * 2, 0.0f) {}
+          mask_(capacity_ - 1) {
+        if (allocate_now) {
+            allocate();
+        }
+    }
+
+    /* Non-RT: allocate backing PCM buffer if not already allocated. */
+    void allocate() {
+        if (!data_) {
+            data_ = std::make_unique<float[]>(capacity_ * 2);
+            reset_unsafe();
+            allocated_.store(true, std::memory_order_release);
+        }
+    }
+
+    /* Non-RT: release backing PCM buffer ONLY when RT thread is fenced out. */
+    void release() noexcept {
+        allocated_.store(false, std::memory_order_release);
+        reset_unsafe();
+        data_.reset();
+    }
+
+    bool is_allocated() const noexcept { return allocated_.load(std::memory_order_acquire); }
 
     size_t capacity_frames() const noexcept { return capacity_; }
 
     size_t available_read() const noexcept {
         const uint64_t w = write_idx_.load(std::memory_order_acquire);
         const uint64_t r = read_idx_.load(std::memory_order_acquire);
-        return static_cast<size_t>(w - r);
+        return (w >= r) ? static_cast<size_t>(w - r) : 0;
     }
 
     size_t available_write() const noexcept {
+        if (!allocated_.load(std::memory_order_acquire)) return 0;
         const uint64_t w = write_idx_.load(std::memory_order_acquire);
         const uint64_t r = read_idx_.load(std::memory_order_acquire);
         const uint64_t used = w - r;
@@ -101,7 +123,7 @@ public:
     }
 
     size_t write_frames(const float* interleaved_stereo, size_t frames) noexcept {
-        if (!interleaved_stereo || frames == 0) return 0;
+        if (!allocated_.load(std::memory_order_acquire) || !interleaved_stereo || frames == 0) return 0;
         const uint64_t w = write_idx_.load(std::memory_order_relaxed);
         const uint64_t r = read_idx_.load(std::memory_order_acquire);
         const size_t free_frames = static_cast<size_t>(capacity_ - (w - r));
@@ -110,10 +132,10 @@ public:
 
         const size_t start = static_cast<size_t>(w & mask_);
         const size_t first = std::min(to_write, capacity_ - start);
-        std::memcpy(data_.data() + start * 2, interleaved_stereo, first * 2 * sizeof(float));
+        std::memcpy(data_.get() + start * 2, interleaved_stereo, first * 2 * sizeof(float));
         const size_t second = to_write - first;
         if (second > 0) {
-            std::memcpy(data_.data(), interleaved_stereo + first * 2, second * 2 * sizeof(float));
+            std::memcpy(data_.get(), interleaved_stereo + first * 2, second * 2 * sizeof(float));
         }
 
         write_idx_.store(w + to_write, std::memory_order_release);
@@ -121,7 +143,7 @@ public:
     }
 
     size_t read_frames(float* out_interleaved_stereo, size_t frames) noexcept {
-        if (!out_interleaved_stereo || frames == 0) return 0;
+        if (!allocated_.load(std::memory_order_acquire) || !out_interleaved_stereo || frames == 0) return 0;
         const uint64_t r = read_idx_.load(std::memory_order_relaxed);
         const uint64_t w = write_idx_.load(std::memory_order_acquire);
         const size_t avail = static_cast<size_t>(w - r);
@@ -130,10 +152,10 @@ public:
 
         const size_t start = static_cast<size_t>(r & mask_);
         const size_t first = std::min(to_read, capacity_ - start);
-        std::memcpy(out_interleaved_stereo, data_.data() + start * 2, first * 2 * sizeof(float));
+        std::memcpy(out_interleaved_stereo, data_.get() + start * 2, first * 2 * sizeof(float));
         const size_t second = to_read - first;
         if (second > 0) {
-            std::memcpy(out_interleaved_stereo + first * 2, data_.data(), second * 2 * sizeof(float));
+            std::memcpy(out_interleaved_stereo + first * 2, data_.get(), second * 2 * sizeof(float));
         }
 
         read_idx_.store(r + to_read, std::memory_order_release);
@@ -156,7 +178,8 @@ private:
 
     size_t capacity_;
     size_t mask_;
-    std::vector<float> data_;
+    std::unique_ptr<float[]> data_;
+    std::atomic<bool> allocated_{false};
     alignas(64) std::atomic<uint64_t> write_idx_{0};
     alignas(64) std::atomic<uint64_t> read_idx_{0};
 };

@@ -1,6 +1,8 @@
 package com.yawave.app.network
 
 import com.yawave.app.desktopConfigDir
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -44,13 +46,23 @@ internal actual object OfflineMusicStorePlatform {
         return runCatching { Files.readString(idx) }.getOrNull()
     }
 
+    private fun moveWithAtomicFallback(source: Path, target: Path) {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     actual fun writeIndexTextAtomic(baseDir: String, content: String): Boolean = runCatching {
         val base = Paths.get(baseDir)
         Files.createDirectories(base)
         val idx = base.resolve(OfflineMusicStore.INDEX_FILE)
         val tmp = base.resolve("${OfflineMusicStore.INDEX_FILE}.tmp")
         Files.writeString(tmp, content)
-        Files.move(tmp, idx, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        moveWithAtomicFallback(tmp, idx)
         true
     }.getOrDefault(false)
 
@@ -65,7 +77,7 @@ internal actual object OfflineMusicStorePlatform {
         file.parent?.let { Files.createDirectories(it) }
         val tmp = Paths.get("$path.tmp")
         Files.writeString(tmp, content)
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        moveWithAtomicFallback(tmp, file)
         true
     }.getOrDefault(false)
 
@@ -92,7 +104,7 @@ internal actual object OfflineMusicStorePlatform {
     }
 
     actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean = runCatching {
-        Files.move(Paths.get(sourcePath), Paths.get(targetPath), StandardCopyOption.ATOMIC_MOVE)
+        moveWithAtomicFallback(Paths.get(sourcePath), Paths.get(targetPath))
         true
     }.getOrDefault(false)
 

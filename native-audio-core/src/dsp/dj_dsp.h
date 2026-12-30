@@ -9,14 +9,20 @@ namespace yw {
 
 /**
  * Exact 1:1 C++ port of commonMain DjDspProcessor.kt (Zero-allocation RT Float32 processor).
- * Pre-allocates echo buffers for up to 192 kHz * 0.65s at construction so prepare() is RT-safe.
+ * Pre-allocates echo buffers for 48 kHz * 0.65s at construction; call
+ * ensure_capacity_for_sample_rate() from the control thread before >48 kHz rendering.
  */
 class DjDspProcessor {
 public:
     static constexpr double kMaxEchoSeconds = 0.65;
-    static constexpr int kMaxEchoCapacity = 125000; /* ceil(0.65 * 192000) + 16 = 124816 */
+    static constexpr int kDefaultEchoCapacity = 32768; /* ceil(0.65 * 48000) + 16 = 31216 */
+    static constexpr int kMaxEchoCapacity = 125000;    /* ceil(0.65 * 192000) + 16 = 124816 */
 
     DjDspProcessor();
+
+    /* Non-RT: grows echo buffers if sample_rate > 48 kHz (clamped to 192 kHz). */
+    void ensure_capacity_for_sample_rate(double sample_rate);
+    int32_t echo_capacity() const noexcept;
 
     /* RT-safe: never allocates. Recomputes smoothing alpha and echo window length. */
     void prepare(double sample_rate) noexcept;

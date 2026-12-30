@@ -41,6 +41,7 @@ import com.yawave.app.auth.AuthController
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
+import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.SloplessService
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
@@ -54,6 +55,7 @@ import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
 import com.yawave.app.ui.components.LocalAppIconVariant
+import com.yawave.app.ui.components.ProvideNoTopOverscroll
 import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalSloplessArtistObserver
@@ -234,6 +236,10 @@ private object AndroidProcessRuntime {
 
     fun isInitialized(): Boolean = initialized
 
+    fun setOnReloadCallback(callback: (() -> Unit)?) {
+        onReloadCallback = callback
+    }
+
     fun setOnAutoBypass451(callback: (() -> Unit)?) {
         onAutoBypass451Callback = callback
     }
@@ -287,6 +293,7 @@ private object AndroidProcessRuntime {
             }
             api = created.api
             SloplessService.setSharedClient(api.client)
+            FckCensorService.setSharedClient(api.client)
             audioPlayer = created.audioPlayer
             storage = created.storage
             settingsStorage = initialSettingsStorage
@@ -399,20 +406,60 @@ private object AndroidProcessRuntime {
             createMediaPlaybackControlHandler(store, onSeekSync = syncTracker::requestForceSync),
         )
         mediaBridgeJob = scope.launch {
-            kotlinx.coroutines.flow.combine(store.state, store.mediaTimeline) { st, timeline ->
-                st to timeline
-            }.collect { (st, timeline) ->
-                val track = st.player.currentTrack
+            val mediaPlayerFlow = store.state
+                .map { st ->
+                    val p = st.player
+                    val track = p.currentTrack
+                    val isLiked = track != null && (
+                        track.id in st.likedTrackIds ||
+                            track.id.substringBefore(':') in st.likedTrackIds
+                        )
+                    val queueFlags = (if (p.queue.isNotEmpty()) 1 else 0) or
+                        (if (p.queue.size > 1) 2 else 0) or
+                        (if (p.index + 1 < p.queue.size) 4 else 0)
+                    Triple(
+                        Triple(track, p.isPlaying, isLiked),
+                        Triple(queueFlags, p.isWaveQueue, p.repeatMode),
+                        p.shuffle,
+                    )
+                }
+                .distinctUntilChanged()
+            kotlinx.coroutines.flow.combine(mediaPlayerFlow, store.mediaTimeline) { projected, timeline ->
+                projected to timeline
+            }.collect { (projected, timeline) ->
+                val (trackPlayingLiked, flagsWaveRepeat, shuffle) = projected
+                val (track, isPlaying, isLiked) = trackPlayingLiked
                 if (track == null) {
                     if (syncTracker.shouldPublish(null)) {
                         MediaPlaybackBridge.updatePlayback(null)
                     }
                     return@collect
                 }
-                val isLiked = track.id in st.likedTrackIds ||
-                    track.id.substringBefore(':') in st.likedTrackIds
+                val (queueFlags, isWaveQueue, repeatMode) = flagsWaveRepeat
+                val hasQueue = (queueFlags and 1) != 0
+                val hasMultiple = (queueFlags and 2) != 0
+                val hasNext = (queueFlags and 4) != 0
+                val projectedQueue = when {
+                    !hasQueue -> emptyList()
+                    !hasMultiple -> listOf(track)
+                    else -> listOf(track, track)
+                }
+                val projectedIndex = when {
+                    !hasQueue -> -1
+                    !hasMultiple || hasNext -> 0
+                    else -> 1
+                }
+                val projectedPlayer = com.yawave.app.ui.state.PlayerUiState(
+                    queue = projectedQueue,
+                    index = projectedIndex,
+                    isPlaying = isPlaying,
+                    positionSec = timeline.positionSec,
+                    isWaveQueue = isWaveQueue,
+                    repeatMode = repeatMode,
+                    shuffle = shuffle,
+                )
                 val meta = buildPlatformMediaMetadata(
-                    player = st.player,
+                    player = projectedPlayer,
                     isLiked = isLiked,
                     positionSecOverride = timeline.positionSec,
                     playbackRate = timeline.playbackRate,
@@ -430,7 +477,7 @@ private object AndroidProcessRuntime {
                             coverUrl = coverUrl,
                             durationMs = track.durationMs,
                             positionMs = meta.positionMs,
-                            isPlaying = st.player.isPlaying,
+                            isPlaying = isPlaying,
                             isLiked = isLiked,
                             playbackRate = meta.playbackRate,
                             isBuffering = meta.isBuffering,
@@ -729,6 +776,7 @@ fun App(
                 }
             }
             onDispose {
+                AndroidProcessRuntime.setOnReloadCallback(null)
                 AndroidProcessRuntime.setOnAutoBypass451(null)
                 AndroidProcessRuntime.setOnError451Detected(null)
             }
@@ -737,8 +785,10 @@ fun App(
         DisposableEffect(desktopRuntime) {
             val rt = desktopRuntime ?: return@DisposableEffect onDispose {}
             SloplessService.setSharedClient(rt.api.client)
+            FckCensorService.setSharedClient(rt.api.client)
             onDispose {
                 SloplessService.setSharedClient(null)
+                FckCensorService.setSharedClient(null)
                 rt.connectivityMonitor.stop()
                 rt.screenLockMonitor.stop()
                 rt.audioPlayer.release()
@@ -886,6 +936,7 @@ fun App(
         )
     }
 
+    ProvideNoTopOverscroll {
     CompositionLocalProvider(
         LocalLightMode provides initialSettings.lightMode,
         LocalWinterMotion provides WinterMotionConfig(
@@ -1113,6 +1164,7 @@ fun App(
                                                     targetRoute = uiState.route,
                                                     direction = uiState.navDirection,
                                                     skipAnimation = uiState.skipNextRouteAnimation || uiState.effectiveLightMode,
+                                                    narrow = narrow,
                                                 ) { route ->
                                                     val isCurrent = route == uiState.route
                                                     val routeState = if (isCurrent) uiState else uiState.stateForRoute(route)
@@ -1294,6 +1346,7 @@ fun App(
                 }
             }
         }
+    }
     }
 }
 

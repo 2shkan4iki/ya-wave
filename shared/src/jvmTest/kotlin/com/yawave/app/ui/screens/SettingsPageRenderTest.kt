@@ -659,14 +659,17 @@ class SettingsPageRenderTest {
         store.setWaveAuraPulse(true)
         assertTrue(store.state.value.waveAuraPulse)
         store.setWaveVideoClips(true)
-        assertFalse(store.state.value.waveAuraPulse)
-        store.setWaveAuraPulse(true)
-        assertFalse(store.state.value.waveAuraPulse, "Wave beat pulse must stay locked while video clips are enabled")
-        store.setWaveVideoClips(false)
-        store.setWaveAuraPulse(true)
-        assertTrue(store.state.value.waveAuraPulse)
+        assertTrue(store.state.value.waveVideoClips)
+        assertTrue(store.state.value.waveAuraPulse, "Wave beat pulse must stay enabled alongside video clips")
         store.setWaveTrackCover(true)
+        assertTrue(store.state.value.waveTrackCover)
+        assertTrue(store.state.value.waveAuraPulse, "Wave beat pulse must stay enabled alongside track cover")
+        store.setWaveAuraPulse(false)
         assertFalse(store.state.value.waveAuraPulse)
+        store.setWaveAuraPulse(true)
+        assertTrue(store.state.value.waveAuraPulse, "Wave beat pulse can be re-enabled while media backdrops are active")
+        store.setWaveVideoClips(false)
+        store.setWaveTrackCover(false)
 
         store.setPlayerBeatPulse(true)
         store.setPlayerCoverShake(true)
@@ -1687,6 +1690,62 @@ class SettingsPageRenderTest {
         assertTrue(ruStrings.settingsPlayerBlurredBg in desktopTexts, "Desktop appearance must show blurred player background toggle")
         assertTrue(ruStrings.settingsPlayerCoverShake in desktopTexts, "Desktop appearance must show cover shake toggle")
         assertTrue(ruStrings.settingsWaveFps in desktopTexts, "Desktop appearance must show wave FPS selector")
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun appearanceSettingsShowsCoverTransitionStyleOnlyForFluidGlassStage() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        fun renderAppearanceTexts(stageStyle: com.yawave.app.ui.shell.v2.FullscreenV2StageStyle): List<String> {
+            val scene = ImageComposeScene(width = 1024, height = 2400, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides false,
+                    ) {
+                        androidx.compose.foundation.layout.Column {
+                            AppearanceSettingsContent(
+                                state = AppUiState(
+                                    route = AppRoute.SettingsDetail(SettingsSection.Appearance),
+                                    devNewFullscreenPlayer = true,
+                                    fullscreenV2Settings = com.yawave.app.ui.shell.v2.FullscreenV2Settings(
+                                        stageStyle = stageStyle,
+                                    ),
+                                ),
+                                store = store,
+                            )
+                        }
+                    }
+                }
+            }
+            return try {
+                scene.render(nanoTime = 0L).close()
+                collectSemanticsTexts(scene)
+            } finally {
+                scene.close()
+            }
+        }
+
+        val fluidGlassTexts = renderAppearanceTexts(com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass)
+        assertTrue(
+            ruStrings.settingsCoverTransitionStyle in fluidGlassTexts,
+            "FluidGlass stage must show cover transition style selector",
+        )
+
+        val cinematicTexts = renderAppearanceTexts(com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic)
+        assertFalse(
+            ruStrings.settingsCoverTransitionStyle in cinematicTexts,
+            "Cinematic stage must hide cover transition style selector",
+        )
 
         store.release()
         scope.cancel()

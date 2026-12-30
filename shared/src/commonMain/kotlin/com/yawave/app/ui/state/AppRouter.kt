@@ -9,10 +9,12 @@ enum class SettingsSection {
     Slopless,
     Censorship,
     SidebarSections,
+    Notifications,
     System,
     Network,
     Storage,
     OfflineRoom,
+    DevTools,
 }
 
 enum class OfflineSection {
@@ -117,8 +119,19 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
         return route
     }
 
+    fun trimHistoryPayloads() {
+        for (i in history.indices) {
+            if (i == cursor) continue
+            val entry = history[i]
+            val route = entry.route
+            if (route is AppRoute.Grid && route.target.isNotBlank() && route.cards.isNotEmpty()) {
+                history[i] = entry.copy(route = route.copy(cards = emptyList()))
+            }
+        }
+    }
+
     companion object {
-        const val MAX_HISTORY = 32
+        const val MAX_HISTORY = 16
 
         fun routeForTarget(target: String, title: String = ""): AppRoute {
             val t = target.trim()
@@ -149,13 +162,6 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t.startsWith("landing:") -> AppRoute.Landing(t.removePrefix("landing:"), title)
                 t.startsWith("tag:") -> AppRoute.Landing(t, title)
                 t.startsWith("nm-category:") -> AppRoute.Landing(t, title)
-                t.startsWith("album:") ||
-                    t.startsWith("playlist:") ||
-                    t.startsWith("playlist-uuid:") ||
-                    t == "likes" ||
-                    t == "dislikes" ||
-                    t.startsWith("artist-tracks:") ||
-                    t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)
             }
         }

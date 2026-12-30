@@ -18,6 +18,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 
 internal open class Win32DataBlob : Structure() {
     @JvmField var cbData: Int = 0
@@ -278,7 +279,11 @@ private class DesktopTokenStorage : TokenStorage {
                 writer.write("find-generic-password -a $KEYCHAIN_ACCOUNT -s $KEYCHAIN_SERVICE -w\n")
             }
             val output = process.inputStream.bufferedReader(Charsets.UTF_8).readText().trim()
-            if (process.waitFor() != 0 || output.isEmpty()) return null
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return null
+            }
+            if (process.exitValue() != 0 || output.isEmpty()) return null
             if (output.startsWith(KEYCHAIN_B64_PREFIX)) {
                 val decoded = Base64.getDecoder().decode(output.removePrefix(KEYCHAIN_B64_PREFIX))
                 String(decoded, Charsets.UTF_8)
@@ -301,7 +306,11 @@ private class DesktopTokenStorage : TokenStorage {
             process.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
                 writer.write("add-generic-password -U -a $KEYCHAIN_ACCOUNT -s $KEYCHAIN_SERVICE -w $encoded\n")
             }
-            process.waitFor() == 0
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return false
+            }
+            process.exitValue() == 0
         } catch (_: Exception) {
             false
         }
@@ -317,7 +326,9 @@ private class DesktopTokenStorage : TokenStorage {
             process.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
                 writer.write("delete-generic-password -a $KEYCHAIN_ACCOUNT -s $KEYCHAIN_SERVICE\n")
             }
-            process.waitFor()
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+            }
         } catch (_: Exception) {
             // security CLI unavailable or entry missing
         }
@@ -330,7 +341,11 @@ private class DesktopTokenStorage : TokenStorage {
                 "secret-tool", "lookup", "service", "yawave", "account", "oauth_session",
             ).redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().readText().trim()
-            if (process.waitFor() == 0 && output.isNotEmpty()) output else null
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return null
+            }
+            if (process.exitValue() == 0 && output.isNotEmpty()) output else null
         } catch (_: Exception) {
             null
         }
@@ -342,11 +357,18 @@ private class DesktopTokenStorage : TokenStorage {
             val process = ProcessBuilder(
                 "secret-tool", "store", "--label=YaWave Session",
                 "service", "yawave", "account", "oauth_session",
-            ).start()
+            )
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
             process.outputStream.bufferedWriter().use { writer ->
                 writer.write(payload)
             }
-            process.waitFor() == 0
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return false
+            }
+            process.exitValue() == 0
         } catch (_: Exception) {
             false
         }
@@ -355,9 +377,15 @@ private class DesktopTokenStorage : TokenStorage {
     private fun clearFromSecretTool() {
         if (!isLinux) return
         try {
-            ProcessBuilder(
+            val process = ProcessBuilder(
                 "secret-tool", "clear", "service", "yawave", "account", "oauth_session",
-            ).start().waitFor()
+            )
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+            }
         } catch (_: Exception) {
             // secret-tool may not be installed
         }
@@ -385,6 +413,7 @@ private class DesktopTokenStorage : TokenStorage {
         const val KEYCHAIN_B64_PREFIX = "b64:v1:"
         const val KEYCHAIN_SERVICE = "yawave"
         const val KEYCHAIN_ACCOUNT = "oauth_session"
+        const val PROCESS_TIMEOUT_SECONDS = 10L
     }
 }
 

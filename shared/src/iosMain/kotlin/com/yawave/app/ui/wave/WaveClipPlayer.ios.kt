@@ -33,7 +33,9 @@ import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.preventsDisplaySleepDuringVideoPlayback
 import platform.AVFoundation.volume
+import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGRectZero
+import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
@@ -42,9 +44,19 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBlurEffect
+import platform.UIKit.UIBlurEffectStyle
 import platform.UIKit.UIColor
+import platform.UIKit.UIGraphicsBeginImageContextWithOptions
+import platform.UIKit.UIGraphicsEndImageContext
+import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
+import platform.UIKit.UIImageView
+import platform.UIKit.UIRectFill
 import platform.UIKit.UIView
+import platform.UIKit.UIViewContentMode
+import platform.UIKit.UIVisualEffectView
 import platform.darwin.NSObjectProtocol
+import kotlin.math.roundToInt
 
 @Composable
 actual fun rememberWaveClipFrame(
@@ -52,8 +64,29 @@ actual fun rememberWaveClipFrame(
     playing: Boolean,
 ): ImageBitmap? = null
 
+private fun smoothstep(edge0: Double, edge1: Double, x: Double): Double {
+    if (edge1 <= edge0) return if (x < edge0) 0.0 else 1.0
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+}
+
 private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
     val playerLayer: AVPlayerLayer = AVPlayerLayer()
+    private val edgeBlurView: UIVisualEffectView = UIVisualEffectView(
+        effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleDark),
+    )
+    private val edgeMaskView: UIImageView = UIImageView().apply {
+        contentMode = UIViewContentMode.UIViewContentModeScaleToFill
+    }
+    private val blurView: UIVisualEffectView = UIVisualEffectView(
+        effect = UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleDark),
+    )
+    private var lastEdgeTopQ: Int = -1
+    private var lastEdgeBotQ: Int = -1
+    private var edgeBlurActive: Boolean = false
+    private var currentBlurProgress: Double = 0.0
+    private var currentAlpha: Float = 1f
+    private var readyForDisplay: Boolean = false
 
     init {
         userInteractionEnabled = false
@@ -61,20 +94,93 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
         playerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill
         setReadyForDisplay(false)
         layer.addSublayer(playerLayer)
+        edgeBlurView.userInteractionEnabled = false
+        edgeBlurView.hidden = true
+        edgeBlurView.maskView = edgeMaskView
+        addSubview(edgeBlurView)
+        blurView.userInteractionEnabled = false
+        blurView.alpha = 0.0
+        blurView.hidden = true
+        addSubview(blurView)
+    }
+
+    fun setBlurProgress(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f).toDouble()
+        currentBlurProgress = clamped
+        blurView.alpha = clamped
+        blurView.hidden = clamped <= 0.005
+        edgeBlurView.alpha = (1.0 - currentBlurProgress).coerceIn(0.0, 1.0)
+        edgeBlurView.hidden = !edgeBlurActive || currentBlurProgress >= 0.995
+    }
+
+    fun setEdgeBlurWindow(topEndFraction: Float, bottomStartFraction: Float) {
+        val topEnd = topEndFraction.coerceIn(0f, 1f)
+        val botStart = bottomStartFraction.coerceIn(0f, 1f)
+        val topQ = (topEnd * 100f).roundToInt()
+        val botQ = (botStart * 100f).roundToInt()
+        if (topQ == lastEdgeTopQ && botQ == lastEdgeBotQ) return
+        lastEdgeTopQ = topQ
+        lastEdgeBotQ = botQ
+
+        if (topEnd <= 0.005f && botStart >= 0.995f) {
+            edgeBlurActive = false
+            edgeBlurView.hidden = true
+            return
+        }
+
+        val topClear = topEnd.toDouble().coerceIn(0.0, 0.45)
+        val topPeak = (topClear * 0.45).coerceIn(0.0, topClear)
+        val bStart = botStart.toDouble().coerceIn(topClear, 1.0)
+        val bFull = (bStart + (1.0 - bStart) * 0.35).coerceIn(bStart, 1.0)
+
+        val steps = 128
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, steps.toDouble()), false, 1.0)
+        for (y in 0 until steps) {
+            val yFrac = (y + 0.5) / steps.toDouble()
+            val maskAlpha = when {
+                topClear > 0.005 && yFrac <= topPeak -> 1.0
+                topClear > 0.005 && yFrac < topClear -> 1.0 - smoothstep(topPeak, topClear, yFrac)
+                bStart < 0.995 && yFrac >= bFull -> 1.0
+                bStart < 0.995 && yFrac > bStart -> smoothstep(bStart, bFull, yFrac)
+                else -> 0.0
+            }
+            if (maskAlpha > 0.001) {
+                UIColor.blackColor.colorWithAlphaComponent(maskAlpha).setFill()
+                UIRectFill(CGRectMake(0.0, y.toDouble(), 1.0, 1.0))
+            }
+        }
+        val maskImage = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+
+        edgeMaskView.image = maskImage
+        edgeMaskView.setFrame(edgeBlurView.bounds)
+        edgeBlurActive = maskImage != null
+        edgeBlurView.alpha = (1.0 - currentBlurProgress).coerceIn(0.0, 1.0)
+        edgeBlurView.hidden = !edgeBlurActive || currentBlurProgress >= 0.995
+    }
+
+    fun setVideoAlpha(alpha: Float) {
+        currentAlpha = alpha.coerceIn(0f, 1f)
+        applyVisualState()
     }
 
     fun setReadyForDisplay(ready: Boolean) {
+        readyForDisplay = ready
+        applyVisualState()
+    }
+
+    private fun applyVisualState() {
+        val clamped = currentAlpha.coerceIn(0f, 1f)
+        val showOpaque = readyForDisplay && clamped >= 0.995f
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if (ready) {
-            opaque = true
-            backgroundColor = UIColor.blackColor
-            playerLayer.backgroundColor = UIColor.blackColor.CGColor
-        } else {
-            opaque = false
-            backgroundColor = UIColor.clearColor
-            playerLayer.backgroundColor = null
-        }
+        // Keep hidden = false and alpha = 1.0 before readyForDisplay so CoreAnimation composites
+        // the first frame and AVPlayerLayer.isReadyForDisplay fires reliably.
+        hidden = false
+        alpha = if (readyForDisplay) clamped.toDouble() else 1.0
+        opaque = showOpaque
+        backgroundColor = if (showOpaque) UIColor.blackColor else UIColor.clearColor
+        playerLayer.backgroundColor = if (showOpaque) UIColor.blackColor.CGColor else null
         CATransaction.commit()
     }
 
@@ -84,6 +190,9 @@ private class WaveClipPlayerView : UIView(frame = CGRectZero.readValue()) {
         CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
         CATransaction.commit()
+        edgeBlurView.setFrame(bounds)
+        edgeMaskView.setFrame(edgeBlurView.bounds)
+        blurView.setFrame(bounds)
     }
 }
 
@@ -294,6 +403,10 @@ actual fun WaveClipVideoSurface(
     playing: Boolean,
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
+    blurProgress: Float,
+    blurTopEndFraction: Float,
+    blurBottomStartFraction: Float,
+    alpha: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
@@ -336,11 +449,17 @@ actual fun WaveClipVideoSurface(
             WaveClipPlayerView().also { view ->
                 controller.attach(view)
                 controller.update(videoUrl, playing)
+                view.setEdgeBlurWindow(blurTopEndFraction, blurBottomStartFraction)
+                view.setBlurProgress(blurProgress)
+                view.setVideoAlpha(alpha)
             }
         },
         modifier = modifier,
-        update = {
+        update = { view ->
             controller.update(videoUrl, playing)
+            view.setEdgeBlurWindow(blurTopEndFraction, blurBottomStartFraction)
+            view.setBlurProgress(blurProgress)
+            view.setVideoAlpha(alpha)
         },
         onRelease = { view ->
             controller.detach(view)

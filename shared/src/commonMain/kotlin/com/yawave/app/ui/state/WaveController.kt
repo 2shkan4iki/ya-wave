@@ -14,6 +14,7 @@ import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSession
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.network.offlineRecommenderSource
+import com.yawave.app.network.runSuspendCatching
 import com.yawave.app.network.tracks
 import com.yawave.app.network.waveSession
 import com.yawave.app.network.waveSettingGroups
@@ -874,7 +875,7 @@ internal class WaveController(
         store.waveSettingsJob?.cancel()
         store.waveSettingsJob = store.scope.launch {
             store.api.waveSettingGroups().onSuccess { groups ->
-                val serverActive = runCatching { store.api.waveSettings() }.getOrDefault(emptyList())
+                val serverActive = runSuspendCatching { store.api.waveSettings() }.getOrDefault(emptyList())
                 store._state.update { st ->
                     val currentStation = st.wave.activeStation
                     val synced = buildSet {

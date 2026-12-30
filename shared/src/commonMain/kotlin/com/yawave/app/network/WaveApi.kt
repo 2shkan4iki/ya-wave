@@ -107,17 +107,17 @@ suspend fun YaMusicApi.waveSession(
     session: WaveSession = WaveSession.New,
     queue: List<String> = emptyList(),
     feedbacks: List<JsonElement> = emptyList(),
-): Result<Batch> = runCatching {
+): Result<Batch> = runSuspendCatching {
     when (session) {
         is WaveSession.Next -> {
             val body = buildJsonObject {
                 put("queue", JsonArray(queue.map(::JsonPrimitive)))
                 if (feedbacks.isNotEmpty()) put("feedbacks", JsonArray(feedbacks))
             }
-            val res = runCatching {
+            val res = runSuspendCatching {
                 parseBatchChecked(sessionReq("/rotor/session/${session.id}/tracks", body), session.id)
             }
-            if (res.isSuccess) return@runCatching res.getOrThrow()
+            if (res.isSuccess) return@runSuspendCatching res.getOrThrow()
             val err = res.exceptionOrNull()
             if (err is CancellationException || err is ApiProtectionException) throw err
         }
@@ -129,11 +129,11 @@ suspend fun YaMusicApi.waveSession(
                 put("interactive", false)
                 if (!allowExplicit) put("allowExplicit", false)
             }
-            val res = runCatching {
+            val res = runSuspendCatching {
                 val v = sessionReq("/rotor/session/${session.id}/clone", body)
                 parseBatchChecked(v, strOf(v, "radioSessionId"))
             }
-            if (res.isSuccess) return@runCatching res.getOrThrow()
+            if (res.isSuccess) return@runSuspendCatching res.getOrThrow()
             val err = res.exceptionOrNull()
             if (err is CancellationException || err is ApiProtectionException) throw err
         }
@@ -163,7 +163,7 @@ suspend fun YaMusicApi.offlineRecommenderSource(
     autoCachedLikedTracks: List<String>,
     autoCachedRecommenderTracks: List<String>,
     userCachedTracks: List<String>,
-): Result<List<Int>> = runCatching {
+): Result<List<Int>> = runSuspendCatching {
     val body = buildJsonObject {
         put("autoCachedLikedTracks", JsonArray(autoCachedLikedTracks.map(::JsonPrimitive)))
         put("autoCachedRecommenderTracks", JsonArray(autoCachedRecommenderTracks.map(::JsonPrimitive)))
@@ -182,8 +182,8 @@ suspend fun YaMusicApi.offlineRecommenderSource(
 }
 
 /** Report track play event to `/plays`. */
-suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = runCatching {
-    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
+suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = runSuspendCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runSuspendCatching
     val now = ApiCrypto.isoNow()
     val payload = buildJsonObject { put("plays", buildJsonArray { add(play) }) }
     val (status, text) = executeText(HttpMethod.Post, "/plays", desktop = true, requestClass = RequestClass.Wave) {
@@ -196,8 +196,8 @@ suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = run
 }
 
 /** Sync playback progress for a podcast episode or audiobook. */
-suspend fun YaMusicApi.progressSync(trackId: String, positionSec: Long, lengthSec: Long): Result<Unit> = runCatching {
-    if (protectionGuard.isBlocked(RequestClass.Catalog)) return@runCatching
+suspend fun YaMusicApi.progressSync(trackId: String, positionSec: Long, lengthSec: Long): Result<Unit> = runSuspendCatching {
+    if (protectionGuard.isBlocked(RequestClass.Catalog)) return@runSuspendCatching
     val now = ApiCrypto.isoNow()
     val payload = buildJsonObject {
         put("lastSyncTimestamp", now)
@@ -230,7 +230,7 @@ suspend fun YaMusicApi.progressSync(trackId: String, positionSec: Long, lengthSe
 
 /** Last selected My Vibe settings across clients. */
 suspend fun YaMusicApi.waveSettings(): List<String> {
-    val v = runCatching { get("/rotor/wave/last") }.getOrNull() ?: return emptyList()
+    val v = runSuspendCatching { get("/rotor/wave/last") }.getOrNull() ?: return emptyList()
     val seeds = v.asObj()?.get("seeds").asArr().orEmpty().mapNotNull { it.asStr() }
     val (settings, rest) = seeds.partition { it.startsWith("setting") }
     return if (rest == listOf(WAVE)) settings else emptyList()
@@ -238,7 +238,7 @@ suspend fun YaMusicApi.waveSettings(): List<String> {
 
 /** Header and title of the last played wave if it matches `station`. */
 suspend fun YaMusicApi.waveTitle(station: String): Pair<String, String>? {
-    val v = runCatching { get("/rotor/wave/last") }.getOrNull() ?: return null
+    val v = runSuspendCatching { get("/rotor/wave/last") }.getOrNull() ?: return null
     val name = strOf(v, "name")
     return if (v.pointer("/seeds/0").asStr() == station && name.isNotEmpty()) {
         strOf(v, "description") to name
@@ -248,18 +248,18 @@ suspend fun YaMusicApi.waveTitle(station: String): Pair<String, String>? {
 }
 
 /** Recommended radio stations from the dashboard. */
-suspend fun YaMusicApi.radioDashboard(): Result<List<RadioStation>> = runCatching {
+suspend fun YaMusicApi.radioDashboard(): Result<List<RadioStation>> = runSuspendCatching {
     val v = get("/rotor/stations/dashboard", listOf("language" to lang))
     v.asObj()?.get("stations")?.let(::radioList) ?: emptyList()
 }
 
 /** Full catalog of radio stations by genre, activity, mood, and era. */
-suspend fun YaMusicApi.radioStations(): Result<List<RadioStation>> = runCatching {
+suspend fun YaMusicApi.radioStations(): Result<List<RadioStation>> = runSuspendCatching {
     radioList(get("/rotor/stations/list", listOf("language" to lang)))
 }
 
 /** Available My Vibe setting groups from the server. */
-suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = runCatching {
+suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = runSuspendCatching {
     val v = get("/rotor/wave/settings", listOf("language" to lang))
     val all = v.asObj()?.get("settingRestrictions")?.asObj() ?: error("нет settingRestrictions")
     val activities = v.asObj()?.get("blocks").asArr().orEmpty()
@@ -296,8 +296,8 @@ suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = run
 }
 
 /** Send rotor session feedback. */
-suspend fun YaMusicApi.sessionFeedback(session: String, body: JsonElement): Result<Unit> = runCatching {
-    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
+suspend fun YaMusicApi.sessionFeedback(session: String, body: JsonElement): Result<Unit> = runSuspendCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runSuspendCatching
     sessionReq("/rotor/session/$session/feedback/", body).let {}
 }
 
@@ -309,8 +309,8 @@ suspend fun YaMusicApi.feedback(
     played: Double? = null,
     batchId: String = "",
     from: String = "",
-): Result<Unit> = runCatching {
-    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runCatching
+): Result<Unit> = runSuspendCatching {
+    if (protectionGuard.isBlocked(RequestClass.Wave)) return@runSuspendCatching
     val body = buildJsonObject {
         put("type", kind)
         put("timestamp", currentEpochMillis().toDouble() / 1_000.0)
@@ -329,7 +329,7 @@ suspend fun YaMusicApi.feedback(
 }
 
 /** Fetch the vibe wheel for the active wave. */
-suspend fun YaMusicApi.wheel(seeds: List<String> = emptyList()): Result<List<WheelItem>> = runCatching {
+suspend fun YaMusicApi.wheel(seeds: List<String> = emptyList()): Result<List<WheelItem>> = runSuspendCatching {
     val body = if (seeds.isEmpty()) {
         buildJsonObject {}
     } else {
@@ -362,7 +362,7 @@ suspend fun YaMusicApi.wheel(seeds: List<String> = emptyList()): Result<List<Whe
 }
 
 /** Liked wave keys in the user collection. */
-suspend fun YaMusicApi.likedWaves(): Result<Set<String>> = runCatching {
+suspend fun YaMusicApi.likedWaves(): Result<Set<String>> = runSuspendCatching {
     val v = postRaw(
         "/collection/sync",
         buildJsonObject {
@@ -373,7 +373,7 @@ suspend fun YaMusicApi.likedWaves(): Result<Set<String>> = runCatching {
 }
 
 /** Like or unlike a wave. */
-suspend fun YaMusicApi.likeWave(seeds: List<String>, like: Boolean): Result<Unit> = runCatching {
+suspend fun YaMusicApi.likeWave(seeds: List<String>, like: Boolean): Result<Unit> = runSuspendCatching {
     val path = if (like) "/collection/v1/waves/like" else "/collection/v1/waves/unlike"
     val normalized = waveKey(seeds).split(',').filter { it.isNotEmpty() }
     postRaw(
@@ -390,7 +390,7 @@ suspend fun YaMusicApi.likeWave(seeds: List<String>, like: Boolean): Result<Unit
 }
 
 /** Generate a shareable My Vibe link. */
-suspend fun YaMusicApi.shareWave(seeds: List<String>): Result<String> = runCatching {
+suspend fun YaMusicApi.shareWave(seeds: List<String>): Result<String> = runSuspendCatching {
     val v = sendRaw(
         HttpMethod.Put,
         "/wave/v1/shares",

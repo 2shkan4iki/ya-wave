@@ -1,5 +1,8 @@
 package com.yawave.app.audio
 
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
+
 internal data class JniSnapshotRaw(
     val statusCode: Int,
     val buffering: Boolean,
@@ -99,6 +102,9 @@ internal interface NativeAudioJniBridge {
 internal class JniNativeAudioBackend(
     private val bridge: NativeAudioJniBridge,
 ) : NativeAudioBackend {
+
+    private val bassScratchLock = SyncReLock()
+    private var bassScratch = FloatArray(DEFAULT_BASS_SCRATCH_FLOATS)
 
     override fun load(
         url: String,
@@ -265,16 +271,23 @@ internal class JniNativeAudioBackend(
 
     override fun drainBassSamples(maxCount: Int): List<NativeBassSample> {
         if (maxCount <= 0) return emptyList()
-        val triples = FloatArray(maxCount * 3)
-        val count = bridge.drainBassSamples(triples, maxCount)
-        if (count <= 0) return emptyList()
-        return List(count) { i ->
-            val base = i * 3
-            NativeBassSample(
-                rmsLow = triples[base],
-                rmsMid = triples[base + 1],
-                dtSec = triples[base + 2],
-            )
+        val needed = maxCount * 3
+        return bassScratchLock.withLock {
+            val triples = if (bassScratch.size >= needed) {
+                bassScratch
+            } else {
+                FloatArray(needed).also { bassScratch = it }
+            }
+            val count = bridge.drainBassSamples(triples, maxCount).coerceAtMost(maxCount)
+            if (count <= 0) return emptyList()
+            List(count) { i ->
+                val base = i * 3
+                NativeBassSample(
+                    rmsLow = triples[base],
+                    rmsMid = triples[base + 1],
+                    dtSec = triples[base + 2],
+                )
+            }
         }
     }
 
@@ -285,4 +298,9 @@ internal class JniNativeAudioBackend(
     override fun allowOutputIdleSleep() = bridge.allowOutputIdleSleep()
 
     override fun release() = bridge.release()
+
+    private companion object {
+        // Matches MAX_BASS_DRAIN_SAMPLES (32) * 3 floats (rmsLow, rmsMid, dtSec).
+        const val DEFAULT_BASS_SCRATCH_FLOATS = 96
+    }
 }

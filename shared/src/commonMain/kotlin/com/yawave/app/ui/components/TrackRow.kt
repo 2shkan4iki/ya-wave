@@ -41,8 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -64,6 +64,7 @@ import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun TrackRow(
@@ -94,12 +95,23 @@ fun TrackRow(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val menuCallbacks = LocalTrackMenuCallbacks.current
+    val menuDynamicState = LocalTrackMenuState.current ?: menuCallbacks?.dynamicState
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || getPlatform().isMobile
     val interaction = remember { MutableInteractionSource() }
     val interactionHovered by interaction.collectIsHoveredAsState()
     var pointerHovered by remember(track.id) { mutableStateOf(false) }
     val hovered = interactionHovered || pointerHovered
     var menuOpen by remember(track.id) { mutableStateOf(false) }
+    var menuMounted by remember(track.id) { mutableStateOf(false) }
+    LaunchedEffect(menuOpen) {
+        if (menuOpen) {
+            menuMounted = true
+        } else if (menuMounted) {
+            delay(240)
+            menuMounted = false
+        }
+    }
 
     val rowHeight = if (compact) 64.dp else 56.dp
     val coverSize = if (compact) 52.dp else 40.dp
@@ -110,7 +122,7 @@ fun TrackRow(
         else -> Color.Transparent
     }
 
-    val bg by animateColorAsState(
+    val bgState = animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
     )
@@ -120,15 +132,21 @@ fun TrackRow(
             .fillMaxWidth()
             .height(rowHeight)
             .clip(RoundedCornerShape(sizes.radiusSizeS))
-            .background(bg)
-            .pointerInput(track.id) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        pointerHovered = event.nextHoverState(pointerHovered)
+            .drawBehind { drawRect(bgState.value) }
+            .then(
+                if (!isMobile) {
+                    Modifier.pointerInput(track.id) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                pointerHovered = event.nextHoverState(pointerHovered)
+                            }
+                        }
                     }
-                }
-            }
+                } else {
+                    Modifier
+                },
+            )
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onPlay)
             .padding(horizontal = sizes.spacerSizeXs),
@@ -252,61 +270,65 @@ fun TrackRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
-                val titleInteraction = remember { MutableInteractionSource() }
-                val titleHovered by titleInteraction.collectIsHoveredAsState()
+            val versionText = track.version.takeIf { it.isNotEmpty() }
+            val isAiTrack = track.id in LocalSloplessAiTrackIds.current
+            val showBest = showBestMark && track.best
+            val hasTrailing = track.explicit || isAiTrack || showBest
+            TrackTitleVersionRow(
+                spacing = 6.dp,
+                title = {
+                    val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: menuCallbacks?.onTrackTitleClick)
+                    val titleInteraction = remember { MutableInteractionSource() }
+                    val titleHovered by titleInteraction.collectIsHoveredAsState()
 
-                Text(
-                    text = track.title,
-                    color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
-                    lineHeight = typo.fontLineHeightLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .then(
-                            if (resolvedTitleClick != null) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(interactionSource = titleInteraction, indication = null) {
-                                        resolvedTitleClick(track)
-                                    }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
-
-                if (track.version.isNotEmpty()) {
                     Text(
-                        text = track.version,
-                        color = colors.controlsColorPrimaryTextEnabled,
+                        text = track.title,
+                        color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = typo.fontSizeLabelM,
                         lineHeight = typo.fontLineHeightLabelM,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                        modifier = if (resolvedTitleClick != null) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(interactionSource = titleInteraction, indication = null) {
+                                    resolvedTitleClick(track)
+                                }
+                        } else {
+                            Modifier
+                        },
                     )
-                }
-
-                if (track.explicit) {
-                    ExplicitMark()
-                }
-
-                if (track.id in LocalSloplessAiTrackIds.current) {
-                    AiBadge()
-                }
-
-                if (showBestMark && track.best) {
-                    BestMark()
-                }
-            }
+                },
+                version = versionText?.let { text ->
+                    {
+                        Text(
+                            text = text,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            lineHeight = typo.fontLineHeightLabelM,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                trailing = if (hasTrailing) {
+                    {
+                        if (track.explicit) {
+                            ExplicitMark()
+                        }
+                        if (isAiTrack) {
+                            AiBadge()
+                        }
+                        if (showBest) {
+                            BestMark()
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
 
             if (track.artists.isNotEmpty()) {
                 val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
@@ -346,9 +368,24 @@ fun TrackRow(
             }
         }
 
-        val offlineCallbacks = LocalTrackMenuCallbacks.current
-        val isTrackDownloading = track.id in (offlineCallbacks?.downloadingTrackIds ?: emptySet())
-        val isTrackDownloaded = track.id in (offlineCallbacks?.downloadedTrackIds ?: emptySet())
+        val isTrackDownloading by remember(track.id, menuDynamicState, menuCallbacks) {
+            derivedStateOf {
+                if (menuDynamicState != null) {
+                    track.id in menuDynamicState.value.downloadingTrackIds
+                } else {
+                    track.id in (menuCallbacks?.downloadingTrackIds ?: emptySet())
+                }
+            }
+        }
+        val isTrackDownloaded by remember(track.id, menuDynamicState, menuCallbacks) {
+            derivedStateOf {
+                if (menuDynamicState != null) {
+                    track.id in menuDynamicState.value.downloadedTrackIds
+                } else {
+                    track.id in (menuCallbacks?.downloadedTrackIds ?: emptySet())
+                }
+            }
+        }
 
         if (isTrackDownloading) {
             Box(
@@ -389,12 +426,13 @@ fun TrackRow(
         }
 
         if (onDislike != null && !compact) {
-            val dislikeAlpha by animateFloatAsState(
+            val dislikeAlphaState = animateFloatAsState(
                 targetValue = if (hovered || isDisliked) 1f else 0f,
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 label = "trackRowDislikeAlpha",
             )
-            if (dislikeAlpha > 0.01f) {
+            val showDislike by remember { derivedStateOf { dislikeAlphaState.value > 0.01f } }
+            if (showDislike) {
                 YaIconButton(
                     icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
                     onClick = onDislike,
@@ -402,7 +440,7 @@ fun TrackRow(
                     iconSize = 18.dp,
                     tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
                     contentDescription = strings.dislike,
-                    modifier = Modifier.graphicsLayer { alpha = dislikeAlpha },
+                    modifier = Modifier.graphicsLayer { alpha = dislikeAlphaState.value },
                 )
             }
         }
@@ -410,37 +448,39 @@ fun TrackRow(
         if (!compact) {
             val showMore = onMore != null && (hovered || menuOpen)
 
-            val moreAlpha by animateFloatAsState(
+            val moreAlphaState = animateFloatAsState(
                 targetValue = if (showMore) 1f else 0f,
                 animationSpec = tween(durationMillis = 150),
             )
+            val showMoreBtn by remember { derivedStateOf { moreAlphaState.value > 0.01f } }
 
-            val durationAlpha by animateFloatAsState(
+            val durationAlphaState = animateFloatAsState(
                 targetValue = if (showMore) 0f else 1f,
                 animationSpec = tween(durationMillis = 150),
             )
+            val showDurationText by remember { derivedStateOf { durationAlphaState.value > 0.01f } }
 
             if (track.durationMs > 0L || onMore != null) {
-                val menuCallbacks = LocalTrackMenuCallbacks.current
                 Box(
                     modifier = Modifier.width(44.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (track.durationMs > 0L && durationAlpha > 0.01f) {
+                    if (track.durationMs > 0L && showDurationText) {
                         Text(
                             text = Fmt.mmSs(track.durationMs),
                             color = colors.controlsColorPrimaryTextEnabled,
                             fontSize = typo.fontSizeLabelS,
                             maxLines = 1,
-                            modifier = Modifier.alpha(durationAlpha),
+                            modifier = Modifier.graphicsLayer { alpha = durationAlphaState.value },
                         )
                     }
 
-                    if (onMore != null && moreAlpha > 0.01f) {
+                    if (onMore != null && showMoreBtn) {
                         YaIconButton(
                             icon = YaIconId.MoreSmall,
                             onClick = {
                                 if (menuCallbacks != null) {
+                                    if (!menuOpen) menuMounted = true
                                     menuOpen = !menuOpen
                                 } else {
                                     onMore()
@@ -449,11 +489,11 @@ fun TrackRow(
                             size = 32.dp,
                             iconSize = 18.dp,
                             contentDescription = strings.more,
-                            modifier = Modifier.alpha(moreAlpha),
+                            modifier = Modifier.graphicsLayer { alpha = moreAlphaState.value },
                         )
                     }
 
-                    if (onMore != null && menuCallbacks != null) {
+                    if (onMore != null && menuCallbacks != null && menuMounted) {
                         TrackDropdownMenu(
                             track = track,
                             expanded = menuOpen,
@@ -466,12 +506,12 @@ fun TrackRow(
                 }
             }
         } else if (onMore != null) {
-            val menuCallbacks = LocalTrackMenuCallbacks.current
             Box {
                 YaIconButton(
                     icon = YaIconId.MoreSmall,
                     onClick = {
                         if (menuCallbacks != null) {
+                            if (!menuOpen) menuMounted = true
                             menuOpen = !menuOpen
                         } else {
                             onMore()
@@ -482,7 +522,7 @@ fun TrackRow(
                     contentDescription = strings.more,
                 )
 
-                if (menuCallbacks != null) {
+                if (menuCallbacks != null && menuMounted) {
                     TrackDropdownMenu(
                         track = track,
                         expanded = menuOpen,

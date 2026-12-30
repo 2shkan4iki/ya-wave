@@ -5,6 +5,49 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.4]
+
+### Fullscreen Player V2 & Cover Transitions
+
+- **Modular Fullscreen Player V2**: Added a new modular Fullscreen Player V2 across Desktop and Mobile (with a V1/V2 menu switcher, a V1 try-new-player promo, and V2 controls integrated into regular Settings):
+  - **FluidGlass Stage & Adaptive Lyrics**: Features a FluidGlass stage with decoupled blurred artwork backdrop, frosted video clip rendering, contrast scrims, luminance-adaptive dimmed lyrics backdrop (detecting bright peaks and high-contrast covers), and centered `2+1+2` transport controls.
+  - **Unified Bottom Dock & Customization**: Added a scalable desktop bottom dock (default `125%` scale with configurable player size slider and `880dp` max width), bottom-dock progressive blur toggle, button backdrop hide toggle, HUD auto-hide toggle, overlay queue drawer, mobile `SoundSettings` sheet, and persistent lyrics visibility across drawer and track changes.
+  - **V2 Cover Transition Styles**: Added selectable cover transitions across Desktop and Mobile — **DepthDissolve** (luminance-shader depth dissolve), **CinemaWipe**, **CoverFlow** (with multi-track scrubbing, mouse wheel scroll, side-cover switching, world-slot keys, and Coil prefetch), and **3D Spin** (gated behind DevTools; forced single-turn 3D spin on mini-players and classic V1).
+  - **Interactive 3D Drag & Track Swiping**: Added interactive 3D cover drag-to-spin track switching across PlayerBar, V1, and V2 with damped vsync tracking, velocity-preserving springs, live mix synchronization, fast independent track title/artist transitions, and mobile lyrics title-row track swiping.
+- **Player V1 & Lyrics Polish**: Added desktop fullscreen volume control with a top-left hover popup, V1 cinematic blur and swipe transitions, LRCLIB fallback for placeholder lyrics, disabled empty lyrics button, auto-hiding empty lyrics, full-width word-safe lyrics, and fixed post-transition cover flashes and active lyrics glow halo clipping.
+
+### Progressive Edge Blur, Wave & UI Redesign
+
+- **Progressive Edge Blur & Edge-to-Edge Layout**: Added progressive edge blur bars and sheets, floating screen-centered headers, top-overscroll clamping, and edge-to-edge scrolling across Desktop and Mobile screens; applied progressive edge blur to mobile swipe-back previews and eliminated swipe-back blur/icon redraw flicker.
+- **Redesigned Mobile MiniPlayer**: Reworked `MiniPlayer` into an elevated frosted glass dock with an integrated remote-device banner, inset progress pill, and lively 3D cover spin on track switches.
+- **My Wave Redesign & Swipe Engine**: Redesigned the mobile Wave wheel orb backdrop, dome styling, and card layout to match the official app; added full-color artist cutouts (up to 3 silhouettes), full-interface track swiping with smooth pause damping, smooth clip-to-cover transitions, and beat pulse support with media.
+- **General UI & Queue Fixes**: Added compact gray track version prefixes on narrow widths, mirrored left-aligned submenu popup animations, hid Superb quality for non-Plus accounts, blocked fullscreen pointer pass-through to navigation bars, and restored full playlist queue expansion after app restart.
+
+### Video Clips & Artwork Quality
+
+- **1080p Video Clips & Stream Scoring**: Upgraded fullscreen video clip decoding to 1080p with `FilterQuality.High` and window-adaptive decode sizing, fixed VH 1080p stream scoring, moved desktop clips to the background with smooth crossfades, and eliminated cover flashes when switching between tracks with clips.
+- **Sharp Artwork & Real Skia Mipmaps**: Enabled real Skia mipmaps (`strict=false`) with mipmapped `FilterQuality.Medium`, restored `1000×1000` fullscreen cover resolution inside bounded 3-entry caches, and restored sharp list/avatar decode resolution and high-quality `LikesCover`.
+
+### Notifications, Cloud Sync & DevTools
+
+- **Cross-Platform Local Notifications**: Added a **Notifications** settings section with sideloading-safe local alerts across iOS, Android, and Desktop, including per-category seeding, 6-hour mobile defaults, a mobile permission grant row, and a track-switch notification toggle.
+- **Simultaneous Multi-Device Playback & Hardware Volume**: Added simultaneous multi-device playback (preventing audio leaks and resetting cleanly on takeover), preserved manual mix/crossfade when Cloud Sync is enabled, redesigned the devices icon, and added a hardware media volume bridge.
+- **Persistent DevTools**: Added a 10-tap DevTools unlock with flags persisted across restarts (including a transient Plus toggle and 3D spin option) and drag callbacks on `SettingsSlider`.
+
+### Native Audio Engine, Memory & Performance
+
+- **Major Memory & Off-Heap Leak Fixes**:
+  - Fixed a 4 GB off-heap Skia memory leak in video clips, capped FFmpeg/decode buffers, and bounded fullscreen cover caches.
+  - Capped Skia and JVM caches, fixed native shader and Skia blur handle leaks, and shared the OkHttp connection pool.
+  - Reduced native audio RAM usage and fixed C++, Kotlin, Android, and iOS memory leaks; streamed Android track analysis through the C++ core and pooled `DjDspProcessor` (~3 MB RAM saved).
+- **Audio Engine Hardening**: Hardened the C++ resampler, fade ramps, HTTP cancellation/deduplication, DSP, and JNI; fixed `NativeAudioPlayer` races, optimized WSOLA, reused JNI poll buffers, cancelled active or preloading crossfade transitions cleanly on pause, and eliminated Android track transition delay and crackling.
+- **UI & Core Throughput**: Deferred edge blur, eliminated animated blur and player recomposition storms, split `LocalTrackMenuCallbacks`, isolated `WavePage` clip layers, added `Lazy` content types, externalized offline lyrics sidecars, throttled offline I/O, offloaded offline removals and widget I/O, preserved coroutine cancellation, fixed sync and queue-expansion races, and added fast paths for preloads and local audio replacements.
+
+### Platform Integration, Build & CI
+
+- **Android, iOS & Desktop Platform Fixes**: Removed duplicate Android `MediaSession`, implemented native audio replacement file pickers on Android and iOS, fixed an iOS keyboard crash, synced keyboard appearance with the app theme, restored winter clear/tinted icons and monochrome Android icon, hardened iOS `BGTask` and audio mutexes, and deduplicated JVM/Android/Skiko helpers while tightening ProGuard rules.
+- **CI & iOS Build Pipeline**: Fixed iOS `AssetCache` (`timeIntervalSince1970`) and reverted Coil to `3.6.3` for Kotlin 2.4 KLIB ABI compatibility (excluded from the Skiko compatibility check); skipped Android NDK/CMake setup on desktop/iOS CI jobs by reusing the preinstalled NDK; increased the `build-ios` timeout to 90 min (75 min build step) with Kotlin/Native (`~/.konan`) caching and release binary cache flags.
+
 ## [1.0.0-beta.3]
 
 ### Cloud Sync & Multi-Device Playback (Ynison v2)

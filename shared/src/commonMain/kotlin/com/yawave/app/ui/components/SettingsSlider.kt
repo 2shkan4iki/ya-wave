@@ -47,12 +47,16 @@ internal fun SettingsSliderTrack(
     enabled: Boolean = true,
     pointerInputKey: Any? = Unit,
     fillThumb: Boolean = true,
+    onDragStart: (() -> Unit)? = null,
+    onChangeFinished: ((Float) -> Unit)? = null,
 ) {
     val colors = YaWaveTheme.colors
     val density = LocalDensity.current
     val thumbPx = with(density) { SLIDER_THUMB_SIZE.toPx() }
     val clampedFraction = fraction.coerceIn(0f, 1f)
     val currentOnChange by rememberUpdatedState(onFractionChange)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnChangeFinished by rememberUpdatedState(onChangeFinished)
 
     BoxWithConstraints(
         modifier = modifier.height(SLIDER_TOUCH_HEIGHT),
@@ -62,10 +66,10 @@ internal fun SettingsSliderTrack(
         val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
         val currentUsablePx by rememberUpdatedState(usablePx)
 
-        fun pickFromX(xPx: Float) {
-            if (!enabled) return
+        fun pickFromX(xPx: Float): Float {
             val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
-            currentOnChange(frac)
+            if (enabled) currentOnChange(frac)
+            return frac
         }
 
         Box(
@@ -76,14 +80,33 @@ internal fun SettingsSliderTrack(
                         Modifier
                             .pointerHoverIcon(PointerIcon.Hand)
                             .pointerInput(pointerInputKey) {
-                                detectTapGestures { offset -> pickFromX(offset.x) }
+                                detectTapGestures { offset ->
+                                    if (!enabled) return@detectTapGestures
+                                    currentOnDragStart?.invoke()
+                                    val finalFraction = pickFromX(offset.x)
+                                    currentOnChangeFinished?.invoke(finalFraction)
+                                }
                             }
                             .pointerInput(pointerInputKey) {
+                                var lastDragFraction = clampedFraction
                                 detectHorizontalDragGestures(
-                                    onDragStart = { offset -> pickFromX(offset.x) },
+                                    onDragStart = { offset ->
+                                        if (!enabled) return@detectHorizontalDragGestures
+                                        currentOnDragStart?.invoke()
+                                        lastDragFraction = pickFromX(offset.x)
+                                    },
                                     onHorizontalDrag = { change, _ ->
                                         change.consume()
-                                        pickFromX(change.position.x)
+                                        if (!enabled) return@detectHorizontalDragGestures
+                                        lastDragFraction = pickFromX(change.position.x)
+                                    },
+                                    onDragEnd = {
+                                        if (!enabled) return@detectHorizontalDragGestures
+                                        currentOnChangeFinished?.invoke(lastDragFraction)
+                                    },
+                                    onDragCancel = {
+                                        if (!enabled) return@detectHorizontalDragGestures
+                                        currentOnChangeFinished?.invoke(lastDragFraction)
                                     },
                                 )
                             }

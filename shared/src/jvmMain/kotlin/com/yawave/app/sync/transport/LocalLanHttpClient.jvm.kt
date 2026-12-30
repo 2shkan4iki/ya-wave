@@ -1,5 +1,6 @@
 package com.yawave.app.sync.transport
 
+import com.yawave.app.network.sharedBaseOkHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
@@ -9,7 +10,9 @@ internal actual fun createLocalLanHttpClient(
     configure: HttpClientConfig<*>.() -> Unit,
 ): HttpClient = HttpClient(OkHttp) {
     engine {
-        proxy = Proxy.NO_PROXY
+        preconfigured = sharedBaseOkHttpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .build()
     }
     configure()
 }

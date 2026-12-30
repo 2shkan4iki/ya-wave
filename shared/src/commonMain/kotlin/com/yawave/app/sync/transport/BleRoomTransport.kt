@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +72,7 @@ class BleRoomTransport(
 
     override suspend fun start() {
         lifecycleMutex.withLock {
+            check(transportScope.isActive) { "BleRoomTransport cannot be restarted after stop()" }
             if (started) return@withLock
 
             if (!bleLink.isSupported) {
@@ -170,6 +173,7 @@ class BleRoomTransport(
             runCatching { bleLink.close() }
             _connectionState.value = TransportConnectionState.Disconnected
         }
+        transportScope.cancel()
     }
 
     private fun startCollectorsLocked() {

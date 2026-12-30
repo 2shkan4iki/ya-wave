@@ -421,6 +421,13 @@ expect fun ComponentRegistry.Builder.addPlatformImageDecoders()
 
 private const val MAX_IMAGE_MEMORY_CACHE_BYTES = 12L * 1024 * 1024
 
+@kotlin.concurrent.Volatile
+private var activeImageLoader: ImageLoader? = null
+
+fun clearYaWaveImageMemoryCache() {
+    runCatching { activeImageLoader?.memoryCache?.clear() }
+}
+
 fun createYaWaveImageLoader(
     context: PlatformContext,
     httpClient: HttpClient,
@@ -446,6 +453,7 @@ fun createYaWaveImageLoader(
         addPlatformImageDecoders()
     }
     .build()
+    .also { activeImageLoader = it }
 
 @OptIn(coil3.annotation.ExperimentalCoilApi::class)
 private class LocalLanCoverFetcherFactory : Fetcher.Factory<Uri> {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -151,6 +154,13 @@ internal actual fun PlatformMediaControlsEffect(
     val currentOnSetShuffle by rememberUpdatedState(onSetShuffle)
     val currentOnSetRepeatMode by rememberUpdatedState(onSetRepeatMode)
     val latestMetadata by rememberUpdatedState(metadata)
+    val notifyTrackSwitchFlow = remember(stateFlow) {
+        stateFlow?.map { it.notifyTrackSwitch }?.distinctUntilChanged()
+    }
+    val notifyTrackSwitch by (
+        notifyTrackSwitchFlow?.collectAsState(initial = stateFlow?.value?.notifyTrackSwitch ?: true)
+            ?: remember { mutableStateOf(true) }
+        )
 
     var mprisController by remember { mutableStateOf<MprisMediaController?>(null) }
     var notificationsClient by remember { mutableStateOf<LinuxNotificationsClient?>(null) }
@@ -351,7 +361,7 @@ internal actual fun PlatformMediaControlsEffect(
         }
     }
 
-    LaunchedEffect(notificationsClient, metadata?.trackId, metadata?.isPlaying) {
+    LaunchedEffect(notificationsClient, metadata?.trackId, metadata?.isPlaying, notifyTrackSwitch) {
         val notifClient = notificationsClient ?: return@LaunchedEffect
         val meta = metadata
         val trackId = meta?.trackId
@@ -364,6 +374,11 @@ internal actual fun PlatformMediaControlsEffect(
         val prevId = previousNotifTrackId
         if (trackId == null) {
             previousNotifTrackId = null
+            pendingNotifTrackId = null
+            return@LaunchedEffect
+        }
+        if (!notifyTrackSwitch) {
+            previousNotifTrackId = trackId
             pendingNotifTrackId = null
             return@LaunchedEffect
         }
@@ -401,6 +416,7 @@ internal actual fun PlatformMediaControlsEffect(
 
         val currentMeta = latestMetadata ?: return@LaunchedEffect
         if (currentMeta.trackId != trackId || !currentMeta.isPlaying) return@LaunchedEffect
+        if (stateFlow?.value?.notifyTrackSwitch == false) return@LaunchedEffect
         val stillUnfocused = runCatching {
             KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow == null
         }.getOrDefault(false)

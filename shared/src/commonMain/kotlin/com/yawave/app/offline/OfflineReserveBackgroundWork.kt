@@ -66,7 +66,31 @@ internal suspend fun runOfflineReserveBackgroundWork(
         return OfflineReserveRunResult(cancelled = true, blockedUntilMs = snapshot.apiCooldownUntilMs)
     }
     if (!accountActive() || !networkAllowed()) return OfflineReserveRunResult(cancelled = true)
-    val settings = settingsStorage.load().normalized()
+    var cachedPolicyAtMs = Long.MIN_VALUE
+    var cachedAccountActive = true
+    var cachedSettings = settingsStorage.load()
+    var cachedSettingsAtMs = nowMs()
+    val policyCacheTtlMs = 500L
+    fun cachedAccountActiveCheck(): Boolean {
+        if (!cachedAccountActive) return false
+        val now = nowMs()
+        if (cachedPolicyAtMs == Long.MIN_VALUE || now - cachedPolicyAtMs >= policyCacheTtlMs) {
+            cachedPolicyAtMs = now
+            cachedAccountActive = accountActive()
+        }
+        return cachedAccountActive
+    }
+    fun cachedSettingsCheck() = run {
+        val now = nowMs()
+        if (now - cachedSettingsAtMs >= policyCacheTtlMs) {
+            cachedSettingsAtMs = now
+            cachedSettings = runCatching { settingsStorage.load() }.getOrDefault(cachedSettings)
+        }
+        cachedSettings
+    }
+    fun cachedNetworkAllowedCheck(): Boolean =
+        !HttpClientFactory.offlineMode && !cachedSettingsCheck().offlineMode
+    val settings = cachedSettings.normalized()
     val api = createApi(session.accessToken, tokens::getOrCreateDeviceId)
     try {
         // The process-wide offline guard is owned by the UI/connectivity policy. A worker
@@ -118,11 +142,11 @@ internal suspend fun runOfflineReserveBackgroundWork(
                 downloader = downloader ?: { track, owner ->
                     downloadOfflineReserveTrack(
                         api, uid, track, owner,
-                        speedLimitKbps = { settingsStorage.load().downloadSpeedLimitKbps },
+                        speedLimitKbps = { cachedSettingsCheck().downloadSpeedLimitKbps },
                         speedLimiter = limiter,
                         onProgress = { _ -> },
-                        canContinue = { accountActive() && networkAllowed() },
-                        uncensoredTracks = settingsStorage.load().normalized().uncensoredTracks,
+                        canContinue = { cachedAccountActiveCheck() && cachedNetworkAllowedCheck() },
+                        uncensoredTracks = cachedSettingsCheck().normalized().uncensoredTracks,
                     )
                 },
             )

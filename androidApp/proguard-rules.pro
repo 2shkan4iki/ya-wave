@@ -26,10 +26,18 @@
 -dontwarn java.lang.management.RuntimeMXBean
 
 # Keep home screen widget providers and action receiver instantiated by Android framework
--keep class com.yawave.app.widget.YaWaveWidgetLargeProvider { *; }
--keep class com.yawave.app.widget.YaWaveWidgetMediumProvider { *; }
--keep class com.yawave.app.widget.YaWaveWidgetSmallProvider { *; }
--keep class com.yawave.app.widget.WidgetActionReceiver { *; }
+-keep class com.yawave.app.widget.YaWaveWidgetLargeProvider {
+    public <init>();
+}
+-keep class com.yawave.app.widget.YaWaveWidgetMediumProvider {
+    public <init>();
+}
+-keep class com.yawave.app.widget.YaWaveWidgetSmallProvider {
+    public <init>();
+}
+-keep class com.yawave.app.widget.WidgetActionReceiver {
+    public <init>();
+}
 
 # Strip verbose, debug, and info logging from release builds
 -assumenosideeffects class android.util.Log {

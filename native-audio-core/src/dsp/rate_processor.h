@@ -27,6 +27,8 @@ public:
     static constexpr int32_t kWsolaHopS = 1024;
     static constexpr int32_t kWsolaSearchRadius = 256;
     static constexpr int32_t kWsolaDecimation = 4;
+    static constexpr int32_t kWsolaDecimWindow = kWsolaWindow / kWsolaDecimation;
+    static constexpr int32_t kWsolaSearchMonoSize = kWsolaWindow + 2 * kWsolaSearchRadius;
     static constexpr int32_t kModeCrossfadeFrames = 128;
 
     static constexpr int32_t kInCapacity = 16384;
@@ -85,7 +87,7 @@ private:
     ) noexcept;
 
     bool synthesize_wsola_hop(double rate, bool source_eof) noexcept;
-    int32_t find_best_wsola_delta(int32_t nominal_pos, int32_t ref_pos) const noexcept;
+    int32_t find_best_wsola_delta(int32_t nominal_pos, int32_t ref_pos) noexcept;
 
     void apply_mode_crossfade(float* out_interleaved, int32_t frames) noexcept;
 
@@ -111,6 +113,8 @@ private:
     std::vector<float> hann_;
     std::vector<float> ola_buf_;        /* size: kWsolaWindow * 2 (tail overlap) */
     std::vector<float> out_buf_;        /* ready synthesized stereo frames */
+    std::vector<float> wsola_ref_mono_; /* pre-allocated decimated mono reference template */
+    std::vector<float> wsola_cand_mono_;/* pre-allocated mono search window scratch */
     int32_t out_read_{0};
     int32_t out_count_{0};
     double wsola_nominal_pos_{0.0};

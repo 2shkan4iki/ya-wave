@@ -1,5 +1,6 @@
 package com.yawave.app
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,6 +28,7 @@ class OfflineDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isInForeground: Boolean = false
+    private val lockTimeoutRunnable = Runnable { releaseLocks() }
 
     override fun onCreate() {
         super.onCreate()
@@ -133,7 +135,7 @@ class OfflineDownloadService : Service() {
 
     private fun acquireLocks() {
         runCatching {
-            wakeLock?.acquire(30 * 60 * 1000L)
+            wakeLock?.acquire(LOCK_TIMEOUT_MS)
         }
         runCatching {
             val wifi = wifiLock
@@ -141,9 +143,12 @@ class OfflineDownloadService : Service() {
                 wifi.acquire()
             }
         }
+        mainHandler.removeCallbacks(lockTimeoutRunnable)
+        mainHandler.postDelayed(lockTimeoutRunnable, LOCK_TIMEOUT_MS)
     }
 
     private fun releaseLocks() {
+        mainHandler.removeCallbacks(lockTimeoutRunnable)
         runCatching {
             val wl = wakeLock
             if (wl != null && wl.isHeld) {
@@ -280,6 +285,7 @@ class OfflineDownloadService : Service() {
         private const val CHANNEL_COMPLETE_ID = "yawave_offline_download_complete"
         private const val NOTIFICATION_ID = 4102
         private const val COMPLETION_NOTIFICATION_ID = 4103
+        private const val LOCK_TIMEOUT_MS = 30 * 60 * 1000L
 
         const val ACTION_SYNC = "com.yawave.app.action.DOWNLOAD_SYNC"
         const val ACTION_CANCEL = "com.yawave.app.action.DOWNLOAD_CANCEL"
@@ -402,8 +408,13 @@ class OfflineDownloadService : Service() {
                     } else {
                         appCtx.startService(intent)
                     }
-                } catch (_: Throwable) {
-                    runCatching { appCtx.startService(intent) }
+                } catch (e: Throwable) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                        return@post
+                    }
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        runCatching { appCtx.startService(intent) }
+                    }
                 }
             }
         }

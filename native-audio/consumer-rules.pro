@@ -12,3 +12,7 @@
     <fields>;
     <methods>;
 }
+
+-keep interface com.yawave.audio.nativeengine.NativePcmCallback {
+    public boolean onPcmChunk(short[], int);
+}

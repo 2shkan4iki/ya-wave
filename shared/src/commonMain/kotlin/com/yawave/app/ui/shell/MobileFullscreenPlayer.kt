@@ -30,12 +30,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -50,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -71,15 +78,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +100,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -102,6 +115,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
+import com.yawave.app.ui.components.CenteredHeaderBar
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
@@ -117,18 +131,22 @@ import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.CloudSyncConnectionState
 import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class MobileLyricsDisplayMode {
@@ -140,8 +158,9 @@ internal enum class MobileLyricsDisplayMode {
 internal fun resolveMobileLyricsDisplayMode(
     sidePanel: PlayerSidePanel,
     lyricsFullscreen: Boolean,
+    hasLyrics: Boolean = true,
 ): MobileLyricsDisplayMode = when {
-    sidePanel != PlayerSidePanel.Lyrics -> MobileLyricsDisplayMode.Hidden
+    sidePanel != PlayerSidePanel.Lyrics || !hasLyrics -> MobileLyricsDisplayMode.Hidden
     lyricsFullscreen -> MobileLyricsDisplayMode.Fullscreen
     else -> MobileLyricsDisplayMode.InlineInCover
 }
@@ -319,10 +338,13 @@ internal fun MobileFullscreenPlayerView(
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     hasHeroBackdrop: Boolean = false,
+    heroSpacerDp: Dp = 320.dp,
+    inlineLyricsHeightDp: Dp = 320.dp,
     scrollState: ScrollState = rememberScrollState(),
     lyricsFullscreen: Boolean = false,
     onLyricsFullscreenChange: (Boolean) -> Unit = {},
     topBarDarkContent: Boolean = false,
+    windowTop: Dp = 0.dp,
     cloudSync: CloudSyncUiState = CloudSyncUiState(),
     onTakeOverHere: () -> Unit = {},
     onTransferTo: (String) -> Unit = {},
@@ -330,6 +352,15 @@ internal fun MobileFullscreenPlayerView(
     onTogglePrivateGroup: (Boolean) -> Unit = {},
     onReconnectSync: () -> Unit = {},
     onOpenSyncSettings: () -> Unit = {},
+    onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
+    coverSwipeController: InteractiveTrackSwipeController = rememberInteractiveTrackSwipeController(player.currentTrack?.id),
+    prevTrack: Track? = null,
+    nextTrack: Track? = null,
+    pageWidthPxProvider: () -> Float = { 1080f },
+    onPrevSwipe: () -> Unit = onPrev,
+    showNewPlayerPromo: Boolean = false,
+    onTryNewPlayer: (() -> Unit)? = null,
+    onDismissNewPlayerPromo: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -340,7 +371,15 @@ internal fun MobileFullscreenPlayerView(
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
-    val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
+    var lyricsWasVisible by remember { mutableStateOf(false) }
+    val rawLyricsHasContent = hasAvailableLyricsContent(player.lyrics)
+    val effectiveHasLyrics = rawLyricsHasContent ||
+        (lyricsWasVisible && player.lyricsLoading && player.sidePanel == PlayerSidePanel.Lyrics)
+    SideEffect {
+        lyricsWasVisible = player.sidePanel == PlayerSidePanel.Lyrics && effectiveHasLyrics
+    }
+    val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen, hasLyrics = effectiveHasLyrics)
+    val effectiveLyricsFullscreen = lyricsMode == MobileLyricsDisplayMode.Fullscreen
     val currentPositionProvider by rememberUpdatedState(positionSecProvider)
     val trackRemainingSec by remember(
         player.durationSec,
@@ -366,9 +405,9 @@ internal fun MobileFullscreenPlayerView(
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val miniPlayerThresholdPx = with(density) { 420.dp.roundToPx() }
-    val showStickyMiniPlayer by remember(miniPlayerThresholdPx, player.sidePanel, lyricsFullscreen) {
+    val showStickyMiniPlayer by remember(miniPlayerThresholdPx, player.sidePanel, effectiveLyricsFullscreen) {
         derivedStateOf {
-            player.sidePanel != PlayerSidePanel.Queue && !lyricsFullscreen && scrollState.value > miniPlayerThresholdPx
+            player.sidePanel != PlayerSidePanel.Queue && !effectiveLyricsFullscreen && scrollState.value > miniPlayerThresholdPx
         }
     }
 
@@ -401,8 +440,11 @@ internal fun MobileFullscreenPlayerView(
     val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
     val currentOnClose by rememberUpdatedState(onClose)
+    var isPointerDragActive by remember { mutableStateOf(false) }
+    var dismissSettled by remember { mutableStateOf(true) }
 
     val settleDismissDrag: (Float) -> Unit = { velocityY ->
+        dismissSettled = true
         if (shouldDismissFullscreenPlayerDrag(dismissOffsetY.value, velocityY, dismissThresholdPx)) {
             currentOnClose()
         } else {
@@ -415,13 +457,24 @@ internal fun MobileFullscreenPlayerView(
         }
     }
 
+    LaunchedEffect(isPointerDragActive) {
+        if (!isPointerDragActive && !dismissSettled) {
+            delay(64L)
+            if (!isPointerDragActive && !dismissSettled && dismissOffsetY.value > 0f && !dismissOffsetY.isRunning) {
+                settleDismissDrag(0f)
+            }
+        }
+    }
+
     val dismissNestedScrollConnection = remember(dismissOffsetY, dismissThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!isPointerDragActive) return Offset.Zero
                 val cur = dismissOffsetY.value
                 if (source == NestedScrollSource.UserInput && cur > 0f && available.y < 0f) {
                     val next = (cur + available.y).coerceAtLeast(0f)
                     val consumedY = next - cur
+                    dismissSettled = false
                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                     return Offset(0f, consumedY)
                 }
@@ -433,8 +486,10 @@ internal fun MobileFullscreenPlayerView(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
+                if (!isPointerDragActive) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y > 0f) {
                     val next = (dismissOffsetY.value + available.y).coerceAtLeast(0f)
+                    dismissSettled = false
                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                     return Offset(0f, available.y)
                 }
@@ -450,7 +505,7 @@ internal fun MobileFullscreenPlayerView(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dismissOffsetY.value > 0f) {
+                if (!dismissSettled && dismissOffsetY.value > 0f) {
                     settleDismissDrag(available.y)
                 }
                 return Velocity.Zero
@@ -458,179 +513,155 @@ internal fun MobileFullscreenPlayerView(
         }
     }
 
+    val layoutDirection = LocalLayoutDirection.current
+    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    val topInset = safePadding.calculateTopPadding() + windowTop
+    val bottomInset = safePadding.calculateBottomPadding()
+    val startInset = safePadding.calculateStartPadding(layoutDirection)
+    val endInset = safePadding.calculateEndPadding(layoutDirection)
+    val remoteActiveDevice = cloudSync.activeDevice
+    val showRemoteBanner = cloudSync.isRemoteControlling && remoteActiveDevice != null
+    val headerReservedHeight = topInset + MOBILE_PLAYER_TOP_BAR_HEIGHT + if (showRemoteBanner) 48.dp else 0.dp
+    val mainViewState = when {
+        player.sidePanel == PlayerSidePanel.Queue -> 1
+        lyricsMode == MobileLyricsDisplayMode.Fullscreen -> 2
+        else -> 0
+    }
+    LaunchedEffect(mainViewState, lyricsMode) {
+        if (!coverSwipeController.isCommitting) {
+            coverSwipeController.isDragging = false
+            if (coverSwipeController.offsetX.value != 0f) {
+                coverSwipeController.offsetX.snapTo(0f)
+            }
+        }
+    }
+    val edgeBlurFadeRangePx = with(density) { 36.dp.toPx() }.coerceAtLeast(1f)
+    val topScrollBlurFraction by remember(mainViewState, edgeBlurFadeRangePx) {
+        derivedStateOf {
+            when (mainViewState) {
+                0 -> (scrollState.value / edgeBlurFadeRangePx).coerceIn(0f, 1f)
+                1 -> 0f
+                else -> 1f
+            }
+        }
+    }
+    val bottomScrollBlurFraction by remember(mainViewState, edgeBlurFadeRangePx) {
+        derivedStateOf {
+            when (mainViewState) {
+                0 -> if (scrollState.maxValue > 0) {
+                    ((scrollState.maxValue - scrollState.value) / edgeBlurFadeRangePx).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                1 -> 0f
+                else -> 1f
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        isPointerDragActive = when {
+                            event.type == PointerEventType.Scroll -> false
+                            event.changes.any { it.pressed } -> true
+                            else -> false
+                        }
+                    }
+                }
+            }
             .nestedScroll(dismissNestedScrollConnection),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            val topBarBaseColor by animateColorAsState(
-                targetValue = if (topBarDarkContent) Color(0xFF141414) else Color.White,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "mobileTopBarTint",
-            )
-            // Sticky Top Bar: Chevron Down | Source Context Title | Queue (drag down to dismiss)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(dismissThresholdPx) {
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
-                            onVerticalDrag = { change, dragAmount ->
-                                val cur = dismissOffsetY.value
-                                if (dragAmount > 0f || cur > 0f) {
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    change.consume()
-                                    val next = (cur + dragAmount).coerceAtLeast(0f)
-                                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
-                                }
-                            },
-                            onDragEnd = { settleDismissDrag(velocityTracker.calculateVelocity().y) },
-                            onDragCancel = { settleDismissDrag(0f) },
-                        )
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable {
-                            when {
-                                lyricsFullscreen -> onLyricsFullscreenChange(false)
-                                player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
-                                else -> onClose()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
-                }
-                Text(
-                    text = player.sourceTitle.ifBlank { player.sourceHeader.ifBlank { strings.nowPlaying } },
-                    color = topBarBaseColor.copy(alpha = 0.92f),
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    textAlign = TextAlign.Center,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    val devicesAccent = cloudSync.isRemoteControlling ||
-                        cloudSync.v1IncompatibleActiveDevice ||
-                        cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
-                    Box(
+        // Layer 1: Edge-to-edge scrolling content with progressive edge blur at top and bottom
+        AnimatedContent(
+            targetState = mainViewState,
+            transitionSpec = {
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.97f))
+                    .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = headerReservedHeight + 16.dp,
+                    bottomHeight = bottomInset + 14.dp,
+                    topMaxRadius = 22.dp * topScrollBlurFraction,
+                    bottomMaxRadius = 14.dp * bottomScrollBlurFraction,
+                    enabled = !LocalLightMode.current,
+                ),
+            label = "mobileFullscreenSidePanel",
+        ) { viewMode ->
+            when (viewMode) {
+                1 -> {
+                    FullscreenQueuePanel(
+                        player = player,
+                        likedTrackIds = likedTrackIds,
+                        onTogglePlay = onTogglePlay,
+                        onToggleLike = onToggleLike,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        edgeBlur = true,
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { showDevicesSheet = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = YnisonIcons.Devices,
-                            contentDescription = strings.ynisonDevicesButtonDesc,
-                            tint = if (devicesAccent) {
-                                colors.controlsColorPrimaryDefaultEnabled
-                            } else {
-                                topBarBaseColor.copy(alpha = 0.88f)
-                            },
-                            modifier = Modifier.size(21.dp),
-                        )
-                        if (devicesAccent) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 7.dp, end = 7.dp)
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.controlsColorPrimaryDefaultEnabled),
-                            )
+                            .fillMaxSize()
+                            .padding(
+                                start = startInset + 16.dp,
+                                end = endInset + 16.dp,
+                                top = headerReservedHeight + 4.dp,
+                                bottom = bottomInset + 8.dp,
+                            ),
+                    )
+                }
+
+                2 -> {
+                    val showPrevLyricsPreview by remember(prevTrack?.id, track?.id) {
+                        derivedStateOf {
+                            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                        }
+                    }
+                    val showNextLyricsPreview by remember(nextTrack?.id, track?.id) {
+                        derivedStateOf {
+                            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (player.sidePanel == PlayerSidePanel.Queue) {
-                                    topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
-                                } else {
-                                    Color.Transparent
-                                },
+                            .fillMaxSize()
+                            .padding(
+                                start = startInset,
+                                end = endInset,
+                                top = headerReservedHeight,
+                                bottom = bottomInset,
                             )
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
-                        contentAlignment = Alignment.Center,
+                            .clipToBounds()
+                            .interactiveTrackSwipe(
+                                enabled = track != null,
+                                controller = coverSwipeController,
+                                pageWidthPxProvider = pageWidthPxProvider,
+                                canPrev = prevTrack != null,
+                                canNext = nextTrack != null,
+                                onPrev = onPrevSwipe,
+                                onNext = onNext,
+                            ),
                     ) {
-                        YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
-                    }
-                }
-            }
-
-            val remoteActiveDevice = cloudSync.activeDevice
-            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
-                RemoteDeviceBannerStrip(
-                    activeDevice = remoteActiveDevice,
-                    onOpenDevices = { showDevicesSheet = true },
-                    onSwitchHere = onTakeOverHere,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            // Main Content: Queue / Fullscreen Lyrics / Scrollable Player (with inline lyrics in cover)
-            val mainViewState = when {
-                player.sidePanel == PlayerSidePanel.Queue -> 1
-                lyricsMode == MobileLyricsDisplayMode.Fullscreen -> 2
-                else -> 0
-            }
-            AnimatedContent(
-                targetState = mainViewState,
-                transitionSpec = {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.97f))
-                        .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
-                },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "mobileFullscreenSidePanel",
-            ) { viewMode ->
-                when (viewMode) {
-                    1 -> {
-                        FullscreenQueuePanel(
-                            player = player,
-                            likedTrackIds = likedTrackIds,
-                            onTogglePlay = onTogglePlay,
-                            onToggleLike = onToggleLike,
-                            onSelectQueueIndex = onSelectQueueIndex,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-
-                    2 -> {
-                        val lyricsSwipeController = rememberTrackSwipeController()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .horizontalTrackSwipe(
-                                    enabled = track != null,
-                                    controller = lyricsSwipeController,
-                                    onPrev = onPrev,
-                                    onNext = onNext,
-                                ),
+                                .graphicsLayer {
+                                    val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                                    val w = pageWidthPxProvider().coerceAtLeast(1f)
+                                    val slot = evaluateMobileCoverCarouselSlot(
+                                        slotDelta = 0,
+                                        swipeOffsetPx = offset,
+                                        pageWidthPx = w,
+                                    )
+                                    val p = (abs(offset) / w).coerceIn(0f, 1f)
+                                    translationX = slot.translationXPx
+                                    scaleX = slot.scale
+                                    scaleY = slot.scale
+                                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                                },
                         ) {
                             SyncedLyricsPanel(
                                 lyrics = player.lyrics,
@@ -647,17 +678,15 @@ internal fun MobileFullscreenPlayerView(
                                         onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
                                     }
                                 },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { translationX = lyricsSwipeController.offsetX.value },
+                                modifier = Modifier.fillMaxSize(),
                             )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(12.dp)
+                                    .padding(top = 8.dp, end = 14.dp)
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.42f))
+                                    .background(Color.Black.copy(alpha = 0.36f))
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { onLyricsFullscreenChange(false) },
                                 contentAlignment = Alignment.Center,
@@ -669,418 +698,677 @@ internal fun MobileFullscreenPlayerView(
                                 )
                             }
                         }
+                        if (showPrevLyricsPreview && prevTrack != null) {
+                            MobileLyricsAdjacentTrackPreview(
+                                slotTrack = prevTrack,
+                                slotDelta = -1,
+                                swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                pageWidthPxProvider = pageWidthPxProvider,
+                                coverSize = 144.dp,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        if (showNextLyricsPreview && nextTrack != null) {
+                            MobileLyricsAdjacentTrackPreview(
+                                slotTrack = nextTrack,
+                                slotDelta = +1,
+                                swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                pageWidthPxProvider = pageWidthPxProvider,
+                                coverSize = 144.dp,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
+                }
 
-                    else -> {
-                        val coverSwipeController = rememberTrackSwipeController()
-                        val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
+                else -> {
+                    val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
+                    val lightMode = LocalLightMode.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(
+                                top = headerReservedHeight + 6.dp,
+                                bottom = bottomInset + 96.dp,
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(horizontal = 20.dp)
-                                .padding(top = 6.dp, bottom = 96.dp),
+                                .fillMaxWidth()
+                                .interactiveTrackSwipe(
+                                    enabled = track != null,
+                                    controller = coverSwipeController,
+                                    pageWidthPxProvider = pageWidthPxProvider,
+                                    canPrev = prevTrack != null,
+                                    canNext = nextTrack != null,
+                                    onPrev = onPrevSwipe,
+                                    onNext = onNext,
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalTrackSwipe(
-                                        enabled = track != null,
-                                        controller = coverSwipeController,
-                                        onPrev = onPrev,
-                                        onNext = onNext,
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                            // 1. Large square cover art (or transparent hero spacer when dissolving 3:4 backdrop is shown, or inline synced lyrics)
-                            AnimatedContent(
-                                targetState = inlineLyricsActive,
-                                transitionSpec = {
-                                    fadeIn(tween(220, easing = FastOutSlowInEasing))
-                                        .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = coverSwipeController.offsetX.value },
-                                label = "mobileCoverOrInlineLyrics",
-                            ) { showInlineLyrics ->
-                                if (hasHeroBackdrop && !showInlineLyrics) {
+                        // 1. Large square cover art (or transparent hero spacer when dissolving backdrop is shown, or inline synced lyrics)
+                        AnimatedContent(
+                            targetState = inlineLyricsActive,
+                            transitionSpec = {
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                    .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = "mobileCoverOrInlineLyrics",
+                        ) { showInlineLyrics ->
+                            when {
+                                hasHeroBackdrop && !showInlineLyrics -> {
                                     Spacer(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .aspectRatio(1.08f),
+                                            .height(heroSpacerDp),
                                     )
-                                } else {
+                                }
+
+                                showInlineLyrics -> {
+                                    val showPrevInlinePreview by remember(prevTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                                        }
+                                    }
+                                    val showNextInlinePreview by remember(nextTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+                                        }
+                                    }
                                     Box(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = startInset, end = endInset)
+                                            .height(inlineLyricsHeightDp)
+                                            .clipToBounds(),
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .widthIn(max = 360.dp)
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
+                                                .fillMaxSize()
                                                 .graphicsLayer {
-                                                    val s = if (showInlineLyrics) 1f else coverScaleProvider()
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(
-                                                    if (showInlineLyrics && hasHeroBackdrop) {
-                                                        Color.Black.copy(alpha = 0.42f)
-                                                    } else {
-                                                        Color.White.copy(alpha = if (showInlineLyrics) 0.09f else 0.06f)
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (showInlineLyrics) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .then(
-                                                            if (hasHeroBackdrop) {
-                                                                Modifier
-                                                            } else {
-                                                                Modifier.background(Color.Black.copy(alpha = 0.24f))
-                                                            },
-                                                        ),
-                                                ) {
-                                                    SyncedLyricsPanel(
-                                                        lyrics = player.lyrics,
-                                                        lyricsLoading = player.lyricsLoading,
-                                                        trackId = track?.id,
-                                                        positionSec = player.positionSec,
-                                                        positionSecProvider = positionSecProvider,
-                                                        durationSec = player.durationSec,
-                                                        isPlaying = player.isPlaying,
-                                                        bgColor = bgColor,
-                                                        upperVisible = true,
-                                                        onSeekSec = { targetSec ->
-                                                            if (player.durationSec > 0f) {
-                                                                onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
-                                                            }
-                                                        },
-                                                        compact = true,
-                                                        modifier = Modifier.fillMaxSize(),
+                                                    val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                                                    val w = pageWidthPxProvider().coerceAtLeast(1f)
+                                                    val slot = evaluateMobileCoverCarouselSlot(
+                                                        slotDelta = 0,
+                                                        swipeOffsetPx = offset,
+                                                        pageWidthPx = w,
                                                     )
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .padding(10.dp)
-                                                            .size(34.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color.Black.copy(alpha = 0.45f))
-                                                            .pointerHoverIcon(PointerIcon.Hand)
-                                                            .clickable { onLyricsFullscreenChange(true) },
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        YaIcon(
-                                                            icon = YaIconId.Fullscreen,
-                                                            size = 17.dp,
-                                                            tint = Color.White.copy(alpha = 0.92f),
-                                                        )
+                                                    val p = (abs(offset) / w).coerceIn(0f, 1f)
+                                                    translationX = slot.translationXPx
+                                                    scaleX = slot.scale
+                                                    scaleY = slot.scale
+                                                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                                                },
+                                        ) {
+                                            SyncedLyricsPanel(
+                                                lyrics = player.lyrics,
+                                                lyricsLoading = player.lyricsLoading,
+                                                trackId = track?.id,
+                                                positionSec = player.positionSec,
+                                                positionSecProvider = positionSecProvider,
+                                                durationSec = player.durationSec,
+                                                isPlaying = player.isPlaying,
+                                                bgColor = bgColor,
+                                                upperVisible = true,
+                                                onSeekSec = { targetSec ->
+                                                    if (player.durationSec > 0f) {
+                                                        onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
                                                     }
-                                                }
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    val coverUrl = resolveCoverUrl(track?.cover, 800)
-                                                    val platformContext = LocalPlatformContext.current
-                                                    val coverDecodePx = (360f * density.density).roundToInt().coerceIn(200, 800)
-                                                    val coverRequest = remember(platformContext, coverUrl, coverDecodePx) {
-                                                        coverUrl?.let { targetUrl ->
-                                                            ImageRequest.Builder(platformContext)
-                                                                .data(targetUrl)
-                                                                .size(coverDecodePx, coverDecodePx)
-                                                                .precision(Precision.INEXACT)
-                                                                .build()
-                                                        }
-                                                    }
-                                                    if (coverRequest != null) {
-                                                        AsyncImage(
-                                                            model = coverRequest,
-                                                            contentDescription = track?.title,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                        )
-                                                    } else {
-                                                        YaIcon(icon = YaIconId.Note, size = 64.dp, tint = Color.White.copy(alpha = 0.35f))
-                                                    }
-                                                }
+                                                },
+                                                compact = true,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 4.dp, end = 14.dp)
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.36f))
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .clickable { onLyricsFullscreenChange(true) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                YaIcon(
+                                                    icon = YaIconId.Fullscreen,
+                                                    size = 17.dp,
+                                                    tint = Color.White.copy(alpha = 0.92f),
+                                                )
                                             }
                                         }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(22.dp))
-
-                            // 2. Overlapping artist avatars + Title/Artist + Share + More
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (trackArtists.isNotEmpty()) {
-                                    OverlappingArtistAvatars(
-                                        artists = trackArtists.take(2),
-                                        artistCache = artistCache,
-                                        onGetCachedArtistBrief = onGetCachedArtistBrief,
-                                        onArtistClick = { artistId ->
-                                            onClose()
-                                            onArtistClick(artistId)
-                                        },
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = track?.title ?: "",
-                                            fontFamily = typo.headlineFontFamily,
-                                            color = Color.White,
-                                            fontSize = 19.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                .clickable(enabled = track != null) {
-                                                    val albumId = track?.albumId
-                                                    onClose()
-                                                    onOpenAlbum(
-                                                        if (!albumId.isNullOrBlank()) ApiTarget.album(albumId) else "",
-                                                        track?.albumTitle.orEmpty(),
-                                                    )
-                                                },
-                                        )
-                                        if (track?.explicit == true) {
-                                            ExplicitMark(tint = Color.White.copy(alpha = 0.7f))
+                                        if (showPrevInlinePreview && prevTrack != null) {
+                                            MobileLyricsAdjacentTrackPreview(
+                                                slotTrack = prevTrack,
+                                                slotDelta = -1,
+                                                swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                                pageWidthPxProvider = pageWidthPxProvider,
+                                                coverSize = 108.dp,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
                                         }
-                                        if (track != null && track.id in LocalSloplessAiTrackIds.current) {
-                                            AiBadge()
-                                        }
-                                    }
-                                    val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
-                                    var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
-                                    Box {
-                                        Text(
-                                            text = track?.artists ?: "",
-                                            color = Color.White.copy(alpha = 0.62f),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .then(if (artistAction != ArtistClickAction.None) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                .clickable(enabled = artistAction != ArtistClickAction.None) {
-                                                    when (artistAction) {
-                                                        is ArtistClickAction.OpenDirect -> {
-                                                            onClose()
-                                                            onArtistClick(artistAction.artistId)
-                                                        }
-                                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
-                                                        ArtistClickAction.None -> Unit
-                                                    }
-                                                },
-                                        )
-                                        if (artistAction is ArtistClickAction.ShowPicker) {
-                                            ArtistPickerMenu(
-                                                artists = artistAction.artists,
-                                                expanded = artistPickerOpen,
-                                                onDismiss = { artistPickerOpen = false },
-                                                onSelectArtist = { artistId ->
-                                                    onClose()
-                                                    onArtistClick(artistId)
-                                                },
+                                        if (showNextInlinePreview && nextTrack != null) {
+                                            MobileLyricsAdjacentTrackPreview(
+                                                slotTrack = nextTrack,
+                                                slotDelta = +1,
+                                                swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                                pageWidthPxProvider = pageWidthPxProvider,
+                                                coverSize = 108.dp,
+                                                modifier = Modifier.fillMaxSize(),
                                             )
                                         }
                                     }
                                 }
 
+                                else -> {
+                                    val platformContext = LocalPlatformContext.current
+                                    val coverDecodePx = (360f * density.density).roundToInt().coerceIn(200, 800)
+                                    val currCoverUrl = resolveCoverUrl(track?.cover, 800)
+                                    val prevCoverUrl = resolveCoverUrl(prevTrack?.cover, 800)
+                                    val nextCoverUrl = resolveCoverUrl(nextTrack?.cover, 800)
+                                    val currCoverRequest = remember(platformContext, currCoverUrl, coverDecodePx) {
+                                        currCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    val prevCoverRequest = remember(platformContext, prevCoverUrl, coverDecodePx) {
+                                        prevCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    val nextCoverRequest = remember(platformContext, nextCoverUrl, coverDecodePx) {
+                                        nextCoverUrl?.let { targetUrl ->
+                                            ImageRequest.Builder(platformContext)
+                                                .data(targetUrl)
+                                                .size(coverDecodePx, coverDecodePx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
+                                    }
+                                    LaunchedEffect(hasHeroBackdrop, player.fullscreenOpen, prevCoverRequest, nextCoverRequest, platformContext) {
+                                        if (!hasHeroBackdrop && player.fullscreenOpen) {
+                                            val imageLoader = SingletonImageLoader.get(platformContext)
+                                            prevCoverRequest?.let { imageLoader.enqueue(it) }
+                                            nextCoverRequest?.let { imageLoader.enqueue(it) }
+                                        }
+                                    }
+                                    val showPrevSlot by remember(prevTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                                        }
+                                    }
+                                    val showNextSlot by remember(nextTrack?.id, track?.id) {
+                                        derivedStateOf {
+                                            nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = startInset + 20.dp, end = endInset + 20.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        @Composable
+                                        fun FallbackCoverSlot(
+                                            slotTrack: Track?,
+                                            slotDelta: Int,
+                                            applyBeatScale: Boolean,
+                                            coverRequest: ImageRequest?,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .widthIn(max = 360.dp)
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1f)
+                                                    .graphicsLayer {
+                                                        val slot = evaluateMobileCoverCarouselSlot(
+                                                            slotDelta = slotDelta,
+                                                            swipeOffsetPx = coverSwipeController.effectiveOffsetX(track?.id),
+                                                            pageWidthPx = pageWidthPxProvider(),
+                                                        )
+                                                        val beatS = if (applyBeatScale) coverScaleProvider() else 1f
+                                                        translationX = slot.translationXPx
+                                                        scaleX = slot.scale * beatS
+                                                        scaleY = slot.scale * beatS
+                                                        rotationY = slot.rotationYDeg
+                                                        cameraDistance = 12f * this.density
+                                                        alpha = if (slot.visible) slot.alpha else 0f
+                                                    }
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(Color.White.copy(alpha = 0.06f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (coverRequest != null) {
+                                                    AsyncImage(
+                                                        model = coverRequest,
+                                                        contentDescription = slotTrack?.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    YaIcon(icon = YaIconId.Note, size = 64.dp, tint = Color.White.copy(alpha = 0.35f))
+                                                }
+                                            }
+                                        }
+                                        if (showPrevSlot) {
+                                            FallbackCoverSlot(
+                                                slotTrack = prevTrack,
+                                                slotDelta = -1,
+                                                applyBeatScale = false,
+                                                coverRequest = prevCoverRequest,
+                                            )
+                                        }
+                                        FallbackCoverSlot(
+                                            slotTrack = track,
+                                            slotDelta = 0,
+                                            applyBeatScale = true,
+                                            coverRequest = currCoverRequest,
+                                        )
+                                        if (showNextSlot) {
+                                            FallbackCoverSlot(
+                                                slotTrack = nextTrack,
+                                                slotDelta = +1,
+                                                applyBeatScale = false,
+                                                coverRequest = nextCoverRequest,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = startInset + 20.dp, end = endInset + 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                        Spacer(Modifier.height(22.dp))
+
+                        // 2. Overlapping artist avatars + Title/Artist (sliding) + Share + More (pinned)
+                        val showPrevMetaSlot by remember(prevTrack?.id, track?.id) {
+                            derivedStateOf {
+                                prevTrack != null && coverSwipeController.effectiveOffsetX(track?.id) > 0.5f
+                            }
+                        }
+                        val showNextMetaSlot by remember(nextTrack?.id, track?.id) {
+                            derivedStateOf {
+                                nextTrack != null && coverSwipeController.effectiveOffsetX(track?.id) < -0.5f
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clipToBounds(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            val offset = coverSwipeController.effectiveOffsetX(track?.id)
+                                            val w = pageWidthPxProvider().coerceAtLeast(1f)
+                                            val p = (abs(offset) / w).coerceIn(0f, 1f)
+                                            translationX = offset * 0.65f
+                                            alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (trackArtists.isNotEmpty()) {
+                                        OverlappingArtistAvatars(
+                                            artists = trackArtists.take(2),
+                                            artistCache = artistCache,
+                                            onGetCachedArtistBrief = onGetCachedArtistBrief,
+                                            onArtistClick = { artistId ->
+                                                onClose()
+                                                onArtistClick(artistId)
+                                            },
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = track?.title ?: "",
+                                                fontFamily = typo.headlineFontFamily,
+                                                color = Color.White,
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                    .clickable(enabled = track != null) {
+                                                        val albumId = track?.albumId
+                                                        onClose()
+                                                        onOpenAlbum(
+                                                            if (!albumId.isNullOrBlank()) ApiTarget.album(albumId) else "",
+                                                            track?.albumTitle.orEmpty(),
+                                                        )
+                                                    },
+                                            )
+                                            if (track?.explicit == true) {
+                                                ExplicitMark(tint = Color.White.copy(alpha = 0.7f))
+                                            }
+                                            if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                                                AiBadge()
+                                            }
+                                        }
+                                        val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+                                        var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
+                                        Box {
+                                            Text(
+                                                text = track?.artists ?: "",
+                                                color = Color.White.copy(alpha = 0.62f),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .then(if (artistAction != ArtistClickAction.None) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                    .clickable(enabled = artistAction != ArtistClickAction.None) {
+                                                        when (artistAction) {
+                                                            is ArtistClickAction.OpenDirect -> {
+                                                                onClose()
+                                                                onArtistClick(artistAction.artistId)
+                                                            }
+                                                            is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                            ArtistClickAction.None -> Unit
+                                                        }
+                                                    },
+                                            )
+                                            if (artistAction is ArtistClickAction.ShowPicker) {
+                                                ArtistPickerMenu(
+                                                    artists = artistAction.artists,
+                                                    expanded = artistPickerOpen,
+                                                    onDismiss = { artistPickerOpen = false },
+                                                    onSelectArtist = { artistId ->
+                                                        onClose()
+                                                        onArtistClick(artistId)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (showPrevMetaSlot && prevTrack != null) {
+                                    AdjacentTrackMetadataRow(
+                                        slotTrack = prevTrack,
+                                        slotDelta = -1,
+                                        swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                        pageWidthPxProvider = pageWidthPxProvider,
+                                        artistCache = artistCache,
+                                        onGetCachedArtistBrief = onGetCachedArtistBrief,
+                                    )
+                                }
+                                if (showNextMetaSlot && nextTrack != null) {
+                                    AdjacentTrackMetadataRow(
+                                        slotTrack = nextTrack,
+                                        slotDelta = +1,
+                                        swipeOffsetPxProvider = { coverSwipeController.effectiveOffsetX(track?.id) },
+                                        pageWidthPxProvider = pageWidthPxProvider,
+                                        artistCache = artistCache,
+                                        onGetCachedArtistBrief = onGetCachedArtistBrief,
+                                    )
+                                }
+                            }
+
+                            PosterRoundButton(
+                                showBackground = false,
+                                icon = YaIconId.Share,
+                                size = 38.dp,
+                                iconSize = 20.dp,
+                                tint = Color.White.copy(alpha = 0.8f),
+                                onClick = { track?.let(onShareTrack) },
+                            )
+                            Box {
                                 PosterRoundButton(
                                     showBackground = false,
-                                    icon = YaIconId.Share,
+                                    icon = YaIconId.More,
                                     size = 38.dp,
                                     iconSize = 20.dp,
                                     tint = Color.White.copy(alpha = 0.8f),
-                                    onClick = { track?.let(onShareTrack) },
+                                    onClick = { if (track != null) trackMenuOpen = true },
                                 )
-                                Box {
-                                    PosterRoundButton(
-                                        showBackground = false,
-                                        icon = YaIconId.More,
-                                        size = 38.dp,
-                                        iconSize = 20.dp,
-                                        tint = Color.White.copy(alpha = 0.8f),
-                                        onClick = { if (track != null) trackMenuOpen = true },
+                                if (track != null && trackMenuCallbacks != null) {
+                                    TrackDropdownMenu(
+                                        track = track,
+                                        expanded = trackMenuOpen,
+                                        onDismiss = { trackMenuOpen = false },
+                                        callbacks = trackMenuCallbacks,
+                                        preferAbove = true,
+                                        horizontalAlignment = Alignment.End,
+                                        fullscreenPlayerSwitchLabel = if (onTryNewPlayer != null) strings.switchToNewFullscreenPlayer else null,
+                                        onToggleFullscreenPlayerVersion = onTryNewPlayer,
                                     )
-                                    if (track != null && trackMenuCallbacks != null) {
-                                        TrackDropdownMenu(
-                                            track = track,
-                                            expanded = trackMenuOpen,
-                                            onDismiss = { trackMenuOpen = false },
-                                            callbacks = trackMenuCallbacks,
-                                            preferAbove = true,
-                                            horizontalAlignment = Alignment.End,
-                                        )
-                                    }
                                 }
                             }
-                            }
+                        }
 
-                            Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(16.dp))
 
-                            // 3. Seek bar with timestamps
-                            FullscreenSeekBar(
-                                progressProvider = displayProgressProvider,
-                                positionSecProvider = displayPositionSecProvider,
-                                durationSec = player.durationSec,
-                                accentColor = Color.White,
-                                onDragProgress = onDragProgress,
-                                onCommitSeek = onCommitSeek,
-                                showTimesAlways = true,
-                                transitionStartFraction = transitionStartFraction,
-                                modifier = Modifier.fillMaxWidth(),
+                        // 3. Seek bar with timestamps
+                        FullscreenSeekBar(
+                            progressProvider = displayProgressProvider,
+                            positionSecProvider = displayPositionSecProvider,
+                            durationSec = player.durationSec,
+                            accentColor = Color.White,
+                            onDragProgress = onDragProgress,
+                            onCommitSeek = onCommitSeek,
+                            showTimesAlways = true,
+                            transitionStartFraction = transitionStartFraction,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+
+                        // 4. Main transport row: Dislike | Prev | Play/Pause | Next | Like
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PosterRoundButton(
+                                showBackground = false,
+                                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                                size = 44.dp,
+                                iconSize = 22.dp,
+                                tint = if (isDisliked) Color.White else Color.White.copy(alpha = 0.72f),
+                                onClick = { track?.let(onToggleDislike) },
                             )
-
-                            Spacer(Modifier.height(14.dp))
-
-                            // 4. Main transport row: Dislike | Prev | Play/Pause | Next | Like
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PosterRoundButton(
-                                    showBackground = false,
-                                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                                    size = 44.dp,
-                                    iconSize = 22.dp,
-                                    tint = if (isDisliked) Color.White else Color.White.copy(alpha = 0.72f),
-                                    onClick = { track?.let(onToggleDislike) },
-                                )
-                                PosterRoundButton(
-                                    showBackground = false,
-                                    icon = YaIconId.PrevSmall,
-                                    size = 46.dp,
-                                    iconSize = 24.dp,
-                                    tint = Color.White,
-                                    onClick = onPrev,
-                                )
-                                val mobilePlayInteraction = remember { MutableInteractionSource() }
-                                val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
-                                val mobilePlayScale by animateFloatAsState(
-                                    targetValue = if (mobilePlayPressed) 0.92f else 1f,
-                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .scale(mobilePlayScale)
-                                        .clip(CircleShape)
-                                        .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(
-                                            interactionSource = mobilePlayInteraction,
-                                            indication = null,
-                                            onClick = onTogglePlay,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    AnimatedContent(
-                                        targetState = player.isPlaying,
-                                        transitionSpec = {
-                                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                                                .togetherWith(
-                                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                            PosterRoundButton(
+                                showBackground = false,
+                                icon = YaIconId.PrevSmall,
+                                size = 46.dp,
+                                iconSize = 24.dp,
+                                tint = Color.White,
+                                onClick = {
+                                    if (coverSwipeController.isCommitting) {
+                                        coverSwipeController.interruptCommit()
+                                        coroutineScope.launch {
+                                            if (!coverSwipeController.isCommitting && !coverSwipeController.isDragging) {
+                                                coverSwipeController.offsetX.snapTo(0f)
+                                            }
+                                        }
+                                        onPrev()
+                                    } else if (
+                                        !lightMode &&
+                                        prevTrack != null &&
+                                        prevTrack.id != track?.id &&
+                                        displayPositionSecProvider() <= 3f
+                                    ) {
+                                        coroutineScope.launch {
+                                            if (
+                                                coverSwipeController.animateProgrammaticSwitch(
+                                                    TrackSwipeDirection.Prev,
+                                                    pageWidthPxProvider(),
+                                                    currentTrackId = track?.id,
                                                 )
-                                        },
-                                        label = "mobileFullscreenPlayPauseIcon",
-                                    ) { playing ->
-                                        YaIcon(
-                                            icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                            size = 30.dp,
-                                            tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                        )
+                                            ) {
+                                                onPrev()
+                                            }
+                                        }
+                                    } else {
+                                        onPrev()
                                     }
-                                }
-                                PosterRoundButton(
-                                    showBackground = false,
-                                    icon = YaIconId.NextSmall,
-                                    size = 46.dp,
-                                    iconSize = 24.dp,
-                                    tint = Color.White,
-                                    onClick = onNext,
-                                )
-                                PosterRoundButton(
-                                    showBackground = false,
-                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                    size = 44.dp,
-                                    iconSize = 22.dp,
-                                    tint = if (isLiked) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.85f),
-                                    onClick = { track?.let(onToggleLike) },
-                                )
-                            }
-
-                            Spacer(Modifier.height(22.dp))
-
-                            // 5. Secondary pill buttons: Repeat | Lyrics | Shuffle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                },
+                            )
+                            val mobilePlayInteraction = remember { MutableInteractionSource() }
+                            val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
+                            val mobilePlayScale by animateFloatAsState(
+                                targetValue = if (mobilePlayPressed) 0.92f else 1f,
+                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .scale(mobilePlayScale)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(
+                                        interactionSource = mobilePlayInteraction,
+                                        indication = null,
+                                        onClick = onTogglePlay,
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                MobilePlayerPillButton(
-                                    active = player.repeatMode != RepeatMode.Off,
-                                    onClick = onCycleRepeat,
-                                ) {
+                                AnimatedContent(
+                                    targetState = player.isPlaying,
+                                    transitionSpec = {
+                                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                                            .togetherWith(
+                                                fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                                            )
+                                    },
+                                    label = "mobileFullscreenPlayPauseIcon",
+                                ) { playing ->
                                     YaIcon(
-                                        icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
-                                        size = 20.dp,
-                                        tint = if (player.repeatMode != RepeatMode.Off) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.75f),
-                                    )
-                                }
-                                MobilePlayerPillButton(
-                                    active = player.sidePanel == PlayerSidePanel.Lyrics,
-                                    onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
-                                ) {
-                                    YaIcon(
-                                        icon = YaIconId.Lyrics,
-                                        size = 22.dp,
-                                        tint = if (player.sidePanel == PlayerSidePanel.Lyrics) {
-                                            colors.controlsColorPrimaryDefaultEnabled
-                                        } else {
-                                            Color.White.copy(alpha = 0.85f)
-                                        },
-                                    )
-                                }
-                                MobilePlayerPillButton(
-                                    active = player.shuffle && !player.isWaveQueue,
-                                    enabled = !player.isWaveQueue,
-                                    onClick = onToggleShuffle,
-                                ) {
-                                    YaIcon(
-                                        icon = YaIconId.ShuffleSmall,
-                                        size = 20.dp,
-                                        tint = when {
-                                            player.isWaveQueue -> Color.White.copy(alpha = 0.30f)
-                                            player.shuffle -> colors.controlsColorPrimaryDefaultEnabled
-                                            else -> Color.White.copy(alpha = 0.75f)
-                                        },
+                                        icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                                        size = 30.dp,
+                                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
                                     )
                                 }
                             }
+                            PosterRoundButton(
+                                showBackground = false,
+                                icon = YaIconId.NextSmall,
+                                size = 46.dp,
+                                iconSize = 24.dp,
+                                tint = Color.White,
+                                onClick = {
+                                    if (coverSwipeController.isCommitting) {
+                                        coverSwipeController.interruptCommit()
+                                        coroutineScope.launch {
+                                            if (!coverSwipeController.isCommitting && !coverSwipeController.isDragging) {
+                                                coverSwipeController.offsetX.snapTo(0f)
+                                            }
+                                        }
+                                        onNext()
+                                    } else if (
+                                        !lightMode &&
+                                        nextTrack != null &&
+                                        nextTrack.id != track?.id
+                                    ) {
+                                        coroutineScope.launch {
+                                            if (
+                                                coverSwipeController.animateProgrammaticSwitch(
+                                                    TrackSwipeDirection.Next,
+                                                    pageWidthPxProvider(),
+                                                    currentTrackId = track?.id,
+                                                )
+                                            ) {
+                                                onNext()
+                                            }
+                                        }
+                                    } else {
+                                        onNext()
+                                    }
+                                },
+                            )
+                            PosterRoundButton(
+                                showBackground = false,
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                size = 44.dp,
+                                iconSize = 22.dp,
+                                tint = if (isLiked) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.85f),
+                                onClick = { track?.let(onToggleLike) },
+                            )
+                        }
+
+                        Spacer(Modifier.height(22.dp))
+
+                        // 5. Secondary pill buttons: Repeat | Lyrics | Shuffle
+                        val activePillTint = ensureReadableMobilePillActiveTint(colors.controlsColorPrimaryDefaultEnabled)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MobilePlayerPillButton(
+                                active = player.repeatMode != RepeatMode.Off,
+                                onClick = onCycleRepeat,
+                            ) {
+                                YaIcon(
+                                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
+                                    size = 20.dp,
+                                    tint = if (player.repeatMode != RepeatMode.Off) activePillTint else Color.White.copy(alpha = 0.75f),
+                                )
+                            }
+                            val lyricsButtonEnabled = track != null &&
+                                (hasAvailableLyricsContent(player.lyrics) || player.lyricsLoading)
+                            MobilePlayerPillButton(
+                                active = player.sidePanel == PlayerSidePanel.Lyrics && lyricsButtonEnabled,
+                                enabled = lyricsButtonEnabled,
+                                onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.Lyrics,
+                                    size = 22.dp,
+                                    tint = when {
+                                        !lyricsButtonEnabled -> Color.White.copy(alpha = 0.30f)
+                                        player.sidePanel == PlayerSidePanel.Lyrics -> activePillTint
+                                        else -> Color.White.copy(alpha = 0.85f)
+                                    },
+                                )
+                            }
+                            MobilePlayerPillButton(
+                                active = player.shuffle && !player.isWaveQueue,
+                                enabled = !player.isWaveQueue,
+                                onClick = onToggleShuffle,
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.ShuffleSmall,
+                                    size = 20.dp,
+                                    tint = when {
+                                        player.isWaveQueue -> Color.White.copy(alpha = 0.30f)
+                                        player.shuffle -> activePillTint
+                                        else -> Color.White.copy(alpha = 0.75f)
+                                    },
+                                )
+                            }
+                        }
 
                             // 6. "Моя волна по треку" Banner
                             if (track != null) {
@@ -1118,7 +1406,7 @@ internal fun MobileFullscreenPlayerView(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        items(displayTrackArtists, key = { it.id }) { artist ->
+                                        items(displayTrackArtists, key = { it.id }, contentType = { "artist_card" }) { artist ->
                                             ObserveSloplessArtist(artist.id)
                                             val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
                                             MobilePlayerArtistCard(
@@ -1338,9 +1626,238 @@ internal fun MobileFullscreenPlayerView(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
+        }
+
+        // Layer 2: Top & bottom atmospheric gradient veils + floating sticky Top Bar
+        if (topScrollBlurFraction > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(headerReservedHeight + 24.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to bgColor.copy(alpha = 0.62f * topScrollBlurFraction),
+                            0.55f to bgColor.copy(alpha = 0.24f * topScrollBlurFraction),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
+        val topBarBaseColor by animateColorAsState(
+            targetValue = if (topBarDarkContent) Color(0xFF141414) else Color.White,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            label = "mobileTopBarTint",
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = topInset, start = startInset, end = endInset),
+        ) {
+            // Sticky Top Bar: Chevron Down | Truly Centered Source Title | Devices + Queue (drag down to dismiss)
+            CenteredHeaderBar(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
+                            onVerticalDrag = { change, dragAmount ->
+                                val cur = dismissOffsetY.value
+                                if (dragAmount > 0f || cur > 0f) {
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    change.consume()
+                                    val next = (cur + dragAmount).coerceAtLeast(0f)
+                                    dismissSettled = false
+                                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
+                                }
+                            },
+                            onDragEnd = { settleDismissDrag(velocityTracker.calculateVelocity().y) },
+                            onDragCancel = { settleDismissDrag(0f) },
+                        )
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                leading = {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                when {
+                                    effectiveLyricsFullscreen -> onLyricsFullscreenChange(false)
+                                    player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
+                                    else -> onClose()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                    }
+                },
+                center = {
+                    Text(
+                        text = player.sourceTitle.ifBlank { player.sourceHeader.ifBlank { strings.nowPlaying } },
+                        color = topBarBaseColor.copy(alpha = 0.92f),
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val devicesAccent = cloudSync.isRemoteControlling ||
+                            cloudSync.v1IncompatibleActiveDevice ||
+                            cloudSync.simultaneousPlaybackEnabled ||
+                            cloudSync.connectionState == CloudSyncConnectionState.ProtocolV1Incompatible
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { showDevicesSheet = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = YnisonIcons.Devices,
+                                contentDescription = strings.ynisonDevicesButtonDesc,
+                                tint = if (devicesAccent) {
+                                    colors.controlsColorPrimaryDefaultEnabled
+                                } else {
+                                    topBarBaseColor.copy(alpha = 0.88f)
+                                },
+                                modifier = Modifier.size(21.dp),
+                            )
+                            if (devicesAccent) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 7.dp, end = 7.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (player.sidePanel == PlayerSidePanel.Queue) {
+                                        topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
+                        }
+                    }
+                },
+            )
+            if (showNewPlayerPromo && onTryNewPlayer != null && !effectiveLyricsFullscreen && player.sidePanel != PlayerSidePanel.Queue) {
+                val pillShape = RoundedCornerShape(999.dp)
+                val promoBg = if (topBarDarkContent) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.16f)
+                val promoBorder = topBarBaseColor.copy(alpha = 0.22f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .background(promoBg, pillShape)
+                            .border(1.dp, promoBorder, pillShape)
+                            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onTryNewPlayer)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.Settings,
+                                size = 14.dp,
+                                tint = topBarBaseColor.copy(alpha = 0.94f),
+                            )
+                            Text(
+                                text = strings.tryNewFullscreenPlayer,
+                                color = topBarBaseColor.copy(alpha = 0.94f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(topBarBaseColor.copy(alpha = 0.12f))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onDismissNewPlayerPromo),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.CloseSmall,
+                                size = 11.dp,
+                                tint = topBarBaseColor.copy(alpha = 0.78f),
+                                contentDescription = strings.close,
+                            )
+                        }
+                    }
+                }
+            }
+            if (cloudSync.isRemoteControlling && remoteActiveDevice != null) {
+                RemoteDeviceBannerStrip(
+                    activeDevice = remoteActiveDevice,
+                    onOpenDevices = { showDevicesSheet = true },
+                    onSwitchHere = onTakeOverHere,
+                    onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        if (bottomScrollBlurFraction > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomInset + 14.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                bgColor.copy(alpha = 0.45f * bottomScrollBlurFraction),
+                            ),
+                        ),
+                    ),
+            )
         }
 
         // Sticky Bottom Mini-Player when scrolled down
@@ -1351,7 +1868,12 @@ internal fun MobileFullscreenPlayerView(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    start = startInset + 12.dp,
+                    end = endInset + 12.dp,
+                    top = 10.dp,
+                    bottom = bottomInset + 10.dp,
+                ),
         ) {
             if (track != null) {
                 val stickySwipeController = rememberTrackSwipeController()
@@ -1461,6 +1983,7 @@ internal fun MobileFullscreenPlayerView(
                 onTogglePrivateGroup = onTogglePrivateGroup,
                 onReconnect = onReconnectSync,
                 onOpenSettings = onOpenSyncSettings,
+                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
             )
         }
 
@@ -1495,7 +2018,7 @@ private fun OverlappingArtistAvatars(
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onArtistClick: (String) -> Unit,
 ) {
-    val avatarSize = 40.dp
+    val avatarSize = 42.dp
     val overlap = 12.dp
     val totalWidth = avatarSize + (avatarSize - overlap) * (artists.size - 1).coerceAtLeast(0)
     Box(
@@ -1513,6 +2036,7 @@ private fun OverlappingArtistAvatars(
                     .size(avatarSize)
                     .clip(CircleShape)
                     .background(if (YaWaveTheme.isNewYearTheme) Color(0xFF162C44) else Color(0xFF2C2C2E))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onArtistClick(artist.id) },
                 contentAlignment = Alignment.Center,
@@ -1529,6 +2053,12 @@ private fun OverlappingArtistAvatars(
                             .build()
                     }
                 }
+                Text(
+                    text = artist.name.take(1).uppercase(),
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
                 if (avatarRequest != null) {
                     AsyncImage(
                         model = avatarRequest,
@@ -1536,14 +2066,151 @@ private fun OverlappingArtistAvatars(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                } else {
-                    Text(
-                        text = artist.name.take(1).uppercase(),
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
+            }
+        }
+    }
+}
+
+internal fun ensureReadableMobilePillActiveTint(
+    accentColor: Color,
+    minLuminance: Float = 0.42f,
+): Color {
+    val lum = accentColor.luminance()
+    if (lum >= minLuminance) return accentColor
+    val deficit = ((minLuminance - lum) / minLuminance.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+    val liftFraction = (0.35f + 0.50f * deficit).coerceIn(0f, 0.85f)
+    return lerp(accentColor, Color.White, liftFraction)
+}
+
+@Composable
+private fun AdjacentTrackMetadataRow(
+    slotTrack: Track,
+    slotDelta: Int,
+    swipeOffsetPxProvider: () -> Float,
+    pageWidthPxProvider: () -> Float,
+    artistCache: Map<String, ArtistFull>,
+    onGetCachedArtistBrief: (String) -> ArtistFull?,
+) {
+    val typo = YaWaveTheme.typography
+    val slotArtists = remember(slotTrack.id) {
+        slotTrack.allArtists().filter { it.id.isNotBlank() }.take(2)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val offset = swipeOffsetPxProvider()
+                val w = pageWidthPxProvider().coerceAtLeast(1f)
+                val p = (abs(offset) / w).coerceIn(0f, 1f)
+                translationX = if (slotDelta > 0) (w + offset) * 0.65f else (-w + offset) * 0.65f
+                alpha = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (slotArtists.isNotEmpty()) {
+            OverlappingArtistAvatars(
+                artists = slotArtists,
+                artistCache = artistCache,
+                onGetCachedArtistBrief = onGetCachedArtistBrief,
+                onArtistClick = {},
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = slotTrack.title,
+                    fontFamily = typo.headlineFontFamily,
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (slotTrack.explicit) {
+                    ExplicitMark(tint = Color.White.copy(alpha = 0.7f))
+                }
+                if (slotTrack.id in LocalSloplessAiTrackIds.current) {
+                    AiBadge()
+                }
+            }
+            Text(
+                text = slotTrack.artists,
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileLyricsAdjacentTrackPreview(
+    slotTrack: Track,
+    slotDelta: Int,
+    swipeOffsetPxProvider: () -> Float,
+    pageWidthPxProvider: () -> Float,
+    coverSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val typo = YaWaveTheme.typography
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val slot = evaluateMobileCoverCarouselSlot(
+                    slotDelta = slotDelta,
+                    swipeOffsetPx = swipeOffsetPxProvider(),
+                    pageWidthPx = pageWidthPxProvider(),
+                )
+                translationX = slot.translationXPx
+                scaleX = slot.scale
+                scaleY = slot.scale
+                rotationY = slot.rotationYDeg
+                cameraDistance = 12f * this.density
+                alpha = if (slot.visible) slot.alpha else 0f
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CoverImage(
+                url = slotTrack.cover,
+                contentDescription = slotTrack.title,
+                size = coverSize,
+                cornerRadius = 18.dp,
+                requestPx = 400,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = slotTrack.title,
+                fontFamily = typo.headlineFontFamily,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (slotTrack.artists.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = slotTrack.artists,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -1556,11 +2223,12 @@ private fun MobilePlayerPillButton(
     width: Dp = 76.dp,
     height: Dp = 42.dp,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(height / 2)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(width)
             .height(height)
             .clip(shape)

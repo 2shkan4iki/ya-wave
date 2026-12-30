@@ -4,13 +4,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowDecoration
@@ -18,6 +25,7 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.yawave.app.ui.assets.clearYaWaveImageMemoryCache
 import com.yawave.app.ui.shell.DesktopWindowController
 import com.yawave.app.ui.shell.WindowsTitleBar
 import com.yawave.app.ui.shell.initLinuxAwtNonReparentingWorkaround
@@ -48,6 +56,11 @@ import javax.swing.RootPaneContainer
 import javax.swing.UIManager
 import javax.swing.plaf.ColorUIResource
 import kotlin.system.exitProcess
+import org.jetbrains.skia.Graphics
+
+private const val SKIA_GPU_RESOURCE_CACHE_LIMIT_BYTES = 32L * 1024L * 1024L
+private const val SKIA_CPU_RESOURCE_CACHE_LIMIT_BYTES = 16 * 1024 * 1024
+private const val SKIA_FONT_CACHE_LIMIT_BYTES = 4 * 1024 * 1024
 
 private fun applyBackgroundRecursively(component: Component, bg: AwtColor) {
     component.background = bg
@@ -67,6 +80,10 @@ private fun applyBackgroundRecursively(component: Component, bg: AwtColor) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    runCatching {
+        Graphics.resourceCacheTotalLimit = SKIA_CPU_RESOURCE_CACHE_LIMIT_BYTES
+        Graphics.fontCacheLimit = SKIA_FONT_CACHE_LIMIT_BYTES
+    }
     initWindowsAppUserModelId()
     initLinuxAwtNonReparentingWorkaround()
     if (tryForwardToExistingWindowsInstance(args) || tryForwardToExistingLinuxInstance(args)) {
@@ -224,7 +241,29 @@ fun main(args: Array<String>) {
         }
         val integrated = remember { usesIntegratedTitleBar() }
         var nativeChromeActive by remember { mutableStateOf(false) }
-        val requestClose = { controller.requestClose() }
+        val gpuCacheLimitApplied = remember { AtomicBoolean(false) }
+        val pendingGpuPurge = remember { AtomicBoolean(false) }
+        var gpuPurgeTick by remember { mutableIntStateOf(0) }
+        var onBeforeHide by remember { mutableStateOf<(() -> Unit)?>(null) }
+        val purgeDesktopCaches = remember {
+            {
+                runCatching { Graphics.purgeAllCaches() }
+                clearYaWaveImageMemoryCache()
+            }
+        }
+        LaunchedEffect(controller.visible, windowState.isMinimized) {
+            if (!controller.visible || windowState.isMinimized) {
+                gpuCacheLimitApplied.set(false)
+                purgeDesktopCaches()
+            } else {
+                pendingGpuPurge.set(false)
+                gpuCacheLimitApplied.set(false)
+            }
+        }
+        val requestClose = {
+            onBeforeHide?.invoke()
+            controller.requestClose()
+        }
         Window(
             onCloseRequest = requestClose,
             decoration = if (integrated) {
@@ -241,8 +280,19 @@ fun main(args: Array<String>) {
                 applyBackgroundRecursively(window, initialWindowBg)
                 if (integrated) window.minimumSize = Dimension(360, 420)
                 nativeChromeActive = controller.attachWindow(window, installNativeChrome = integrated)
+                onBeforeHide = {
+                    if (controller.visible) {
+                        pendingGpuPurge.set(true)
+                        gpuPurgeTick++
+                        Snapshot.sendApplyNotifications()
+                        runCatching { window.renderImmediately() }
+                        pendingGpuPurge.set(false)
+                    }
+                    purgeDesktopCaches()
+                }
                 removeStartupAwtListener()
                 onDispose {
+                    onBeforeHide = null
                     nativeChromeActive = false
                     controller.detachWindow()
                 }
@@ -260,20 +310,52 @@ fun main(args: Array<String>) {
                     }
                 }
             }
-            App(
-                onStoreChanged = controller::bind,
-                windowControls = if (integrated) {
-                    { hasSidebar, darkBackground ->
-                        WindowsTitleBar(
-                            state = windowState,
-                            hasSidebar = hasSidebar,
-                            darkBackground = darkBackground,
-                            onClose = requestClose,
-                            nativeChrome = controller.nativeChrome,
-                        )
+            Layout(
+                content = {
+                    App(
+                        onStoreChanged = controller::bind,
+                        windowControls = if (integrated) {
+                            { hasSidebar, darkBackground ->
+                                WindowsTitleBar(
+                                    state = windowState,
+                                    hasSidebar = hasSidebar,
+                                    darkBackground = darkBackground,
+                                    onClose = requestClose,
+                                    nativeChrome = controller.nativeChrome,
+                                )
+                            }
+                        } else null,
+                    )
+                },
+                modifier = Modifier.drawWithContent {
+                    @Suppress("UNUSED_EXPRESSION")
+                    gpuPurgeTick
+                    if (gpuCacheLimitApplied.compareAndSet(false, true)) {
+                        drawIntoCanvas { canvas ->
+                            canvas.skiaCanvas.recordingContext?.let { ctx ->
+                                runCatching { ctx.resourceCacheLimit = SKIA_GPU_RESOURCE_CACHE_LIMIT_BYTES }
+                            }
+                        }
                     }
-                } else null,
-            )
+                    drawContent()
+                    if (pendingGpuPurge.compareAndSet(true, false)) {
+                        drawIntoCanvas { canvas ->
+                            canvas.skiaCanvas.recordingContext?.let { ctx ->
+                                runCatching {
+                                    ctx.resourceCacheLimit = 0L
+                                    ctx.flush()
+                                }
+                            }
+                        }
+                        gpuCacheLimitApplied.set(false)
+                    }
+                },
+            ) { measurables, constraints ->
+                val placeables = measurables.map { it.measure(constraints) }
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeables.forEach { it.place(0, 0) }
+                }
+            }
         }
     }
 }

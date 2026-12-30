@@ -550,6 +550,9 @@ internal class YaSubmenuPopupPositionProvider(
     private val verticalOffsetPx: Int = 0,
     private val edgeMarginPx: Int = 0,
 ) : PopupPositionProvider {
+    var placedLeft by mutableStateOf(false)
+        private set
+
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -569,6 +572,7 @@ internal class YaSubmenuPopupPositionProvider(
 
         val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
         val x = rawX.coerceIn(edgeMarginPx, maxX)
+        placedLeft = (x + popupContentSize.width / 2) < (anchorBounds.left + anchorBounds.width / 2)
 
         val rawY = anchorBounds.top + verticalOffsetPx
         val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
@@ -629,11 +633,12 @@ fun YaSubmenuPopup(
             Column(
                 modifier = Modifier
                     .graphicsLayer {
+                        val isLeft = provider.placedLeft
                         alpha = anim.alpha
                         scaleX = anim.scale
                         scaleY = anim.scale
-                        transformOrigin = TransformOrigin(0f, 0.2f)
-                        translationX = -slideDistancePx * anim.slide
+                        transformOrigin = TransformOrigin(if (isLeft) 1f else 0f, 0.2f)
+                        translationX = (if (isLeft) slideDistancePx else -slideDistancePx) * anim.slide
                     }
                     .widthIn(min = minWidth.coerceAtMost(effectiveMaxWidth), max = maxWidth.coerceAtMost(effectiveMaxWidth))
                     .heightIn(max = effectiveMaxHeight)
@@ -674,6 +679,7 @@ fun YaMobileBottomSheetOverlay(
     onDismissRequest: () -> Unit,
     backgroundColor: Color = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
     maxHeightFraction: Float = 0.88f,
+    edgeToEdgeContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetDepth = LocalMobileSheetDepth.current
@@ -756,13 +762,9 @@ fun YaMobileBottomSheetOverlay(
                         indication = null,
                     ) {},
             ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
-            ) {
+            val dragHandle: @Composable (Modifier) -> Unit = { handleModifier ->
                 Box(
-                    modifier = Modifier
+                    modifier = handleModifier
                         .fillMaxWidth()
                         .pointerInput(dismissThresholdPx) {
                             detectVerticalDragGestures(
@@ -813,9 +815,28 @@ fun YaMobileBottomSheetOverlay(
                             .background(handleColor),
                     )
                 }
+            }
 
-                CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
-                    content()
+            if (edgeToEdgeContent) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                            content()
+                        }
+                    }
+                    dragHandle(Modifier.align(Alignment.TopCenter))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                ) {
+                    dragHandle(Modifier)
+
+                    CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                        content()
+                    }
                 }
             }
             }

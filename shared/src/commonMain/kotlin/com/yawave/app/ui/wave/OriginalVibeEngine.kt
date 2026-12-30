@@ -7,6 +7,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -162,18 +163,36 @@ private fun hslToRgb(h: Double, s: Double, l: Double): DoubleArray {
 private class VibeTween(initial: Double, private val durationMs: Double) {
     var cur: Double = initial
         private set
+    private var start: Double = initial
     private var target: Double = initial
     private var elapsed: Double = 0.0
+    private var activeDurationMs: Double = durationMs
+    private var settled: Boolean = true
 
-    fun update(newTarget: Double) {
+    val isSettled: Boolean
+        get() = settled || abs(target - cur) <= 0.004
+
+    fun update(newTarget: Double, newDurationMs: Double = durationMs) {
+        if (abs(newTarget - target) <= 1e-6 && !settled) return
+        start = cur
         target = newTarget
+        activeDurationMs = newDurationMs.coerceAtLeast(1.0)
         elapsed = 0.0
+        settled = abs(target - cur) <= 1e-6
+        if (settled) cur = target
     }
 
     fun next(dtMs: Double) {
-        val k = (elapsed / durationMs).coerceIn(0.0, 1.0)
-        elapsed += dtMs
-        cur += (target - cur) * k
+        if (settled) return
+        elapsed += dtMs.coerceAtLeast(0.0)
+        val t = (elapsed / activeDurationMs).coerceIn(0.0, 1.0)
+        val inv = 1.0 - t
+        val eased = 1.0 - inv * inv * inv
+        cur = start + (target - start) * eased
+        if (t >= 1.0) {
+            cur = target
+            settled = true
+        }
     }
 }
 
@@ -267,7 +286,8 @@ internal object StaticWaveBitmapCache {
 }
 
 class VibeWorkerState(initialTime: Double = 123.0) {
-    private val energy = VibeTween(0.2, 1000.0)
+    private val energy = VibeTween(0.12, 1000.0)
+    private val playPresence = VibeTween(0.0, 650.0)
     private var time: Double = initialTime
     private val top = arrayOf(VibeTint(50.0), VibeTint(50.0))
     private val middle = arrayOf(VibeTint(300.0), VibeTint(320.0))
@@ -277,6 +297,20 @@ class VibeWorkerState(initialTime: Double = 123.0) {
     private var clockMs: Double = 0.0
     private var lastPalette: VibePalette? = null
     private var playing: Boolean = false
+    private var smoothedPauseBeat: Float = 0f
+
+    val pauseOpacityFactor: Float
+        get() = (0.34 + 0.66 * playPresence.cur.coerceIn(0.0, 1.0)).toFloat()
+
+    val pauseScaleFactor: Float
+        get() = (0.86 + 0.14 * playPresence.cur.coerceIn(0.0, 1.0)).toFloat()
+
+    val isTransitioning: Boolean
+        get() = !playPresence.isSettled ||
+            !energy.isSettled ||
+            reactTimers.isNotEmpty() ||
+            react.any { !it.isSettled } ||
+            (!playing && smoothedPauseBeat > 0.002f)
 
     fun triggerLike() {
         react[0].update(0.7)
@@ -291,9 +325,11 @@ class VibeWorkerState(initialTime: Double = 123.0) {
         if (playing == isPlaying) return
         playing = isPlaying
         if (isPlaying) {
-            energy.update(0.4 * (0.6 + 1.0))
+            energy.update(0.4 * (0.6 + 1.0), 500.0)
+            playPresence.update(1.0, 500.0)
         } else {
-            energy.update(0.2)
+            energy.update(0.12, 750.0)
+            playPresence.update(0.0, 750.0)
         }
     }
 
@@ -323,12 +359,28 @@ class VibeWorkerState(initialTime: Double = 123.0) {
             }
         }
         energy.next(dtMs)
+        playPresence.next(dtMs)
         top.forEach { it.next(dtMs) }
         middle.forEach { it.next(dtMs) }
         bottom.forEach { it.next(dtMs) }
         react.forEach { it.next(dtMs) }
-        val easedBeat = if (playing && beatReactive) easeBeat(beatLevel) else 0f
-        val speedBoost = if (playing && beatReactive) 1.0 + easedBeat * 0.65 else 1.0
+
+        val presence = playPresence.cur.coerceIn(0.0, 1.0)
+        val rawBeat = if (playing && beatReactive) easeBeat(beatLevel) else 0f
+        if (playing && beatReactive) {
+            smoothedPauseBeat = rawBeat
+        } else if (presence <= 0.001) {
+            smoothedPauseBeat = 0f
+        } else if (smoothedPauseBeat > 0f) {
+            smoothedPauseBeat = (smoothedPauseBeat * exp(-dtMs.coerceAtLeast(0.0) / 280.0)).toFloat()
+            if (smoothedPauseBeat < 0.002f) smoothedPauseBeat = 0f
+        }
+        val effectiveBeat = if (beatReactive) {
+            if (playing) rawBeat else smoothedPauseBeat
+        } else {
+            0f
+        }
+        val speedBoost = 1.0 + effectiveBeat * 0.65 * presence
         time = (time + energy.cur * speedBoost * dtMs / 1000.0) % 86400.0
 
         out.time = time.toFloat()
@@ -338,12 +390,14 @@ class VibeWorkerState(initialTime: Double = 123.0) {
         bottom[1].fill(out.colors, 9)
         middle[1].fill(out.colors, 12)
         top[1].fill(out.colors, 15)
+        val presenceF = presence.toFloat()
         for (i in 0..2) {
-            out.audio[i] = when {
-                !playing -> 0f
-                beatReactive -> (0.06f + easedBeat * (0.94f - i * 0.14f)).coerceIn(0f, 1f)
-                else -> (0.18f + 0.14f * sin((time * (1.7 + i * 0.55) + i * 1.3)).toFloat()).coerceIn(0f, 1f)
+            val waveAudio = if (beatReactive) {
+                (0.06f + effectiveBeat * (0.94f - i * 0.14f)).coerceIn(0f, 1f)
+            } else {
+                (0.18f + 0.14f * sin((time * (1.7 + i * 0.55) + i * 1.3)).toFloat()).coerceIn(0f, 1f)
             }
+            out.audio[i] = if (presenceF <= 0.001f) 0f else (waveAudio * presenceF).coerceIn(0f, 1f)
             out.react[i] = react[i].cur.toFloat()
         }
     }

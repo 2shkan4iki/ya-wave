@@ -4,6 +4,7 @@ import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.ErrorLogStorage
 import com.yawave.app.network.RequestClass
+import com.yawave.app.network.runSuspendCatching
 import com.yawave.app.sync.util.SyncReLock
 import com.yawave.app.sync.util.withLock
 import com.yawave.app.ui.state.RepeatMode
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -176,6 +178,11 @@ class YnisonSessionEngine(
         val timeoutJob: Job?,
     )
 
+    private data class PendingRemoteVolume(
+        val volume: Double,
+        val sentAtMs: Long,
+    )
+
     private val _snapshot = MutableStateFlow(YnisonEngineSnapshot())
     val snapshot: StateFlow<YnisonEngineSnapshot> = _snapshot.asStateFlow()
 
@@ -188,6 +195,7 @@ class YnisonSessionEngine(
     private var initialVolumeProvider: (() -> Double)? = null
 
     private var sessionJob: Job? = null
+    private var sessionGeneration: Long = 0L
     private var activeConnection: YnisonSocketConnection? = null
     private var currentProfile: YnisonDeviceProfile? = null
     private var connectionTypeOverride: YnisonConnectionType? = null
@@ -204,6 +212,7 @@ class YnisonSessionEngine(
     private var lastSentPlayingStatus: YnisonPlayingStatus? = null
     private var lastSentPlayingStatusAtMs: Long = 0L
     private var lastKnownDeviceVolume: Double? = null
+    private val pendingRemoteVolumes = mutableMapOf<String, PendingRemoteVolume>()
 
     fun start(
         tokenProvider: suspend () -> String?,
@@ -223,9 +232,11 @@ class YnisonSessionEngine(
     fun stop(releaseActivityIfActive: Boolean = false) {
         val wasActive = _snapshot.value.isActive
         val (conn, prevJob) = stateLock.withLock {
+            sessionGeneration++
             val c = activeConnection
             val j = sessionJob
             clearPendingGoalLocked()
+            pendingRemoteVolumes.clear()
             sessionJob = null
             activeConnection = null
             hasConnectedOnce = false
@@ -534,12 +545,24 @@ class YnisonSessionEngine(
         val conn = stateLock.withLock { activeConnection } ?: return
         if (_snapshot.value.connectionState != YnisonConnectionState.Connected) return
 
+        val clamped = volume.coerceIn(0.0, 1.0)
+        val now = clockMs()
+        stateLock.withLock {
+            pendingRemoteVolumes[deviceId] = PendingRemoteVolume(volume = clamped, sentAtMs = now)
+        }
+        _snapshot.update { current ->
+            val updatedDevices = current.devices.map { dev ->
+                if (dev.info.deviceId == deviceId) dev.copy(volume = clamped) else dev
+            }
+            current.copy(devices = updatedDevices)
+        }
+
         runCatching {
             conn.send(
                 YnisonV2Request.Volume(
                     rid = nextRid(),
                     deviceId = deviceId,
-                    volume = volume.coerceIn(0.0, 1.0),
+                    volume = clamped,
                 ),
             )
         }
@@ -585,7 +608,7 @@ class YnisonSessionEngine(
             return
         }
 
-        val sent = runCatching {
+        val sent = runSuspendCatching {
             conn.send(
                 YnisonV2Request.SessionParams(
                     rid = nextRid(),
@@ -602,26 +625,38 @@ class YnisonSessionEngine(
     // ---------- Session Loop ----------
 
     private fun launchSessionLoop() {
-        val (prevJob, prevConn) = stateLock.withLock {
+        val (myGen, prevJob, prevConn) = stateLock.withLock {
+            val gen = ++sessionGeneration
             val j = sessionJob
             val c = activeConnection
+            sessionJob = null
             activeConnection = null
-            j to c
+            Triple(gen, j, c)
         }
         prevJob?.cancel()
         if (prevConn != null) {
-            scope.launch { runCatching { prevConn.close("restarting") } }
+            scope.launch { runSuspendCatching { prevConn.close("restarting") } }
         }
         val newJob = scope.launch {
-            runSessionLoop()
+            runSessionLoop(myGen)
         }
-        stateLock.withLock {
-            sessionJob = newJob
+        val cancelStale = stateLock.withLock {
+            if (sessionGeneration == myGen) {
+                sessionJob = newJob
+                false
+            } else {
+                true
+            }
+        }
+        if (cancelStale) {
+            newJob.cancel()
         }
     }
 
-    private suspend fun runSessionLoop() {
-        while (scope.isActive) {
+    private suspend fun runSessionLoop(myGen: Long) {
+        while (currentCoroutineContext().isActive) {
+            val isCurrent = stateLock.withLock { sessionGeneration == myGen }
+            if (!isCurrent) return
             if (!waitForProtectionCooldownIfNeeded()) return
 
             val currentTokenProvider = stateLock.withLock { tokenProvider }
@@ -687,8 +722,17 @@ class YnisonSessionEngine(
             }
 
             val conn = connectedSocket.connection
-            stateLock.withLock {
-                activeConnection = conn
+            val accepted = stateLock.withLock {
+                if (sessionGeneration == myGen) {
+                    activeConnection = conn
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!accepted) {
+                runSuspendCatching { conn.close("stale_generation") }
+                return
             }
 
             val sentConnect = sendInitialConnect(conn, effectiveProfile)
@@ -760,7 +804,7 @@ class YnisonSessionEngine(
 
     private suspend fun waitForProtectionCooldownIfNeeded(): Boolean {
         val guard = protectionGuard ?: return true
-        while (scope.isActive && guard.isBlocked(RequestClass.Catalog)) {
+        while (currentCoroutineContext().isActive && guard.isBlocked(RequestClass.Catalog)) {
             val blockedUntil = guard.state.value.blockedUntilEpochMs
             val now = clockMs()
             val waitMs = (blockedUntil - now).coerceAtLeast(MIN_PROTECTION_POLL_MS)
@@ -773,7 +817,7 @@ class YnisonSessionEngine(
             }
             delay(waitMs)
         }
-        return scope.isActive
+        return currentCoroutineContext().isActive
     }
 
     private suspend fun sendInitialConnect(
@@ -941,15 +985,22 @@ class YnisonSessionEngine(
                 shouldStopLocal = true
             }
             !wasActive && nowActive -> {
-                val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
-                if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
-                    shouldAdoptHandover = true
+                val pendingLocal = stateLock.withLock { lastPublishedLocalSnapshot }
+                if (versionTracker.hasPendingQueueEdit(now) && pendingLocal != null) {
+                    publishSnapshotAfterTakeover = pendingLocal
+                } else {
+                    val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
+                    if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
+                        shouldAdoptHandover = true
+                    }
                 }
             }
             wasActive && nowActive && event.isHandover -> {
-                val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
-                if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
-                    shouldAdoptHandover = true
+                if (!versionTracker.hasPendingQueueEdit(now)) {
+                    val verdict = versionTracker.judgeIncomingState(full.playerState.version, now)
+                    if (verdict != SyncVerdict.IGNORE && full.playerState.state.queue is YnisonQueue.WaveQueue) {
+                        shouldAdoptHandover = true
+                    }
                 }
             }
         }
@@ -961,6 +1012,10 @@ class YnisonSessionEngine(
             )
         }
 
+        val mergedDevices = full.devices.map { dev ->
+            applyPendingRemoteVolume(dev, effectiveProfile.deviceId, now)
+        }
+
         _snapshot.update { current ->
             current.copy(
                 connectionState = YnisonConnectionState.Connected,
@@ -968,7 +1023,7 @@ class YnisonSessionEngine(
                 myDeviceId = effectiveProfile.deviceId,
                 activeDeviceId = newActiveDeviceId,
                 isActive = nowActive,
-                devices = full.devices,
+                devices = mergedDevices,
                 remoteState = if (!nowActive) full.playerState.state else current.remoteState,
                 remoteVersion = if (!nowActive) full.playerState.version else current.remoteVersion,
                 remoteStateReceivedAtMs = if (!nowActive) now else current.remoteStateReceivedAtMs,
@@ -1207,7 +1262,8 @@ class YnisonSessionEngine(
 
         _snapshot.update { current ->
             val merged = current.devices.toMutableList()
-            for (incoming in event.devices) {
+            for (rawIncoming in event.devices) {
+                val incoming = applyPendingRemoteVolume(rawIncoming, myId, now)
                 val idx = merged.indexOfFirst { it.info.deviceId == incoming.info.deviceId }
                 if (idx >= 0) {
                     merged[idx] = incoming
@@ -1395,6 +1451,28 @@ class YnisonSessionEngine(
         return job
     }
 
+    private fun applyPendingRemoteVolume(
+        device: YnisonDevice,
+        myDeviceId: String,
+        nowMs: Long,
+    ): YnisonDevice {
+        val deviceId = device.info.deviceId
+        if (deviceId == myDeviceId) return device
+        val resolvedVol = stateLock.withLock {
+            val pending = pendingRemoteVolumes[deviceId] ?: return@withLock null
+            if (nowMs - pending.sentAtMs > REMOTE_VOLUME_HOLD_MS) {
+                pendingRemoteVolumes.remove(deviceId)
+                null
+            } else if (abs(device.volume - pending.volume) <= REMOTE_VOLUME_CONFIRM_TOLERANCE) {
+                pendingRemoteVolumes.remove(deviceId)
+                null
+            } else {
+                pending.volume
+            }
+        }
+        return if (resolvedVol != null) device.copy(volume = resolvedVol) else device
+    }
+
     private fun computeIsActive(profile: YnisonDeviceProfile, activeDeviceId: String?): Boolean =
         profile.canBePlayer && (
             profile.connectionType == YnisonConnectionType.PRIVATE_GROUP ||
@@ -1426,6 +1504,8 @@ class YnisonSessionEngine(
         const val NORMAL_PROGRESS_DRIFT_MS = 2_000L
         const val SAFE_MODE_PROGRESS_DRIFT_MS = 4_000L
         const val VOLUME_SEND_THRESHOLD = 0.01
+        const val REMOTE_VOLUME_HOLD_MS = 2_000L
+        const val REMOTE_VOLUME_CONFIRM_TOLERANCE = 0.025
         private const val MIN_PROTECTION_POLL_MS = 1_000L
     }
 }

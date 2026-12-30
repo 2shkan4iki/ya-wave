@@ -39,14 +39,16 @@ struct DeckLoadSpec {
 /**
  * Single audio deck owning:
  * - Pre-allocated SPSC PCM ring buffer (262,144 stereo frames = ~5.46s @ 48 kHz)
- * - Pre-allocated RateProcessor and DjDspProcessor
+ * - Pre-allocated RateProcessor
  * - Triple-buffered yw_deck_dsp_frame_t
  * - Deadlock-free Dekker flush synchronization between decode worker and RT thread
  * - Dedicated FFmpeg decode worker thread
  */
 class Deck {
 public:
-    static constexpr int32_t kPrebufferFrames = 2048;
+    static constexpr int32_t kLocalPrebufferFrames = 2048;
+    static constexpr int32_t kHttpPrebufferFrames = 16384;
+    static constexpr int32_t kPrebufferFrames = kLocalPrebufferFrames;
 
     Deck();
     ~Deck();
@@ -72,6 +74,11 @@ public:
         const std::string& user_agent,
         float start_position_sec
     ) const;
+    bool can_reuse_preload_with_seek(
+        const std::string& url,
+        const std::string& user_agent
+    ) const;
+    bool reposition_preload(float target_sec);
 
     /* State & metadata queries (lock-free or short metadata mutex on control thread) */
     DeckState state() const noexcept { return state_.load(std::memory_order_acquire); }
@@ -79,6 +86,7 @@ public:
     bool seek_in_flight() const noexcept { return seek_pending_.load(std::memory_order_acquire); }
     int64_t duration_ms() const noexcept { return duration_ms_.load(std::memory_order_acquire); }
     float normalization_db() const noexcept { return normalization_db_.load(std::memory_order_acquire); }
+    float normalization_linear() const noexcept { return normalization_linear_.load(std::memory_order_acquire); }
     void copy_codec(char out[16]) const noexcept;
     void copy_error(char out[256]) const noexcept;
 
@@ -106,18 +114,24 @@ public:
     /* RT-thread accessors (call only while try_begin_rt_read() succeeded, or for RT-owned DSP) */
     PcmRingBuffer& ring() noexcept { return ring_; }
     const PcmRingBuffer& ring() const noexcept { return ring_; }
-    RateProcessor& rate_processor() noexcept { return rate_processor_; }
-    DjDspProcessor& dj_dsp() noexcept { return dj_dsp_; }
+    RateProcessor* rate_processor_ptr() noexcept { return rate_processor_.get(); }
     const yw_deck_dsp_frame_t& read_dsp_frame_rt() noexcept { return dsp_frame_tb_.read(); }
+    uint64_t open_generation() const noexcept { return open_generation_.load(std::memory_order_acquire); }
 
-    /* RT-owned envelopes (touched only by RT thread, reset under Dekker fence) */
+    /* RT-owned envelopes (touched only by RT thread, reset via atomic pending request or after join) */
     LinearRamp& fade_ramp() noexcept { return fade_ramp_; }
     CosineFadeOut& retire_fade() noexcept { return retire_fade_; }
 
-    /* Wake decode worker when RT thread consumes ring buffer space */
-    void notify_space_available() noexcept {
-        /* Note: decode worker uses timed wait + atomic check so RT never touches a mutex! */
-        space_signal_.fetch_add(1, std::memory_order_release);
+    /* Thread-safe fade-in request consumed on RT thread before reading fade_ramp() */
+    void trigger_fade_in(int32_t fade_in_samples) noexcept {
+        pending_fade_in_samples_.store(std::max(1, fade_in_samples), std::memory_order_release);
+    }
+    void apply_pending_fade_in_rt() noexcept {
+        const int32_t s = pending_fade_in_samples_.exchange(0, std::memory_order_acq_rel);
+        if (s > 0) {
+            fade_ramp_.reset(0.0f);
+            fade_ramp_.set_target(1.0f, s);
+        }
     }
 
     static std::string normalize_codec_name(int codec_id);
@@ -136,14 +150,13 @@ private:
     }
 
     void decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, int32_t initial_sr);
-    void flush_ring_and_reset_rt(double new_pos_frames);
+    void flush_ring_and_reset_rt(double new_pos_frames, bool release_buffers = false);
     void set_error(const std::string& msg);
     void set_codec(const std::string& codec);
 
-    /* Pre-allocated RT buffers & DSP */
+    /* Lazily allocated RT buffers & envelopes (allocated on open_async, released on close_and_join) */
     PcmRingBuffer ring_;
-    RateProcessor rate_processor_;
-    DjDspProcessor dj_dsp_;
+    std::unique_ptr<RateProcessor> rate_processor_;
     TripleBuffer<yw_deck_dsp_frame_t> dsp_frame_tb_;
     LinearRamp fade_ramp_{1.0f};
     CosineFadeOut retire_fade_{};
@@ -161,12 +174,15 @@ private:
     std::atomic<int32_t> target_sample_rate_{48000};
     std::atomic<int32_t> active_sample_rate_{48000};
     std::atomic<float> normalization_db_{0.0f};
+    std::atomic<float> normalization_linear_{1.0f};
     std::atomic<uint64_t> played_source_frames_bits_{0};
-    std::atomic<uint64_t> space_signal_{0};
+    std::atomic<uint64_t> open_generation_{0};
+    std::atomic<int32_t> pending_fade_in_samples_{0};
 
     /* Pending seek */
     std::atomic<bool> seek_pending_{false};
     std::atomic<float> seek_target_sec_{0.0f};
+    std::atomic<bool> rebuffer_on_seek_{false};
 
     /* Stream cancellation handle */
     mutable std::mutex stream_mutex_;

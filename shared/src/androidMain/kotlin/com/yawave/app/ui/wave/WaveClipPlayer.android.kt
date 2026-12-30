@@ -1,8 +1,11 @@
 package com.yawave.app.ui.wave
 
 import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
+import android.os.Build
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -12,7 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 
 @Composable
 actual fun rememberWaveClipFrame(
@@ -192,10 +197,15 @@ actual fun WaveClipVideoSurface(
     playing: Boolean,
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
+    blurProgress: Float,
+    blurTopEndFraction: Float,
+    blurBottomStartFraction: Float,
+    alpha: Float,
 ): Boolean {
     if (videoUrl.isNullOrBlank()) {
         return false
     }
+    val density = LocalDensity.current.density
     val latestOnReady by rememberUpdatedState(onReadyChanged)
     val controller = remember {
         AndroidClipVideoController(onReadyChanged = { ready -> latestOnReady(ready) })
@@ -207,17 +217,133 @@ actual fun WaveClipVideoSurface(
         }
     }
 
+    val clampedBlur by rememberUpdatedState(blurProgress.coerceIn(0f, 1f))
+    val currentTopEnd by rememberUpdatedState(blurTopEndFraction.coerceIn(0f, 1f))
+    val currentBotStart by rememberUpdatedState(blurBottomStartFraction.coerceIn(0f, 1f))
+    val currentAlpha by rememberUpdatedState(alpha.coerceIn(0f, 1f))
+    val lastBlurState = remember { intArrayOf(-1, -1, -1, -1) }
+    fun applyAlpha(view: TextureView) {
+        // Keep TextureView always VISIBLE so onSurfaceTextureAvailable fires even when alpha starts at 0f.
+        val clamped = currentAlpha
+        if (view.alpha != clamped) {
+            view.alpha = clamped
+        }
+        if (view.visibility != android.view.View.VISIBLE) {
+            view.visibility = android.view.View.VISIBLE
+        }
+    }
+    fun applyBlur(view: TextureView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blur = clampedBlur
+            val topEnd = currentTopEnd
+            val botStart = currentBotStart
+            val height = view.height
+            val blurQ = (blur * 100f).roundToInt()
+            val topQ = (topEnd * 100f).roundToInt()
+            val botQ = (botStart * 100f).roundToInt()
+            if (
+                lastBlurState[0] == blurQ &&
+                lastBlurState[1] == topQ &&
+                lastBlurState[2] == botQ &&
+                lastBlurState[3] == height
+            ) {
+                return
+            }
+            lastBlurState[0] = blurQ
+            lastBlurState[1] = topQ
+            lastBlurState[2] = botQ
+            lastBlurState[3] = height
+            when {
+                blur > 0.005f -> {
+                    val radiusPx = (blur * 28f * density).coerceAtLeast(1f)
+                    view.setRenderEffect(
+                        RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP),
+                    )
+                }
+
+                (topEnd > 0.005f || botStart < 0.995f) && height > 0 -> {
+                    val radiusPx = (24f * density).coerceAtLeast(1f)
+                    val blurEffect = RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+                    val hasTop = topEnd > 0.005f
+                    val hasBot = botStart < 0.995f
+                    val topClear = if (hasTop) topEnd.coerceIn(0.02f, 0.45f) else 0f
+                    val topPeak = if (hasTop) (topClear * 0.45f).coerceIn(0f, topClear - 0.01f) else 0f
+                    val bStart = if (hasBot) botStart.coerceIn(topClear + 0.05f, 0.98f) else 1f
+                    val bFull = if (hasBot) (bStart + (1f - bStart) * 0.35f).coerceIn(bStart + 0.01f, 1f) else 1f
+                    val (gradColors, gradStops) = when {
+                        hasTop && hasBot -> intArrayOf(
+                            0xFFFFFFFF.toInt(),
+                            0xFFFFFFFF.toInt(),
+                            0x00000000,
+                            0x00000000,
+                            0xFFFFFFFF.toInt(),
+                            0xFFFFFFFF.toInt(),
+                        ) to floatArrayOf(0f, topPeak, topClear, bStart, bFull, 1f)
+
+                        hasTop -> intArrayOf(
+                            0xFFFFFFFF.toInt(),
+                            0xFFFFFFFF.toInt(),
+                            0x00000000,
+                            0x00000000,
+                        ) to floatArrayOf(0f, topPeak, topClear, 1f)
+
+                        else -> intArrayOf(
+                            0x00000000,
+                            0x00000000,
+                            0xFFFFFFFF.toInt(),
+                            0xFFFFFFFF.toInt(),
+                        ) to floatArrayOf(0f, bStart, bFull, 1f)
+                    }
+                    val maskShader = android.graphics.LinearGradient(
+                        0f,
+                        0f,
+                        0f,
+                        height.toFloat(),
+                        gradColors,
+                        gradStops,
+                        Shader.TileMode.CLAMP,
+                    )
+                    val maskedBlur = RenderEffect.createBlendModeEffect(
+                        RenderEffect.createShaderEffect(maskShader),
+                        blurEffect,
+                        android.graphics.BlendMode.SRC_IN,
+                    )
+                    val combined = RenderEffect.createBlendModeEffect(
+                        RenderEffect.createOffsetEffect(0f, 0f),
+                        maskedBlur,
+                        android.graphics.BlendMode.SRC_OVER,
+                    )
+                    view.setRenderEffect(combined)
+                }
+
+                else -> {
+                    view.setRenderEffect(null)
+                }
+            }
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
+            lastBlurState.fill(-1)
             TextureView(ctx).apply {
                 isOpaque = false
                 controller.attach(this)
                 controller.update(videoUrl, playing)
+                addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                    if ((bottom - top) != (oldBottom - oldTop) && v is TextureView) {
+                        applyBlur(v)
+                    }
+                }
+                applyBlur(this)
+                applyAlpha(this)
             }
         },
-        update = {
+        update = { view ->
             controller.update(videoUrl, playing)
+            applyBlur(view)
+            applyAlpha(view)
         },
     )
     return true

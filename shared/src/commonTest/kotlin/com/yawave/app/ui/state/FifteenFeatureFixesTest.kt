@@ -7,6 +7,7 @@ import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.components.resolveCoverDecodePx
 import com.yawave.app.ui.components.resolveEffectiveCoverPx
 import com.yawave.app.ui.screens.computeWaveDesktopLayout
 import com.yawave.app.ui.screens.newReleaseCardWidth
@@ -148,6 +149,34 @@ class FifteenFeatureFixesTest {
         assertEquals(200, resolveEffectiveCoverPx(size = 48.dp, density = 3f, requestPx = 200))
         assertEquals(480, resolveEffectiveCoverPx(size = 160.dp, density = 3f, requestPx = 200))
         assertEquals(1000, resolveEffectiveCoverPx(size = 400.dp, density = 3f, requestPx = 600))
+    }
+
+    @Test
+    fun coverDecodePxPreservesSharpResolutionAcrossSizesAndDensities() {
+        // Tiny covers clamp at 48px floor
+        assertEquals(48, resolveCoverDecodePx(size = 24.dp, density = 1f, requestPx = 100))
+
+        // Small track rows (40.dp, requestPx = 100) pre-downscale cleanly with density-aware oversampling
+        assertEquals(80, resolveCoverDecodePx(size = 40.dp, density = 1f, requestPx = 100))
+        assertEquals(90, resolveCoverDecodePx(size = 40.dp, density = 1.5f, requestPx = 100))
+        assertEquals(80, resolveCoverDecodePx(size = 40.dp, density = 2f, requestPx = 100))
+        assertEquals(120, resolveCoverDecodePx(size = 40.dp, density = 3f, requestPx = 100))
+
+        // Artist rows (62.dp, requestPx = 200)
+        assertEquals(124, resolveCoverDecodePx(size = 62.dp, density = 1f, requestPx = 200))
+        assertEquals(124, resolveCoverDecodePx(size = 62.dp, density = 2f, requestPx = 200))
+        assertEquals(186, resolveCoverDecodePx(size = 62.dp, density = 3f, requestPx = 200))
+
+        // Album cards (186.dp, requestPx = 300) respect effective cap and HiDPI scaling
+        assertEquals(300, resolveCoverDecodePx(size = 186.dp, density = 1f, requestPx = 300))
+        assertEquals(372, resolveCoverDecodePx(size = 186.dp, density = 2f, requestPx = 300))
+        assertEquals(558, resolveCoverDecodePx(size = 186.dp, density = 3f, requestPx = 300))
+
+        // Caps at 1000px for large HiDPI covers
+        assertEquals(1000, resolveCoverDecodePx(size = 400.dp, density = 3f, requestPx = 600))
+
+        // Unsized covers fall back to resolveEffectiveCoverPx
+        assertEquals(300, resolveCoverDecodePx(size = null, density = 1f, requestPx = 200))
     }
 
     @Test
@@ -311,6 +340,131 @@ class FifteenFeatureFixesTest {
         val noAlbumTrack = Track(id = "t2", albumId = null, title = "Single No Album")
         store.onTrackTitleClick(noAlbumTrack)
         assertEquals("t2", store.state.value.trackInfoPanel?.track?.id)
+        api.close()
+    }
+
+    @Test
+    fun startupRestoresAndExpandsFullPlaylistQueueEvenWhenPlaying() = runTest {
+        val fullTracks = (1..10).map { i ->
+            Track(id = "p$i", albumId = "a1", title = "Song $i", artists = "Artist", durationMs = 180_000L)
+        }
+        val persistedPartial = fullTracks.subList(1, 4) // Only 3 tracks saved around current track p3
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                lastTrack = PersistedTrack.fromTrack(fullTracks[2]),
+                lastQueue = persistedPartial.map(PersistedTrack::fromTrack),
+                lastQueueIndex = 1, // p3 inside partial window
+                lastPositionSec = 25f,
+                lastSourceTitle = "My Big Playlist",
+                lastSourceHeader = "Плейлист",
+                lastSourceTarget = "playlist:42:7",
+                lastIsWaveQueue = false,
+            ),
+        )
+        val tracksJson = fullTracks.joinToString(",") { t ->
+            """{"track":{"id":"${t.id}","title":"${t.title}","durationMs":${t.durationMs},"albums":[{"id":1,"title":"Alb"}]}}"""
+        }
+        val api = mockApi { path ->
+            when {
+                path.contains("/users/42/playlists/7") -> HttpStatusCode.OK to """
+                    {"result":{"uid":42,"kind":7,"title":"My Big Playlist","tracks":[$tracksJson]}}
+                """.trimIndent()
+                else -> HttpStatusCode.OK to """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(3, store.state.value.player.queue.size)
+        assertEquals("p3", store.state.value.player.currentTrack?.id)
+
+        // Even if the user immediately hits Play before bootstrap expansion finishes,
+        // the full 10-track playlist must still load and keep p3 as the active track.
+        store.togglePlayPause()
+        store.bootstrap()
+        val expanded = store.state.first { it.player.queue.size == 10 }
+        assertEquals(10, expanded.player.queue.size)
+        assertEquals(2, expanded.player.index)
+        assertEquals("p3", expanded.player.currentTrack?.id)
+        api.close()
+    }
+
+    @Test
+    fun playerBlurredBgAndV2StageStyleStayIndependent() = runTest {
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                devNewFullscreenPlayer = true,
+                playerBlurredBg = false,
+                fullscreenV2StageStyle = com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass.storageKey,
+            ),
+        )
+        val api = mockApi { HttpStatusCode.OK to """{"result":{}}""" }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+
+        // Initial values load independently from persisted settings
+        assertFalse(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+        assertEquals(125, store.state.value.fullscreenV2Settings.playerScalePercent)
+        assertTrue(store.state.value.fullscreenV2Settings.hideControlsBackdrop)
+        assertFalse(store.state.value.fullscreenV2Settings.controlsProgressiveBlur)
+
+        // Changing playerBlurredBg does not alter V2 stageStyle
+        store.setPlayerBlurredBg(true)
+        assertTrue(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.FluidGlass,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+
+        // Switching V2 stageStyle to Cinematic does not alter playerBlurredBg
+        store.setFullscreenV2StageStyle(com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic)
+        assertTrue(store.state.value.playerBlurredBg)
+        assertEquals(
+            com.yawave.app.ui.shell.v2.FullscreenV2StageStyle.Cinematic,
+            store.state.value.fullscreenV2Settings.stageStyle,
+        )
+        api.close()
+    }
+
+    @Test
+    fun spinCoverTransitionStyleRequiresDevFullscreenCoverSpinFlag() = runTest {
+        val storage = InMemorySettingsStorage(
+            PersistedSettings(
+                devFullscreenCoverSpin = false,
+                coverTransitionStyle = com.yawave.app.ui.shell.CoverTransitionStyle.Spin.storageKey,
+            ),
+        )
+        val api = mockApi { HttpStatusCode.OK to """{"result":{}}""" }
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+
+        // Initial load coerces Spin -> DepthDissolve when dev flag is off
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Attempting to select Spin while flag is off stays DepthDissolve
+        store.setCoverTransitionStyle(com.yawave.app.ui.shell.CoverTransitionStyle.Spin)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Enabling dev flag allows Spin
+        store.setDevFullscreenCoverSpin(true)
+        store.setCoverTransitionStyle(com.yawave.app.ui.shell.CoverTransitionStyle.Spin)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.Spin,
+            store.state.value.coverTransitionStyle,
+        )
+
+        // Disabling dev flag resets Spin back to DepthDissolve
+        store.setDevFullscreenCoverSpin(false)
+        assertEquals(
+            com.yawave.app.ui.shell.CoverTransitionStyle.DepthDissolve,
+            store.state.value.coverTransitionStyle,
+        )
         api.close()
     }
 }

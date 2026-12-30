@@ -1,5 +1,7 @@
 package com.yawave.app.audio
 
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
@@ -108,10 +110,32 @@ class NativeAudioPlayer(
 
     private val pollStarted = AtomicBoolean(false)
 
+    private val stateLock = SyncReLock()
+    private val pollLock = SyncReLock()
+
     private val bassMeter = BassMeter()
 
     private var idleSinceMs: Long = -1L
     private var outputSleeping: Boolean = false
+    private var outputGeneration: Long = 0L
+
+    private data class LifecycleNotification(
+        val isPlaying: Boolean,
+        val isAudible: Boolean,
+        val status: PlaybackStatus,
+    )
+
+    private data class PollHeader(
+        val expectedGen: Long,
+        val expectedOutputGen: Long,
+        val session: CrossfadeSession?,
+        val tapEnabled: Boolean,
+    )
+
+    private data class PollTickResult(
+        val shouldSleep: Boolean,
+        val notification: LifecycleNotification? = null,
+    )
 
     @Volatile
     private var lastNotifiedPlaying: Boolean = false
@@ -125,6 +149,10 @@ class NativeAudioPlayer(
     private class CrossfadeSession(
         val genId: Long,
         val outgoingGenId: Long,
+        val incomingUrl: String,
+        val incomingUserAgent: String,
+        val incomingExpectFlac: Boolean,
+        val incomingNormalizationGainDb: Float,
         val durationMs: Long,
         val cueInSec: Float,
         val djMode: Boolean,
@@ -182,67 +210,65 @@ class NativeAudioPlayer(
         if (released) return
         val safeNormDb = normalizationGainDb.finiteOr(0f)
         val safeStartPos = startPositionSec.finiteOr(0f).coerceAtLeast(0f)
-        lastUserAgent = userAgent
 
-        clearCrossfadeState(resetDsp = true)
-        deferredPreload = null
-        DjTelemetryBus.resetTrack()
-        bassMeter.reset()
-
-        val newGenId = allocateNextGenId()
         val effectiveAutoPlay = if (autoPlay) {
-            val allowed = lifecycleHook.onWillStartPlayback()
-            if (!allowed) {
-                pendingStartOnResume = true
-                false
-            } else {
-                pendingStartOnResume = false
-                true
-            }
+            lifecycleHook.onWillStartPlayback()
         } else {
-            pendingStartOnResume = false
             false
         }
 
-        userPaused = !effectiveAutoPlay
-        idleSinceMs = -1L
-        outputSleeping = false
-
-        if (effectiveAutoPlay) {
-            backend.ensureOutputStarted()
-        }
-
-        backend.load(
-            url = url,
-            userAgent = userAgent,
-            autoPlay = effectiveAutoPlay,
-            expectFlac = expectFlac,
-            normalizationGainDb = safeNormDb,
-            startPositionSec = safeStartPos,
-            genId = newGenId,
-            retireFadeOutMs = MANUAL_SWITCH_RETIRE_FADE_MS,
-        )
-
         val initialStatus = if (effectiveAutoPlay) PlaybackStatus.Loading else PlaybackStatus.Paused
-        lastPositionMs = (safeStartPos * 1000f).toLong()
-        lastDurationMs = 0L
-        _state.value = AudioPlaybackState(
-            status = initialStatus,
-            positionSec = safeStartPos,
-            durationSec = 0f,
-            audioCodec = "",
-            error = null,
-            buffering = effectiveAutoPlay,
-            playbackInstanceId = newGenId,
-            bufferedPositionSec = safeStartPos,
-            playbackRate = basePlaybackRate,
-        )
-        notifyLifecycleIfChanged(
-            isPlaying = false,
-            isAudible = false,
-            status = initialStatus,
-        )
-        syncBassTapEnabled()
+        val notif = stateLock.withLock {
+            if (released) return
+            lastUserAgent = userAgent
+            clearCrossfadeStateLocked(resetDsp = true)
+            deferredPreload = null
+            DjTelemetryBus.resetTrack()
+            bassMeter.reset()
+
+            val newGenId = allocateNextGenId()
+            pendingStartOnResume = autoPlay && !effectiveAutoPlay
+            userPaused = !effectiveAutoPlay
+            idleSinceMs = -1L
+            outputSleeping = false
+            outputGeneration++
+
+            if (effectiveAutoPlay) {
+                backend.ensureOutputStarted()
+            }
+
+            backend.load(
+                url = url,
+                userAgent = userAgent,
+                autoPlay = effectiveAutoPlay,
+                expectFlac = expectFlac,
+                normalizationGainDb = safeNormDb,
+                startPositionSec = safeStartPos,
+                genId = newGenId,
+                retireFadeOutMs = MANUAL_SWITCH_RETIRE_FADE_MS,
+            )
+
+            lastPositionMs = (safeStartPos * 1000f).toLong()
+            lastDurationMs = 0L
+            _state.value = AudioPlaybackState(
+                status = initialStatus,
+                positionSec = safeStartPos,
+                durationSec = 0f,
+                audioCodec = "",
+                error = null,
+                buffering = effectiveAutoPlay,
+                playbackInstanceId = newGenId,
+                bufferedPositionSec = safeStartPos,
+                playbackRate = basePlaybackRate,
+            )
+            syncBassTapEnabledLocked()
+            recordLifecycleIfChangedLocked(
+                isPlaying = false,
+                isAudible = false,
+                status = initialStatus,
+            )
+        }
+        dispatchLifecycleNotification(notif)
         wakePollLoop()
     }
 
@@ -378,8 +404,11 @@ class NativeAudioPlayer(
         }
 
         if (!lifecycleHook.onWillStartPlayback()) {
-            pendingStartOnResume = true
-            userPaused = true
+            stateLock.withLock {
+                if (released) return
+                pendingStartOnResume = true
+                userPaused = true
+            }
             load(
                 url = url,
                 userAgent = userAgent,
@@ -391,208 +420,289 @@ class NativeAudioPlayer(
             return
         }
 
-        if (crossfadeSession != null) {
-            clearCrossfadeState(resetDsp = true)
-        }
+        val notif = stateLock.withLock {
+            if (released) return
+            if (crossfadeSession != null) {
+                clearCrossfadeStateLocked(resetDsp = true)
+            }
 
-        DjTelemetryBus.snapshotOutgoingTelemetry()
-        val sanitizedDj = djSettings.sanitized()
-        val resolvedOutBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f }
-            ?: DjTelemetryBus.lastOutgoingBpm
-        val resolvedInBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
-        val quantizedSwap = if (djMode) {
-            DjMixEvaluator.resolveQuantizedSwapPoint(
-                settings = sanitizedDj,
-                beatPhase01 = DjTelemetryBus.beatPhase01,
-                beatConfidence = DjTelemetryBus.bpmConfidence,
+            DjTelemetryBus.snapshotOutgoingTelemetry()
+            val sanitizedDj = djSettings.sanitized()
+            val resolvedOutBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f }
+                ?: DjTelemetryBus.lastOutgoingBpm
+            val resolvedInBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
+            val quantizedSwap = if (djMode) {
+                DjMixEvaluator.resolveQuantizedSwapPoint(
+                    settings = sanitizedDj,
+                    beatPhase01 = DjTelemetryBus.beatPhase01,
+                    beatConfidence = DjTelemetryBus.bpmConfidence,
+                )
+            } else {
+                null
+            }
+            val effectiveGainTrim = if (normalizeVolumeEnabled) {
+                1.0f
+            } else {
+                incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f) ?: 1.0f
+            }
+
+            val outgoingGenId = currentGenId.load()
+            val nowMs = clockMs()
+
+            deferredPreload = null
+            pendingStartOnResume = false
+            userPaused = false
+            idleSinceMs = -1L
+            outputSleeping = false
+            outputGeneration++
+
+            // IMPORTANT: Prepare incoming track in the backend's preload slot BEFORE publishing
+            // crossfadeSession / currentGenId so the background poll loop can never observe a stale
+            // preloadReady=true from an earlier preloadNext() call and commit the wrong track!
+            backend.ensureOutputStarted()
+            backend.prepareCrossfade(
+                url = url,
+                userAgent = userAgent,
+                expectFlac = expectFlac,
+                normalizationGainDb = safeNormDb,
+                startPositionSec = safeCueInSec,
             )
-        } else {
-            null
+
+            val newGenId = allocateNextGenId()
+            val session = CrossfadeSession(
+                genId = newGenId,
+                outgoingGenId = outgoingGenId,
+                incomingUrl = url,
+                incomingUserAgent = userAgent,
+                incomingExpectFlac = expectFlac,
+                incomingNormalizationGainDb = safeNormDb,
+                durationMs = (safeDurationSec * 1000f).toLong().coerceAtLeast(100L),
+                cueInSec = safeCueInSec,
+                djMode = djMode,
+                djSettings = sanitizedDj,
+                outgoingBpm = resolvedOutBpm,
+                incomingBpm = resolvedInBpm,
+                quantizedSwapPoint = quantizedSwap,
+                incomingGainTrim = effectiveGainTrim,
+                committed = false,
+                fadeElapsedMs = 0L,
+                lastTickMs = nowMs,
+            )
+            crossfadeSession = session
+            syncBassTapEnabledLocked()
+
+            DjTelemetryBus.onTransitionState(
+                active = true,
+                progress = 0f,
+                style = if (djMode) sanitizedDj.transitionStyle else null,
+            )
+
+            // Publish synchronously before returning so AppStore/Now Playing immediately see
+            // the incoming generation, cueInSec position, and buffering=true.
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Playing,
+                positionSec = safeCueInSec,
+                durationSec = 0f,
+                audioCodec = "",
+                error = null,
+                buffering = true,
+                playbackInstanceId = newGenId,
+                bufferedPositionSec = safeCueInSec,
+                playbackRate = 1f,
+            )
+            recordLifecycleIfChangedLocked(
+                isPlaying = true,
+                isAudible = true,
+                status = PlaybackStatus.Playing,
+            )
         }
-        val effectiveGainTrim = if (normalizeVolumeEnabled) {
-            1.0f
-        } else {
-            incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f) ?: 1.0f
-        }
-
-        val outgoingGenId = currentGenId.load()
-        val nowMs = clockMs()
-
-        deferredPreload = null
-        pendingStartOnResume = false
-        userPaused = false
-        idleSinceMs = -1L
-        outputSleeping = false
-
-        // IMPORTANT: Prepare incoming track in the backend's preload slot BEFORE publishing
-        // crossfadeSession / currentGenId so the background poll loop can never observe a stale
-        // preloadReady=true from an earlier preloadNext() call and commit the wrong track!
-        backend.ensureOutputStarted()
-        backend.prepareCrossfade(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationGainDb = safeNormDb,
-            startPositionSec = safeCueInSec,
-        )
-
-        val newGenId = allocateNextGenId()
-        val session = CrossfadeSession(
-            genId = newGenId,
-            outgoingGenId = outgoingGenId,
-            durationMs = (safeDurationSec * 1000f).toLong().coerceAtLeast(100L),
-            cueInSec = safeCueInSec,
-            djMode = djMode,
-            djSettings = sanitizedDj,
-            outgoingBpm = resolvedOutBpm,
-            incomingBpm = resolvedInBpm,
-            quantizedSwapPoint = quantizedSwap,
-            incomingGainTrim = effectiveGainTrim,
-            committed = false,
-            fadeElapsedMs = 0L,
-            lastTickMs = nowMs,
-        )
-        crossfadeSession = session
-        syncBassTapEnabled()
-
-        DjTelemetryBus.onTransitionState(
-            active = true,
-            progress = 0f,
-            style = if (djMode) sanitizedDj.transitionStyle else null,
-        )
-
-        // Publish synchronously before returning so AppStore/Now Playing immediately see
-        // the incoming generation, cueInSec position, and buffering=true.
-        _state.value = AudioPlaybackState(
-            status = PlaybackStatus.Playing,
-            positionSec = safeCueInSec,
-            durationSec = 0f,
-            audioCodec = "",
-            error = null,
-            buffering = true,
-            playbackInstanceId = newGenId,
-            bufferedPositionSec = safeCueInSec,
-            playbackRate = 1f,
-        )
-        notifyLifecycleIfChanged(
-            isPlaying = true,
-            isAudible = true,
-            status = PlaybackStatus.Playing,
-        )
+        dispatchLifecycleNotification(notif)
         wakePollLoop()
     }
 
     override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
-        djSettings = settings.sanitized()
-        djEnabled = enabled
-        if (!released) {
-            syncBassTapEnabled()
+        stateLock.withLock {
+            djSettings = settings.sanitized()
+            djEnabled = enabled
+            if (!released) {
+                syncBassTapEnabledLocked()
+            }
         }
     }
 
     override fun play() {
         if (released) return
         if (!lifecycleHook.onWillStartPlayback()) {
-            pendingStartOnResume = true
-            userPaused = true
             val nextStatus = PlaybackStatus.Paused
-            _state.value = _state.value.copy(
-                status = nextStatus,
-                buffering = false,
-            )
-            notifyLifecycleIfChanged(
-                isPlaying = false,
-                isAudible = false,
-                status = nextStatus,
-            )
+            val notif = stateLock.withLock {
+                if (released) return
+                pendingStartOnResume = true
+                userPaused = true
+                _state.value = _state.value.copy(
+                    status = nextStatus,
+                    buffering = false,
+                )
+                recordLifecycleIfChangedLocked(
+                    isPlaying = false,
+                    isAudible = false,
+                    status = nextStatus,
+                )
+            }
+            dispatchLifecycleNotification(notif)
             return
         }
 
-        pendingStartOnResume = false
-        userPaused = false
-        idleSinceMs = -1L
-        outputSleeping = false
-        crossfadeSession?.let { it.lastTickMs = clockMs() }
+        val notif = stateLock.withLock {
+            if (released) return
+            pendingStartOnResume = false
+            userPaused = false
+            idleSinceMs = -1L
+            outputSleeping = false
+            outputGeneration++
+            crossfadeSession?.let { it.lastTickMs = clockMs() }
 
-        backend.ensureOutputStarted()
-        backend.play()
+            backend.ensureOutputStarted()
+            backend.play()
 
-        val cur = _state.value
-        val nextStatus = when (cur.status) {
-            PlaybackStatus.Paused, PlaybackStatus.Ended -> PlaybackStatus.Playing
-            else -> cur.status
+            val cur = _state.value
+            val nextStatus = when (cur.status) {
+                PlaybackStatus.Paused, PlaybackStatus.Ended -> PlaybackStatus.Playing
+                else -> cur.status
+            }
+            val nextBuffering = if (cur.status == PlaybackStatus.Ended) false else cur.buffering
+            if (nextStatus != cur.status || nextBuffering != cur.buffering) {
+                _state.value = cur.copy(status = nextStatus, buffering = nextBuffering)
+            }
+            recordLifecycleIfChangedLocked(
+                isPlaying = nextStatus == PlaybackStatus.Playing,
+                isAudible = nextStatus == PlaybackStatus.Playing,
+                status = nextStatus,
+            )
         }
-        val nextBuffering = if (cur.status == PlaybackStatus.Ended) false else cur.buffering
-        if (nextStatus != cur.status || nextBuffering != cur.buffering) {
-            _state.value = cur.copy(status = nextStatus, buffering = nextBuffering)
-        }
-        notifyLifecycleIfChanged(
-            isPlaying = nextStatus == PlaybackStatus.Playing,
-            isAudible = nextStatus == PlaybackStatus.Playing,
-            status = nextStatus,
-        )
+        dispatchLifecycleNotification(notif)
         wakePollLoop()
     }
 
     override fun pause() {
-        if (released) return
-        pendingStartOnResume = false
-        userPaused = true
-        crossfadeSession?.let { it.lastTickMs = clockMs() }
+        val notif = stateLock.withLock {
+            if (released) return
+            pendingStartOnResume = false
+            userPaused = true
 
-        backend.pause()
+            val session = crossfadeSession
+            if (session != null) {
+                if (session.committed) {
+                    clearCrossfadeStateLocked(resetDsp = true)
+                    backend.pause()
+                    syncBassTapEnabledLocked()
+                } else {
+                    // Paused while incoming track was still preloading for crossfade.
+                    // AppStore already switched currentTrack to the incoming track and currentGenId
+                    // is already session.genId, so cancel the pending transition and load the
+                    // incoming track paused at cueInSec with no crossfade.
+                    clearCrossfadeStateLocked(resetDsp = true)
+                    fallbackBackendGenId.store(0L)
+                    backend.load(
+                        url = session.incomingUrl,
+                        userAgent = session.incomingUserAgent,
+                        autoPlay = false,
+                        expectFlac = session.incomingExpectFlac,
+                        normalizationGainDb = session.incomingNormalizationGainDb,
+                        startPositionSec = session.cueInSec,
+                        genId = session.genId,
+                        retireFadeOutMs = 0f,
+                    )
+                    lastPositionMs = (session.cueInSec * 1000f).toLong()
+                    lastDurationMs = 0L
+                    _state.value = AudioPlaybackState(
+                        status = PlaybackStatus.Paused,
+                        positionSec = session.cueInSec,
+                        durationSec = 0f,
+                        audioCodec = "",
+                        error = null,
+                        buffering = false,
+                        playbackInstanceId = session.genId,
+                        bufferedPositionSec = session.cueInSec,
+                        playbackRate = basePlaybackRate,
+                    )
+                    flushDeferredPreloadLocked()
+                    syncBassTapEnabledLocked()
+                    return@withLock recordLifecycleIfChangedLocked(
+                        isPlaying = false,
+                        isAudible = false,
+                        status = PlaybackStatus.Paused,
+                    )
+                }
+            } else {
+                backend.pause()
+            }
 
-        val cur = _state.value
-        val nextStatus = if (cur.status == PlaybackStatus.Playing || cur.status == PlaybackStatus.Loading) {
-            PlaybackStatus.Paused
-        } else {
-            cur.status
+            val cur = _state.value
+            val nextStatus = if (cur.status == PlaybackStatus.Playing || cur.status == PlaybackStatus.Loading) {
+                PlaybackStatus.Paused
+            } else {
+                cur.status
+            }
+            if (nextStatus != cur.status || cur.buffering) {
+                _state.value = cur.copy(status = nextStatus, buffering = false)
+            }
+            recordLifecycleIfChangedLocked(
+                isPlaying = false,
+                isAudible = false,
+                status = nextStatus,
+            )
         }
-        if (nextStatus != cur.status || cur.buffering) {
-            _state.value = cur.copy(status = nextStatus, buffering = false)
-        }
-        notifyLifecycleIfChanged(
-            isPlaying = false,
-            isAudible = false,
-            status = nextStatus,
-        )
+        dispatchLifecycleNotification(notif)
         wakePollLoop()
     }
 
     override fun stop() {
-        if (released) return
-        pendingStartOnResume = false
-        wasPlayingBeforeSystemEvent = false
-        userPaused = true
-        deferredPreload = null
-        clearCrossfadeState(resetDsp = true)
-        DjTelemetryBus.resetTrack()
-        bassMeter.reset()
+        val notif = stateLock.withLock {
+            if (released) return
+            pendingStartOnResume = false
+            wasPlayingBeforeSystemEvent = false
+            userPaused = true
+            deferredPreload = null
+            idleSinceMs = -1L
+            outputSleeping = false
+            outputGeneration++
+            clearCrossfadeStateLocked(resetDsp = true)
+            DjTelemetryBus.resetTrack()
+            bassMeter.reset()
 
-        val newGenId = allocateNextGenId()
-        backend.stop()
-        lastPositionMs = 0L
-        lastDurationMs = 0L
+            val newGenId = allocateNextGenId()
+            backend.stop()
+            lastPositionMs = 0L
+            lastDurationMs = 0L
 
-        _state.value = AudioPlaybackState(
-            status = PlaybackStatus.Idle,
-            playbackInstanceId = newGenId,
-        )
-        notifyLifecycleIfChanged(
-            isPlaying = false,
-            isAudible = false,
-            status = PlaybackStatus.Idle,
-        )
-        syncBassTapEnabled()
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Idle,
+                playbackInstanceId = newGenId,
+            )
+            syncBassTapEnabledLocked()
+            recordLifecycleIfChangedLocked(
+                isPlaying = false,
+                isAudible = false,
+                status = PlaybackStatus.Idle,
+            )
+        }
+        dispatchLifecycleNotification(notif)
         wakePollLoop()
     }
 
     override fun seekTo(positionSec: Float) {
-        if (released) return
         val safePos = positionSec.finiteOr(0f).coerceAtLeast(0f)
-        backend.seekTo(safePos)
-        lastPositionMs = (safePos * 1000f).toLong()
-        _state.value = _state.value.copy(positionSec = safePos)
+        stateLock.withLock {
+            if (released) return
+            val session = crossfadeSession
+            if (session != null && session.committed) {
+                clearCrossfadeStateLocked(resetDsp = true)
+                syncBassTapEnabledLocked()
+            }
+            backend.seekTo(safePos)
+            lastPositionMs = (safePos * 1000f).toLong()
+            _state.value = _state.value.copy(positionSec = safePos)
+        }
         wakePollLoop()
     }
 
@@ -643,47 +753,53 @@ class NativeAudioPlayer(
         expectFlac: Boolean,
         normalizationGainDb: Float,
     ) {
-        if (released) return
-        lastUserAgent = userAgent.ifBlank { lastUserAgent }
         val safeNormDb = normalizationGainDb.finiteOr(0f)
-        // Do not overwrite the backend's preload slot while an uncommitted crossfade is actively
-        // loading in it — defer and flush as soon as the transition commits or cancels.
-        if (crossfadeSession?.committed == false) {
-            deferredPreload = PendingPreload(
+        stateLock.withLock {
+            if (released) return
+            lastUserAgent = userAgent.ifBlank { lastUserAgent }
+            // Do not overwrite the backend's preload slot while an uncommitted crossfade is actively
+            // loading in it — defer and flush as soon as the transition commits or cancels.
+            if (crossfadeSession?.committed == false) {
+                deferredPreload = PendingPreload(
+                    url = url,
+                    userAgent = userAgent,
+                    expectFlac = expectFlac,
+                    normalizationGainDb = safeNormDb,
+                    startPositionSec = 0f,
+                )
+                return
+            }
+            deferredPreload = null
+            backend.preloadNext(
                 url = url,
                 userAgent = userAgent,
                 expectFlac = expectFlac,
                 normalizationGainDb = safeNormDb,
                 startPositionSec = 0f,
             )
-            return
         }
-        deferredPreload = null
-        backend.preloadNext(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationGainDb = safeNormDb,
-            startPositionSec = 0f,
-        )
     }
 
     override fun clearPreload() {
-        if (released) return
-        deferredPreload = null
-        if (crossfadeSession?.committed == false) {
-            return
+        stateLock.withLock {
+            if (released) return
+            deferredPreload = null
+            if (crossfadeSession?.committed == false) {
+                return
+            }
+            backend.clearPreload()
         }
-        backend.clearPreload()
     }
 
     override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
         val safeRate = rate.finiteOr(1f).coerceIn(0.5f, 2.0f)
-        basePlaybackRate = safeRate
-        basePreservePitch = preservePitch
-        if (!released) {
-            backend.setPlaybackRate(safeRate, preservePitch)
-            _state.value = _state.value.copy(playbackRate = safeRate)
+        stateLock.withLock {
+            basePlaybackRate = safeRate
+            basePreservePitch = preservePitch
+            if (!released) {
+                backend.setPlaybackRate(safeRate, preservePitch)
+                _state.value = _state.value.copy(playbackRate = safeRate)
+            }
         }
     }
 
@@ -709,16 +825,25 @@ class NativeAudioPlayer(
 
     /** Platform helper for OS interruptions (becoming noisy, audio session interruption, focus loss). */
     fun pauseForSystemEvent() {
-        if (released) return
-        wasPlayingBeforeSystemEvent = isPlayingOrLoading()
+        stateLock.withLock {
+            if (released) return
+            wasPlayingBeforeSystemEvent = isPlayingOrLoading()
+        }
         pause()
     }
 
     /** Platform helper for resuming after OS interruptions or delayed audio focus grant. */
     fun resumeFromSystemEvent() {
-        if (released) return
-        if (wasPlayingBeforeSystemEvent || pendingStartOnResume) {
-            wasPlayingBeforeSystemEvent = false
+        val shouldPlay = stateLock.withLock {
+            if (released) return@withLock false
+            if (wasPlayingBeforeSystemEvent || pendingStartOnResume) {
+                wasPlayingBeforeSystemEvent = false
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldPlay) {
             play()
         }
     }
@@ -730,18 +855,30 @@ class NativeAudioPlayer(
     }
 
     override fun release() {
-        if (released) return
-        released = true
-        deferredPreload = null
-        lastPositionMs = 0L
-        lastDurationMs = 0L
-        clearCrossfadeState(resetDsp = false)
-        DjTelemetryBus.resetTrack()
-        BassMeterBus.reset()
-        bassMeter.reset()
+        val shouldRelease = stateLock.withLock {
+            if (released) return@withLock false
+            released = true
+            deferredPreload = null
+            lastPositionMs = 0L
+            lastDurationMs = 0L
+            crossfadeSession = null
+            lastBassTapEnabled = false
+            outputGeneration++
+            true
+        }
+        if (!shouldRelease) return
+
         scope.cancel()
         wakeSignal.close()
-        backend.release()
+
+        // Fence against any active pollOnce() tick so late ticks can never call backend.*
+        // after backend.release() or re-dirty DjTelemetryBus / BassMeterBus.
+        pollLock.withLock {
+            DjTelemetryBus.resetTrack()
+            BassMeterBus.reset()
+            bassMeter.reset()
+            backend.release()
+        }
         lifecycleHook.onReleased()
     }
 
@@ -769,8 +906,11 @@ class NativeAudioPlayer(
             if (shouldSleep) {
                 val received = wakeSignal.receiveCatching()
                 if (received.isClosed) break
-                idleSinceMs = -1L
-                outputSleeping = false
+                stateLock.withLock {
+                    idleSinceMs = -1L
+                    outputSleeping = false
+                    outputGeneration++
+                }
             } else {
                 val intervalMs = when {
                     crossfadeSession != null -> CROSSFADE_POLL_INTERVAL_MS
@@ -790,68 +930,118 @@ class NativeAudioPlayer(
      * to enter battery sleep and suspend the poll loop until woken.
      */
     private fun pollOnce(): Boolean {
-        if (released) return true
-        val expectedGen = currentGenId.load()
-        val nowMs = clockMs()
-        val session = crossfadeSession
-
-        syncBassTapEnabled()
-        drainBassTelemetry()
-
-        val snap = backend.getSnapshot()
-        if (released || currentGenId.load() != expectedGen) {
-            return false
-        }
-
-        if (session != null && session.genId == expectedGen) {
-            handleCrossfadeTick(session, snap, nowMs)
-            return false
-        }
-
-        // Ignore snapshots belonging to an older generation while a new load is starting.
-        // Also accept snapshots from a still-playing outgoing deck after a failed crossfade preload
-        // while keeping published playbackInstanceId pinned to expectedGen (session.genId).
-        val fallbackGen = fallbackBackendGenId.load()
-        if (snap.activeGenId == expectedGen ||
-            (fallbackGen > 0L && snap.activeGenId == fallbackGen) ||
-            expectedGen == 0L
-        ) {
-            lastPositionMs = snap.positionMs.coerceAtLeast(0L)
-            lastDurationMs = snap.durationMs.coerceAtLeast(0L)
-            val nextState = snapshotToPlaybackState(snap, playbackInstanceId = expectedGen)
-            if (_state.value != nextState) {
-                _state.value = nextState
+        var notifyPayload: LifecycleNotification? = null
+        val shouldSleep = pollLock.withLock poll@{
+            val header = stateLock.withLock {
+                if (released) return@poll true
+                syncBassTapEnabledLocked()
+                PollHeader(
+                    expectedGen = currentGenId.load(),
+                    expectedOutputGen = outputGeneration,
+                    session = crossfadeSession,
+                    tapEnabled = lastBassTapEnabled,
+                )
             }
-            notifyLifecycleIfChanged(
-                isPlaying = snap.status == PlaybackStatus.Playing,
-                isAudible = snap.hasAudibleOutput,
-                status = snap.status,
-            )
-        }
+            val nowMs = clockMs()
 
-        if (!snap.hasAudibleOutput && snap.status.isIdleForSleep()) {
-            if (idleSinceMs < 0L) {
-                idleSinceMs = nowMs
-            } else if ((nowMs - idleSinceMs) >= IDLE_SLEEP_DELAY_MS) {
-                if (!outputSleeping) {
-                    outputSleeping = true
-                    backend.allowOutputIdleSleep()
+            if (header.tapEnabled) {
+                val samples = backend.drainBassSamples(MAX_BASS_DRAIN_SAMPLES)
+                if (samples.isNotEmpty()) {
+                    stateLock.withLock {
+                        if (!released && currentGenId.load() == header.expectedGen) {
+                            val publishBus = BassMeterBus.isCaptureActive()
+                            val updateDj = shouldEnableBassTapLocked()
+                            for (sample in samples) {
+                                bassMeter.processBandRms(
+                                    rmsLow = sample.rmsLow,
+                                    rmsMid = sample.rmsMid,
+                                    dtSec = sample.dtSec,
+                                    publishToBus = publishBus,
+                                    updateDjTelemetry = updateDj,
+                                )
+                            }
+                        }
+                    }
                 }
-                return true
             }
-        } else {
-            idleSinceMs = -1L
-            outputSleeping = false
-        }
 
-        return false
+            val snap = backend.getSnapshot()
+            val result = stateLock.withLock {
+                if (released || currentGenId.load() != header.expectedGen) {
+                    return@withLock PollTickResult(shouldSleep = false)
+                }
+
+                val session = header.session
+                if (session != null && session.genId == header.expectedGen) {
+                    if (crossfadeSession !== session) {
+                        return@withLock PollTickResult(shouldSleep = false)
+                    }
+                    val notif = handleCrossfadeTickLocked(session, snap, nowMs)
+                    return@withLock PollTickResult(shouldSleep = false, notification = notif)
+                }
+
+                // Ignore snapshots belonging to an older generation while a new load is starting.
+                // Also accept snapshots from a still-playing outgoing deck after a failed crossfade preload
+                // while keeping published playbackInstanceId pinned to expectedGen (session.genId).
+                val fallbackGen = fallbackBackendGenId.load()
+                var notif: LifecycleNotification? = null
+                if (snap.activeGenId == header.expectedGen ||
+                    (fallbackGen > 0L && snap.activeGenId == fallbackGen) ||
+                    header.expectedGen == 0L
+                ) {
+                    lastPositionMs = snap.positionMs.coerceAtLeast(0L)
+                    lastDurationMs = snap.durationMs.coerceAtLeast(0L)
+                    val nextState = snapshotToPlaybackState(snap, playbackInstanceId = header.expectedGen)
+                    if (_state.value != nextState) {
+                        _state.value = nextState
+                    }
+                    notif = recordLifecycleIfChangedLocked(
+                        isPlaying = snap.status == PlaybackStatus.Playing,
+                        isAudible = snap.hasAudibleOutput,
+                        status = snap.status,
+                    )
+                }
+
+                // Never enter idle sleep if output was started/restarted concurrently while
+                // backend.getSnapshot() was in flight, or if a crossfade became active.
+                if (outputGeneration != header.expectedOutputGen || crossfadeSession != null) {
+                    return@withLock PollTickResult(shouldSleep = false, notification = notif)
+                }
+
+                if (!snap.hasAudibleOutput && snap.status.isIdleForSleep()) {
+                    val sleepDelayMs = if (snap.status == PlaybackStatus.Ended) {
+                        ENDED_IDLE_SLEEP_DELAY_MS
+                    } else {
+                        IDLE_SLEEP_DELAY_MS
+                    }
+                    if (idleSinceMs < 0L) {
+                        idleSinceMs = nowMs
+                    } else if ((nowMs - idleSinceMs) >= sleepDelayMs) {
+                        if (!outputSleeping) {
+                            outputSleeping = true
+                            backend.allowOutputIdleSleep()
+                        }
+                        return@withLock PollTickResult(shouldSleep = true, notification = notif)
+                    }
+                } else {
+                    idleSinceMs = -1L
+                    outputSleeping = false
+                }
+
+                PollTickResult(shouldSleep = false, notification = notif)
+            }
+            notifyPayload = result.notification
+            result.shouldSleep
+        }
+        dispatchLifecycleNotification(notifyPayload)
+        return shouldSleep
     }
 
-    private fun handleCrossfadeTick(
+    private fun handleCrossfadeTickLocked(
         session: CrossfadeSession,
         initialSnap: NativeEngineSnapshot,
         nowMs: Long,
-    ) {
+    ): LifecycleNotification? {
         if (!session.committed) {
             if (initialSnap.preloadFailed) {
                 // Incoming failed: abort crossfade cleanly and keep outgoing track playing.
@@ -860,10 +1050,10 @@ class NativeAudioPlayer(
                 // subsequent ticks, errors, or Ended events from the outgoing deck.
                 crossfadeSession = null
                 backend.clearPreload()
-                resetTransitionDsp()
+                resetTransitionDspLocked()
                 DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-                syncBassTapEnabled()
-                flushDeferredPreload()
+                syncBassTapEnabledLocked()
+                flushDeferredPreloadLocked()
 
                 fallbackBackendGenId.store(session.outgoingGenId)
                 val outSnap = backend.getSnapshot()
@@ -874,12 +1064,11 @@ class NativeAudioPlayer(
                     playbackInstanceId = session.genId,
                     errorOverride = errMsg,
                 )
-                notifyLifecycleIfChanged(
+                return recordLifecycleIfChangedLocked(
                     isPlaying = outSnap.status == PlaybackStatus.Playing,
                     isAudible = outSnap.hasAudibleOutput,
                     status = outSnap.status,
                 )
-                return
             }
 
             if (!userPaused && initialSnap.preloadReady) {
@@ -902,16 +1091,15 @@ class NativeAudioPlayer(
                     session.committed = true
                     session.fadeElapsedMs = 0L
                     session.lastTickMs = nowMs
-                    applyCrossfadeFrame(session, progress = 0f)
-                    flushDeferredPreload()
+                    applyCrossfadeFrameLocked(session, progress = 0f)
+                    flushDeferredPreloadLocked()
                     val postSnap = backend.getSnapshot()
                     _state.value = snapshotToPlaybackState(postSnap, playbackInstanceId = session.genId)
-                    notifyLifecycleIfChanged(
+                    return recordLifecycleIfChangedLocked(
                         isPlaying = postSnap.status == PlaybackStatus.Playing,
                         isAudible = postSnap.hasAudibleOutput,
                         status = postSnap.status,
                     )
-                    return
                 }
             }
 
@@ -926,7 +1114,7 @@ class NativeAudioPlayer(
             if (_state.value != desiredState) {
                 _state.value = desiredState
             }
-            return
+            return null
         }
 
         // Committed crossfade: advance envelope strictly while Playing && !buffering && !userPaused.
@@ -945,25 +1133,25 @@ class NativeAudioPlayer(
         if (progress >= 1f) {
             crossfadeSession = null
             backend.finishCrossfade()
-            resetTransitionDsp()
+            resetTransitionDspLocked()
             DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-            syncBassTapEnabled()
+            syncBassTapEnabledLocked()
         } else {
-            applyCrossfadeFrame(session, progress)
+            applyCrossfadeFrameLocked(session, progress)
         }
 
         val nextState = snapshotToPlaybackState(initialSnap, playbackInstanceId = session.genId)
         if (_state.value != nextState) {
             _state.value = nextState
         }
-        notifyLifecycleIfChanged(
+        return recordLifecycleIfChangedLocked(
             isPlaying = initialSnap.status == PlaybackStatus.Playing,
             isAudible = initialSnap.hasAudibleOutput,
             status = initialSnap.status,
         )
     }
 
-    private fun applyCrossfadeFrame(session: CrossfadeSession, progress: Float) {
+    private fun applyCrossfadeFrameLocked(session: CrossfadeSession, progress: Float) {
         val t = progress.coerceIn(0f, 1f)
         if (session.djMode) {
             val pair = DjMixEvaluator.evaluate(
@@ -998,7 +1186,7 @@ class NativeAudioPlayer(
         }
     }
 
-    private fun clearCrossfadeState(resetDsp: Boolean) {
+    private fun clearCrossfadeStateLocked(resetDsp: Boolean) {
         val prev = crossfadeSession
         crossfadeSession = null
         if (prev != null) {
@@ -1009,12 +1197,12 @@ class NativeAudioPlayer(
                 } else {
                     backend.clearPreload()
                 }
-                resetTransitionDsp()
+                resetTransitionDspLocked()
             }
         }
     }
 
-    private fun flushDeferredPreload() {
+    private fun flushDeferredPreloadLocked() {
         if (released || crossfadeSession?.committed == false) return
         val pending = deferredPreload ?: return
         deferredPreload = null
@@ -1027,7 +1215,7 @@ class NativeAudioPlayer(
         )
     }
 
-    private fun resetTransitionDsp() {
+    private fun resetTransitionDspLocked() {
         backend.setDeckDspFrame(NativeDeckRole.Active, null)
         backend.setDeckDspFrame(NativeDeckRole.Outgoing, null)
         backend.setPairHeadroom(1f)
@@ -1056,7 +1244,7 @@ class NativeAudioPlayer(
         return windowMs
     }
 
-    private fun shouldEnableBassTap(): Boolean {
+    private fun shouldEnableBassTapLocked(): Boolean {
         if (crossfadeSession != null) return true
         if (BassMeterBus.uiVisible) {
             return BassMeterBus.isCaptureActive() || djEnabled
@@ -1066,36 +1254,19 @@ class NativeAudioPlayer(
         return remainingMs <= backgroundDjBassWindowMs(lastDurationMs)
     }
 
-    private fun syncBassTapEnabled() {
-        val shouldTap = shouldEnableBassTap()
+    private fun syncBassTapEnabledLocked() {
+        val shouldTap = shouldEnableBassTapLocked()
         if (shouldTap != lastBassTapEnabled) {
             lastBassTapEnabled = shouldTap
             backend.setBassTapEnabled(shouldTap)
         }
     }
 
-    private fun drainBassTelemetry() {
-        if (!lastBassTapEnabled) return
-        val samples = backend.drainBassSamples(MAX_BASS_DRAIN_SAMPLES)
-        if (samples.isEmpty()) return
-        val publishBus = BassMeterBus.isCaptureActive()
-        val updateDj = shouldEnableBassTap()
-        for (sample in samples) {
-            bassMeter.processBandRms(
-                rmsLow = sample.rmsLow,
-                rmsMid = sample.rmsMid,
-                dtSec = sample.dtSec,
-                publishToBus = publishBus,
-                updateDjTelemetry = updateDj,
-            )
-        }
-    }
-
-    private fun notifyLifecycleIfChanged(
+    private fun recordLifecycleIfChangedLocked(
         isPlaying: Boolean,
         isAudible: Boolean,
         status: PlaybackStatus,
-    ) {
+    ): LifecycleNotification? {
         if (isPlaying != lastNotifiedPlaying ||
             isAudible != lastNotifiedAudible ||
             status != lastNotifiedStatus
@@ -1103,12 +1274,22 @@ class NativeAudioPlayer(
             lastNotifiedPlaying = isPlaying
             lastNotifiedAudible = isAudible
             lastNotifiedStatus = status
-            lifecycleHook.onPlaybackStateChanged(
+            return LifecycleNotification(
                 isPlaying = isPlaying,
                 isAudible = isAudible,
                 status = status,
             )
         }
+        return null
+    }
+
+    private fun dispatchLifecycleNotification(notification: LifecycleNotification?) {
+        if (notification == null || released) return
+        lifecycleHook.onPlaybackStateChanged(
+            isPlaying = notification.isPlaying,
+            isAudible = notification.isAudible,
+            status = notification.status,
+        )
     }
 
     private fun snapshotToPlaybackState(
@@ -1161,6 +1342,7 @@ class NativeAudioPlayer(
         internal const val ACTIVE_POLL_INTERVAL_MS: Long = 50L
         internal const val BACKGROUND_POLL_INTERVAL_MS: Long = 250L
         internal const val IDLE_SLEEP_DELAY_MS: Long = 250L
+        internal const val ENDED_IDLE_SLEEP_DELAY_MS: Long = 1800L
         private const val BACKGROUND_TRACK_END_GUARD_MS: Long = 2000L
         private const val BACKGROUND_DJ_BASS_WINDOW_MS: Long = 15_000L
         private const val BACKGROUND_DJ_BASS_LEAD_MS: Long = 10_000L

@@ -23,11 +23,11 @@ namespace yw {
 class PagedHttpStream final : public StreamSource {
 public:
     static constexpr int64_t kPageSize = 65536;             /* 64 KB */
-    static constexpr int64_t kInitialFetchSize = 131072;    /* 128 KB */
+    static constexpr int64_t kInitialFetchSize = 262144;    /* 256 KB */
     static constexpr int64_t kCoalescedFetchPages = 4;      /* 256 KB */
     static constexpr int64_t kPrefetchAheadPages = 8;       /* 512 KB */
-    static constexpr size_t kNormalMaxPages = 64;           /* 4 MB */
-    static constexpr size_t kLargeMaxPages = 128;           /* 8 MB */
+    static constexpr size_t kNormalMaxPages = 32;           /* 2 MB */
+    static constexpr size_t kLargeMaxPages = 64;            /* 4 MB */
     static constexpr int64_t kLargeFileThreshold = 20 * 1024 * 1024;
     static constexpr int kMaxTransientRetries = 3;
 
@@ -102,11 +102,32 @@ private:
     size_t seq_offset_{0};
     bool seq_eof_{false};
 
+    struct InFlightRange {
+        int64_t start = -1;
+        int64_t count = 0;
+    };
+
+    static bool is_page_in_flight_locked(const InFlightRange& r, int64_t page_index) noexcept {
+        return r.count > 0 && page_index >= r.start && page_index < r.start + r.count;
+    }
+
+    static bool overlaps_in_flight_locked(
+        const InFlightRange& r,
+        int64_t start_page,
+        int64_t page_count
+    ) noexcept {
+        if (r.count <= 0 || page_count <= 0) return false;
+        return start_page < r.start + r.count && r.start < start_page + page_count;
+    }
+
     /* Page cache */
     mutable std::mutex cache_mutex_;
     LruList lru_;
     PageMap page_map_;
     std::string error_msg_;
+    InFlightRange main_in_flight_{};
+    InFlightRange prefetch_in_flight_{};
+    std::condition_variable in_flight_cv_;
 
     /* Prefetch worker */
     std::thread prefetch_thread_;

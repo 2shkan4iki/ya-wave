@@ -14,7 +14,7 @@ import com.yawave.app.network.ynison.YnisonDeviceType
  */
 object YnisonIcons {
 
-    /** Connect / playback devices icon (monitor + speaker). */
+    /** Connect / playback devices icon (minimal laptop/monitor + phone). */
     val Devices: ImageVector by lazy {
         ImageVector.Builder(
             name = "YnisonDevices",
@@ -25,42 +25,36 @@ object YnisonIcons {
         ).apply {
             path(
                 stroke = SolidColor(Color.White),
-                strokeLineWidth = 1.85f,
+                strokeLineWidth = 2.0f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                // Monitor left/top frame
-                moveTo(11f, 16f)
-                lineTo(4.5f, 16f)
-                arcTo(2f, 2f, 0f, false, true, 2.5f, 14f)
+                // Monitor/laptop outline (leaves clean gap around bottom-right phone)
+                moveTo(11f, 14.5f)
+                lineTo(4.5f, 14.5f)
+                arcTo(2f, 2f, 0f, false, true, 2.5f, 12.5f)
                 lineTo(2.5f, 6f)
                 arcTo(2f, 2f, 0f, false, true, 4.5f, 4f)
-                lineTo(16.5f, 4f)
-                arcTo(2f, 2f, 0f, false, true, 18.5f, 6f)
-                lineTo(18.5f, 7.5f)
-                // Monitor stand
-                moveTo(6.5f, 19.5f)
-                lineTo(11f, 19.5f)
-                moveTo(9f, 16f)
-                lineTo(9f, 19.5f)
-                // Compact speaker on bottom-right
-                moveTo(15.5f, 10f)
-                lineTo(19.5f, 10f)
-                arcTo(1.5f, 1.5f, 0f, false, true, 21f, 11.5f)
-                lineTo(21f, 18.5f)
-                arcTo(1.5f, 1.5f, 0f, false, true, 19.5f, 20f)
-                lineTo(15.5f, 20f)
-                arcTo(1.5f, 1.5f, 0f, false, true, 14f, 18.5f)
-                lineTo(14f, 11.5f)
-                arcTo(1.5f, 1.5f, 0f, false, true, 15.5f, 10f)
+                lineTo(14.5f, 4f)
+                arcTo(2f, 2f, 0f, false, true, 16.5f, 6f)
+                lineTo(16.5f, 6.8f)
+                // Clean single horizontal stand foot
+                moveTo(6f, 17.5f)
+                lineTo(11f, 17.5f)
+                // Sleek vertical smartphone/speaker on lower-right
+                moveTo(15.5f, 9.5f)
+                lineTo(19.5f, 9.5f)
+                arcTo(2f, 2f, 0f, false, true, 21.5f, 11.5f)
+                lineTo(21.5f, 18.5f)
+                arcTo(2f, 2f, 0f, false, true, 19.5f, 20.5f)
+                lineTo(15.5f, 20.5f)
+                arcTo(2f, 2f, 0f, false, true, 13.5f, 18.5f)
+                lineTo(13.5f, 11.5f)
+                arcTo(2f, 2f, 0f, false, true, 15.5f, 9.5f)
                 close()
-                // Speaker woofer circle
-                moveTo(17.5f, 14.7f)
-                arcTo(1.8f, 1.8f, 0f, true, true, 17.5f, 18.3f)
-                arcTo(1.8f, 1.8f, 0f, true, true, 17.5f, 14.7f)
-                // Speaker tweeter dot
-                moveTo(17.5f, 12.2f)
-                lineTo(17.5f, 12.25f)
+                // Minimal horizontal indicator pill at bottom of phone
+                moveTo(16.5f, 18f)
+                lineTo(18.5f, 18f)
             }
         }.build()
     }

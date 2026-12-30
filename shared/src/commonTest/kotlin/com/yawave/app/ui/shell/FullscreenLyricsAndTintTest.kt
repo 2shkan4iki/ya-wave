@@ -3,10 +3,15 @@ package com.yawave.app.ui.shell
 import androidx.compose.ui.graphics.Color
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.CloudSyncConnectionState
+import com.yawave.app.ui.state.CloudSyncDeviceUi
+import com.yawave.app.ui.state.CloudSyncUiState
 import com.yawave.app.ui.state.PlayerSidePanel
+import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.ui.theme.RgbColor
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -351,5 +356,398 @@ class FullscreenLyricsAndTintTest {
             0.001f,
         )
         assertEquals(0.86f, computeMobileAuraIntensity(false, 1f, 0f, heroHeightPx), 0.001f)
+    }
+
+    @Test
+    fun mobileAuraAccountsForLoweredHeroTopOffset() {
+        val heroHeightPx = 400f
+        val heroTopOffsetPx = 110f
+        val containerHeightPx = 900f
+
+        val (start0, end0) = computeMobileAuraVerticalMaskPx(
+            hasHeroCover = true,
+            mobileHeroAlpha = 1f,
+            scrollY = 0f,
+            heroHeightPx = heroHeightPx,
+            heroTopOffsetPx = heroTopOffsetPx,
+        )
+        assertEquals(heroTopOffsetPx + heroHeightPx * 0.46f, start0, 0.5f)
+        assertEquals(heroTopOffsetPx + heroHeightPx * 0.96f, end0, 0.5f)
+
+        // Scrolled completely past lowered hero (scrollY = heroTopOffsetPx + heroHeightPx)
+        val totalSpan = heroTopOffsetPx + heroHeightPx
+        assertEquals(
+            0f to 0f,
+            computeMobileAuraVerticalMaskPx(true, 1f, totalSpan, heroHeightPx, heroTopOffsetPx),
+        )
+        assertEquals(
+            0.50f,
+            computeMobileAuraCenterYFraction(true, 1f, totalSpan, heroHeightPx, containerHeightPx, heroTopOffsetPx),
+            0.001f,
+        )
+        assertEquals(
+            0.86f,
+            computeMobileAuraIntensity(true, 1f, totalSpan, heroHeightPx, heroTopOffsetPx),
+            0.001f,
+        )
+    }
+
+    @Test
+    fun mobileLyricsBlurAndHeroBackdropRetention() {
+        assertEquals(0.90f, MOBILE_HERO_ASPECT_RATIO)
+        assertEquals(0f, resolveMobileLyricsCoverBlurDp(lyricsOpen = false))
+        assertEquals(MOBILE_LYRICS_COVER_BLUR_DP, resolveMobileLyricsCoverBlurDp(lyricsOpen = true))
+
+        // Hero cover stays mounted for None and Lyrics (both inline and fullscreen), hides for Queue
+        assertTrue(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.None))
+        assertTrue(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.Lyrics))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = true, sidePanel = PlayerSidePanel.Queue))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = true, hasHeroCover = false, sidePanel = PlayerSidePanel.Lyrics))
+        assertFalse(shouldKeepMobileHeroBackdrop(narrow = false, hasHeroCover = true, sidePanel = PlayerSidePanel.Lyrics))
+    }
+
+    @Test
+    fun desktopFullscreenSyncButtonVisibilityFollowsRemoteAndPopupState() {
+        val localState = CloudSyncUiState()
+        assertFalse(shouldShowDesktopFullscreenSyncButton(localState, showDevicesPopup = false))
+        assertTrue(shouldShowDesktopFullscreenSyncButton(localState, showDevicesPopup = true))
+
+        val remoteDevice = CloudSyncDeviceUi(
+            id = "phone-1",
+            title = "iPhone",
+            type = YnisonDeviceType.IOS,
+            appName = "YaWave",
+            isActive = true,
+            isSelf = false,
+            isOffline = false,
+            volume = 0.8f,
+            canBePlayer = true,
+            canBeVolumeControlled = true,
+        )
+        val remoteControlling = CloudSyncUiState(
+            enabled = true,
+            connectionState = CloudSyncConnectionState.Connected,
+            activeDevice = remoteDevice,
+        )
+        assertTrue(shouldShowDesktopFullscreenSyncButton(remoteControlling, showDevicesPopup = false))
+
+        val v1Incompatible = CloudSyncUiState(v1IncompatibleActiveDevice = true)
+        assertTrue(shouldShowDesktopFullscreenSyncButton(v1Incompatible, showDevicesPopup = false))
+
+        val selfDevice = CloudSyncDeviceUi(
+            id = "desktop-self",
+            title = "Linux Desktop",
+            type = YnisonDeviceType.WEB,
+            appName = "YaWave",
+            isActive = true,
+            isSelf = true,
+            isOffline = false,
+            volume = 1f,
+            canBePlayer = true,
+            canBeVolumeControlled = true,
+        )
+        val simultaneousOnSelf = CloudSyncUiState(
+            enabled = true,
+            connectionState = CloudSyncConnectionState.Connected,
+            activeDevice = selfDevice,
+            simultaneousPlaybackEnabled = true,
+        )
+        assertFalse(shouldShowDesktopFullscreenSyncButton(simultaneousOnSelf, showDevicesPopup = false))
+        assertTrue(shouldShowDesktopFullscreenSyncButton(simultaneousOnSelf, showDevicesPopup = true))
+    }
+
+    @Test
+    fun mobileFullscreenHeroMetricsFitWaveBannerAcrossViewportHeights() {
+        data class ViewportCase(
+            val label: String,
+            val widthDp: Float,
+            val heightDp: Float,
+            val topInsetDp: Float,
+            val bottomInsetDp: Float,
+        )
+
+        val cases = listOf(
+            ViewportCase("short-667", widthDp = 375f, heightDp = 667f, topInsetDp = 20f, bottomInsetDp = 0f),
+            ViewportCase("medium-844", widthDp = 390f, heightDp = 844f, topInsetDp = 47f, bottomInsetDp = 34f),
+            ViewportCase("tall-932", widthDp = 430f, heightDp = 932f, topInsetDp = 59f, bottomInsetDp = 34f),
+        )
+
+        val topBarDp = MOBILE_PLAYER_TOP_BAR_HEIGHT.value
+        val results = cases.map { c ->
+            val headerReservedDp = c.topInsetDp + topBarDp
+            val heroTopOffsetDp = c.topInsetDp + 40f
+            val metrics = computeMobileFullscreenHeroMetrics(
+                viewportWidthDp = c.widthDp,
+                viewportHeightDp = c.heightDp,
+                headerReservedDp = headerReservedDp,
+                bottomInsetDp = c.bottomInsetDp,
+                heroTopOffsetDp = heroTopOffsetDp,
+            )
+            // Hero spacer stays within sensible bounds
+            assertTrue(
+                metrics.heroSpacerDp in MOBILE_HERO_MIN_SPACER_DP..(c.widthDp * MOBILE_HERO_MAX_WIDTH_RATIO),
+                "${c.label}: unexpected heroSpacerDp=${metrics.heroSpacerDp}",
+            )
+            // First screen ends cleanly after TrackWaveBannerCard + 14dp breathing gap above bottomInset
+            val firstScreenBottomDp = headerReservedDp + metrics.heroSpacerDp + MOBILE_FIXED_BELOW_HERO_DP
+            val visibleFoldDp = c.heightDp - c.bottomInsetDp
+            assertEquals(visibleFoldDp, firstScreenBottomDp, 0.5f, "${c.label}: first screen should fit wave banner")
+            // Artist card starts 22dp after TrackWaveBannerCard (i.e. +8dp past visibleFoldDp -> below the fold)
+            val artistCardTopDp = firstScreenBottomDp - 14f + 22f
+            assertTrue(
+                artistCardTopDp > visibleFoldDp,
+                "${c.label}: artist card ($artistCardTopDp) must stay below fold ($visibleFoldDp)",
+            )
+            assertTrue(
+                metrics.heroBackdropHeightDp >= MOBILE_HERO_BACKDROP_MIN_HEIGHT_DP,
+                "${c.label}: heroBackdropHeightDp too small",
+            )
+            assertTrue(
+                metrics.inlineLyricsHeightDp >= 220f,
+                "${c.label}: inlineLyricsHeightDp too small",
+            )
+            metrics
+        }
+
+        // Larger viewports allocate more hero space and backdrop height
+        assertTrue(results[1].heroSpacerDp > results[0].heroSpacerDp)
+        assertTrue(results[2].heroSpacerDp > results[1].heroSpacerDp)
+        assertTrue(results[1].heroBackdropHeightDp > results[0].heroBackdropHeightDp)
+        assertTrue(results[2].heroBackdropHeightDp > results[1].heroBackdropHeightDp)
+    }
+
+    @Test
+    fun hasAvailableLyricsContentAndEffectiveVisibilityHandleEmptyAndPopulatedLyrics() {
+        assertFalse(hasAvailableLyricsContent(null))
+        assertFalse(hasAvailableLyricsContent(Lyrics()))
+        assertFalse(hasAvailableLyricsContent(Lyrics(text = listOf("", "   "))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "  ")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "...")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "…")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, ". . .")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(synced = listOf(SyncLine(0f, 5f, "---")))))
+        assertFalse(hasAvailableLyricsContent(Lyrics(text = listOf("...", "…", ". . .", "---"))))
+
+        val lyricsWithBreak = Lyrics(
+            synced = listOf(
+                SyncLine(0f, 5f, "..."),
+                SyncLine(5f, 10f, "Real verse line"),
+                SyncLine(10f, 15f, "…"),
+            ),
+        )
+        assertTrue(hasAvailableLyricsContent(lyricsWithBreak))
+        assertTrue(hasSyncedLyrics(lyricsWithBreak))
+
+        val syncedLyrics = Lyrics(synced = listOf(SyncLine(0f, 5f, "Hello world")))
+        val plainLyrics = Lyrics(text = listOf("Plain line"))
+        assertTrue(hasAvailableLyricsContent(syncedLyrics))
+        assertTrue(hasAvailableLyricsContent(plainLyrics))
+
+        // Effective visibility requires both Lyrics sidePanel and non-empty lyrics content
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.None, syncedLyrics))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Queue, syncedLyrics))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, null))
+        assertFalse(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, Lyrics(text = listOf("   "))))
+        assertTrue(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, syncedLyrics))
+        assertTrue(isLyricsViewEffectivelyVisible(PlayerSidePanel.Lyrics, plainLyrics))
+    }
+
+    @Test
+    fun resolveMobileLyricsDisplayModeHidesWhenTrackHasNoLyricsAndShowsWhenAvailable() {
+        // Without lyrics, always Hidden even if Lyrics panel & fullscreen are toggled on
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = false, hasLyrics = false),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = true, hasLyrics = false),
+        )
+
+        // When track has lyrics, inline / fullscreen modes activate automatically
+        assertEquals(
+            MobileLyricsDisplayMode.InlineInCover,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = false, hasLyrics = true),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Fullscreen,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = true, hasLyrics = true),
+        )
+
+        // Non-Lyrics sidePanel remains Hidden even when lyrics exist
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.None, lyricsFullscreen = true, hasLyrics = true),
+        )
+        assertEquals(
+            MobileLyricsDisplayMode.Hidden,
+            resolveMobileLyricsDisplayMode(PlayerSidePanel.Queue, lyricsFullscreen = false, hasLyrics = true),
+        )
+    }
+
+    @Test
+    fun fullscreenSpinButtonLiftCurvesSmoothlyAndHandlesOvershoot() {
+        assertEquals(0f, computeFullscreenSpinButtonLift(0f), 1e-4f)
+        assertEquals(1f, computeFullscreenSpinButtonLift(0.5f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(1f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(1.08f), 1e-4f)
+        assertEquals(0f, computeFullscreenSpinButtonLift(-0.1f), 1e-4f)
+        assertTrue(computeFullscreenSpinButtonLift(0.25f) in 0.65f..0.75f)
+    }
+
+    @Test
+    fun fullscreenSpinControlsTransformRespectsAttachedVsDetachedMode() {
+        val attachedMid = computeFullscreenSpinControlsTransform(
+            progress = 0.35f,
+            direction = MiniPlayerCoverSpinDirection.Left,
+            attachedControls = true,
+            coverScale = 1.04f,
+        )
+        val expectedFrame = evaluateMiniPlayerCoverSpin(0.35f, MiniPlayerCoverSpinDirection.Left)
+        assertEquals(expectedFrame.rotationYDeg, attachedMid.rotationYDeg, 1e-4f)
+        assertEquals(1.04f * expectedFrame.scale, attachedMid.scaleX, 1e-4f)
+        assertEquals(1.04f * expectedFrame.scale, attachedMid.scaleY, 1e-4f)
+        assertEquals(0f, attachedMid.translationYDp, 1e-4f)
+        assertTrue(attachedMid.rotationYDeg != 0f)
+
+        val detachedMid = computeFullscreenSpinControlsTransform(
+            progress = 0.5f,
+            direction = MiniPlayerCoverSpinDirection.Right,
+            attachedControls = false,
+            coverScale = 1.04f,
+        )
+        assertEquals(0f, detachedMid.rotationYDeg, 1e-4f)
+        assertEquals(1.07f, detachedMid.scaleX, 1e-4f)
+        assertEquals(1.07f, detachedMid.scaleY, 1e-4f)
+        assertEquals(-12f, detachedMid.translationYDp, 1e-4f)
+    }
+
+    @Test
+    fun evaluateMobileCoverCarouselSlotRevealsAdjacentCoversOnSwipe() {
+        val restCurrent = evaluateMobileCoverCarouselSlot(0, 0f, 400f)
+        assertTrue(restCurrent.visible)
+        assertEquals(0f, restCurrent.translationXPx, 1e-4f)
+        assertEquals(1f, restCurrent.scale, 1e-4f)
+        assertEquals(0f, restCurrent.rotationYDeg, 1e-4f)
+        assertEquals(1f, restCurrent.alpha, 1e-4f)
+
+        val restNext = evaluateMobileCoverCarouselSlot(+1, 0f, 400f)
+        val restPrev = evaluateMobileCoverCarouselSlot(-1, 0f, 400f)
+        assertFalse(restNext.visible)
+        assertFalse(restPrev.visible)
+
+        // Dragging left reveals next cover (+1)
+        val dragLeftCurr = evaluateMobileCoverCarouselSlot(0, -200f, 400f)
+        val dragLeftNext = evaluateMobileCoverCarouselSlot(+1, -200f, 400f)
+        val dragLeftPrev = evaluateMobileCoverCarouselSlot(-1, -200f, 400f)
+        assertTrue(dragLeftCurr.visible)
+        assertEquals(-200f, dragLeftCurr.translationXPx, 1e-4f)
+        assertTrue(dragLeftCurr.scale < 1f)
+        assertTrue(dragLeftNext.visible)
+        assertEquals(200f, dragLeftNext.translationXPx, 1e-4f)
+        assertTrue(dragLeftNext.alpha > 0.5f)
+        assertFalse(dragLeftPrev.visible)
+
+        // Dragging right reveals prev cover (-1)
+        val dragRightPrev = evaluateMobileCoverCarouselSlot(-1, 200f, 400f)
+        val dragRightNext = evaluateMobileCoverCarouselSlot(+1, 200f, 400f)
+        assertTrue(dragRightPrev.visible)
+        assertEquals(-200f, dragRightPrev.translationXPx, 1e-4f)
+        assertTrue(dragRightPrev.alpha > 0.5f)
+        assertFalse(dragRightNext.visible)
+    }
+
+    @Test
+    fun computeQueueEdgeBlurFactorsGatesTopAndBottomBlurByScrollState() {
+        // At scroll top, top blur is 0; if more items exist below, bottom blur is 1
+        val atTop = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = true,
+            lastVisibleItemIndex = 4,
+            lastVisibleItemBottomOverflowPx = 20,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(0f, atTop.first, 1e-4f)
+        assertEquals(1f, atTop.second, 1e-4f)
+
+        // Partially scrolled down from top -> partial top blur
+        val scrolledMid = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 20,
+            canScrollForward = true,
+            lastVisibleItemIndex = 5,
+            lastVisibleItemBottomOverflowPx = 10,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(0.5f, scrolledMid.first, 1e-4f)
+        assertEquals(1f, scrolledMid.second, 1e-4f)
+
+        // Past first item and at very bottom -> full top blur, zero bottom blur
+        val atBottom = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 3,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = false,
+            lastVisibleItemIndex = 9,
+            lastVisibleItemBottomOverflowPx = 0,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 40f,
+        )
+        assertEquals(1f, atBottom.first, 1e-4f)
+        assertEquals(0f, atBottom.second, 1e-4f)
+
+        // Last item partially overflowing bottom -> proportional bottom blur
+        val nearBottom = computeQueueEdgeBlurFactors(
+            firstVisibleItemIndex = 2,
+            firstVisibleItemScrollOffset = 0,
+            canScrollForward = true,
+            lastVisibleItemIndex = 9,
+            lastVisibleItemBottomOverflowPx = 16,
+            totalItemsCount = 10,
+            topFadePx = 40f,
+            bottomFadePx = 32f,
+        )
+        assertEquals(1f, nearBottom.first, 1e-4f)
+        assertEquals(0.5f, nearBottom.second, 1e-4f)
+    }
+
+    @Test
+    fun computeMobileHeroSwipeCornerRadiusDpRampsSmoothlyAndRestoresAtRest() {
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(0f, 400f), 1e-4f)
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(0.4f, 400f), 1e-4f)
+        assertEquals(0f, computeMobileHeroSwipeCornerRadiusDp(-0.5f, 400f), 1e-4f)
+
+        // Halfway through 25% ramp (50px of 400px -> 12dp)
+        assertEquals(12f, computeMobileHeroSwipeCornerRadiusDp(-50f, 400f), 0.1f)
+        assertEquals(12f, computeMobileHeroSwipeCornerRadiusDp(50f, 400f), 0.1f)
+
+        // At or beyond 25% of page width -> clamped to maxCornerRadiusDp (24dp)
+        assertEquals(24f, computeMobileHeroSwipeCornerRadiusDp(-100f, 400f), 1e-4f)
+        assertEquals(24f, computeMobileHeroSwipeCornerRadiusDp(250f, 400f), 1e-4f)
+    }
+
+    @Test
+    fun ensureReadableMobilePillActiveTintLiftsDarkAccentsAndPreservesBrightAccents() {
+        val brightYellow = Color(0xFFFFDC4E)
+        assertEquals(brightYellow, ensureReadableMobilePillActiveTint(brightYellow))
+
+        val darkMutedSlate = Color(0xFF2C3A4A)
+        val liftedDark = ensureReadableMobilePillActiveTint(darkMutedSlate)
+        assertTrue(liftedDark.red > darkMutedSlate.red)
+        assertTrue(liftedDark.green > darkMutedSlate.green)
+        assertTrue(liftedDark.blue > darkMutedSlate.blue)
+        // Lifted color must be well above the minimum readable luminance
+        val liftedLum = 0.2126f * liftedDark.red + 0.7152f * liftedDark.green + 0.0722f * liftedDark.blue
+        assertTrue(liftedLum >= 0.42f, "Expected lifted luminance >= 0.42, got $liftedLum")
+
+        val mutedPurple = Color(0xFF6B4E80)
+        val liftedPurple = ensureReadableMobilePillActiveTint(mutedPurple)
+        assertTrue(liftedPurple.red > mutedPurple.red)
+        assertTrue(liftedPurple.blue > liftedPurple.green)
     }
 }

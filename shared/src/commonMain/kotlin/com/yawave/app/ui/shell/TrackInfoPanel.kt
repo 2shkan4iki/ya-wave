@@ -2,6 +2,7 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,10 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,9 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +70,9 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.state.TrackInfoPanelUiState
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -103,41 +113,59 @@ fun TrackInfoSidePanel(
 
     val visibleSimilarTracks = rememberSloplessFilteredTracks(panel.similarTracks)
     val panelBgInteraction = remember { MutableInteractionSource() }
-    Column(
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val lightMode = LocalLightMode.current
+    val baseBg = colors.backgroundColorPrimaryEnabledContent
+    val topBlurFadePx = with(density) { 28.dp.toPx().coerceAtLeast(1f) }
+    val topBlurFactor by remember(listState, topBlurFadePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / topBlurFadePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val canScrollForward by remember(listState) {
+        derivedStateOf { listState.canScrollForward }
+    }
+    val bottomBlurFactor by animateFloatAsState(
+        targetValue = if (canScrollForward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "trackInfoBottomBlurFactor",
+    )
+    val headerHeight = 56.dp
+
+    Box(
         modifier = modifier
             .fillMaxHeight()
             .clip(shape)
-            .background(colors.backgroundColorPrimaryEnabledContent)
+            .background(baseBg)
             .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
             .clickable(interactionSource = panelBgInteraction, indication = null) {},
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(20.dp),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .progressiveEdgeBlur(
+                    topHeight = headerHeight + 16.dp,
+                    bottomHeight = 28.dp,
+                    topMaxRadius = 18.dp * topBlurFactor,
+                    bottomMaxRadius = 16.dp * bottomBlurFactor,
+                    enabled = !lightMode && (topBlurFactor > 0.01f || bottomBlurFactor > 0.01f),
+                ),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = headerHeight + 8.dp,
+                bottom = 20.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item(key = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = strings.track,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelS,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        YaCircleButton(
-                            icon = YaIconId.CloseSmall,
-                            onClick = onClose,
-                            size = 32.dp,
-                            iconSize = 16.dp,
-                            contentDescription = strings.close,
-                        )
-                    }
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -449,6 +477,72 @@ fun TrackInfoSidePanel(
                     }
                 }
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .drawBehind {
+                    if (topBlurFactor > 0.005f) {
+                        val extraBottomPx = 16.dp.toPx()
+                        val veilHeight = size.height + extraBottomPx
+                        val brush = if (lightMode) {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.90f * topBlurFactor),
+                                0.65f to baseBg.copy(alpha = 0.78f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.00f to baseBg.copy(alpha = 0.62f * topBlurFactor),
+                                0.60f to baseBg.copy(alpha = 0.28f * topBlurFactor),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = veilHeight,
+                            )
+                        }
+                        drawRect(
+                            brush = brush,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, veilHeight),
+                        )
+                    }
+                }
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.track,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = typo.fontSizeLabelS,
+                fontWeight = FontWeight.Medium,
+            )
+            YaCircleButton(
+                icon = YaIconId.CloseSmall,
+                onClick = onClose,
+                size = 32.dp,
+                iconSize = 16.dp,
+                contentDescription = strings.close,
+            )
+        }
+
+        if (bottomBlurFactor > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            1.00f to baseBg.copy(alpha = (if (lightMode) 0.72f else 0.34f) * bottomBlurFactor),
+                        ),
+                    ),
+            )
         }
     }
 }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -74,6 +75,7 @@ class LocalWebSocketRoomTransport(
 
     override suspend fun start() {
         val ready = lifecycleMutex.withLock {
+            check(transportScope.isActive) { "LocalWebSocketRoomTransport cannot be restarted after stop()" }
             if (connectionJob?.isActive == true) {
                 if (_connectionState.value is TransportConnectionState.Connected) {
                     return
@@ -83,7 +85,7 @@ class LocalWebSocketRoomTransport(
             stopping = false
             permanentlyClosed = false
             _connectionState.value = TransportConnectionState.Connecting
-            val client = httpClient ?: createTransportHttpClient().also { ownedClient = it }
+            val client = httpClient ?: ownedClient ?: createTransportHttpClient().also { ownedClient = it }
             val nextReady = CompletableDeferred<Unit>()
             initialReadyDeferred = nextReady
 
@@ -162,6 +164,7 @@ class LocalWebSocketRoomTransport(
             }
         }
         _connectionState.value = TransportConnectionState.Disconnected
+        transportScope.cancel()
     }
 
     private suspend fun runConnectionLoop(

@@ -161,6 +161,28 @@ fun ModalOverlay(
         )
         return
     }
+    if (modal is ActiveModal.SoundSettings && isMobile) {
+        YaMobileBottomSheetOverlay(
+            expanded = state.activeModal is ActiveModal.SoundSettings,
+            onDismissRequest = store::closeModal,
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+            maxHeightFraction = 0.90f,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .padding(bottom = 18.dp),
+            ) {
+                SoundSettingsModalContent(
+                    state = state,
+                    store = store,
+                    showCloseButton = false,
+                )
+            }
+        }
+        return
+    }
     if (modal is ActiveModal.ImageViewer) {
         ImageViewerLightbox(
             modal = modal,
@@ -205,14 +227,16 @@ fun ModalOverlay(
         }
     }
 
+    val isFullscreenSound = modal is ActiveModal.SoundSettings && state.player.fullscreenOpen
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                if (modal is ActiveModal.SoundSettings) {
-                    Color.Transparent
-                } else {
-                    colors.backgroundColorPrimaryEnabledOverlay
+                when {
+                    modal is ActiveModal.SoundSettings && !state.player.fullscreenOpen -> Color.Transparent
+                    isFullscreenSound -> Color.Black.copy(alpha = 0.42f)
+                    else -> colors.backgroundColorPrimaryEnabledOverlay
                 },
             )
             .safeDrawingPadding()
@@ -223,7 +247,7 @@ fun ModalOverlay(
             ),
         contentAlignment = when (modal) {
             is ActiveModal.AccountMenu -> Alignment.BottomStart
-            is ActiveModal.SoundSettings -> Alignment.BottomEnd
+            is ActiveModal.SoundSettings -> if (state.player.fullscreenOpen) Alignment.BottomCenter else Alignment.BottomEnd
             else -> Alignment.Center
         },
     ) {
@@ -233,7 +257,11 @@ fun ModalOverlay(
                     start = 24.dp,
                     top = maxOf(24.dp, LocalWindowControlsHeight.current),
                     end = 24.dp,
-                    bottom = if (modal is ActiveModal.SoundSettings) 104.dp else 24.dp,
+                    bottom = if (modal is ActiveModal.SoundSettings) {
+                        if (state.player.fullscreenOpen) 118.dp else 104.dp
+                    } else {
+                        24.dp
+                    },
                 )
                 .widthIn(
                     max = when (modal) {
@@ -517,66 +545,11 @@ fun ModalOverlay(
                 }
 
                 ActiveModal.SoundSettings -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = strings.soundSettings,
-                                fontFamily = typo.headlineFontFamily,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeHeadlineS,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(onClick = store::closeModal),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                YaIcon(
-                                    icon = YaIconId.CloseSmall,
-                                    size = 16.dp,
-                                    tint = colors.controlsColorPrimaryTextEnabledVariant,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        QualityOptionRow(
-                            title = strings.qualitySuperb,
-                            subtitle = if (state.hasPlus) {
-                                strings.qualitySuperbDesc
-                            } else {
-                                "${strings.qualitySuperbDesc} · ${strings.qualityLosslessRequiresPlusHint}"
-                            },
-                            selected = state.audioQuality == 0,
-                            onClick = { store.setQuality(0) },
-                        )
-                        QualityOptionRow(
-                            title = strings.qualityOptimal,
-                            subtitle = strings.qualityOptimalDesc,
-                            selected = state.audioQuality == 1,
-                            onClick = { store.setQuality(1) },
-                        )
-                        QualityOptionRow(
-                            title = strings.qualityEconomy,
-                            subtitle = strings.qualityEconomyDesc,
-                            selected = state.audioQuality == 2,
-                            onClick = { store.setQuality(2) },
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        EqualizerControls(eq = state.eq, store = store)
-                    }
+                    SoundSettingsModalContent(
+                        state = state,
+                        store = store,
+                        showCloseButton = true,
+                    )
                 }
 
                 ActiveModal.Shortcuts -> {
@@ -911,6 +884,78 @@ private fun VectorMenuItemRow(
             color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = YaWaveTheme.typography.fontSizeLabelM,
         )
+    }
+}
+
+@Composable
+private fun SoundSettingsModalContent(
+    state: AppUiState,
+    store: AppStore,
+    showCloseButton: Boolean,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = strings.soundSettings,
+                fontFamily = typo.headlineFontFamily,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = typo.fontSizeHeadlineS,
+                fontWeight = FontWeight.Bold,
+            )
+            if (showCloseButton) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = store::closeModal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.CloseSmall,
+                        size = 16.dp,
+                        tint = colors.controlsColorPrimaryTextEnabledVariant,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        if (state.hasPlus) {
+            QualityOptionRow(
+                title = strings.qualitySuperb,
+                subtitle = strings.qualitySuperbDesc,
+                selected = state.audioQuality == 0,
+                onClick = { store.setQuality(0) },
+            )
+        }
+        QualityOptionRow(
+            title = strings.qualityOptimal,
+            subtitle = strings.qualityOptimalDesc,
+            selected = state.audioQuality == 1,
+            onClick = { store.setQuality(1) },
+        )
+        QualityOptionRow(
+            title = strings.qualityEconomy,
+            subtitle = strings.qualityEconomyDesc,
+            selected = state.audioQuality == 2,
+            onClick = { store.setQuality(2) },
+        )
+        Spacer(Modifier.height(4.dp))
+        EqualizerControls(eq = state.eq, store = store)
     }
 }
 
