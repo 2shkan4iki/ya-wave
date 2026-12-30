@@ -266,6 +266,26 @@ class FullscreenPlayerV2LogicTest {
     }
 
     @Test
+    fun shouldShowV2DesktopCoverHeroMatchesStageAndLyricsModes() {
+        for (isCinematic in listOf(false, true)) {
+            for (isSplitLyrics in listOf(false, true)) {
+                for (isFullscreenLyrics in listOf(false, true)) {
+                    val expected = !isFullscreenLyrics && (!isCinematic || isSplitLyrics)
+                    assertEquals(
+                        expected,
+                        shouldShowV2DesktopCoverHero(
+                            isCinematic = isCinematic,
+                            isSplitLyrics = isSplitLyrics,
+                            isFullscreenLyrics = isFullscreenLyrics,
+                        ),
+                        "isCinematic=$isCinematic, isSplitLyrics=$isSplitLyrics, isFullscreenLyrics=$isFullscreenLyrics",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun computeV2AdaptiveLyricsDimAlphaOnlyDimsBrightBackdrops() {
         // Dark cover -> zero darkening in both FluidGlass and Cinematic
         assertEquals(

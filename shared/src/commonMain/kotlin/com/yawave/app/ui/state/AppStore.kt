@@ -2818,7 +2818,7 @@ class AppStore(
                     trailerMode = trailerMode,
                     shuffle = shuffleEnabled,
                     lyrics = null,
-                    lyricsLoading = false,
+                    lyricsLoading = true,
                     similarTracks = emptyList(),
                 ),
             )
@@ -3582,7 +3582,7 @@ class AppStore(
                     positionSec = initialPos,
                     formatLabel = "",
                     lyrics = null,
-                    lyricsLoading = false,
+                    lyricsLoading = true,
                     similarTracks = emptyList(),
                 ),
             )
@@ -9119,7 +9119,7 @@ class AppStore(
                     sourceTarget = adopted.sourceTarget,
                     formatLabel = "",
                     lyrics = null,
-                    lyricsLoading = false,
+                    lyricsLoading = true,
                     similarTracks = emptyList(),
                 ),
             )

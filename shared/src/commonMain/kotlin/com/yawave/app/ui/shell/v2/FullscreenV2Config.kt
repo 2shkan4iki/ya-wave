@@ -78,6 +78,16 @@ fun resolveV2LyricsVisible(
 ): Boolean = sidePanel == PlayerSidePanel.Lyrics && (hasLyrics || (lyricsLoading && wasPreviouslyVisible))
 
 /**
+ * Whether the desktop V2 floating cover hero should be shown for the current stage & lyrics layout.
+ * Shown in FluidGlass (when lyrics are not fullscreen) and in Cinematic mode when split lyrics are open.
+ */
+fun shouldShowV2DesktopCoverHero(
+    isCinematic: Boolean,
+    isSplitLyrics: Boolean,
+    isFullscreenLyrics: Boolean,
+): Boolean = !isFullscreenLyrics && (!isCinematic || isSplitLyrics)
+
+/**
  * Computes a cover-harmonized background color for the V2 bottom dock so it blends
  * naturally into the backdrop rather than floating as a flat dark slab.
  */

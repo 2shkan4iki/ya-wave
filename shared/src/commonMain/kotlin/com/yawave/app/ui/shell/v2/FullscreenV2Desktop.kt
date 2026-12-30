@@ -494,7 +494,11 @@ internal fun FullscreenV2DesktopView(
                 label = "v2HeroMaxWidth",
             )
 
-            val showCoverHero = !isFullscreenLyrics && (!isCinematic || isSplitLyrics)
+            val showCoverHero = shouldShowV2DesktopCoverHero(
+                isCinematic = isCinematic,
+                isSplitLyrics = isSplitLyrics,
+                isFullscreenLyrics = isFullscreenLyrics,
+            )
             val heroAlpha by animateFloatAsState(
                 targetValue = if (showCoverHero) 1f else 0f,
                 animationSpec = if (lightMode) snap() else tween(durationMillis = 320, easing = FastOutSlowInEasing),
@@ -515,56 +519,58 @@ internal fun FullscreenV2DesktopView(
                 !player.trailerMode
 
             // Floating Cover Hero (glides smoothly between Center and Split Left)
-            V2DesktopCoverHero(
-                player = player,
-                track = track,
-                prevTrack = prevTrack,
-                nextTrack = nextTrack,
-                artworkState = artworkState,
-                coverShake = coverShake,
-                beatPulseEnabled = beatPulseEnabled,
-                coverTransitionStyle = coverTransitionStyle,
-                fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled && !isCinematic,
-                pulseSharpness = pulseSharpness,
-                beatLevelProvider = beatLevelProvider,
-                pendingSpinDir = pendingPosterSpinDir,
-                activeMixVisual = activeMixVisual,
-                mixTransitionAnimation = mixTransitionAnimation,
-                mixSyncProgressState = mixSyncProgressState,
-                isDarkStage = isDarkStage,
-                coverSize = heroCoverSize,
-                coverCornerRadius = heroCoverCorner,
-                maxMetaWidth = heroMaxWidth,
-                isSplit = isSplitLyrics,
-                uiScale = 1f,
-                interactive = showCoverHero,
-                onPrevSpin = {
-                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
-                    onPrevForce()
-                },
-                onNextSpin = {
-                    pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
-                    onNext()
-                },
-                onSelectQueueIndex = onSelectQueueIndex,
-                onOpenAlbum = onOpenAlbum,
-                onArtistClick = onArtistClick,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .then(
-                        if (expandForCoverFlow) {
-                            Modifier.fillMaxWidth()
-                        } else {
-                            Modifier.widthIn(max = heroMaxWidth)
-                        },
-                    )
-                    .offset { IntOffset(heroOffsetX.roundToPx(), 0) }
-                    .graphicsLayer {
-                        alpha = heroAlpha
-                        scaleX = heroScale
-                        scaleY = heroScale
+            if (showCoverHero || heroAlpha > 0.005f) {
+                V2DesktopCoverHero(
+                    player = player,
+                    track = track,
+                    prevTrack = prevTrack,
+                    nextTrack = nextTrack,
+                    artworkState = artworkState,
+                    coverShake = coverShake,
+                    beatPulseEnabled = beatPulseEnabled,
+                    coverTransitionStyle = coverTransitionStyle,
+                    fullscreenCoverSpinEnabled = fullscreenCoverSpinEnabled,
+                    pulseSharpness = pulseSharpness,
+                    beatLevelProvider = beatLevelProvider,
+                    pendingSpinDir = pendingPosterSpinDir,
+                    activeMixVisual = activeMixVisual,
+                    mixTransitionAnimation = mixTransitionAnimation,
+                    mixSyncProgressState = mixSyncProgressState,
+                    isDarkStage = isDarkStage,
+                    coverSize = heroCoverSize,
+                    coverCornerRadius = heroCoverCorner,
+                    maxMetaWidth = heroMaxWidth,
+                    isSplit = isSplitLyrics,
+                    uiScale = 1f,
+                    interactive = showCoverHero,
+                    onPrevSpin = {
+                        pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Right
+                        onPrevForce()
                     },
-            )
+                    onNextSpin = {
+                        pendingPosterSpinDir = MiniPlayerCoverSpinDirection.Left
+                        onNext()
+                    },
+                    onSelectQueueIndex = onSelectQueueIndex,
+                    onOpenAlbum = onOpenAlbum,
+                    onArtistClick = onArtistClick,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .then(
+                            if (expandForCoverFlow) {
+                                Modifier.fillMaxWidth()
+                            } else {
+                                Modifier.widthIn(max = heroMaxWidth)
+                            },
+                        )
+                        .offset { IntOffset(heroOffsetX.roundToPx(), 0) }
+                        .graphicsLayer {
+                            alpha = heroAlpha
+                            scaleX = heroScale
+                            scaleY = heroScale
+                        },
+                )
+            }
 
             // Cinematic Editorial Info (bottom-left when Cinematic and lyrics are closed)
             AnimatedVisibility(
@@ -1134,6 +1140,12 @@ private fun V2DesktopCoverHero(
     val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
     val latestCoverTransitionStyle by rememberUpdatedState(coverTransitionStyle)
 
+    LaunchedEffect(interactive, spinActive) {
+        if (!interactive || !spinActive) {
+            spinController.resetImmediate()
+        }
+    }
+
     LaunchedEffect(track?.id, fullscreenCoverSpinEnabled, lightMode) {
         val newId = track?.id
         val newCover = track?.cover
@@ -1179,6 +1191,7 @@ private fun V2DesktopCoverHero(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(latestCoverTransitionStyle),
             )
+            outgoingCover = newCover
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
@@ -1832,6 +1845,7 @@ private fun V2DesktopBottomDock(
                 targetValue = 1f,
                 animationSpec = coverTransitionAutoAnimationSpec(CoverTransitionStyle.Spin),
             )
+            outgoingCover = newCover
         } else {
             isMixDrivenSpin = false
             outgoingCover = newCover
