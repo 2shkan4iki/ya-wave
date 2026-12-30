@@ -2630,10 +2630,19 @@ internal fun DevToolsSettingsContent(
         )
 
         val effectiveRelayUrl = com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl(state.devSyncRelayUrl)
+        val effectiveRelayApiKey = com.yawave.app.sync.relay.resolveEffectiveRelayApiKey(
+            devApiKeyOverride = state.devSyncRelayApiKey,
+            devUrlOverride = state.devSyncRelayUrl,
+        )
         val relayOverrideTag = if (state.devSyncRelayUrl.isNotBlank()) " (override)" else " (default)"
+        val relayApiKeyLabel = when {
+            state.devSyncRelayApiKey.isNotBlank() -> "override"
+            effectiveRelayApiKey.isNotBlank() -> "default"
+            else -> "none"
+        }
         SettingInfoRow(
             title = "Sync Relay",
-            description = "$effectiveRelayUrl$relayOverrideTag, apiKey=${if (state.devSyncRelayApiKey.isNotBlank()) "set" else "none"}",
+            description = "$effectiveRelayUrl$relayOverrideTag, apiKey=$relayApiKeyLabel",
         )
 
         val audioStatusLabel = audioState?.status?.name ?: if (state.player.isPlaying) "Playing" else "Paused"

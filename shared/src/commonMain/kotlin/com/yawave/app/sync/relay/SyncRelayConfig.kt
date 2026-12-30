@@ -1,6 +1,7 @@
 package com.yawave.app.sync.relay
 
 const val DEFAULT_SYNC_RELAY_URL: String = "https://censor.kajitsy.xyz/sync"
+const val DEFAULT_SYNC_RELAY_API_KEY: String = "ywk_l0jkbKwvAO70eK9LSYyYz5ZppV8N6IVjXEOXR3MfJF4"
 
 private const val MAX_JOIN_CODE_LENGTH: Int = 8
 private val RELAY_WS_PATH_REGEX = Regex("^/v1/rooms/[A-Za-z0-9_-]{1,64}/ws$")
@@ -84,6 +85,24 @@ fun resolveEffectiveRelayBaseUrl(devOverride: String?): String {
     val candidate = devOverride?.trim().orEmpty()
     if (candidate.isEmpty()) return DEFAULT_SYNC_RELAY_URL
     return runCatching { normalizeRelayBaseUrl(candidate) }.getOrDefault(DEFAULT_SYNC_RELAY_URL)
+}
+
+/**
+ * Resolves the effective relay API key from an optional DevTools override.
+ * Uses [DEFAULT_SYNC_RELAY_API_KEY] only when targeting [DEFAULT_SYNC_RELAY_URL] so the
+ * built-in key is never sent to a custom third-party relay server unless explicitly configured.
+ */
+fun resolveEffectiveRelayApiKey(
+    devApiKeyOverride: String?,
+    devUrlOverride: String? = null,
+): String {
+    val explicit = devApiKeyOverride?.trim().orEmpty()
+    if (explicit.isNotEmpty()) return explicit
+    return if (resolveEffectiveRelayBaseUrl(devUrlOverride) == DEFAULT_SYNC_RELAY_URL) {
+        DEFAULT_SYNC_RELAY_API_KEY
+    } else {
+        ""
+    }
 }
 
 /**

@@ -496,7 +496,12 @@ class AppStore(
         relayBaseUrlProvider = {
             com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl(_state.value.devSyncRelayUrl)
         },
-        relayApiKeyProvider = { _state.value.devSyncRelayApiKey },
+        relayApiKeyProvider = {
+            com.yawave.app.sync.relay.resolveEffectiveRelayApiKey(
+                devApiKeyOverride = _state.value.devSyncRelayApiKey,
+                devUrlOverride = _state.value.devSyncRelayUrl,
+            )
+        },
     )
     val cloudSyncController = CloudSyncController(
         store = this,
