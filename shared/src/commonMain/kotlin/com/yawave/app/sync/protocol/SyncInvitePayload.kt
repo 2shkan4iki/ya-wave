@@ -7,6 +7,7 @@ enum class InviteTransportMode {
     BLE_ONLY,
     LOCAL_HOTSPOT,
     LAN_BONJOUR,
+    REMOTE_RELAY,
 }
 
 @Serializable
@@ -21,6 +22,9 @@ data class SyncInvitePayload(
     val port: Int? = null,
     val sessionToken: String,
     val bleServiceUuid: String? = null,
+    val relayUrl: String? = null,
+    val joinCode: String? = null,
+    val wsPath: String? = null,
     val minCompatibleVersion: Int = OfflineRoomVersion.MIN_COMPATIBLE_VERSION,
     val compatibilityTag: String = OfflineRoomVersion.formatCompatibilityTag(protocolVersion, minCompatibleVersion),
 ) {
@@ -48,6 +52,9 @@ data class SyncInvitePayload(
             port?.let { add("port" to it.toString()) }
             add("token" to sessionToken)
             bleServiceUuid?.let { add("ble" to it) }
+            relayUrl?.takeIf { it.isNotBlank() }?.let { add("relay" to it) }
+            joinCode?.takeIf { it.isNotBlank() }?.let { add("code" to it) }
+            wsPath?.takeIf { it.isNotBlank() }?.let { add("wsPath" to it) }
         }
         val query = params.joinToString(separator = "&") { (k, v) ->
             "${percentEncode(k)}=${percentEncode(v)}"
@@ -142,6 +149,9 @@ data class SyncInvitePayload(
                 port = port,
                 sessionToken = sessionToken,
                 bleServiceUuid = params["ble"],
+                relayUrl = params["relay"]?.takeIf { it.isNotBlank() },
+                joinCode = params["code"]?.takeIf { it.isNotBlank() },
+                wsPath = params["wsPath"]?.takeIf { it.isNotBlank() },
                 minCompatibleVersion = resolvedCaps.minCompatibleVersion,
                 compatibilityTag = resolvedCaps.compatibilityTag,
             )

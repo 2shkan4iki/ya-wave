@@ -380,6 +380,8 @@ class AppStore(
             devFullscreenCoverSpin = initialSettings.devFullscreenCoverSpin,
             devFullscreenCoverSpinAttachedControls = initialSettings.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = initialSettings.devNewFullscreenPlayer,
+            devSyncRelayUrl = initialSettings.devSyncRelayUrl,
+            devSyncRelayApiKey = initialSettings.devSyncRelayApiKey,
             fullscreenV2PromoDismissed = initialSettings.fullscreenV2PromoDismissed,
             fullscreenV2Settings = FullscreenV2Settings(
                 stageStyle = FullscreenV2StageStyle.fromStorageKey(initialSettings.fullscreenV2StageStyle),
@@ -489,6 +491,10 @@ class AppStore(
             crossfade = initialSettings.crossfade,
             crossfadeSecs = initialSettings.crossfadeSecs,
         ),
+        relayBaseUrlProvider = {
+            com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl(_state.value.devSyncRelayUrl)
+        },
+        relayApiKeyProvider = { _state.value.devSyncRelayApiKey },
     )
     val cloudSyncController = CloudSyncController(
         store = this,
@@ -1105,6 +1111,8 @@ class AppStore(
             devFullscreenCoverSpin = st.devFullscreenCoverSpin,
             devFullscreenCoverSpinAttachedControls = st.devFullscreenCoverSpinAttachedControls,
             devNewFullscreenPlayer = st.devNewFullscreenPlayer,
+            devSyncRelayUrl = st.devSyncRelayUrl,
+            devSyncRelayApiKey = st.devSyncRelayApiKey,
             fullscreenV2PromoDismissed = st.fullscreenV2PromoDismissed,
             fullscreenV2StageStyle = st.fullscreenV2Settings.stageStyle.storageKey,
             fullscreenV2LyricsFullscreen = st.fullscreenV2Settings.lyricsFullscreen,
@@ -2129,6 +2137,8 @@ class AppStore(
     fun setDevFullscreenCoverSpin(enabled: Boolean) = settingsController.setDevFullscreenCoverSpin(enabled)
     fun setDevFullscreenCoverSpinAttachedControls(enabled: Boolean) = settingsController.setDevFullscreenCoverSpinAttachedControls(enabled)
     fun setDevNewFullscreenPlayer(enabled: Boolean) = settingsController.setDevNewFullscreenPlayer(enabled)
+    fun setDevSyncRelayUrl(url: String) = settingsController.setDevSyncRelayUrl(url)
+    fun setDevSyncRelayApiKey(key: String) = settingsController.setDevSyncRelayApiKey(key)
     fun setFullscreenV2PromoDismissed(dismissed: Boolean) = settingsController.setFullscreenV2PromoDismissed(dismissed)
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
@@ -2255,6 +2265,7 @@ class AppStore(
             isMobile = getPlatform().isMobile,
         )
         val preferBleOnly = transport == OfflineRoomTransportMode.BLE
+        val preferRemoteRelay = transport == OfflineRoomTransportMode.REMOTE
         closeModal()
         setFullscreen(false)
 
@@ -2270,15 +2281,20 @@ class AppStore(
 
         val syncState = syncRoomController.state.value
         val wasGuest = syncState.isActive && syncState.role == SyncRole.GUEST
-        val isBleActive = syncState.transportKind == TransportKind.LOCAL_BLE
+        val expectedTransportKind = when (transport) {
+            OfflineRoomTransportMode.BLE -> TransportKind.LOCAL_BLE
+            OfflineRoomTransportMode.REMOTE -> TransportKind.REMOTE_RELAY_WEBSOCKET
+            OfflineRoomTransportMode.WIFI -> TransportKind.LOCAL_WIFI_WEBSOCKET
+        }
         val needsStartOrRestart = !syncState.isActive ||
             syncState.role != SyncRole.HOST ||
-            (syncState.transportKind != null && isBleActive != preferBleOnly)
+            (syncState.transportKind != null && syncState.transportKind != expectedTransportKind)
 
         if (needsStartOrRestart) {
             syncRoomController.startHostRoom(
                 preferHotspot = false,
                 preferBleOnly = preferBleOnly,
+                preferRemoteRelay = preferRemoteRelay,
             )
         }
 

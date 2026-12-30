@@ -1301,6 +1301,25 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setDevSyncRelayUrl(url: String) {
+        val trimmed = url.trim()
+        val valueToSave = if (trimmed.isEmpty()) {
+            ""
+        } else {
+            runCatching { com.yawave.app.sync.relay.normalizeRelayBaseUrl(trimmed) }.getOrElse { err ->
+                showToast(err.message ?: "Некорректный URL сервера синхронизации")
+                return
+            }
+        }
+        store._state.update { it.copy(devSyncRelayUrl = valueToSave) }
+        store.persistSettingsNow()
+    }
+
+    fun setDevSyncRelayApiKey(key: String) {
+        store._state.update { it.copy(devSyncRelayApiKey = key.trim()) }
+        store.persistSettingsNow()
+    }
+
     fun setFullscreenV2PromoDismissed(dismissed: Boolean) {
         store._state.update { it.copy(fullscreenV2PromoDismissed = dismissed) }
         store.persistSettingsNow()

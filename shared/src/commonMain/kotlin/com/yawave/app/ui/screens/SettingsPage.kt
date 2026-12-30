@@ -244,6 +244,7 @@ fun SettingsPage(
             val transportLabel = when (effectiveOfflineTransport) {
                 OfflineRoomTransportMode.WIFI -> "Wi-Fi"
                 OfflineRoomTransportMode.BLE -> "Bluetooth LE"
+                OfflineRoomTransportMode.REMOTE -> strings.offlineRoomTransportRemote
             }
             "${strings.settingsOfflineRoomSummaryEnabled} · $transportLabel"
         } else {
@@ -1959,6 +1960,25 @@ internal fun OfflineRoomSettingsContent(
             }
 
             SettingSectionGroup(title = strings.offlineRoomTransportTitle) {
+                val transportOptions = if (isMobilePlatform) {
+                    listOf(
+                        OfflineRoomTransportMode.WIFI to strings.offlineRoomTransportWifi,
+                        OfflineRoomTransportMode.BLE to strings.offlineRoomTransportBle,
+                        OfflineRoomTransportMode.REMOTE to strings.offlineRoomTransportRemote,
+                    )
+                } else {
+                    listOf(
+                        OfflineRoomTransportMode.WIFI to strings.offlineRoomTransportWifi,
+                        OfflineRoomTransportMode.REMOTE to strings.offlineRoomTransportRemote,
+                    )
+                }
+                val effectiveTransport = effectiveOfflineRoomTransport(
+                    mode = state.offlineRoomTransportMode,
+                    isMobile = isMobilePlatform,
+                )
+                val selectedTransportIndex = transportOptions
+                    .indexOfFirst { it.first == effectiveTransport }
+                    .coerceAtLeast(0)
                 SettingChipRow(
                     title = "",
                     description = if (isMobilePlatform) {
@@ -1966,22 +1986,10 @@ internal fun OfflineRoomSettingsContent(
                     } else {
                         strings.offlineRoomTransportDesktopNote
                     },
-                    options = if (isMobilePlatform) {
-                        listOf(strings.offlineRoomTransportWifi, strings.offlineRoomTransportBle)
-                    } else {
-                        listOf(strings.offlineRoomTransportWifi)
-                    },
-                    selectedIndex = if (isMobilePlatform && state.offlineRoomTransportMode == OfflineRoomTransportMode.BLE) {
-                        1
-                    } else {
-                        0
-                    },
+                    options = transportOptions.map { it.second },
+                    selectedIndex = selectedTransportIndex,
                     onSelect = { idx ->
-                        val mode = if (isMobilePlatform && idx == 1) {
-                            OfflineRoomTransportMode.BLE
-                        } else {
-                            OfflineRoomTransportMode.WIFI
-                        }
+                        val mode = transportOptions.getOrNull(idx)?.first ?: OfflineRoomTransportMode.WIFI
                         store.setOfflineRoomTransportMode(mode)
                     },
                 )
@@ -2625,6 +2633,156 @@ internal fun DevToolsSettingsContent(
             description = strings.settingsDevToolsReopenOnboardingDesc,
             onClick = store::reopenOnboarding,
         )
+
+        val colors = YaWaveTheme.colors
+        var relayUrlInput by remember(state.devSyncRelayUrl) {
+            mutableStateOf(state.devSyncRelayUrl)
+        }
+        var relayApiKeyInput by remember(state.devSyncRelayApiKey) {
+            mutableStateOf(state.devSyncRelayApiKey)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = strings.settingsDevToolsSyncRelayUrlTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = strings.settingsDevToolsSyncRelayUrlDesc,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                YaTextField(
+                    value = relayUrlInput,
+                    onValueChange = { relayUrlInput = it },
+                    placeholder = com.yawave.app.sync.relay.DEFAULT_SYNC_RELAY_URL,
+                    leadingIcon = null,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                val applyUrlInteraction = remember { MutableInteractionSource() }
+                val applyUrlHovered by applyUrlInteraction.collectIsHoveredAsState()
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(
+                            if (applyUrlHovered) colors.controlsColorSecondaryDefaultHovered
+                            else colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                        .hoverable(applyUrlInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = applyUrlInteraction,
+                            indication = null,
+                            onClick = { store.setDevSyncRelayUrl(relayUrlInput) },
+                        )
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.settingsApply,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                val resetUrlInteraction = remember { MutableInteractionSource() }
+                val resetUrlHovered by resetUrlInteraction.collectIsHoveredAsState()
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(
+                            if (resetUrlHovered) colors.controlsColorSecondaryDefaultHovered
+                            else colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                        .hoverable(resetUrlInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = resetUrlInteraction,
+                            indication = null,
+                            onClick = {
+                                relayUrlInput = ""
+                                store.setDevSyncRelayUrl("")
+                            },
+                        )
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.settingsDevToolsSyncRelayReset,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = strings.settingsDevToolsSyncRelayApiKeyTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = strings.settingsDevToolsSyncRelayApiKeyDesc,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                YaTextField(
+                    value = relayApiKeyInput,
+                    onValueChange = { relayApiKeyInput = it },
+                    placeholder = strings.settingsDevToolsSyncRelayApiKeyPlaceholder,
+                    leadingIcon = null,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                val applyKeyInteraction = remember { MutableInteractionSource() }
+                val applyKeyHovered by applyKeyInteraction.collectIsHoveredAsState()
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(
+                            if (applyKeyHovered) colors.controlsColorSecondaryDefaultHovered
+                            else colors.controlsColorSecondaryDefaultEnabled,
+                        )
+                        .hoverable(applyKeyInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = applyKeyInteraction,
+                            indication = null,
+                            onClick = { store.setDevSyncRelayApiKey(relayApiKeyInput) },
+                        )
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.settingsApply,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 
     // 3. Runtime Diagnostics & Actions
@@ -2652,6 +2810,15 @@ internal fun DevToolsSettingsContent(
         SettingItemRow(
             title = "Ynison Cloud Sync",
             description = "state=${state.cloudSync.connectionState}, device=${state.cloudSync.myDeviceId.take(10)}, active=${state.cloudSync.activeDevice?.title ?: "—"}, devices=${state.cloudSync.devices.size}, simultaneous=${state.cloudSync.simultaneousPlaybackEnabled}",
+            enabled = false,
+            onClick = {},
+        )
+
+        val effectiveRelayUrl = com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl(state.devSyncRelayUrl)
+        val relayOverrideTag = if (state.devSyncRelayUrl.isNotBlank()) " (override)" else " (default)"
+        SettingItemRow(
+            title = "Sync Relay",
+            description = "$effectiveRelayUrl$relayOverrideTag, apiKey=${if (state.devSyncRelayApiKey.isNotBlank()) "set" else "none"}",
             enabled = false,
             onClick = {},
         )

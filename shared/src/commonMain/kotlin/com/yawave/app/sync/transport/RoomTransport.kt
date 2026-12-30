@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 enum class TransportKind {
     LOCAL_WIFI_WEBSOCKET,
     LOCAL_BLE,
+    REMOTE_RELAY_WEBSOCKET,
 }
 
 sealed interface TransportConnectionState {

@@ -396,6 +396,10 @@ class SyncDiscoveryCoordinator(
         InviteTransportMode.LAN_BONJOUR -> {
             buildWebSocketJoinOutcome(invite = invite, clock = clock)
         }
+
+        InviteTransportMode.REMOTE_RELAY -> {
+            GuestJoinOutcome.Failed("Удалённые комнаты подключаются через SyncRelay")
+        }
     }
 
     fun observeNearbyHosts(): Flow<List<MdnsServiceInfo>> = mdnsDiscovery.discoverServices()

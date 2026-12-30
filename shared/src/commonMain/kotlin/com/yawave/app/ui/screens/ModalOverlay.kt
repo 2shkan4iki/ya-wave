@@ -1153,14 +1153,14 @@ internal fun MobileTrackShareModalSheet(
         }
     }
     val artistText = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
-    val isBleTransport = effectiveOfflineRoomTransport(
+    val effectiveTransport = effectiveOfflineRoomTransport(
         mode = state.offlineRoomTransportMode,
         isMobile = isMobilePlatform,
-    ) == OfflineRoomTransportMode.BLE
-    val offlineRoomSubtitle = if (isBleTransport) {
-        strings.shareOfflineRoomSubtitleBle
-    } else {
-        strings.shareOfflineRoomSubtitleWifi
+    )
+    val offlineRoomSubtitle = when (effectiveTransport) {
+        OfflineRoomTransportMode.BLE -> strings.shareOfflineRoomSubtitleBle
+        OfflineRoomTransportMode.REMOTE -> strings.shareOfflineRoomSubtitleRemote
+        OfflineRoomTransportMode.WIFI -> strings.shareOfflineRoomSubtitleWifi
     }
 
     YaMobileBottomSheetOverlay(

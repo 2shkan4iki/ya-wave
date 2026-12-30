@@ -771,6 +771,7 @@ interface AppStrings {
     val offlineRoomTransportDesc: String
     val offlineRoomTransportWifi: String
     val offlineRoomTransportBle: String
+    val offlineRoomTransportRemote: String
     val offlineRoomTransportDesktopNote: String
     val offlineRoomPermissionsSectionTitle: String
     val offlineRoomPermissionsSectionDesc: String
@@ -795,6 +796,13 @@ interface AppStrings {
     val shareOfflineRoomTitle: String
     val shareOfflineRoomSubtitleWifi: String
     val shareOfflineRoomSubtitleBle: String
+    val shareOfflineRoomSubtitleRemote: String
+    val offlineRoomRemoteCodeSectionTitle: String
+    val offlineRoomRemoteCodePlaceholder: String
+    val offlineRoomRemoteCodeJoinButton: String
+    val offlineRoomRemoteCodeJoining: String
+    val offlineRoomRemoteCodeLabel: String
+    val offlineRoomRemoteCodeHint: String
     val shareLinkOptionTitle: String
     val shareLinkOptionSubtitle: String
     val offlineRoomTrackNotDownloadedToast: String
@@ -985,6 +993,12 @@ interface AppStrings {
     val fsV2QuickActions: String
     val settingsDevToolsReopenOnboarding: String
     val settingsDevToolsReopenOnboardingDesc: String
+    val settingsDevToolsSyncRelayUrlTitle: String
+    val settingsDevToolsSyncRelayUrlDesc: String
+    val settingsDevToolsSyncRelayApiKeyTitle: String
+    val settingsDevToolsSyncRelayApiKeyDesc: String
+    val settingsDevToolsSyncRelayApiKeyPlaceholder: String
+    val settingsDevToolsSyncRelayReset: String
     val settingsDevToolsDiagnosticsGroup: String
     val settingsDevToolsResetCooldown: String
     val settingsDevToolsResetCooldownDesc: String
