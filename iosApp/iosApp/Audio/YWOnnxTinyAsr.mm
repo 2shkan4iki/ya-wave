@@ -18,6 +18,18 @@
 #define YW_HAS_ONNXRUNTIME 0
 #endif
 
+@implementation YWOnnxEncodedChunk
+- (instancetype)initWithFloatData:(NSData *)floatData numFrames:(int32_t)numFrames dim:(int32_t)dim {
+    self = [super init];
+    if (self) {
+        _floatData = floatData;
+        _numFrames = numFrames;
+        _dim = dim;
+    }
+    return self;
+}
+@end
+
 @implementation YWOnnxTinyAsr {
     std::mutex _mutex;
 #if YW_HAS_ONNXRUNTIME
@@ -130,26 +142,18 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
 }
 #endif
 
-- (NSArray<NSNumber *> *)transcribeChunkWithModelDir:(NSString *)modelDir
-                                            features:(const float *)features
-                                           numFrames:(int32_t)numFrames
-                                              langId:(int32_t)langId
-                                           vocabMask:(const uint8_t *)vocabMask
-                                           vocabSize:(int32_t)vocabSize
-                                            blankIdx:(int32_t)blankIdx
-                                              eouIdx:(int32_t)eouIdx
-                                         contextSize:(int32_t)contextSize
-                                    maxTokensPerStep:(int32_t)maxTokensPerStep {
+- (nullable YWOnnxEncodedChunk *)encodeChunkWithModelDir:(NSString *)modelDir
+                                                features:(const float *)features
+                                               numFrames:(int32_t)numFrames
+                                                  langId:(int32_t)langId {
 #if !YW_HAS_ONNXRUNTIME
     (void)modelDir; (void)features; (void)numFrames; (void)langId;
-    (void)vocabMask; (void)vocabSize; (void)blankIdx; (void)eouIdx;
-    (void)contextSize; (void)maxTokensPerStep;
-    return @[];
+    return nil;
 #else
-    if (!features || numFrames <= 0 || contextSize <= 0) return @[];
+    if (!features || numFrames <= 0) return nil;
     std::lock_guard<std::mutex> lock(_mutex);
     std::string dirStr = modelDir.UTF8String ? std::string(modelDir.UTF8String) : std::string();
-    if (![self ensureLoadedLocked:dirStr]) return @[];
+    if (![self ensureLoadedLocked:dirStr]) return nil;
 
     constexpr int64_t kMelBins = 80;
     std::vector<float> featCopy(features, features + static_cast<size_t>(numFrames) * kMelBins);
@@ -167,7 +171,7 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
         if (tFeat) _api->ReleaseValue(tFeat);
         if (tLen) _api->ReleaseValue(tLen);
         if (tLang) _api->ReleaseValue(tLang);
-        return @[];
+        return nil;
     }
 
     const char* encInNames[3] = {"features", "features_lens", "language_id"};
@@ -182,7 +186,7 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
     if (!encOk || !encOuts[0] || !encOuts[1]) {
         if (encOuts[0]) _api->ReleaseValue(encOuts[0]);
         if (encOuts[1]) _api->ReleaseValue(encOuts[1]);
-        return @[];
+        return nil;
     }
 
     OrtTensorTypeAndShapeInfo* outInfo = nullptr;
@@ -198,11 +202,37 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
 
     const int32_t encDim = static_cast<int32_t>(outDims[2]);
     const int32_t encFrames = std::clamp(static_cast<int32_t>(encLenPtr[0]), 0, static_cast<int32_t>(outDims[1]));
-    std::vector<float> encFlat(encPtr, encPtr + static_cast<size_t>(encFrames) * encDim);
+    NSData *data = (encFrames > 0 && encDim > 0)
+        ? [NSData dataWithBytes:encPtr length:static_cast<NSUInteger>(encFrames) * static_cast<NSUInteger>(encDim) * sizeof(float)]
+        : nil;
     _api->ReleaseValue(encOuts[0]);
     _api->ReleaseValue(encOuts[1]);
 
-    if (encFrames <= 0 || encDim <= 0) return @[];
+    if (!data) return nil;
+    return [[YWOnnxEncodedChunk alloc] initWithFloatData:data numFrames:encFrames dim:encDim];
+#endif
+}
+
+- (NSArray<NSNumber *> *)decodeContinuousWithModelDir:(NSString *)modelDir
+                                       encoderOutFlat:(const float *)encoderOutFlat
+                                          totalFrames:(int32_t)totalFrames
+                                               encDim:(int32_t)encDim
+                                            vocabMask:(const uint8_t *)vocabMask
+                                            vocabSize:(int32_t)vocabSize
+                                             blankIdx:(int32_t)blankIdx
+                                               eouIdx:(int32_t)eouIdx
+                                          contextSize:(int32_t)contextSize
+                                     maxTokensPerStep:(int32_t)maxTokensPerStep {
+#if !YW_HAS_ONNXRUNTIME
+    (void)modelDir; (void)encoderOutFlat; (void)totalFrames; (void)encDim;
+    (void)vocabMask; (void)vocabSize; (void)blankIdx; (void)eouIdx;
+    (void)contextSize; (void)maxTokensPerStep;
+    return @[];
+#else
+    if (!encoderOutFlat || totalFrames <= 0 || encDim <= 0 || contextSize <= 0) return @[];
+    std::lock_guard<std::mutex> lock(_mutex);
+    std::string dirStr = modelDir.UTF8String ? std::string(modelDir.UTF8String) : std::string();
+    if (![self ensureLoadedLocked:dirStr]) return @[];
 
     std::vector<int64_t> hist(static_cast<size_t>(contextSize), static_cast<int64_t>(blankIdx));
     std::vector<float> curH(static_cast<size_t>(encDim), 0.0f);
@@ -248,7 +278,7 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
 
     if (!runDecoder()) return @[];
 
-    NSMutableArray<NSNumber *> *packed = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(encFrames)];
+    NSMutableArray<NSNumber *> *packed = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(totalFrames)];
     std::vector<float> frameBuf(static_cast<size_t>(encDim));
     int64_t joinShape[2] = {1, encDim};
     const char* joinInNames[2] = {"encoder_out", "decoder_out"};
@@ -256,10 +286,9 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
 
     int32_t t = 0;
     int32_t symOnStep = 0;
-    while (t < encFrames) {
-        std::copy(encFlat.begin() + static_cast<size_t>(t) * encDim,
-                  encFlat.begin() + static_cast<size_t>(t + 1) * encDim,
-                  frameBuf.begin());
+    while (t < totalFrames) {
+        const float* src = encoderOutFlat + static_cast<size_t>(t) * static_cast<size_t>(encDim);
+        std::copy(src, src + encDim, frameBuf.begin());
 
         OrtValue* tEnc = nullptr;
         OrtValue* tDec = nullptr;

@@ -1,5 +1,11 @@
 package com.yawave.app.lyrics
 
+data class EncodedAudioChunk(
+    val data: FloatArray,
+    val numFrames: Int,
+    val dim: Int,
+)
+
 data class TimedTokenId(
     val tokenId: Int,
     val startFrame: Int,
@@ -8,17 +14,25 @@ data class TimedTokenId(
 
 /**
  * Platform-backed ONNX Runtime runner for TinyASR (`en-ru-uk`, INT8).
- * Runs encoder + greedy TDT decoder/joiner inside the platform runtime so
- * there is zero per-frame JNI/Swift bridge overhead.
+ * Encodes 30s audio chunks independently (allowing live progress & cancellation),
+ * then runs a single continuous greedy TDT decode pass across the concatenated
+ * encoder frames so the LSTM prediction state never resets mid-song.
  */
 expect object PlatformTinyAsrEngine {
     val isRuntimeSupported: Boolean
 
-    suspend fun transcribeChunk(
+    suspend fun encodeChunk(
         modelDirPath: String,
         features: FloatArray,
         numFrames: Int,
         langId: Int,
+    ): EncodedAudioChunk?
+
+    suspend fun decodeContinuous(
+        modelDirPath: String,
+        encoderOutFlat: FloatArray,
+        totalFrames: Int,
+        encDim: Int,
         vocabMask: BooleanArray,
         blankIdx: Int,
         eouIdx: Int,

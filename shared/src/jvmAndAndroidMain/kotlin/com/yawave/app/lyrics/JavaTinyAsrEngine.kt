@@ -79,28 +79,18 @@ internal object JavaTinyAsrEngine {
         loadedDir = null
     }
 
-    suspend fun transcribeChunk(
+    suspend fun encodeChunk(
         modelDirPath: String,
         features: FloatArray,
         numFrames: Int,
         langId: Int,
-        vocabMask: BooleanArray,
-        blankIdx: Int,
-        eouIdx: Int,
-        contextSize: Int,
-        maxTokensPerStep: Int,
-    ): List<TimedTokenId> = withContext(Dispatchers.IO) {
+    ): EncodedAudioChunk? = withContext(Dispatchers.IO) {
         if (numFrames <= 0 || features.size < numFrames * KaldiFbankExtractor.NUM_MEL_BINS) {
-            return@withContext emptyList()
+            return@withContext null
         }
-        val (encSession, decSession, joinSession) = ensureLoaded(modelDirPath)
-            ?: return@withContext emptyList()
+        val (encSession, _, _) = ensureLoaded(modelDirPath) ?: return@withContext null
         val ortEnv = env ?: OrtEnvironment.getEnvironment()
 
-        // 1. Run encoder
-        val encOutFlat: FloatArray
-        val encFrames: Int
-        val encDim: Int
         val featTensor = OnnxTensor.createTensor(
             ortEnv,
             FloatBuffer.wrap(features, 0, numFrames * KaldiFbankExtractor.NUM_MEL_BINS),
@@ -121,23 +111,40 @@ internal object JavaTinyAsrEngine {
                 val lenTensor = encRes.get("encoder_out_lens").get() as OnnxTensor
                 val shape = outTensor.info.shape
                 val totalT = shape[1].toInt()
-                encDim = shape[2].toInt()
+                val encDim = shape[2].toInt()
                 val rawLen = lenTensor.longBuffer.get(0).toInt()
-                encFrames = rawLen.coerceIn(0, totalT)
+                val encFrames = rawLen.coerceIn(0, totalT)
+                if (encFrames <= 0 || encDim <= 0) return@withContext null
                 val buf = outTensor.floatBuffer
-                encOutFlat = FloatArray(encFrames * encDim)
+                val flat = FloatArray(encFrames * encDim)
                 buf.rewind()
-                buf.get(encOutFlat, 0, encOutFlat.size)
+                buf.get(flat, 0, flat.size)
+                EncodedAudioChunk(data = flat, numFrames = encFrames, dim = encDim)
             }
         } finally {
             featTensor.close()
             lensTensor.close()
             langTensor.close()
         }
+    }
 
-        if (encFrames <= 0) return@withContext emptyList()
+    suspend fun decodeContinuous(
+        modelDirPath: String,
+        encoderOutFlat: FloatArray,
+        totalFrames: Int,
+        encDim: Int,
+        vocabMask: BooleanArray,
+        blankIdx: Int,
+        eouIdx: Int,
+        contextSize: Int,
+        maxTokensPerStep: Int,
+    ): List<TimedTokenId> = withContext(Dispatchers.IO) {
+        if (totalFrames <= 0 || encDim <= 0 || encoderOutFlat.size < totalFrames * encDim) {
+            return@withContext emptyList()
+        }
+        val (_, decSession, joinSession) = ensureLoaded(modelDirPath) ?: return@withContext emptyList()
+        val ortEnv = env ?: OrtEnvironment.getEnvironment()
 
-        // 2. Initialize decoder state (blank context + zero LSTM h, c)
         val hist = LongArray(contextSize) { blankIdx.toLong() }
         var curH = FloatArray(encDim)
         var curC = FloatArray(encDim)
@@ -170,15 +177,14 @@ internal object JavaTinyAsrEngine {
             curC = c
         }
 
-        // 3. Greedy TDT decoding loop
-        val emitted = ArrayList<TimedTokenId>(encFrames / 4)
+        val emitted = ArrayList<TimedTokenId>(totalFrames / 4)
         val encFrameBuf = FloatArray(encDim)
         var t = 0
         var symOnStep = 0
 
-        while (t < encFrames) {
+        while (t < totalFrames) {
             if ((t and 31) == 0) coroutineContext.ensureActive()
-            encOutFlat.copyInto(encFrameBuf, destinationOffset = 0, startIndex = t * encDim, endIndex = (t + 1) * encDim)
+            encoderOutFlat.copyInto(encFrameBuf, destinationOffset = 0, startIndex = t * encDim, endIndex = (t + 1) * encDim)
 
             var bestTok = blankIdx
             var bestStep = 1

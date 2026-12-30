@@ -15,8 +15,9 @@ import kotlin.coroutines.coroutineContext
  * 1. Checks local synced-lyrics disk cache.
  * 2. Decodes track audio to 16 kHz mono PCM via [PlatformAudioPcmDecoder].
  * 3. Applies vocal-band DSP filtering and extracts 80-dim Kaldi log-mel features
- *    in 30s overlapping chunks (2s overlap to avoid cutting lines at chunk boundaries).
- * 4. Runs TinyASR (`en-ru-uk`, INT8) via [PlatformTinyAsrEngine].
+ *    in 30s chunks, encoding each via [PlatformTinyAsrEngine.encodeChunk].
+ * 4. Concatenates encoder frames and runs ONE continuous TDT decode pass via
+ *    [PlatformTinyAsrEngine.decodeContinuous] so LSTM state never resets mid-song.
  * 5. Aligns recognized timed pieces to plain lyric lines via [LyricsTextAligner].
  * 6. Caches and returns synced [Lyrics].
  */
@@ -24,8 +25,12 @@ object LyricsAutoAligner {
     const val AI_SYNC_SOURCE: String = "AI Sync"
 
     private const val CHUNK_SEC: Float = 30.0f
-    private const val OVERLAP_SEC: Float = 2.0f
     private const val MIN_CHUNK_SAMPLES: Int = 1_600 // 0.1s
+    /**
+     * Systematic acoustic emission delay of TinyASR Zipformer-TDT (measured across
+     * Pop/Rock/Hip-Hop benchmarks: +0.35..+0.49s after vocal onset).
+     */
+    internal const val TDT_EMISSION_LATENCY_SEC: Float = 0.35f
 
     suspend fun alignTrackLyrics(
         trackId: String,
@@ -73,31 +78,29 @@ object LyricsAutoAligner {
                 if (pcm.size < KaldiFbankExtractor.SAMPLE_RATE * 2) return@withContext null
 
                 val actualDurationSec = pcm.size.toFloat() / KaldiFbankExtractor.SAMPLE_RATE.toFloat()
-                onProgress(0.20f)
+                onProgress(0.18f)
                 coroutineContext.ensureActive()
 
                 // 3. Lightweight vocal-band DSP filter
                 KaldiFbankExtractor.applyVocalBandFilterInPlace(pcm, KaldiFbankExtractor.SAMPLE_RATE)
 
-                // 4. Chunked encoding + greedy TDT decoding with 2s overlap
+                // 4. Encode contiguous 30s chunks
                 val sr = KaldiFbankExtractor.SAMPLE_RATE
                 val chunkSamples = (CHUNK_SEC * sr).toInt()
-                val overlapSamples = (OVERLAP_SEC * sr).toInt()
-                val strideSamples = (chunkSamples - overlapSamples).coerceAtLeast(sr)
-                val frameSec = 0.01f * config.subsamplingFactor.toFloat() // 0.04s
-                val halfOverlapSec = OVERLAP_SEC * 0.5f
-
                 val chunkStarts = ArrayList<Int>()
                 var pos = 0
                 while (pos < pcm.size) {
                     val remaining = pcm.size - pos
                     if (remaining < MIN_CHUNK_SAMPLES && chunkStarts.isNotEmpty()) break
                     chunkStarts.add(pos)
-                    if (pos + chunkSamples >= pcm.size) break
-                    pos += strideSamples
+                    pos += chunkSamples
                 }
 
-                val allPieces = ArrayList<LyricsTextAligner.TimedPiece>(512)
+                val encodedChunks = ArrayList<EncodedAudioChunk>(chunkStarts.size)
+                val chunkMeta = ArrayList<Pair<Float, Float>>(chunkStarts.size) // (startSec, durSec)
+                var totalEncFrames = 0
+                var encDim = 0
+
                 for ((idx, startSample) in chunkStarts.withIndex()) {
                     coroutineContext.ensureActive()
                     val endSample = (startSample + chunkSamples).coerceAtMost(pcm.size)
@@ -107,45 +110,74 @@ object LyricsAutoAligner {
                     val fbank = KaldiFbankExtractor.extract(pcm, offset = startSample, length = len)
                     if (fbank.numFrames <= 0) continue
 
-                    val chunkTokens = PlatformTinyAsrEngine.transcribeChunk(
+                    val encoded = PlatformTinyAsrEngine.encodeChunk(
                         modelDirPath = modelDir,
                         features = fbank.features,
                         numFrames = fbank.numFrames,
                         langId = langId,
-                        vocabMask = vocabMask,
-                        blankIdx = config.blankIdx,
-                        eouIdx = config.eouIdx,
-                        contextSize = config.contextSize,
-                        maxTokensPerStep = config.maxTokensPerStep,
-                    )
+                    ) ?: continue
+                    if (encoded.numFrames <= 0 || encoded.dim <= 0) continue
 
-                    val chunkStartSec = startSample.toFloat() / sr.toFloat()
-                    val chunkDurSec = len.toFloat() / sr.toFloat()
-                    val keepFrom = if (idx == 0) 0f else halfOverlapSec
-                    val keepUntil = if (idx == chunkStarts.lastIndex) chunkDurSec + 1f else chunkDurSec - halfOverlapSec
+                    encDim = encoded.dim
+                    encodedChunks.add(encoded)
+                    chunkMeta.add((startSample.toFloat() / sr.toFloat()) to (len.toFloat() / sr.toFloat()))
+                    totalEncFrames += encoded.numFrames
 
-                    for (tok in chunkTokens) {
-                        val localStart = tok.startFrame * frameSec
-                        val localEnd = tok.endFrame * frameSec
-                        if (localStart < keepFrom || localStart >= keepUntil) continue
-                        val rawPiece = tokens.getOrNull(tok.tokenId) ?: continue
-                        val textPiece = rawPiece.replace('▁', ' ')
-                        allPieces.add(
-                            LyricsTextAligner.TimedPiece(
-                                text = textPiece,
-                                startSec = chunkStartSec + localStart,
-                                endSec = chunkStartSec + localEnd,
-                            )
-                        )
-                    }
-
-                    val chunkProgress = 0.20f + 0.72f * ((idx + 1).toFloat() / chunkStarts.size.toFloat())
-                    onProgress(chunkProgress.coerceIn(0.20f, 0.92f))
+                    val chunkProgress = 0.18f + 0.64f * ((idx + 1).toFloat() / chunkStarts.size.toFloat())
+                    onProgress(chunkProgress.coerceIn(0.18f, 0.82f))
                 }
 
+                if (totalEncFrames <= 0 || encDim <= 0) return@withContext null
                 coroutineContext.ensureActive()
 
-                // 5. Monotonic DP alignment to plain lyrics
+                // 5. Concatenate encoder outputs & build exact per-frame timestamp table
+                val allEncFlat = FloatArray(totalEncFrames * encDim)
+                val frameTimesSec = FloatArray(totalEncFrames + 1)
+                var frameCursor = 0
+                for (cIdx in encodedChunks.indices) {
+                    val chunk = encodedChunks[cIdx]
+                    val (cStartSec, cDurSec) = chunkMeta[cIdx]
+                    val secPerFrame = cDurSec / chunk.numFrames.toFloat()
+                    chunk.data.copyInto(allEncFlat, destinationOffset = frameCursor * encDim)
+                    for (f in 0 until chunk.numFrames) {
+                        frameTimesSec[frameCursor + f] = cStartSec + f * secPerFrame
+                    }
+                    frameCursor += chunk.numFrames
+                }
+                frameTimesSec[totalEncFrames] = actualDurationSec
+
+                // 6. Single continuous greedy TDT decode pass across the full song
+                val decodedTokens = PlatformTinyAsrEngine.decodeContinuous(
+                    modelDirPath = modelDir,
+                    encoderOutFlat = allEncFlat,
+                    totalFrames = totalEncFrames,
+                    encDim = encDim,
+                    vocabMask = vocabMask,
+                    blankIdx = config.blankIdx,
+                    eouIdx = config.eouIdx,
+                    contextSize = config.contextSize,
+                    maxTokensPerStep = config.maxTokensPerStep,
+                )
+                onProgress(0.92f)
+                coroutineContext.ensureActive()
+
+                val allPieces = ArrayList<LyricsTextAligner.TimedPiece>(decodedTokens.size)
+                for (tok in decodedTokens) {
+                    val rawPiece = tokens.getOrNull(tok.tokenId) ?: continue
+                    val rawStart = frameTimesSec[tok.startFrame.coerceIn(0, totalEncFrames)]
+                    val rawEnd = frameTimesSec[tok.endFrame.coerceIn(0, totalEncFrames)]
+                    val startSec = (rawStart - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(0f)
+                    val endSec = (rawEnd - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(startSec)
+                    allPieces.add(
+                        LyricsTextAligner.TimedPiece(
+                            text = rawPiece.replace('▁', ' '),
+                            startSec = startSec,
+                            endSec = endSec,
+                        )
+                    )
+                }
+
+                // 7. Monotonic DP alignment to plain lyrics
                 val aligned = LyricsTextAligner.align(
                     pieces = allPieces,
                     plainLines = plainLines,

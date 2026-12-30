@@ -1106,6 +1106,13 @@ fun V2LyricsCanvas(
                     }
 
                     if (!hasSynced) {
+                        item(key = "v2_plain_sync_pill", contentType = "v2_lyrics_sync_pill") {
+                            com.yawave.app.ui.shell.LyricsSyncActionPill(
+                                centered = centered,
+                                inkColor = inkPrimary,
+                                accentColor = accentColor,
+                            )
+                        }
                         itemsIndexed(plain, key = { i, _ -> "v2_plain:$i" }, contentType = { _, line -> if (line.isBlank()) "v2_lyrics_spacer" else "v2_lyrics_plain" }) { _, line ->
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(12.dp))

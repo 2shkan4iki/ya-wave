@@ -1136,6 +1136,22 @@ fun AppShell(
                     scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f)
             },
         ) {
+            val lyricsSyncActions = remember(
+                state.player.lyricsAligning,
+                state.player.lyricsAlignProgress,
+                state.player.lyricsAlignError,
+                store,
+            ) {
+                LyricsSyncActions(
+                    aligning = state.player.lyricsAligning,
+                    progress = state.player.lyricsAlignProgress,
+                    error = state.player.lyricsAlignError,
+                    modelStateFlow = store.lyricsModelState,
+                    onSyncTrack = { store.syncCurrentTrackLyrics(autoDownloadIfMissing = true) },
+                    onCancelModelDownload = store::cancelLyricsSyncModelDownload,
+                )
+            }
+            CompositionLocalProvider(LocalLyricsSyncActions provides lyricsSyncActions) {
             if (state.devNewFullscreenPlayer) {
                 FullscreenPlayerV2(
                     player = state.player,
@@ -1289,6 +1305,7 @@ fun AppShell(
                 onTryNewPlayer = { store.setDevNewFullscreenPlayer(true) },
                 onDismissNewPlayerPromo = { store.setFullscreenV2PromoDismissed(true) },
             )
+            }
             }
         }
 

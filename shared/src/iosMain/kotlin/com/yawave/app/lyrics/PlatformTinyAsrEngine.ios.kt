@@ -8,11 +8,29 @@ actual object PlatformTinyAsrEngine {
     actual val isRuntimeSupported: Boolean
         get() = IosTinyAsrBridge.currentHandler()?.isRuntimeSupported == true
 
-    actual suspend fun transcribeChunk(
+    actual suspend fun encodeChunk(
         modelDirPath: String,
         features: FloatArray,
         numFrames: Int,
         langId: Int,
+    ): EncodedAudioChunk? {
+        val handler = IosTinyAsrBridge.currentHandler() ?: return null
+        if (!handler.isRuntimeSupported) return null
+        return withContext(Dispatchers.IO) {
+            handler.encodeChunk(
+                modelDirPath = modelDirPath,
+                features = features,
+                numFrames = numFrames,
+                langId = langId,
+            )?.let { EncodedAudioChunk(it.data, it.numFrames, it.dim) }
+        }
+    }
+
+    actual suspend fun decodeContinuous(
+        modelDirPath: String,
+        encoderOutFlat: FloatArray,
+        totalFrames: Int,
+        encDim: Int,
         vocabMask: BooleanArray,
         blankIdx: Int,
         eouIdx: Int,
@@ -22,11 +40,11 @@ actual object PlatformTinyAsrEngine {
         val handler = IosTinyAsrBridge.currentHandler() ?: return emptyList()
         if (!handler.isRuntimeSupported) return emptyList()
         return withContext(Dispatchers.IO) {
-            val packed = handler.transcribeChunkPacked(
+            val packed = handler.decodeContinuousPacked(
                 modelDirPath = modelDirPath,
-                features = features,
-                numFrames = numFrames,
-                langId = langId,
+                encoderOutFlat = encoderOutFlat,
+                totalFrames = totalFrames,
+                encDim = encDim,
                 vocabMask = vocabMask,
                 blankIdx = blankIdx,
                 eouIdx = eouIdx,

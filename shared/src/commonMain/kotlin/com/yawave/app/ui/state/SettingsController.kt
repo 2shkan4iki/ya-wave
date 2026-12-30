@@ -755,6 +755,7 @@ internal class SettingsController(
                 }
                 store.scope.launch {
                     runSuspendCatching { clearPlatformTextAndLogCaches() }
+                    runSuspendCatching { com.yawave.app.lyrics.LyricsModelManager.clearSyncedLyricsCache() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -790,6 +791,7 @@ internal class SettingsController(
             runSuspendCatching { clearPlatformPhotoCaches() }
             runSuspendCatching { clearPlatformAudioTempCaches() }
             runSuspendCatching { clearPlatformTextAndLogCaches() }
+            runSuspendCatching { com.yawave.app.lyrics.LyricsModelManager.clearSyncedLyricsCache() }
             runSuspendCatching { clearPlatformOtherCaches() }
             if (store._state.value.storageBreakdown.scanned) {
                 refreshStorageBreakdown()
@@ -1319,6 +1321,14 @@ internal class SettingsController(
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) {
         store._state.update { it.copy(fullscreenV2Settings = it.fullscreenV2Settings.copy(lyricsFullscreen = enabled)) }
         store.persistSettingsNow()
+    }
+
+    fun setAutoSyncLyrics(enabled: Boolean) {
+        store._state.update { it.copy(autoSyncLyrics = enabled) }
+        store.persistSettingsNow()
+        if (enabled) {
+            store.maybeAutoSyncCurrentTrackLyrics()
+        }
     }
 
     fun reopenOnboarding() {
