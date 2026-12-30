@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -453,28 +454,29 @@ internal fun GeneralPlaybackSettingsContent(
                 }
                 when (lyricsModelState) {
                     is com.yawave.app.lyrics.LyricsModelState.Downloading -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelCancel,
-                            enabled = true,
-                            destructive = false,
+                        YaPillButton(
+                            text = strings.lyricsSyncModelCancel,
                             onClick = store::cancelLyricsSyncModelDownload,
+                            height = 34.dp,
+                            horizontalPadding = 12.dp,
                         )
                     }
                     is com.yawave.app.lyrics.LyricsModelState.Ready -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelDelete,
-                            enabled = true,
-                            destructive = true,
+                        YaPillButton(
+                            text = strings.lyricsSyncModelDelete,
                             onClick = store::deleteLyricsSyncModel,
+                            destructive = true,
+                            height = 34.dp,
+                            horizontalPadding = 12.dp,
                         )
                     }
                     is com.yawave.app.lyrics.LyricsModelState.Unsupported -> Unit
                     else -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelDownload,
-                            enabled = true,
-                            destructive = false,
+                        YaPillButton(
+                            text = strings.lyricsSyncModelDownload,
                             onClick = { store.downloadLyricsSyncModel(syncCurrentAfter = false) },
+                            height = 34.dp,
+                            horizontalPadding = 12.dp,
                         )
                     }
                 }
@@ -812,11 +814,12 @@ internal fun StorageSettingsContent(
                     fontWeight = FontWeight.Medium,
                 )
             }
-            StorageActionPill(
-                label = strings.storageRefresh,
-                enabled = !breakdown.loading,
-                destructive = false,
+            YaPillButton(
+                text = strings.storageRefresh,
                 onClick = store::refreshStorageBreakdown,
+                enabled = !breakdown.loading,
+                height = 34.dp,
+                horizontalPadding = 12.dp,
             )
         }
 
@@ -924,12 +927,7 @@ internal fun StorageSettingsContent(
         Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             visibleCategories.forEachIndexed { index, category ->
                 if (index > 0) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(colors.outlineColorPrimaryDisabled),
-                    )
+                    YaDivider(color = colors.outlineColorPrimaryDisabled)
                 }
                 val bytes = effectiveBreakdown.bytesFor(category)
                 val pct = if (totalBytes > 0L && bytes > 0L) {
@@ -977,12 +975,7 @@ internal fun StorageSettingsContent(
         }
 
         // Quick Actions Row
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.outlineColorPrimaryDisabled),
-        )
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val hasOfflineDownloads = state.downloadedTracks.isNotEmpty() ||
                 state.offlineSizeBytes > 0L ||
@@ -992,19 +985,21 @@ internal fun StorageSettingsContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                StorageActionButton(
-                    label = strings.storageClearCache,
-                    enabled = true,
-                    destructive = false,
+                YaPillButton(
+                    text = strings.storageClearCache,
                     onClick = store::clearCache,
                     modifier = Modifier.weight(1f),
+                    height = 38.dp,
+                    horizontalPadding = 16.dp,
                 )
-                StorageActionButton(
-                    label = strings.offlineClearAll,
-                    enabled = hasOfflineDownloads,
-                    destructive = true,
+                YaPillButton(
+                    text = strings.offlineClearAll,
                     onClick = store::clearOfflineDownloads,
                     modifier = Modifier.weight(1f),
+                    destructive = true,
+                    enabled = hasOfflineDownloads,
+                    height = 38.dp,
+                    horizontalPadding = 16.dp,
                 )
             }
             Text(
@@ -1020,7 +1015,7 @@ internal fun StorageSettingsContent(
     // Section 2: Auto-downloads & Reserve Quota
     SettingSectionGroup(title = strings.settingsStorageAutoDownloadsGroup) {
         if (!state.hasPlus) {
-            val safeShape = RoundedCornerShape(14.dp)
+            val safeShape = RoundedCornerShape(16.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1193,96 +1188,12 @@ private fun StorageCategoryRow(
                 )
             }
         }
-        StorageActionPill(
-            label = clearLabel,
-            enabled = clearEnabled,
-            destructive = false,
+        YaPillButton(
+            text = clearLabel,
             onClick = onClear,
-        )
-    }
-}
-
-@Composable
-private fun StorageActionPill(
-    label: String,
-    enabled: Boolean,
-    destructive: Boolean,
-    onClick: () -> Unit,
-) {
-    YaPillButton(
-        text = label,
-        onClick = onClick,
-        destructive = destructive,
-        enabled = enabled,
-        height = 34.dp,
-        horizontalPadding = 12.dp,
-    )
-}
-
-@Composable
-private fun StorageActionButton(
-    label: String,
-    enabled: Boolean,
-    destructive: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(12.dp)
-    val bg = when {
-        !enabled -> colors.controlsColorSecondaryDefaultDisabled
-        destructive && hovered -> colors.messageColorErrorTextEnabled.copy(alpha = 0.22f)
-        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.14f)
-        hovered -> colors.controlsColorSecondaryDefaultHovered
-        else -> colors.controlsColorSecondaryDefaultEnabled
-    }
-    val fg = when {
-        !enabled -> colors.controlsColorPrimaryTextDisabled
-        destructive -> colors.messageColorErrorTextEnabled
-        else -> colors.controlsColorPrimaryTextEnabledVariant
-    }
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(bg)
-            .border(
-                width = 1.dp,
-                color = if (destructive && enabled) {
-                    colors.messageColorErrorTextEnabled.copy(alpha = 0.28f)
-                } else {
-                    colors.outlineColorPrimaryDisabled
-                },
-                shape = shape,
-            )
-            .then(
-                if (enabled) {
-                    Modifier
-                        .hoverable(interaction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = onClick,
-                        )
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            enabled = clearEnabled,
+            height = 34.dp,
+            horizontalPadding = 12.dp,
         )
     }
 }
@@ -1842,7 +1753,6 @@ internal fun NetworkSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
     var proxyInput by remember(state.bypass451CustomUrl) {
         mutableStateOf(state.bypass451CustomUrl)
     }
@@ -1905,37 +1815,15 @@ internal fun NetworkSettingsContent(
                             onValueChange = { proxyInput = it },
                             placeholder = strings.settingsNetworkProxyPlaceholder,
                             leadingIcon = null,
-                            height = 38.dp,
+                            height = 42.dp,
                             modifier = Modifier.weight(1f),
                         )
 
-                        val applyInteraction = remember { MutableInteractionSource() }
-                        val applyHovered by applyInteraction.collectIsHoveredAsState()
-                        Box(
-                            modifier = Modifier
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(19.dp))
-                                .background(
-                                    if (applyHovered) colors.controlsColorSecondaryDefaultHovered
-                                    else colors.controlsColorSecondaryDefaultEnabled,
-                                )
-                                .hoverable(applyInteraction)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(
-                                    interactionSource = applyInteraction,
-                                    indication = null,
-                                    onClick = { store.setBypass451CustomUrl(proxyInput) },
-                                )
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = strings.settingsApply,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                        YaPillButton(
+                            text = strings.settingsApply,
+                            onClick = { store.setBypass451CustomUrl(proxyInput) },
+                            height = 42.dp,
+                        )
                     }
                 }
             }
@@ -2386,11 +2274,9 @@ internal fun NotificationsSettingsContent(
         }
 
         if (isIos) {
-            SettingItemRow(
+            SettingInfoRow(
                 title = strings.settingsNotificationsIosSideloadTitle,
                 description = strings.settingsNotificationsIosSideloadDesc,
-                enabled = false,
-                onClick = {},
             )
         }
     }
@@ -2520,11 +2406,9 @@ internal fun DevToolsSettingsContent(
             (if (state.notifyConcerts) 1 else 0) +
             (if (state.notifyPodcasts) 1 else 0) +
             (if (state.notifyRecommendations) 1 else 0)
-        SettingItemRow(
+        SettingInfoRow(
             title = "Telemetry",
             description = "enabled=${state.notificationsEnabled}, perm=${state.notificationPermissionState.name}, categories=$enabledCategories, last=${state.notificationsLastCheckResult ?: "—"}",
-            enabled = false,
-            onClick = {},
         )
     }
 
@@ -2644,8 +2528,9 @@ internal fun DevToolsSettingsContent(
             Text(
                 text = strings.settingsDevToolsSyncRelayUrlTitle,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
             )
             Text(
                 text = strings.settingsDevToolsSyncRelayUrlDesc,
@@ -2663,66 +2548,24 @@ internal fun DevToolsSettingsContent(
                     onValueChange = { relayUrlInput = it },
                     placeholder = com.yawave.app.sync.relay.DEFAULT_SYNC_RELAY_URL,
                     leadingIcon = null,
-                    height = 38.dp,
+                    height = 42.dp,
                     modifier = Modifier.weight(1f),
                 )
-                val applyUrlInteraction = remember { MutableInteractionSource() }
-                val applyUrlHovered by applyUrlInteraction.collectIsHoveredAsState()
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(
-                            if (applyUrlHovered) colors.controlsColorSecondaryDefaultHovered
-                            else colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                        .hoverable(applyUrlInteraction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = applyUrlInteraction,
-                            indication = null,
-                            onClick = { store.setDevSyncRelayUrl(relayUrlInput) },
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.settingsApply,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                val resetUrlInteraction = remember { MutableInteractionSource() }
-                val resetUrlHovered by resetUrlInteraction.collectIsHoveredAsState()
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(
-                            if (resetUrlHovered) colors.controlsColorSecondaryDefaultHovered
-                            else colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                        .hoverable(resetUrlInteraction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = resetUrlInteraction,
-                            indication = null,
-                            onClick = {
-                                relayUrlInput = ""
-                                store.setDevSyncRelayUrl("")
-                            },
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.settingsDevToolsSyncRelayReset,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                YaPillButton(
+                    text = strings.settingsApply,
+                    onClick = { store.setDevSyncRelayUrl(relayUrlInput) },
+                    height = 42.dp,
+                    horizontalPadding = 14.dp,
+                )
+                YaPillButton(
+                    text = strings.settingsDevToolsSyncRelayReset,
+                    onClick = {
+                        relayUrlInput = ""
+                        store.setDevSyncRelayUrl("")
+                    },
+                    height = 42.dp,
+                    horizontalPadding = 14.dp,
+                )
             }
         }
 
@@ -2730,8 +2573,9 @@ internal fun DevToolsSettingsContent(
             Text(
                 text = strings.settingsDevToolsSyncRelayApiKeyTitle,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
             )
             Text(
                 text = strings.settingsDevToolsSyncRelayApiKeyDesc,
@@ -2749,36 +2593,15 @@ internal fun DevToolsSettingsContent(
                     onValueChange = { relayApiKeyInput = it },
                     placeholder = strings.settingsDevToolsSyncRelayApiKeyPlaceholder,
                     leadingIcon = null,
-                    height = 38.dp,
+                    height = 42.dp,
                     modifier = Modifier.weight(1f),
                 )
-                val applyKeyInteraction = remember { MutableInteractionSource() }
-                val applyKeyHovered by applyKeyInteraction.collectIsHoveredAsState()
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(
-                            if (applyKeyHovered) colors.controlsColorSecondaryDefaultHovered
-                            else colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                        .hoverable(applyKeyInteraction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = applyKeyInteraction,
-                            indication = null,
-                            onClick = { store.setDevSyncRelayApiKey(relayApiKeyInput) },
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.settingsApply,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                YaPillButton(
+                    text = strings.settingsApply,
+                    onClick = { store.setDevSyncRelayApiKey(relayApiKeyInput) },
+                    height = 42.dp,
+                    horizontalPadding = 14.dp,
+                )
             }
         }
     }
@@ -2786,11 +2609,9 @@ internal fun DevToolsSettingsContent(
     // 3. Runtime Diagnostics & Actions
     SettingSectionGroup(title = strings.settingsDevToolsDiagnosticsGroup) {
         val platformName = remember { getPlatform().name }
-        SettingItemRow(
+        SettingInfoRow(
             title = "App & Platform",
             description = "v${AppBuildInfo.VERSION_NAME} (${AppBuildInfo.VERSION_CODE}) · $platformName",
-            enabled = false,
-            onClick = {},
         )
 
         val tierLabel = if (state.devForceHasPlus != null) {
@@ -2798,42 +2619,32 @@ internal fun DevToolsSettingsContent(
         } else {
             "${state.subscriptionTier}"
         }
-        SettingItemRow(
+        SettingInfoRow(
             title = "Account & Protection",
             description = "UID ${state.uid.ifBlank { "—" }}, tier=$tierLabel, offline=${state.offlineMode}, guard=${guardState.activeEvent}, rateLimits=${guardState.consecutiveRateLimits}",
-            enabled = false,
-            onClick = {},
         )
 
-        SettingItemRow(
+        SettingInfoRow(
             title = "Ynison Cloud Sync",
             description = "state=${state.cloudSync.connectionState}, device=${state.cloudSync.myDeviceId.take(10)}, active=${state.cloudSync.activeDevice?.title ?: "—"}, devices=${state.cloudSync.devices.size}, simultaneous=${state.cloudSync.simultaneousPlaybackEnabled}",
-            enabled = false,
-            onClick = {},
         )
 
         val effectiveRelayUrl = com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl(state.devSyncRelayUrl)
         val relayOverrideTag = if (state.devSyncRelayUrl.isNotBlank()) " (override)" else " (default)"
-        SettingItemRow(
+        SettingInfoRow(
             title = "Sync Relay",
             description = "$effectiveRelayUrl$relayOverrideTag, apiKey=${if (state.devSyncRelayApiKey.isNotBlank()) "set" else "none"}",
-            enabled = false,
-            onClick = {},
         )
 
         val audioStatusLabel = audioState?.status?.name ?: if (state.player.isPlaying) "Playing" else "Paused"
-        SettingItemRow(
+        SettingInfoRow(
             title = "Audio & Beat",
             description = "status=$audioStatusLabel, track=${state.player.currentTrack?.id ?: "—"}, pos=${state.player.positionSec.toInt()}s, pcmTap=${BassMeterBus.hasLivePcmTap}",
-            enabled = false,
-            onClick = {},
         )
 
-        SettingItemRow(
+        SettingInfoRow(
             title = "Caches",
             description = "lists=${state.cachedListPages.size}, artists=${state.cachedArtistPages.size}, offline=${formatStorageSizeBytes(state.offlineSizeBytes)}",
-            enabled = false,
-            onClick = {},
         )
 
         SettingItemRow(
@@ -2883,6 +2694,37 @@ internal fun SettingSectionGroup(
             fontWeight = FontWeight.Bold,
         )
         content()
+    }
+}
+
+@Composable
+private fun SettingInfoRow(
+    title: String,
+    description: String = "",
+) {
+    val colors = YaWaveTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        if (description.isNotEmpty()) {
+            Text(
+                text = description,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -3099,9 +2941,10 @@ private fun AccentColorPicker(
                 val selected = selectedHex.equals(hex, ignoreCase = true)
                 val interaction = remember { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
+                val ringBase = if (swatchColor.luminance() > 0.6f) Color.Black.copy(alpha = 0.72f) else Color.White
                 val ringColor = when {
-                    selected -> Color.White
-                    enabled && hovered -> Color.White.copy(alpha = 0.55f)
+                    selected -> ringBase
+                    enabled && hovered -> ringBase.copy(alpha = ringBase.alpha * 0.55f)
                     else -> Color.Transparent
                 }
                 Box(
@@ -3140,44 +2983,16 @@ private fun AccentColorPicker(
                 onValueChange = { raw -> if (enabled) hexInput = raw.take(7) },
                 placeholder = "#7C4DFF",
                 leadingIcon = null,
-                height = 38.dp,
+                height = 42.dp,
                 modifier = Modifier.width(172.dp),
             )
 
-            val applyInteraction = remember { MutableInteractionSource() }
-            val applyHovered by applyInteraction.collectIsHoveredAsState()
-            Box(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(
-                        if (enabled && applyHovered) colors.controlsColorSecondaryDefaultHovered
-                        else colors.controlsColorSecondaryDefaultEnabled,
-                    )
-                    .then(
-                        if (enabled) {
-                            Modifier
-                                .hoverable(applyInteraction)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(
-                                    interactionSource = applyInteraction,
-                                    indication = null,
-                                    onClick = { onSelectHex(hexInput) },
-                                )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = applyLabel,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            YaPillButton(
+                text = applyLabel,
+                onClick = { onSelectHex(hexInput) },
+                enabled = enabled,
+                height = 42.dp,
+            )
         }
     }
 }

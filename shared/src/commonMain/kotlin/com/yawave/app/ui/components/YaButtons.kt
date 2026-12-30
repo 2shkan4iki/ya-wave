@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.ui.assets.YaIconId
@@ -269,6 +270,7 @@ fun YaPillButton(
     loading: Boolean = false,
     height: Dp = 40.dp,
     horizontalPadding: Dp = 16.dp,
+    fontSize: TextUnit = TextUnit.Unspecified,
     enabled: Boolean = true,
     containerColor: Color? = null,
     contentColor: Color? = null,
@@ -380,7 +382,7 @@ fun YaPillButton(
                 Text(
                     text = text,
                     color = fg,
-                    fontSize = typo.fontSizeLabelM,
+                    fontSize = if (fontSize != TextUnit.Unspecified) fontSize else typo.fontSizeLabelM,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,

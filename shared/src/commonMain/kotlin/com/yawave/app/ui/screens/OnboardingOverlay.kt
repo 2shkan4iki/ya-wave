@@ -218,7 +218,7 @@ fun OnboardingOverlay(
                             } else {
                                 strings.onboardingWelcomeDefault
                             },
-                            fontFamily = typo.bodyFontFamily,
+                            fontFamily = typo.headlineFontFamily,
                             fontSize = if (compact) 20.sp else 22.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -380,7 +380,7 @@ fun OnboardingOverlay(
                             )
                             Text(
                                 text = sectionTitle(section),
-                                fontFamily = typo.bodyFontFamily,
+                                fontFamily = typo.headlineFontFamily,
                                 fontSize = if (compact) 19.sp else 21.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -391,7 +391,7 @@ fun OnboardingOverlay(
                     } else {
                         Text(
                             text = sectionTitle(section),
-                            fontFamily = typo.bodyFontFamily,
+                            fontFamily = typo.headlineFontFamily,
                             fontSize = if (compact) 19.sp else 21.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.controlsColorPrimaryTextEnabledVariant,

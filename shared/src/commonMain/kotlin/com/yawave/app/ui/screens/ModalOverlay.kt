@@ -100,7 +100,6 @@ import com.yawave.app.ui.components.MobileTrackMenuSheetContent
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
-import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
@@ -444,8 +443,20 @@ fun ModalOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(strings.aboutTrack, color = colors.controlsColorPrimaryTextEnabledVariant, fontSize = typo.fontSizeHeadlineXs, fontWeight = FontWeight.Bold)
-                            YaIconButton(icon = YaIconId.CloseSmall, onClick = store::closeModal)
+                            Text(
+                                text = strings.aboutTrack,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeHeadlineXs,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                contentDescription = strings.close,
+                                onClick = store::closeModal,
+                            )
                         }
                         Text(modal.track.title, color = colors.controlsColorPrimaryTextEnabledVariant, fontWeight = FontWeight.SemiBold)
                         Text(modal.track.artists, color = colors.controlsColorPrimaryTextEnabled, fontSize = typo.fontSizeLabelS)
@@ -479,8 +490,20 @@ fun ModalOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(strings.waveSettingsTitle, color = colors.controlsColorPrimaryTextEnabledVariant, fontSize = typo.fontSizeHeadlineS, fontWeight = FontWeight.Bold)
-                            YaIconButton(icon = YaIconId.CloseSmall, onClick = store::closeModal)
+                            Text(
+                                text = strings.waveSettingsTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeHeadlineS,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                contentDescription = strings.close,
+                                onClick = store::closeModal,
+                            )
                         }
                         if (state.wave.settingGroups.isEmpty()) {
                             Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
@@ -496,15 +519,25 @@ fun ModalOverlay(
                                     ) {
                                         group.options.forEach { opt ->
                                             val active = opt.seed in state.wave.selectedSettings
+                                            val chipInteraction = remember { MutableInteractionSource() }
+                                            val chipHovered by chipInteraction.collectIsHoveredAsState()
+                                            val chipBg = when {
+                                                active && chipHovered && waveTuneEnabled -> colors.controlsColorPrimaryDefaultHovered
+                                                active -> colors.controlsColorPrimaryDefaultEnabled
+                                                chipHovered && waveTuneEnabled -> colors.controlsColorSecondaryDefaultHovered
+                                                else -> colors.controlsColorSecondaryDefaultEnabled
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(100.dp))
-                                                    .background(
-                                                        if (active) colors.controlsColorPrimaryDefaultEnabled
-                                                        else colors.controlsColorSecondaryDefaultEnabled,
-                                                    )
+                                                    .background(chipBg)
+                                                    .hoverable(chipInteraction, enabled = waveTuneEnabled)
                                                     .then(if (waveTuneEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                    .clickable(enabled = waveTuneEnabled) { store.toggleWaveSetting(opt.seed) }
+                                                    .clickable(
+                                                        enabled = waveTuneEnabled,
+                                                        interactionSource = chipInteraction,
+                                                        indication = null,
+                                                    ) { store.toggleWaveSetting(opt.seed) }
                                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
                                                 Text(
@@ -705,21 +738,30 @@ fun ModalOverlay(
                 ActiveModal.CreatePlaylist -> {
                     var title by remember { mutableStateOf("") }
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(strings.newPlaylist, color = colors.controlsColorPrimaryTextEnabledVariant, fontSize = typo.fontSizeHeadlineXs, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = strings.newPlaylist,
+                            fontFamily = typo.headlineFontFamily,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeHeadlineXs,
+                            fontWeight = FontWeight.Bold,
+                        )
                         YaTextField(
                             value = title,
                             onValueChange = { title = it },
                             placeholder = strings.playlistTitlePlaceholder,
                             leadingIcon = null,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) {
+                            YaPillButton(text = strings.cancel, onClick = store::closeModal)
                             YaPillButton(
                                 text = strings.create,
                                 primary = true,
                                 enabled = title.isNotBlank(),
                                 onClick = { store.createNewPlaylist(title) },
                             )
-                            YaPillButton(text = strings.cancel, onClick = store::closeModal)
                         }
                     }
                 }
@@ -728,19 +770,32 @@ fun ModalOverlay(
                     var title by remember(modal.playlist.kind) { mutableStateOf(modal.playlist.title) }
                     var desc by remember(modal.playlist.kind) { mutableStateOf(modal.playlist.description) }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(strings.editPlaylist, color = colors.controlsColorPrimaryTextEnabledVariant, fontSize = typo.fontSizeHeadlineXs, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = strings.editPlaylist,
+                            fontFamily = typo.headlineFontFamily,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeHeadlineXs,
+                            fontWeight = FontWeight.Bold,
+                        )
                         YaTextField(value = title, onValueChange = { title = it }, placeholder = strings.playlistTitleLabel, leadingIcon = null)
                         YaTextField(value = desc, onValueChange = { desc = it }, placeholder = strings.playlistDescriptionLabel, leadingIcon = null)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            YaPillButton(
+                                text = strings.delete,
+                                destructive = true,
+                                onClick = { store.deleteUserPlaylist(modal.playlist.uid, modal.playlist.kind) },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            YaPillButton(text = strings.cancel, onClick = store::closeModal)
                             YaPillButton(
                                 text = strings.save,
                                 primary = true,
                                 enabled = title.isNotBlank(),
                                 onClick = { store.editPlaylist(modal.playlist.uid, modal.playlist.kind, title, desc) },
-                            )
-                            YaPillButton(
-                                text = strings.delete,
-                                onClick = { store.deleteUserPlaylist(modal.playlist.uid, modal.playlist.kind) },
                             )
                         }
                     }
@@ -759,11 +814,18 @@ fun ModalOverlay(
                         ) {
                             Text(
                                 text = strings.languageChangeTitle,
+                                fontFamily = typo.headlineFontFamily,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
                                 fontSize = typo.fontSizeHeadlineXs,
                                 fontWeight = FontWeight.Bold,
                             )
-                            YaIconButton(icon = YaIconId.CloseSmall, onClick = store::closeModal)
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                contentDescription = strings.close,
+                                onClick = store::closeModal,
+                            )
                         }
 
                         Text(
@@ -821,8 +883,8 @@ fun ModalOverlay(
                             YaCircleButton(
                                 icon = YaIconId.CloseSmall,
                                 onClick = dismissJoin,
-                                size = 30.dp,
-                                iconSize = 14.dp,
+                                size = 32.dp,
+                                iconSize = 16.dp,
                                 contentDescription = strings.close,
                             )
                         }
@@ -849,10 +911,15 @@ private fun VectorMenuItemRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
+    val colors = YaWaveTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
+            .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+            .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -861,13 +928,13 @@ private fun VectorMenuItemRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = YaWaveTheme.colors.controlsColorPrimaryTextEnabled,
+            tint = colors.controlsColorPrimaryTextEnabled,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = label,
-            color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = YaWaveTheme.typography.fontSizeLabelM,
         )
     }
@@ -902,21 +969,13 @@ private fun SoundSettingsModalContent(
                 fontWeight = FontWeight.Bold,
             )
             if (showCloseButton) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorSecondaryDefaultEnabled)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = store::closeModal),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.CloseSmall,
-                        size = 16.dp,
-                        tint = colors.controlsColorPrimaryTextEnabledVariant,
-                    )
-                }
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    size = 32.dp,
+                    iconSize = 16.dp,
+                    contentDescription = strings.close,
+                    onClick = store::closeModal,
+                )
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -1099,8 +1158,8 @@ internal fun MobileOfflineRoomJoinModalSheet(
                 YaCircleButton(
                     icon = YaIconId.CloseSmall,
                     onClick = dismissJoin,
-                    size = 30.dp,
-                    iconSize = 14.dp,
+                    size = 32.dp,
+                    iconSize = 16.dp,
                     contentDescription = strings.close,
                 )
             }
@@ -1240,12 +1299,8 @@ private fun TrackShareOptionRow(
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val shape = RoundedCornerShape(14.dp)
-    val badgeBg = if (accented) {
-        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
-    } else {
-        colors.controlsColorSecondaryDefaultEnabled
-    }
+    val shape = RoundedCornerShape(16.dp)
+    val badgeBg = colors.controlsColorSecondaryDefaultEnabled
     val iconTint = if (accented) {
         colors.controlsColorPrimaryDefaultEnabled
     } else {
@@ -1310,20 +1365,25 @@ private fun MenuItemRow(
     icon: YaIconId,
     onClick: () -> Unit,
 ) {
+    val colors = YaWaveTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
+            .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+            .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        YaIcon(icon = icon, size = 18.dp, tint = YaWaveTheme.colors.controlsColorPrimaryTextEnabled)
+        YaIcon(icon = icon, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
         Spacer(Modifier.width(12.dp))
         Text(
             text = label,
-            color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = YaWaveTheme.typography.fontSizeLabelM,
         )
     }
@@ -1392,17 +1452,21 @@ private fun ShortcutRow(
                 val interaction = remember(idx) { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
 
+                val bgColor = when {
+                    waiting || hovered -> colors.controlsColorSecondaryDefaultHovered
+                    else -> colors.controlsColorSecondaryDefaultEnabled
+                }
                 val borderColor = when {
                     waiting -> colors.controlsColorPrimaryDefaultEnabled
                     hovered -> colors.controlsColorPrimaryTextEnabledVariant
-                    else -> colors.controlsColorPrimaryTextEnabled
+                    else -> colors.outlineColorPrimaryDisabled
                 }
                 Box(
                     modifier = Modifier
                         .height(24.dp)
                         .widthIn(min = 32.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(colors.controlsColorSecondaryDefaultHovered)
+                        .background(bgColor)
                         .border(1.dp, borderColor, RoundedCornerShape(4.dp))
                         .hoverable(interaction)
                         .pointerHoverIcon(PointerIcon.Hand)

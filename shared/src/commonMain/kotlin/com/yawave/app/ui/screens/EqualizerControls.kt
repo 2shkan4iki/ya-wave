@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -366,10 +368,15 @@ internal fun EqualizerControls(
                             fontSize = typo.fontSizeLabelM,
                             fontWeight = FontWeight.Medium,
                         )
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (presetsOpen) 180f else 0f,
+                            animationSpec = tween(200),
+                        )
                         YaIcon(
                             icon = YaIconId.ArrowDown,
                             size = 20.dp,
                             tint = colors.controlsColorPrimaryTextEnabledVariant,
+                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                         )
                     }
 
@@ -397,7 +404,7 @@ internal fun EqualizerControls(
                                 }
 
                                 val rowBg = when {
-                                    active -> colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
+                                    active -> colors.controlsColorSecondaryDefaultEnabled
                                     rowHovered -> colors.surfaceColorPrimaryEnabledList
                                     else -> Color.Transparent
                                 }

@@ -1973,19 +1973,18 @@ internal fun MobileFullscreenPlayerView(
             }
         }
 
-        if (showDevicesSheet) {
-            YnisonDevicesBottomSheet(
-                cloudSync = cloudSync,
-                onDismissRequest = { showDevicesSheet = false },
-                onTakeOverHere = onTakeOverHere,
-                onTransferTo = onTransferTo,
-                onDeviceVolumeChange = onDeviceVolumeChange,
-                onTogglePrivateGroup = onTogglePrivateGroup,
-                onReconnect = onReconnectSync,
-                onOpenSettings = onOpenSyncSettings,
-                onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
-            )
-        }
+        YnisonDevicesBottomSheet(
+            expanded = showDevicesSheet,
+            cloudSync = cloudSync,
+            onDismissRequest = { showDevicesSheet = false },
+            onTakeOverHere = onTakeOverHere,
+            onTransferTo = onTransferTo,
+            onDeviceVolumeChange = onDeviceVolumeChange,
+            onTogglePrivateGroup = onTogglePrivateGroup,
+            onReconnect = onReconnectSync,
+            onOpenSettings = onOpenSyncSettings,
+            onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+        )
 
         // Sleep Timer Bottom Sheet Overlay
         YaMobileBottomSheetOverlay(

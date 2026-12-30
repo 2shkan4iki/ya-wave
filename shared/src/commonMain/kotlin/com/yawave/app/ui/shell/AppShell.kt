@@ -105,6 +105,7 @@ import com.yawave.app.ui.components.LocalTrackMenuState
 import com.yawave.app.ui.components.TextInputFocusTracker
 import com.yawave.app.ui.components.TrackMenuCallbacks
 import com.yawave.app.ui.components.TrackMenuDynamicState
+import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
@@ -344,10 +345,10 @@ fun AppShell(
         )
     }
 
-    val waveBaseBg = when {
-        state.isNewYearThemeActive -> if (isDark) WinterPalette.DarkBaseBg else WinterPalette.LightBaseBg
-        isDark -> Color.Black
-        else -> Color(0xFFF5F5F5)
+    val waveBaseBg = if (state.isNewYearThemeActive) {
+        if (isDark) WinterPalette.DarkBaseBg else WinterPalette.LightBaseBg
+    } else {
+        colors.backgroundColorPrimaryEnabledBasic
     }
     val artistCoverLoader: suspend (String) -> String? = remember(store) {
         { artistId ->
@@ -1521,20 +1522,13 @@ fun AppShell(
                     height = 34.dp,
                     onClick = store::acceptOfflineModeSuggestion,
                 )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = store::dismissOfflineModeSuggestion),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.CloseSmall,
-                        size = 16.dp,
-                        tint = colors.controlsColorPrimaryTextEnabled,
-                    )
-                }
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    size = 30.dp,
+                    iconSize = 14.dp,
+                    contentDescription = strings.close,
+                    onClick = store::dismissOfflineModeSuggestion,
+                )
             }
         }
 
@@ -1557,11 +1551,13 @@ fun AppShell(
                 .padding(bottom = toastBottomPadding),
         ) {
             val msg = state.toast ?: lastToast.orEmpty()
+            val toastShape = RoundedCornerShape(100.dp)
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(100.dp))
+                    .shadow(12.dp, toastShape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000))
+                    .clip(toastShape)
                     .background(colors.backgroundColorPrimaryEnabledPopover)
-                    .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(100.dp))
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, toastShape)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Text(

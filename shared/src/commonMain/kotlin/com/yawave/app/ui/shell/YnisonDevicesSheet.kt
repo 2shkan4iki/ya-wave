@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,13 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -57,7 +51,10 @@ import com.yawave.app.network.ynison.YnisonDeviceType
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.SettingsSliderTrack
 import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YnisonIcons
 import kotlin.math.abs
@@ -224,7 +221,7 @@ fun YnisonDevicesContent(
                 CloudSyncConnectionState.Displaced -> {
                     YnisonNoticeCard(
                         message = strings.ynisonDisplacedNotice,
-                        accentColor = Color(0xFFFF453A),
+                        accentColor = colors.messageColorErrorTextEnabled,
                         actionLabel = strings.ynisonReconnect,
                         onAction = onReconnect,
                     )
@@ -240,7 +237,7 @@ fun YnisonDevicesContent(
                 CloudSyncConnectionState.Unauthorized -> {
                     YnisonNoticeCard(
                         message = strings.ynisonUnauthorizedNotice,
-                        accentColor = Color(0xFFFF453A),
+                        accentColor = colors.messageColorErrorTextEnabled,
                         actionLabel = null,
                         onAction = {},
                     )
@@ -329,7 +326,7 @@ fun YnisonDevicesContent(
             }
         }
 
-        HorizontalDivider(color = colors.outlineColorPrimaryDisabled)
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
 
         // Footer: Private Group compact switch + Open Sync Settings
         Row(
@@ -357,6 +354,8 @@ fun YnisonDevicesContent(
                 )
             }
             Spacer(Modifier.width(8.dp))
+            val settingsLinkInteraction = remember { MutableInteractionSource() }
+            val settingsLinkHovered by settingsLinkInteraction.collectIsHoveredAsState()
             Text(
                 text = strings.cloudSyncOpenSettings,
                 color = colors.controlsColorPrimaryDefaultEnabled,
@@ -364,8 +363,16 @@ fun YnisonDevicesContent(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (settingsLinkHovered) colors.controlsColorSecondaryDefaultHovered else Color.Transparent,
+                    )
+                    .hoverable(settingsLinkInteraction)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onOpenSettings)
+                    .clickable(
+                        interactionSource = settingsLinkInteraction,
+                        indication = null,
+                        onClick = onOpenSettings,
+                    )
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
@@ -385,15 +392,10 @@ private fun YnisonDeviceRow(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(12.dp)
-    val bgColor = when {
-        isActive -> colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
-        hovered && enabled -> colors.controlsColorSecondaryDefaultHovered
-        else -> colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.55f)
-    }
-    val borderColor = if (isActive) {
-        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.5f)
+    val bgColor = if (hovered && enabled) {
+        colors.controlsColorSecondaryDefaultHovered
     } else {
-        Color.Transparent
+        colors.controlsColorSecondaryDefaultEnabled
     }
     val iconTint = if (isActive) {
         colors.controlsColorPrimaryDefaultEnabled
@@ -406,7 +408,6 @@ private fun YnisonDeviceRow(
             .fillMaxWidth()
             .clip(shape)
             .background(bgColor, shape)
-            .border(1.dp, borderColor, shape)
             .hoverable(interaction)
             .then(if (enabled && !isActive) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
@@ -463,38 +464,34 @@ private fun YnisonNoticeCard(
     onAction: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val messageColor = if (accentColor == colors.controlsColorPrimaryTextEnabled) {
+        colors.controlsColorPrimaryTextEnabledVariant
+    } else {
+        accentColor
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(accentColor.copy(alpha = 0.12f), shape)
-            .border(1.dp, accentColor.copy(alpha = 0.35f), shape)
+            .background(colors.controlsColorSecondaryDefaultEnabled, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = message,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
+            color = messageColor,
             fontSize = 12.sp,
             lineHeight = 16.sp,
         )
         if (!actionLabel.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accentColor)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = actionLabel,
-                    color = colors.controlsColorPrimaryOnDefaultEnabled,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            YaPillButton(
+                text = actionLabel,
+                onClick = onAction,
+                primary = true,
+                height = 34.dp,
+                horizontalPadding = 12.dp,
+            )
         }
     }
 }
@@ -510,23 +507,24 @@ private fun SimultaneousPlaybackToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val accent = colors.controlsColorPrimaryDefaultEnabled
-    val shape = RoundedCornerShape(12.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(
-                if (checked) accent.copy(alpha = 0.14f)
-                else colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f),
+                if (hovered) colors.controlsColorSecondaryDefaultHovered
+                else colors.controlsColorSecondaryDefaultEnabled,
+                shape,
             )
-            .border(
-                width = 1.dp,
-                color = if (checked) accent.copy(alpha = 0.42f) else Color.Transparent,
-                shape = shape,
-            )
+            .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onCheckedChange(!checked) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -716,9 +714,9 @@ fun YnisonDevicesPopup(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YnisonDevicesBottomSheet(
+    expanded: Boolean,
     cloudSync: CloudSyncUiState,
     onDismissRequest: () -> Unit,
     onTakeOverHere: () -> Unit,
@@ -730,26 +728,10 @@ fun YnisonDevicesBottomSheet(
     onToggleSimultaneousPlayback: (Boolean) -> Unit = {},
 ) {
     val colors = YaWaveTheme.colors
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    ModalBottomSheet(
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
         onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = colors.backgroundColorPrimaryEnabledPopover,
-        contentColor = colors.controlsColorPrimaryTextEnabledVariant,
-        scrimColor = Color.Black.copy(alpha = 0.55f),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(colors.outlineColorPrimaryDisabled.copy(alpha = 0.6f)),
-            )
-        },
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
     ) {
         YnisonDevicesContent(
             cloudSync = cloudSync,
@@ -769,9 +751,7 @@ fun YnisonDevicesBottomSheet(
                 onOpenSettings()
             },
             onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
-            modifier = Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
 }
@@ -793,8 +773,8 @@ fun RemoteDeviceBannerStrip(
     Row(
         modifier = modifier
             .clip(shape)
-            .background(accent.copy(alpha = 0.16f), shape)
-            .border(1.dp, accent.copy(alpha = 0.42f), shape)
+            .background(colors.backgroundColorPrimaryEnabledPopover, shape)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onOpenDevices)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -816,45 +796,24 @@ fun RemoteDeviceBannerStrip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(
-                    if (simultaneousPlaybackEnabled) accent.copy(alpha = 0.28f)
-                    else colors.controlsColorSecondaryDefaultEnabled,
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (simultaneousPlaybackEnabled) accent else colors.outlineColorPrimaryDisabled,
-                    shape = RoundedCornerShape(999.dp),
-                )
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable { onToggleSimultaneousPlayback(!simultaneousPlaybackEnabled) }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = strings.ynisonSimultaneousBadge,
-                color = if (simultaneousPlaybackEnabled) accent else colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(accent)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onSwitchHere)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = strings.ynisonSwitchHere,
-                color = colors.controlsColorPrimaryOnDefaultEnabled,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
+        YaPillButton(
+            text = strings.ynisonSimultaneousBadge,
+            onClick = { onToggleSimultaneousPlayback(!simultaneousPlaybackEnabled) },
+            primary = false,
+            height = 30.dp,
+            horizontalPadding = 12.dp,
+            fontSize = 12.sp,
+            containerColor = if (simultaneousPlaybackEnabled) accent.copy(alpha = 0.20f) else null,
+            contentColor = if (simultaneousPlaybackEnabled) accent else null,
+            borderColor = if (simultaneousPlaybackEnabled) accent.copy(alpha = 0.55f) else null,
+        )
+        YaPillButton(
+            text = strings.ynisonSwitchHere,
+            onClick = onSwitchHere,
+            primary = true,
+            height = 30.dp,
+            horizontalPadding = 12.dp,
+            fontSize = 12.sp,
+        )
     }
 }

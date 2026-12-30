@@ -83,6 +83,7 @@ import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSortBarsIcon
 import com.yawave.app.ui.components.YaSpinner
@@ -1936,27 +1937,20 @@ private fun MobileOfflineTrackRow(
         }
         Spacer(Modifier.width(6.dp))
         Box {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable {
-                        if (menuCallbacks != null) {
-                            menuOpen = !menuOpen
-                        } else {
-                            onFallbackMore()
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                YaIcon(
-                    icon = YaIconId.MoreSmall,
-                    size = 20.dp,
-                    tint = colors.controlsColorPrimaryTextEnabled,
-                    contentDescription = strings.more,
-                )
-            }
+            YaIconButton(
+                icon = YaIconId.MoreSmall,
+                size = 32.dp,
+                iconSize = 20.dp,
+                tint = colors.controlsColorPrimaryTextEnabled,
+                contentDescription = strings.more,
+                onClick = {
+                    if (menuCallbacks != null) {
+                        menuOpen = !menuOpen
+                    } else {
+                        onFallbackMore()
+                    }
+                },
+            )
 
             if (menuCallbacks != null) {
                 TrackDropdownMenu(

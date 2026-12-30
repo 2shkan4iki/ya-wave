@@ -83,11 +83,17 @@ fun AppUpdateSection(
                 )
             }
             UpdateUiState.Checking -> {
-                Text(
-                    text = strings.updateChecking,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = typo.fontSizeLabelS,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    YaSpinner(size = 14.dp, strokeWidth = 2.dp)
+                    Text(
+                        text = strings.updateChecking,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                    )
+                }
             }
             UpdateUiState.UpToDate -> {
                 Text(
@@ -127,11 +133,17 @@ fun AppUpdateSection(
                 }
             }
             is UpdateUiState.Downloading -> {
-                Text(
-                    text = strings.updateDownloading(st.progressPercent()),
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = typo.fontSizeLabelS,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    YaSpinner(size = 14.dp, strokeWidth = 2.dp)
+                    Text(
+                        text = strings.updateDownloading(st.progressPercent()),
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                    )
+                }
             }
             is UpdateUiState.Downloaded -> {
                 Text(
@@ -275,20 +287,13 @@ fun AppUpdateNotificationBanner(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                YaIcon(
-                    icon = YaIconId.CloseSmall,
-                    size = 16.dp,
-                    tint = colors.controlsColorPrimaryTextEnabled,
-                )
-            }
+            YaCircleButton(
+                icon = YaIconId.CloseSmall,
+                onClick = onDismiss,
+                size = 30.dp,
+                iconSize = 14.dp,
+                contentDescription = strings.close,
+            )
         }
 
         if (updateState is UpdateUiState.Downloading) {

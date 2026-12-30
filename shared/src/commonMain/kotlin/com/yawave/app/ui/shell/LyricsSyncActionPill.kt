@@ -11,15 +11,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -35,9 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yawave.app.lyrics.LyricsModelManager
 import com.yawave.app.lyrics.LyricsModelState
 import com.yawave.app.lyrics.PlatformTinyAsrEngine
+import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.flow.StateFlow
@@ -62,7 +60,7 @@ val LocalLyricsSyncActions = compositionLocalOf<LyricsSyncActions?> { null }
 internal fun LyricsSyncActionPill(
     centered: Boolean = true,
     inkColor: Color = Color.White,
-    accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryTextEnabled,
+    accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     modifier: Modifier = Modifier,
 ) {
     val actions = LocalLyricsSyncActions.current ?: return
@@ -122,15 +120,22 @@ internal fun LyricsSyncActionPill(
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { dl.progress.coerceIn(0f, 1f) },
-                        color = accentColor,
-                        trackColor = inkColor.copy(alpha = 0.14f),
+                    val clampedProgress = if (dl.progress.isFinite()) dl.progress.coerceIn(0f, 1f) else 0f
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp)
-                            .clip(CircleShape),
-                    )
+                            .clip(CircleShape)
+                            .background(inkColor.copy(alpha = 0.14f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(clampedProgress)
+                                .clip(CircleShape)
+                                .background(accentColor),
+                        )
+                    }
                 }
             }
 
@@ -145,10 +150,11 @@ internal fun LyricsSyncActionPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator(
+                    YaSpinner(
+                        size = 14.dp,
                         strokeWidth = 2.dp,
                         color = accentColor,
-                        modifier = Modifier.size(14.dp),
+                        trackColor = inkColor.copy(alpha = 0.14f),
                     )
                     Text(
                         text = strings.lyricsSyncInProgress(pct),

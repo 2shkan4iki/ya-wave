@@ -115,8 +115,10 @@ import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.TrackTitleVersionRow
 import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
 import com.yawave.app.ui.components.YnisonIcons
 import com.yawave.app.ui.components.nextHoverState
@@ -1404,20 +1406,18 @@ fun DesktopPlayerBar(
                     }
                     .onSizeChanged { seekTooltipWidthPx = it.width }
                     .clip(tooltipShape)
-                    .background(if (isNewYearTheme) Color(0xF0091829) else Color(0xEB0A0A0A))
-                    .then(
-                        if (isNewYearTheme) {
-                            Modifier.border(1.dp, Color(0x338CD8FF), tooltipShape)
-                        } else {
-                            Modifier
-                        },
+                    .background(if (isNewYearTheme) Color(0xF0091829) else colors.backgroundColorPrimaryEnabledPopover)
+                    .border(
+                        1.dp,
+                        if (isNewYearTheme) Color(0x338CD8FF) else colors.outlineColorPrimaryDisabled,
+                        tooltipShape,
                     )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 PlaybackTimeLabel(
                     progressProvider = tooltipProgressProvider,
                     durationSec = player.durationSec,
-                    color = Color.White,
+                    color = if (isNewYearTheme) Color.White else colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = typo.fontSizeLabelXs,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -1756,7 +1756,7 @@ fun MiniPlayer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(remoteAccent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { showDevicesSheet = true }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1778,64 +1778,27 @@ fun MiniPlayer(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (cloudSync.simultaneousPlaybackEnabled) {
-                                    remoteAccent.copy(alpha = if (isDark) 0.28f else 0.18f)
-                                } else if (isDark) {
-                                    Color.White.copy(alpha = 0.08f)
-                                } else {
-                                    Color.Black.copy(alpha = 0.06f)
-                                },
-                            )
-                            .border(
-                                width = 0.8.dp,
-                                color = if (cloudSync.simultaneousPlaybackEnabled) {
-                                    remoteAccent.copy(alpha = 0.70f)
-                                } else if (isDark) {
-                                    Color.White.copy(alpha = 0.12f)
-                                } else {
-                                    Color.Black.copy(alpha = 0.10f)
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                            )
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onToggleSimultaneousPlayback(!cloudSync.simultaneousPlaybackEnabled) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = strings.ynisonSimultaneousBadge,
-                            color = if (cloudSync.simultaneousPlaybackEnabled) remoteAccent else colors.controlsColorPrimaryTextEnabled,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(remoteAccent)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onTakeOverHere)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = strings.ynisonSwitchHere,
-                            color = colors.controlsColorPrimaryOnDefaultEnabled,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
+                    YaPillButton(
+                        text = strings.ynisonSimultaneousBadge,
+                        onClick = { onToggleSimultaneousPlayback(!cloudSync.simultaneousPlaybackEnabled) },
+                        primary = false,
+                        height = 28.dp,
+                        horizontalPadding = 10.dp,
+                        fontSize = 12.sp,
+                        containerColor = if (cloudSync.simultaneousPlaybackEnabled) remoteAccent.copy(alpha = 0.20f) else null,
+                        contentColor = if (cloudSync.simultaneousPlaybackEnabled) remoteAccent else null,
+                        borderColor = if (cloudSync.simultaneousPlaybackEnabled) remoteAccent.copy(alpha = 0.55f) else null,
+                    )
+                    YaPillButton(
+                        text = strings.ynisonSwitchHere,
+                        onClick = onTakeOverHere,
+                        primary = true,
+                        height = 28.dp,
+                        horizontalPadding = 10.dp,
+                        fontSize = 12.sp,
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)),
-                )
+                YaDivider(color = colors.outlineColorPrimaryDisabled)
             }
             Box(
                 modifier = Modifier
@@ -2304,17 +2267,16 @@ fun MiniPlayer(
         }
     }
 
-    if (showDevicesSheet) {
-        YnisonDevicesBottomSheet(
-            cloudSync = cloudSync,
-            onDismissRequest = { showDevicesSheet = false },
-            onTakeOverHere = onTakeOverHere,
-            onTransferTo = onTransferTo,
-            onDeviceVolumeChange = onDeviceVolumeChange,
-            onTogglePrivateGroup = onTogglePrivateGroup,
-            onReconnect = onReconnectSync,
-            onOpenSettings = onOpenSyncSettings,
-            onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
-        )
-    }
+    YnisonDevicesBottomSheet(
+        expanded = showDevicesSheet,
+        cloudSync = cloudSync,
+        onDismissRequest = { showDevicesSheet = false },
+        onTakeOverHere = onTakeOverHere,
+        onTransferTo = onTransferTo,
+        onDeviceVolumeChange = onDeviceVolumeChange,
+        onTogglePrivateGroup = onTogglePrivateGroup,
+        onReconnect = onReconnectSync,
+        onOpenSettings = onOpenSyncSettings,
+        onToggleSimultaneousPlayback = onToggleSimultaneousPlayback,
+    )
 }

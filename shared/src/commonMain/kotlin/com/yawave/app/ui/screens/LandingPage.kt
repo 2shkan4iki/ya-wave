@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -560,11 +561,33 @@ private fun RichLandingTabs(
             val interaction = remember { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
 
-            val bg = when {
-                selected -> colors.controlsColorSecondaryDefaultEnabled
-                hovered -> colors.controlsColorSecondaryDefaultEnabled
-                else -> Color.Transparent
-            }
+            val bg by animateColorAsState(
+                targetValue = when {
+                    selected -> colors.controlsColorPrimaryTextEnabledVariant
+                    hovered -> colors.controlsColorSecondaryDefaultHovered
+                    else -> colors.controlsColorSecondaryDefaultEnabled
+                },
+                animationSpec = tween(150),
+                label = "richLandingTabBg",
+            )
+            val titleColor by animateColorAsState(
+                targetValue = if (selected) {
+                    colors.backgroundColorPrimaryEnabledContent
+                } else {
+                    colors.controlsColorPrimaryTextEnabledVariant
+                },
+                animationSpec = tween(150),
+                label = "richLandingTabTitle",
+            )
+            val subtitleColor by animateColorAsState(
+                targetValue = if (selected) {
+                    colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.72f)
+                } else {
+                    colors.controlsColorPrimaryTextEnabled
+                },
+                animationSpec = tween(150),
+                label = "richLandingTabSubtitle",
+            )
             Row(
                 modifier = Modifier
                     .height(52.dp)
@@ -579,8 +602,6 @@ private fun RichLandingTabs(
             ) {
                 val avatars = tab.covers.filter { it.isNotBlank() }.take(2)
                 if (avatars.isNotEmpty()) {
-                    val ringColor =
-                        if (selected) colors.controlsColorSecondaryDefaultEnabled else colors.backgroundColorPrimaryEnabledContent
                     val stackWidth = if (avatars.size > 1) 52.dp else 32.dp
                     Box(modifier = Modifier.width(stackWidth).height(32.dp)) {
                         avatars.forEachIndexed { avatarIdx, url ->
@@ -589,7 +610,7 @@ private fun RichLandingTabs(
                                     .offset(x = (avatarIdx * 20).dp)
                                     .size(32.dp)
                                     .clip(CircleShape)
-                                    .border(2.dp, ringColor, CircleShape),
+                                    .border(2.dp, bg, CircleShape),
                             ) {
                                 CoverImage(
                                     url = url,
@@ -604,7 +625,7 @@ private fun RichLandingTabs(
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
                     Text(
                         text = tab.title,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        color = titleColor,
                         fontSize = typo.fontSizeLabelM,
                         lineHeight = 17.sp,
                         fontWeight = FontWeight.Bold,
@@ -614,7 +635,7 @@ private fun RichLandingTabs(
                     if (tab.subtitle.isNotEmpty()) {
                         Text(
                             text = tab.subtitle,
-                            color = colors.controlsColorPrimaryTextEnabled,
+                            color = subtitleColor,
                             fontSize = typo.fontSizeLabelXs,
                             lineHeight = 14.sp,
                             maxLines = 1,
@@ -647,19 +668,40 @@ private fun StickyCompactTabs(
     ) {
         tabs.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            val tabBg by animateColorAsState(
+                targetValue = when {
+                    selected -> colors.controlsColorPrimaryTextEnabledVariant
+                    hovered -> colors.controlsColorSecondaryDefaultHovered
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(150),
+                label = "stickyCompactTabBg",
+            )
+            val tabFg by animateColorAsState(
+                targetValue = if (selected) {
+                    colors.backgroundColorPrimaryEnabledContent
+                } else {
+                    colors.controlsColorPrimaryTextEnabled
+                },
+                animationSpec = tween(150),
+                label = "stickyCompactTabFg",
+            )
             Box(
                 modifier = Modifier
                     .height(32.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(if (selected) colors.controlsColorSecondaryDefaultHovered else Color.Transparent)
+                    .background(tabBg)
+                    .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onSelect(idx) }
+                    .clickable(interactionSource = interaction, indication = null) { onSelect(idx) }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+                    color = tabFg,
                     fontSize = typo.fontSizeLabelS,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -676,44 +718,12 @@ private fun SubFilterTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        tabs.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            val interaction = remember { MutableInteractionSource() }
-            val hovered by interaction.collectIsHoveredAsState()
-            Box(
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(
-                        when {
-                            selected -> colors.controlsColorSecondaryDefaultEnabled
-                            hovered -> colors.controlsColorSecondaryDefaultEnabled
-                            else -> Color.Transparent
-                        },
-                    )
-                    .hoverable(interaction)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = interaction, indication = null) { onSelect(idx) }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelS,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+    PillTabs(
+        tabs = tabs,
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -735,24 +745,29 @@ private fun InStyleArtistTabs(
             val interaction = remember { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
 
-            val bg = when {
-                selected -> colors.controlsColorSecondaryDefaultHovered
-                hovered -> colors.controlsColorSecondaryDefaultEnabled
-                else -> Color.Transparent
-            }
+            val bg by animateColorAsState(
+                targetValue = when {
+                    selected -> colors.controlsColorPrimaryTextEnabledVariant
+                    hovered -> colors.controlsColorSecondaryDefaultHovered
+                    else -> colors.controlsColorSecondaryDefaultEnabled
+                },
+                animationSpec = tween(150),
+                label = "inStyleArtistTabBg",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) {
+                    colors.backgroundColorPrimaryEnabledContent
+                } else {
+                    colors.controlsColorPrimaryTextEnabledVariant
+                },
+                animationSpec = tween(150),
+                label = "inStyleArtistTabFg",
+            )
             Row(
                 modifier = Modifier
                     .height(40.dp)
                     .clip(RoundedCornerShape(100.dp))
                     .background(bg)
-                    .then(
-                        if (selected) Modifier.border(
-                            1.dp,
-                            colors.outlineColorPrimaryDisabled,
-                            RoundedCornerShape(100.dp)
-                        )
-                        else Modifier,
-                    )
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = interaction, indication = null) { onSelect(idx) }
@@ -770,7 +785,7 @@ private fun InStyleArtistTabs(
                 }
                 Text(
                     text = label,
-                    color = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+                    color = fg,
                     fontSize = typo.fontSizeLabelS,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
