@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,11 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +36,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +79,8 @@ import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.PillTabs
+import com.yawave.app.ui.components.SettingsSliderTrack
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
@@ -101,7 +101,6 @@ import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 @Composable
 fun SyncRoomScreen(
@@ -158,7 +157,7 @@ fun SyncRoomScreen(
         animationSpec = tween(durationMillis = 180),
         label = "syncRoomBottomBlurFactor",
     )
-    val desktopHeaderHeight = 70.dp
+    val desktopHeaderHeight = 76.dp
 
     Box(
         modifier = modifier
@@ -179,7 +178,7 @@ fun SyncRoomScreen(
                 .padding(
                     start = if (isMobile) 16.dp else 24.dp,
                     end = if (isMobile) 16.dp else 24.dp,
-                    top = if (isMobile) topOverlay + 12.dp else desktopHeaderHeight + 12.dp,
+                    top = if (isMobile) topOverlay + 12.dp else desktopHeaderHeight + 16.dp,
                     bottom = if (isMobile) bottomOverlay + 32.dp else 32.dp,
                 ),
         ) {
@@ -188,7 +187,7 @@ fun SyncRoomScreen(
                 uiState = uiState,
                 showBluetoothSliderInTelemetry = true,
                 showDisabledCard = true,
-                modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp)),
+                modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 560.dp)),
             )
         }
 
@@ -225,19 +224,19 @@ fun SyncRoomScreen(
                             )
                         }
                     }
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
             ) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 680.dp)
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     YaCircleButton(
                         icon = YaIconId.ArrowLeftSmall,
                         onClick = onBack,
-                        size = 34.dp,
+                        size = 32.dp,
                         iconSize = 16.dp,
                         contentDescription = strings.back,
                     )
@@ -254,8 +253,8 @@ fun SyncRoomScreen(
                     YaCircleButton(
                         icon = YaIconId.Settings,
                         onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
-                        size = 34.dp,
-                        iconSize = 18.dp,
+                        size = 32.dp,
+                        iconSize = 16.dp,
                         contentDescription = strings.offlineRoomOpenSettingsButton,
                     )
                 }
@@ -312,13 +311,13 @@ internal fun SyncRoomControlsContent(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         if (showBanners) {
             (compatibilityError ?: syncState.errorMessage)?.let { error ->
                 SyncBannerCard(
                     text = error,
-                    accentColor = colors.messageColorErrorTextEnabled,
+                    isError = true,
                     onDismiss = if (!syncState.isActive || compatibilityError == null) controller::clearError else null,
                     actionLabel = if (syncState.errorRequiresSettings && compatibilityError == null) {
                         strings.offlineRoomOpenAppSettingsButton
@@ -336,7 +335,7 @@ internal fun SyncRoomControlsContent(
             syncState.statusMessage?.let { status ->
                 SyncBannerCard(
                     text = status,
-                    accentColor = colors.controlsColorPrimaryDefaultEnabled,
+                    isError = false,
                 )
             }
         }
@@ -392,7 +391,7 @@ internal fun SyncRoomControlsContent(
                     text = "Выйти из комнаты",
                     icon = YaIconId.CloseSmall,
                     onClick = controller::leaveRoom,
-                    height = 44.dp,
+                    height = 40.dp,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -418,7 +417,7 @@ internal fun SyncRoomControlsContent(
                     YaPillButton(
                         text = strings.offlineRoomCreateButton,
                         primary = true,
-                        height = 42.dp,
+                        height = 40.dp,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             val useRemote = effectiveTransport == OfflineRoomTransportMode.REMOTE
@@ -436,7 +435,7 @@ internal fun SyncRoomControlsContent(
                     YaPillButton(
                         text = strings.offlineRoomJoinButton,
                         primary = false,
-                        height = 42.dp,
+                        height = 40.dp,
                         modifier = Modifier.weight(1f),
                         onClick = { store.openModal(ActiveModal.OfflineRoomJoin) },
                     )
@@ -502,7 +501,7 @@ internal fun OfflineRoomJoinOverlayContent(
         bannerError?.let { error ->
             SyncBannerCard(
                 text = error,
-                accentColor = colors.messageColorErrorTextEnabled,
+                isError = true,
                 onDismiss = controller::clearError,
                 actionLabel = if (syncState.errorRequiresSettings && compatibilityError == null) {
                     strings.offlineRoomOpenAppSettingsButton
@@ -521,8 +520,9 @@ internal fun OfflineRoomJoinOverlayContent(
         Text(
             text = strings.offlineRoomRemoteCodeSectionTitle,
             color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -538,7 +538,7 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
                 placeholder = strings.offlineRoomRemoteCodePlaceholder,
                 leadingIcon = null,
-                height = 38.dp,
+                height = 42.dp,
                 inputTransformation = InputTransformation {
                     val original = asCharSequence().toString()
                     val formatted = com.yawave.app.sync.relay.formatJoinCode(original)
@@ -565,7 +565,7 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
                 primary = true,
                 enabled = normalizedRemoteCode.length == 8 && !syncState.isJoiningByCode,
-                height = 38.dp,
+                height = 40.dp,
                 onClick = { controller.joinByRemoteCode(remoteCodeInput) },
             )
         }
@@ -580,8 +580,9 @@ internal fun OfflineRoomJoinOverlayContent(
             Text(
                 text = "Доступные комнаты в сети",
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -594,7 +595,8 @@ internal fun OfflineRoomJoinOverlayContent(
                             controller.startNearbyDiscovery()
                         }
                     },
-                    height = 32.dp,
+                    height = 34.dp,
+                    horizontalPadding = 12.dp,
                 )
                 YaPillButton(
                     text = "Обновить",
@@ -602,7 +604,8 @@ internal fun OfflineRoomJoinOverlayContent(
                         controller.stopNearbyDiscovery()
                         controller.startNearbyDiscovery()
                     },
-                    height = 32.dp,
+                    height = 34.dp,
+                    horizontalPadding = 12.dp,
                 )
             }
         }
@@ -631,15 +634,17 @@ internal fun OfflineRoomJoinOverlayContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(colors.controlsColorSecondaryCardEnabled)
-                            .border(
-                                1.dp,
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
+                            .then(
                                 if (isSelected) {
-                                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.7f)
+                                    Modifier.border(
+                                        1.dp,
+                                        colors.controlsColorPrimaryDefaultEnabled,
+                                        RoundedCornerShape(12.dp),
+                                    )
                                 } else {
-                                    colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f)
+                                    Modifier
                                 },
-                                RoundedCornerShape(12.dp),
                             )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -692,6 +697,7 @@ internal fun OfflineRoomJoinOverlayContent(
                                     text = "Отмена",
                                     primary = false,
                                     height = 34.dp,
+                                    horizontalPadding = 12.dp,
                                     onClick = {
                                         controller.cancelPendingPinAuth()
                                         selectedNearbyServiceKey = null
@@ -705,6 +711,7 @@ internal fun OfflineRoomJoinOverlayContent(
                                     primary = true,
                                     enabled = compat.isCompatible && !syncState.isVerifyingPin,
                                     height = 34.dp,
+                                    horizontalPadding = 12.dp,
                                     onClick = {
                                         if (hasLegacyToken) {
                                             controller.joinNearbyHost(service)
@@ -724,11 +731,12 @@ internal fun OfflineRoomJoinOverlayContent(
                             LaunchedEffect(serviceKey) {
                                 runCatching { pinFocusRequester.requestFocus() }
                             }
-                            YaDivider(color = colors.outlineColorPrimaryDisabled.copy(alpha = 0.6f))
+                            YaDivider(color = colors.outlineColorPrimaryDisabled)
                             Text(
                                 text = "Введите 6-значный пин-код с экрана хоста",
                                 color = colors.controlsColorPrimaryTextEnabled,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -745,7 +753,7 @@ internal fun OfflineRoomJoinOverlayContent(
                                     },
                                     placeholder = "Пин-код (6 цифр)",
                                     leadingIcon = null,
-                                    height = 38.dp,
+                                    height = 42.dp,
                                     focusRequester = pinFocusRequester,
                                     inputTransformation = InputTransformation {
                                         val original = asCharSequence().toString()
@@ -770,7 +778,7 @@ internal fun OfflineRoomJoinOverlayContent(
                                     text = if (syncState.isVerifyingPin) "Проверка…" else "Войти",
                                     primary = true,
                                     enabled = nearbyPinInput.length == SessionTokenValidator.DEFAULT_PIN_LENGTH && !syncState.isVerifyingPin,
-                                    height = 38.dp,
+                                    height = 40.dp,
                                     onClick = {
                                         controller.joinNearbyHost(service, pin = nearbyPinInput)
                                     },
@@ -787,8 +795,9 @@ internal fun OfflineRoomJoinOverlayContent(
         Text(
             text = "По ссылке-приглашению",
             color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -803,12 +812,14 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
                 placeholder = "yawave-sync://v1?...",
                 leadingIcon = YaIconId.Link,
+                height = 42.dp,
                 modifier = Modifier.weight(1f),
             )
             YaPillButton(
                 text = "Войти",
                 primary = true,
                 enabled = inviteInput.isNotBlank(),
+                height = 40.dp,
                 onClick = { controller.joinByInviteUri(inviteInput) },
             )
         }
@@ -818,8 +829,9 @@ internal fun OfflineRoomJoinOverlayContent(
         Text(
             text = "Или вручную (IP:порт и токен)",
             color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -834,6 +846,7 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
                 placeholder = "192.168.1.10:8080",
                 leadingIcon = null,
+                height = 42.dp,
                 modifier = Modifier.weight(1f),
             )
             YaTextField(
@@ -844,6 +857,7 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
                 placeholder = "Токен",
                 leadingIcon = null,
+                height = 42.dp,
                 modifier = Modifier.weight(0.8f),
             )
         }
@@ -851,13 +865,15 @@ internal fun OfflineRoomJoinOverlayContent(
             Text(
                 text = msg,
                 color = colors.messageColorErrorTextEnabled,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
         YaPillButton(
             text = "Подключиться",
             primary = true,
             enabled = endpointInput.isNotBlank() && tokenInput.isNotBlank(),
+            height = 40.dp,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val parsed = parseHostPort(endpointInput)
@@ -878,14 +894,15 @@ private fun SyncCardContainer(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = YaWaveTheme.colors
+    val cardShape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.controlsColorSecondaryCardEnabled)
-            .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .clip(cardShape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,
     )
 }
@@ -893,49 +910,41 @@ private fun SyncCardContainer(
 @Composable
 private fun SyncBannerCard(
     text: String,
-    accentColor: Color,
+    isError: Boolean = false,
     onDismiss: (() -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
     val colors = YaWaveTheme.colors
+    val cardShape = RoundedCornerShape(16.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(accentColor.copy(alpha = 0.14f))
-            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clip(cardShape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = text,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
+                color = if (isError) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 14.sp,
-                lineHeight = 19.sp,
+                lineHeight = 20.sp,
+                fontWeight = if (isError) FontWeight.Medium else FontWeight.Normal,
             )
             if (actionLabel != null && onAction != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(accentColor.copy(alpha = 0.22f))
-                        .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(100.dp))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onAction)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = actionLabel,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                YaPillButton(
+                    text = actionLabel,
+                    onClick = onAction,
+                    height = 34.dp,
+                    horizontalPadding = 12.dp,
+                )
             }
         }
         if (onDismiss != null) {
@@ -963,18 +972,21 @@ private fun OfflineRoomDisabledCard(
             text = hint,
             color = colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = 18.sp,
+            lineHeight = 24.sp,
             fontWeight = FontWeight.Bold,
         )
         Text(
             text = description,
             color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
         )
         YaPillButton(
             text = buttonLabel,
             icon = YaIconId.Settings,
             primary = true,
+            height = 40.dp,
             onClick = onOpenSettings,
         )
     }
@@ -995,6 +1007,7 @@ private fun ManualWifiFallbackCard(
             text = "Подключитесь к Wi-Fi сети хоста",
             color = colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = 18.sp,
+            lineHeight = 24.sp,
             fontWeight = FontWeight.Bold,
         )
         Text(
@@ -1007,8 +1020,9 @@ private fun ManualWifiFallbackCard(
                     "Не удалось подключиться к Wi-Fi автоматически. Подключитесь вручную по QR-коду или паролю."
             },
             color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
         )
 
         Box(
@@ -1048,11 +1062,13 @@ private fun ManualWifiFallbackCard(
             YaPillButton(
                 text = "Подключено к Wi-Fi — войти в комнату",
                 primary = true,
+                height = 40.dp,
                 onClick = onContinue,
                 modifier = Modifier.weight(1f),
             )
             YaPillButton(
                 text = "Отмена",
+                height = 40.dp,
                 onClick = onCancel,
             )
         }
@@ -1081,6 +1097,7 @@ private fun ActiveStatusCard(
                 text = if (state.role == SyncRole.HOST) "Вы — Хост комнаты" else "Вы — Гость комнаты",
                 color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 18.sp,
+                lineHeight = 24.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
@@ -1091,35 +1108,37 @@ private fun ActiveStatusCard(
             )
         }
 
-        StatusMetricRow("Комната", state.roomId ?: "—")
-        StatusMetricRow("Транспорт", transportLabel(state.transportKind, strings))
-        StatusMetricRow("Подключено устройств", state.connectedPeers.toString())
-        state.hostEndpointLabel?.let { endpoint ->
-            val endpointTitle = if (state.transportKind == TransportKind.REMOTE_RELAY_WEBSOCKET) {
-                "Сервер"
-            } else {
-                "Адрес хоста"
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusMetricRow("Комната", state.roomId ?: "—")
+            StatusMetricRow("Транспорт", transportLabel(state.transportKind, strings))
+            StatusMetricRow("Подключено устройств", state.connectedPeers.toString())
+            state.hostEndpointLabel?.let { endpoint ->
+                val endpointTitle = if (state.transportKind == TransportKind.REMOTE_RELAY_WEBSOCKET) {
+                    "Сервер"
+                } else {
+                    "Адрес хоста"
+                }
+                StatusMetricRow(endpointTitle, endpoint)
             }
-            StatusMetricRow(endpointTitle, endpoint)
-        }
-        state.currentTrackTitle?.let { title ->
-            StatusMetricRow("Текущий трек", title)
-        }
-        state.activeTrackSource?.let { source ->
-            StatusMetricRow("Источник трека", trackSourceLabel(source))
+            state.currentTrackTitle?.let { title ->
+                StatusMetricRow("Текущий трек", title)
+            }
+            state.activeTrackSource?.let { source ->
+                StatusMetricRow("Источник трека", trackSourceLabel(source))
+            }
         }
         if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.12f))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = strings.offlineRoomCompatibilityLimitedMode,
-                    color = colors.controlsColorPrimaryDefaultEnabled,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -1127,7 +1146,8 @@ private fun ActiveStatusCard(
                     text = "${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")}",
                     color = colors.controlsColorPrimaryTextEnabled,
                     fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
@@ -1135,8 +1155,9 @@ private fun ActiveStatusCard(
             Text(
                 text = hostProximityHint,
                 color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
     }
@@ -1169,22 +1190,21 @@ internal fun HostQrInviteCard(
             Text(
                 text = "Приглашение в комнату",
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             )
             if (!wifiQrPayload.isNullOrBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QrTabChip(
-                        label = "Комната",
-                        selected = !showWifiQr,
-                        onClick = { showWifiQr = false },
-                    )
-                    QrTabChip(
-                        label = "Wi-Fi",
-                        selected = showWifiQr,
-                        onClick = { showWifiQr = true },
-                    )
-                }
+                PillTabs(
+                    tabs = listOf("Комната", "Wi-Fi"),
+                    selectedIndex = if (showWifiQr) 1 else 0,
+                    onSelect = { showWifiQr = it == 1 },
+                )
             }
         }
 
@@ -1193,12 +1213,7 @@ internal fun HostQrInviteCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.controlsColorSecondaryCardEnabled)
-                    .border(
-                        1.dp,
-                        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.55f),
-                        RoundedCornerShape(12.dp),
-                    )
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1211,6 +1226,7 @@ internal fun HostQrInviteCard(
                         text = strings.offlineRoomRemoteCodeLabel,
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
                         text = com.yawave.app.sync.relay.formatJoinCode(remoteJoinCode),
@@ -1224,12 +1240,14 @@ internal fun HostQrInviteCard(
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 YaPillButton(
                     text = if (codeCopied) "Скопировано" else "Копировать",
                     icon = if (codeCopied) YaIconId.Check else null,
                     height = 34.dp,
+                    horizontalPadding = 12.dp,
                     onClick = {
                         onCopyJoinCode()
                         codeCopied = true
@@ -1243,12 +1261,7 @@ internal fun HostQrInviteCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.controlsColorSecondaryCardEnabled)
-                    .border(
-                        1.dp,
-                        colors.outlineColorPrimaryDisabled.copy(alpha = 0.6f),
-                        RoundedCornerShape(12.dp),
-                    )
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1261,6 +1274,7 @@ internal fun HostQrInviteCard(
                         text = "Пин-код для входа",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
                         text = SessionTokenValidator.formatPinForDisplay(roomPin),
@@ -1273,18 +1287,24 @@ internal fun HostQrInviteCard(
                         text = "Для подключения из списка доступных комнат",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 YaPillButton(
                     text = if (pinCopied) "Скопировано" else "Копировать",
                     icon = if (pinCopied) YaIconId.Check else null,
                     height = 34.dp,
+                    horizontalPadding = 12.dp,
                     onClick = {
                         onCopyPin()
                         pinCopied = true
                     },
                 )
             }
+        }
+
+        if (!remoteJoinCode.isNullOrBlank() || !roomPin.isNullOrBlank()) {
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
         }
 
         Box(
@@ -1298,6 +1318,7 @@ internal fun HostQrInviteCard(
             text = inviteUri,
             color = colors.controlsColorPrimaryTextEnabled,
             fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1305,6 +1326,7 @@ internal fun HostQrInviteCard(
         YaPillButton(
             text = if (copied) "Ссылка скопирована" else "Копировать ссылку",
             icon = if (copied) YaIconId.Check else YaIconId.Link,
+            height = 40.dp,
             onClick = {
                 onCopyLink()
                 copied = true
@@ -1319,48 +1341,54 @@ private fun TelemetryCalibrationCard(
     onBluetoothOffsetChange: (Long) -> Unit,
     showBluetoothOffsetSlider: Boolean = true,
 ) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     SyncCardContainer {
         Text(
             text = "Телеметрия и калибровка",
             color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 17.sp,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
             fontWeight = FontWeight.Bold,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            TelemetryTile(
-                label = "RTT",
-                value = "${state.rttMs} мс",
-                modifier = Modifier.weight(1f),
-            )
-            TelemetryTile(
-                label = "Джиттер",
-                value = "±${state.clockJitterMs} мс",
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            TelemetryTile(
-                label = "Дрейф",
-                value = "${state.driftMs} мс",
-                modifier = Modifier.weight(1f),
-            )
-            TelemetryTile(
-                label = "Скорость",
-                value = formatRate(state.playbackRate),
-                modifier = Modifier.weight(1f),
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                TelemetryTile(
+                    label = "RTT",
+                    value = "${state.rttMs} мс",
+                    modifier = Modifier.weight(1f),
+                )
+                TelemetryTile(
+                    label = "Джиттер",
+                    value = "±${state.clockJitterMs} мс",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                TelemetryTile(
+                    label = "Дрейф",
+                    value = "${state.driftMs} мс",
+                    modifier = Modifier.weight(1f),
+                )
+                TelemetryTile(
+                    label = "Скорость",
+                    value = formatRate(state.playbackRate),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         state.trackTransferProgress?.let { progress ->
-            val pct = (progress.coerceIn(0f, 1f) * 100f).roundToInt()
+            val clampedProgress = progress.coerceIn(0f, 1f)
+            val pct = (clampedProgress * 100f).roundToInt()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1369,7 +1397,8 @@ private fun TelemetryCalibrationCard(
                     Text(
                         text = "Передача трека с хоста",
                         color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
                         text = "$pct%",
@@ -1378,78 +1407,104 @@ private fun TelemetryCalibrationCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = colors.controlsColorPrimaryDefaultEnabled,
-                    trackColor = colors.sliderColorPrimaryProgress,
-                )
+                        .clip(CircleShape)
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(clampedProgress)
+                            .clip(CircleShape)
+                            .background(colors.controlsColorPrimaryDefaultEnabled),
+                    )
+                }
             }
         }
 
         if (showBluetoothOffsetSlider) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val minValue = -300L
+            val maxValue = 300L
+            val stepMs = 10L
+            val clamped = state.bluetoothLatencyOffsetMs.coerceIn(minValue, maxValue)
+            val fraction = (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
+            val currentValue by rememberUpdatedState(clamped)
+            val currentOnChange by rememberUpdatedState(onBluetoothOffsetChange)
+            val msUnit = if (strings.langCode == "en") "ms" else "мс"
+            val formattedOffset = if (clamped > 0L) "+$clamped $msUnit" else "$clamped $msUnit"
+
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Смещение Bluetooth: ${state.bluetoothLatencyOffsetMs} мс",
+                        text = strings.offlineRoomBluetoothOffsetTitle,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
                     )
-                    if (state.bluetoothLatencyOffsetMs != 0L) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (clamped != 0L) {
+                            YaPillButton(
+                                text = strings.reset,
+                                onClick = { currentOnChange(0L) },
+                                height = 34.dp,
+                                horizontalPadding = 12.dp,
+                            )
+                        }
                         Text(
-                            text = "Сброс",
-                            color = colors.controlsColorPrimaryDefaultEnabled,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { onBluetoothOffsetChange(0L) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            text = formattedOffset,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }
-                val bluetoothOffsetValue = state.bluetoothLatencyOffsetMs.toFloat().coerceIn(-300f, 300f)
-                val bluetoothOffsetSliderState = rememberSliderState(
-                    value = bluetoothOffsetValue,
-                    trackRange = -300f..300f,
-                )
-                bluetoothOffsetSliderState.value = bluetoothOffsetValue
-                Slider(
-                    state = bluetoothOffsetSliderState,
-                    onValueChange = { onBluetoothOffsetChange(it.roundToLong()) },
-                    colors = SliderDefaults.colors(
-                        thumbColor = colors.controlsColorPrimaryDefaultEnabled,
-                        activeTrackColor = colors.controlsColorPrimaryDefaultEnabled,
-                        inactiveTrackColor = colors.sliderColorPrimaryProgress,
-                    ),
+                SettingsSliderTrack(
+                    fraction = fraction,
+                    onFractionChange = { frac ->
+                        val raw = minValue + frac * (maxValue - minValue)
+                        val stepped = ((raw / stepMs.toFloat()).roundToInt() * stepMs).coerceIn(minValue, maxValue)
+                        if (stepped != currentValue) {
+                            currentOnChange(stepped)
+                        }
+                    },
+                    pointerInputKey = minValue to maxValue,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "-300 мс",
+                        text = "-300 $msUnit",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "0 мс",
+                        text = "0 $msUnit",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "+300 мс",
+                        text = "+300 $msUnit",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
@@ -1501,32 +1556,6 @@ private fun QrCodeCanvas(
 }
 
 @Composable
-private fun QrTabChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    val bg = if (selected) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorSecondaryDefaultEnabled
-    val fg = if (selected) colors.controlsColorPrimaryOnDefaultEnabled else colors.controlsColorSecondaryOnDefaultEnabled
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(100.dp))
-            .background(bg)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
 private fun CopyableValueRow(
     label: String,
     value: String,
@@ -1538,7 +1567,7 @@ private fun CopyableValueRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.65f))
+            .background(colors.controlsColorSecondaryDefaultEnabled)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1548,6 +1577,7 @@ private fun CopyableValueRow(
                 text = label,
                 color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
             )
             Text(
                 text = value,
@@ -1562,6 +1592,7 @@ private fun CopyableValueRow(
             text = if (copied) "Скопировано" else "Копировать",
             icon = if (copied) YaIconId.Check else null,
             height = 34.dp,
+            horizontalPadding = 12.dp,
             onClick = onCopy,
         )
     }
@@ -1603,16 +1634,14 @@ private fun TelemetryTile(
 ) {
     val colors = YaWaveTheme.colors
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.65f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = label,
             color = colors.controlsColorPrimaryTextEnabled,
             fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
         )
         Text(
             text = value,

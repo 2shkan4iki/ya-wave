@@ -121,13 +121,13 @@ fun GuestActionApprovalDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)),
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
                     contentAlignment = Alignment.Center,
                 ) {
                     YaIcon(
                         icon = YaIconId.Users,
                         size = 18.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                        tint = colors.controlsColorPrimaryTextEnabledVariant,
                     )
                 }
 
@@ -143,12 +143,10 @@ fun GuestActionApprovalDialog(
                 )
 
                 if (pendingCount > 1) {
-                    val pillShape = RoundedCornerShape(100.dp)
                     Box(
                         modifier = Modifier
-                            .clip(pillShape)
-                            .background(colors.controlsColorSecondaryCardEnabled)
-                            .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f), pillShape)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
@@ -181,13 +179,11 @@ fun GuestActionApprovalDialog(
 
             val targetTrack = request.targetTrack
             if (targetTrack != null) {
-                val trackBoxShape = RoundedCornerShape(12.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(trackBoxShape)
-                        .background(colors.controlsColorSecondaryCardEnabled)
-                        .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.45f), trackBoxShape)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -231,14 +227,14 @@ fun GuestActionApprovalDialog(
                     text = strings.hostApprovalNo,
                     primary = false,
                     onClick = { onDeny(request.requestId) },
-                    height = 42.dp,
+                    height = 40.dp,
                     modifier = Modifier.weight(1f),
                 )
                 YaPillButton(
                     text = strings.hostApprovalYes,
                     primary = true,
                     onClick = { onApprove(request.requestId) },
-                    height = 42.dp,
+                    height = 40.dp,
                     modifier = Modifier.weight(1f),
                 )
             }

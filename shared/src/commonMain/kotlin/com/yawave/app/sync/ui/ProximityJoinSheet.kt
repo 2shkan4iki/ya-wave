@@ -1,11 +1,9 @@
 package com.yawave.app.sync.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,42 +85,24 @@ fun ProximityJoinSheet(
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f))
-                    .border(
-                        1.dp,
-                        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.45f),
-                        CircleShape,
-                    ),
+                    .background(colors.controlsColorSecondaryDefaultEnabled),
                 contentAlignment = Alignment.Center,
             ) {
                 YaIcon(
                     icon = YaIconId.Vibe,
-                    size = 26.dp,
-                    tint = colors.controlsColorPrimaryDefaultEnabled,
+                    size = 22.dp,
+                    tint = colors.controlsColorPrimaryTextEnabledVariant,
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(colors.controlsColorSecondaryCardEnabled)
-                    .border(
-                        1.dp,
-                        colors.outlineColorPrimaryDisabled.copy(alpha = 0.45f),
-                        RoundedCornerShape(100.dp),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "BLE • ${candidate.rssiDbm} dBm",
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+            Text(
+                text = "BLE • ${candidate.rssiDbm} dBm",
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
 
             Text(
                 text = "Рядом группа ${candidate.hostName}",
@@ -149,7 +129,7 @@ fun ProximityJoinSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.messageColorErrorTextEnabled.copy(alpha = 0.14f))
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -174,14 +154,14 @@ fun ProximityJoinSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.controlsColorSecondaryCardEnabled)
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = strings.offlineRoomCompatibilityLimitedMode,
-                        color = colors.controlsColorPrimaryDefaultEnabled,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -203,7 +183,7 @@ fun ProximityJoinSheet(
                 primary = true,
                 enabled = compat.isCompatible,
                 onClick = onAccept,
-                height = 46.dp,
+                height = 40.dp,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -211,7 +191,7 @@ fun ProximityJoinSheet(
                 text = "Не сейчас",
                 primary = false,
                 onClick = onDismiss,
-                height = 44.dp,
+                height = 40.dp,
                 modifier = Modifier.fillMaxWidth(),
             )
 

@@ -3,11 +3,6 @@ package com.yawave.app.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,12 +11,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,10 +21,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,14 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import com.yawave.app.ui.components.SettingsRangeSliderTrack
 import com.yawave.app.ui.components.SettingsSliderTrack
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -73,7 +59,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.audio.AutoDjPlanner
@@ -101,6 +86,7 @@ import com.yawave.app.audio.TrackAudioProfile
 import com.yawave.app.network.model.RgbColor as NetworkRgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.AppStrings
@@ -276,9 +262,9 @@ internal fun DjSettingsContent(
     val strings = LocalStrings.current
     val dj = state.djSettings
 
-    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
         // Master toggle + conflict warning + live telemetry
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingItemRow(
                 title = strings.settingsDjMix,
                 description = strings.settingsDjMixDesc,
@@ -317,7 +303,7 @@ internal fun DjSettingsContent(
             }
         }
 
-        // Engine version segmented switcher
+        // Engine version switcher
         DjEngineVersionSwitcher(
             selected = dj.engineVersion,
             onSelect = store::setDjEngineVersion,
@@ -342,9 +328,7 @@ private fun DjCrossfadeConflictBanner(
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
-    val shape = RoundedCornerShape(14.dp)
-    val bg = colors.controlsColorAccentDefaultEnabled.copy(alpha = if (YaWaveTheme.isDark) 0.14f else 0.10f)
-    val border = colors.controlsColorAccentDefaultEnabled.copy(alpha = 0.42f)
+    val shape = RoundedCornerShape(16.dp)
 
     val messageRow: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
@@ -355,13 +339,13 @@ private fun DjCrossfadeConflictBanner(
             YaIcon(
                 icon = YaIconId.Exclamation,
                 size = 16.dp,
-                tint = colors.controlsColorAccentDefaultEnabled,
+                tint = colors.controlsColorPrimaryTextEnabled,
             )
             Text(
                 text = strings.settingsDjCrossfadeConflict,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium,
             )
         }
@@ -371,21 +355,21 @@ private fun DjCrossfadeConflictBanner(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+            .padding(16.dp),
     ) {
         if (maxWidth < 440.dp) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 messageRow(Modifier.fillMaxWidth())
                 YaPillButton(
                     text = strings.settingsDjSwitchToDjMix,
                     onClick = onSwitchToDjMix,
                     primary = true,
-                    height = 32.dp,
+                    height = 34.dp,
                     modifier = Modifier.align(Alignment.End),
                 )
             }
@@ -400,14 +384,13 @@ private fun DjCrossfadeConflictBanner(
                     text = strings.settingsDjSwitchToDjMix,
                     onClick = onSwitchToDjMix,
                     primary = true,
-                    height = 32.dp,
+                    height = 34.dp,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DjTelemetryBadgeRow(
     active: Boolean,
@@ -435,86 +418,40 @@ private fun DjTelemetryBadgeRow(
         strings.settingsDjBpmUnknown
     }
 
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        DjStatusBadge(
+        Text(
             text = bpmText,
-            bgColor = colors.controlsColorSecondaryDefaultEnabled,
-            borderColor = colors.outlineColorPrimaryDisabled,
-            textColor = colors.controlsColorPrimaryTextEnabledVariant,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
         )
 
         if (isTransitionActive) {
-            DjMixingPulseBadge(text = strings.settingsDjTelemetryMixing)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+                Text(
+                    text = strings.settingsDjTelemetryMixing,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun DjStatusBadge(
-    text: String,
-    bgColor: Color,
-    borderColor: Color,
-    textColor: Color,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(100.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(100.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            color = textColor,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun DjMixingPulseBadge(text: String) {
-    val colors = YaWaveTheme.colors
-    val transition = rememberInfiniteTransition(label = "djMixingPulse")
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "djMixingPulseAlpha",
-    )
-
-    Row(
-        modifier = Modifier
-            .alpha(pulseAlpha)
-            .clip(RoundedCornerShape(100.dp))
-            .background(colors.controlsColorPrimaryDefaultEnabled)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(colors.controlsColorPrimaryOnDefaultEnabled),
-        )
-        Text(
-            text = text,
-            color = colors.controlsColorPrimaryOnDefaultEnabled,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
     }
 }
 
@@ -524,108 +461,24 @@ private fun DjEngineVersionSwitcher(
     onSelect: (DjEngineVersion) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val outerShape = RoundedCornerShape(16.dp)
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = strings.settingsDjEngineTitle,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(outerShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, outerShape)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            DjEngineTab(
-                title = strings.settingsDjEngineV1Title,
-                subtitle = strings.settingsDjEngineV1Subtitle,
-                active = selected == DjEngineVersion.V1,
-                onClick = { onSelect(DjEngineVersion.V1) },
-                modifier = Modifier.weight(1f),
-            )
-            DjEngineTab(
-                title = strings.settingsDjEngineV2Title,
-                subtitle = strings.settingsDjEngineV2Subtitle,
-                active = selected == DjEngineVersion.V2,
-                onClick = { onSelect(DjEngineVersion.V2) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DjEngineTab(
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val tabShape = RoundedCornerShape(12.dp)
-
-    val bg by animateColorAsState(
-        targetValue = when {
-            active -> colors.controlsColorPrimaryDefaultEnabled
-            hovered -> colors.controlsColorSecondaryDefaultHovered
-            else -> Color.Transparent
-        },
-        animationSpec = tween(180),
-    )
-    val titleColor = if (active) {
-        colors.controlsColorPrimaryOnDefaultEnabled
-    } else {
-        colors.controlsColorPrimaryTextEnabledVariant
-    }
-    val subColor = if (active) {
-        colors.controlsColorPrimaryOnDefaultEnabled.copy(alpha = 0.84f)
-    } else {
-        colors.controlsColorPrimaryTextEnabled
-    }
-
-    Column(
-        modifier = modifier
-            .clip(tabShape)
-            .background(bg)
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = title,
-            color = titleColor,
-            fontSize = 14.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = subtitle,
-            color = subColor,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+    SettingSectionGroup(title = strings.settingsDjEngineTitle) {
+        SettingRadioGroup(
+            title = "",
+            options = listOf(
+                RadioOption(
+                    value = DjEngineVersion.V1,
+                    title = strings.settingsDjEngineV1Title,
+                    description = strings.settingsDjEngineV1Subtitle,
+                ),
+                RadioOption(
+                    value = DjEngineVersion.V2,
+                    title = strings.settingsDjEngineV2Title,
+                    description = strings.settingsDjEngineV2Subtitle,
+                ),
+            ),
+            selected = selected,
+            onSelect = onSelect,
         )
     }
 }
@@ -637,17 +490,12 @@ private fun DjV1SummaryCard(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(16.dp)
-    val cardBg = if (YaWaveTheme.isDark) {
-        colors.surfaceColorPrimaryEnabledList
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic
-    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(cardBg)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
             .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -670,7 +518,7 @@ private fun DjV1SummaryCard(
             text = strings.settingsDjUpgradeToV2,
             onClick = onUpgradeToV2,
             primary = true,
-            height = 38.dp,
+            height = 40.dp,
         )
     }
 }
@@ -704,7 +552,7 @@ private fun DjV2StudioConsole(
     store: AppStore,
 ) {
     val dj = state.djSettings
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
         DjV2ModeSwitcher(
             selected = dj.v2Mode,
             onSelect = store::setDjV2Mode,
@@ -731,42 +579,25 @@ private fun DjV2ModeSwitcher(
     onSelect: (DjV2Mode) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val outerShape = RoundedCornerShape(16.dp)
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = strings.settingsDjV2ModeTitle,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
+    SettingSectionGroup(title = strings.settingsDjV2ModeTitle) {
+        SettingRadioGroup(
+            title = "",
+            options = listOf(
+                RadioOption(
+                    value = DjV2Mode.Auto,
+                    title = strings.settingsDjV2ModeAutoTitle,
+                    description = strings.settingsDjV2ModeAutoSubtitle,
+                ),
+                RadioOption(
+                    value = DjV2Mode.Manual,
+                    title = strings.settingsDjV2ModeManualTitle,
+                    description = strings.settingsDjV2ModeManualSubtitle,
+                ),
+            ),
+            selected = selected,
+            onSelect = onSelect,
         )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(outerShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, outerShape)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            DjEngineTab(
-                title = strings.settingsDjV2ModeAutoTitle,
-                subtitle = strings.settingsDjV2ModeAutoSubtitle,
-                active = selected == DjV2Mode.Auto,
-                onClick = { onSelect(DjV2Mode.Auto) },
-                modifier = Modifier.weight(1f),
-            )
-            DjEngineTab(
-                title = strings.settingsDjV2ModeManualTitle,
-                subtitle = strings.settingsDjV2ModeManualSubtitle,
-                active = selected == DjV2Mode.Manual,
-                onClick = { onSelect(DjV2Mode.Manual) },
-                modifier = Modifier.weight(1f),
-            )
-        }
     }
 }
 
@@ -837,7 +668,7 @@ private fun DjV2AutoStudio(
         store.updateDjSettings(debounced = false) { cur -> transform(cur).sanitized() }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
         DjAutoMixMapCard(
             djAnalysisInProgress = state.djAnalysisInProgress,
             trackATitle = trackATitle,
@@ -850,7 +681,7 @@ private fun DjV2AutoStudio(
         )
 
         // Auto strategy & range controls
-        DjStudioCard {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -859,14 +690,16 @@ private fun DjV2AutoStudio(
                 Text(
                     text = strings.settingsDjAutoStrategyTitle,
                     color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 16.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
-                DjCompactResetButton(
-                    label = strings.reset,
+                YaPillButton(
+                    text = strings.reset,
                     onClick = store::resetDjSettings,
+                    height = 34.dp,
+                    horizontalPadding = 12.dp,
                 )
             }
 
@@ -986,15 +819,7 @@ private fun DjV2AutoStudio(
         }
 
         // Compact FX & behavior toggles
-        DjStudioCard {
-            Text(
-                text = strings.settingsDjAutoFxTitle,
-                color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-
+        SettingSectionGroup(title = strings.settingsDjAutoFxTitle) {
             SettingItemRow(
                 title = strings.settingsDjAutoAllowTempoSync,
                 description = strings.settingsDjAutoAllowTempoSyncDesc,
@@ -1056,27 +881,27 @@ private fun DjV2AutoStudio(
 }
 
 @Composable
-private fun DjStudioCard(
-    content: @Composable ColumnScope.() -> Unit,
+private fun DjMetaTag(
+    text: String,
+    textColor: Color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
 ) {
     val colors = YaWaveTheme.colors
-    val shape = RoundedCornerShape(16.dp)
-    val cardBg = if (YaWaveTheme.isDark) {
-        colors.surfaceColorPrimaryEnabledList
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic
-    }
-
-    Column(
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(cardBg)
-            .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        content = content,
-    )
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.controlsColorSecondaryDefaultEnabled)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1093,9 +918,7 @@ private fun DjAutoMixMapCard(
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
-    val isDark = YaWaveTheme.isDark
     val containerShape = RoundedCornerShape(16.dp)
-    val surfaceBg = if (isDark) Color(0xFF0E0E13) else Color(0xFFF5F6FA)
 
     val statusText: String
     val statusHighlight: Boolean
@@ -1129,48 +952,19 @@ private fun DjAutoMixMapCard(
     val gainDb = 20f * log10(displayPlan.incomingGainTrim.coerceIn(0.1f, 4f))
     val gainLabel = "${formatSignedOneDecimal(gainDb)} ${strings.settingsUnitDb}"
     val clashPct = (displayPlan.vocalClashScore * 100f).roundToInt().coerceIn(0, 100)
-    val (clashBg, clashBorder, clashText) = when {
-        displayPlan.vocalClashScore > 0.45f -> Triple(
-            ColorOutVol.copy(alpha = 0.18f),
-            ColorOutVol.copy(alpha = 0.55f),
-            ColorOutVol,
-        )
-        displayPlan.vocalClashScore > 0.25f -> Triple(
-            ColorOutBass.copy(alpha = 0.16f),
-            ColorOutBass.copy(alpha = 0.50f),
-            ColorOutBass,
-        )
-        else -> Triple(
-            ColorInBass.copy(alpha = 0.16f),
-            ColorInBass.copy(alpha = 0.50f),
-            ColorInBass,
-        )
+    val clashTextColor = if (displayPlan.vocalClashScore > 0.45f) {
+        colors.messageColorErrorTextEnabled
+    } else {
+        colors.controlsColorPrimaryTextEnabledVariant
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(surfaceBg)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        trackAColor.copy(alpha = if (isDark) 0.06f else 0.04f),
-                        trackBColor.copy(alpha = if (isDark) 0.06f else 0.04f),
-                    ),
-                ),
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        trackAColor.copy(alpha = if (isDark) 0.36f else 0.28f),
-                        trackBColor.copy(alpha = if (isDark) 0.36f else 0.28f),
-                    ),
-                ),
-                shape = containerShape,
-            )
-            .padding(14.dp),
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, containerShape)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -1187,23 +981,17 @@ private fun DjAutoMixMapCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
             )
-            DjStatusBadge(
+            Text(
                 text = statusText,
-                bgColor = if (statusHighlight) {
-                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)
-                } else {
-                    colors.controlsColorSecondaryDefaultEnabled
-                },
-                borderColor = if (statusHighlight) {
-                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.50f)
-                } else {
-                    colors.outlineColorPrimaryDisabled
-                },
-                textColor = if (statusHighlight) {
+                color = if (statusHighlight) {
                     colors.controlsColorPrimaryDefaultEnabled
                 } else {
-                    colors.controlsColorPrimaryTextEnabledVariant
+                    colors.controlsColorPrimaryTextEnabled
                 },
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
             )
         }
 
@@ -1222,44 +1010,17 @@ private fun DjAutoMixMapCard(
         )
 
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DjStatusBadge(
-                text = strings.djTransitionStyleLabel(displayPlan.resolvedSettings.transitionStyle),
-                bgColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f),
-                borderColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.45f),
-                textColor = colors.controlsColorPrimaryDefaultEnabled,
-            )
-            DjStatusBadge(
-                text = "${displayPlan.beatCount} ${strings.settingsDjUnitBeats}",
-                bgColor = colors.controlsColorSecondaryDefaultEnabled,
-                borderColor = colors.outlineColorPrimaryDisabled,
-                textColor = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            DjStatusBadge(
-                text = formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true),
-                bgColor = colors.controlsColorSecondaryDefaultEnabled,
-                borderColor = colors.outlineColorPrimaryDisabled,
-                textColor = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            DjStatusBadge(
-                text = bpmPill,
-                bgColor = colors.controlsColorSecondaryDefaultEnabled,
-                borderColor = colors.outlineColorPrimaryDisabled,
-                textColor = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            DjStatusBadge(
-                text = gainLabel,
-                bgColor = colors.controlsColorSecondaryDefaultEnabled,
-                borderColor = colors.outlineColorPrimaryDisabled,
-                textColor = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            DjStatusBadge(
+            DjMetaTag(strings.djTransitionStyleLabel(displayPlan.resolvedSettings.transitionStyle))
+            DjMetaTag("${displayPlan.beatCount} ${strings.settingsDjUnitBeats}")
+            DjMetaTag(formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true))
+            DjMetaTag(bpmPill)
+            DjMetaTag(gainLabel)
+            DjMetaTag(
                 text = strings.settingsDjMixMapVocalClash(clashPct),
-                bgColor = clashBg,
-                borderColor = clashBorder,
-                textColor = clashText,
+                textColor = clashTextColor,
             )
         }
 
@@ -1292,23 +1053,26 @@ private fun DjMixMapTrackBar(
 ) {
     val colors = YaWaveTheme.colors
     val isDark = YaWaveTheme.isDark
-    val waveBg = if (isDark) Color(0xFF07070A) else Color(0xFFFFFFFF)
     val dur = profile.durationSec.takeIf { it.isFinite() && it > 0f } ?: 1f
 
     val badge: @Composable (Modifier) -> Unit = { badgeModifier ->
-        Box(
-            modifier = badgeModifier
-                .clip(RoundedCornerShape(100.dp))
-                .background(accentColor.copy(alpha = if (isDark) 0.18f else 0.12f))
-                .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(100.dp))
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+        Row(
+            modifier = badgeModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
             Text(
                 text = cueBadge,
-                color = accentColor,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Bold,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1359,9 +1123,8 @@ private fun DjMixMapTrackBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(waveBg)
-                .border(1.dp, accentColor.copy(alpha = if (isDark) 0.30f else 0.24f), RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.backgroundColorPrimaryEnabledBasic),
         ) {
             Canvas(
                 modifier = Modifier
@@ -1426,6 +1189,7 @@ private fun DjMixMapTrackBar(
             }
 
             if (playbackFractionProvider != null) {
+                val playheadColor = colors.controlsColorPrimaryTextEnabledVariant
                 Canvas(
                     modifier = Modifier.matchParentSize(),
                 ) {
@@ -1435,7 +1199,7 @@ private fun DjMixMapTrackBar(
                     if (w <= 1f || h <= 1f) return@Canvas
                     val playX = (w * playbackFraction.coerceIn(0f, 1f)).coerceIn(1.dp.toPx(), w - 1.dp.toPx())
                     drawLine(
-                        color = if (isDark) Color.White else Color(0xFF111116),
+                        color = playheadColor,
                         start = Offset(playX, 0f),
                         end = Offset(playX, h),
                         strokeWidth = 1.5.dp.toPx(),
@@ -1490,7 +1254,7 @@ private fun DjV2ManualStudio(
         DjMixInMode.SmartPhrase -> strings.djInPhraseTargetLabel(dj.mixInPhraseTarget)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
         DjTransitionVisualizer(
             dj = dj,
             outColor = trackAColor,
@@ -1498,7 +1262,7 @@ private fun DjV2ManualStudio(
         )
 
         // Preset selector + Reset bar
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1506,14 +1270,16 @@ private fun DjV2ManualStudio(
             ) {
                 Text(
                     text = strings.settingsDjPresetsTitle,
-                    color = YaWaveTheme.colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
                 )
-                DjCompactResetButton(
-                    label = strings.reset,
+                YaPillButton(
+                    text = strings.reset,
                     onClick = store::resetDjSettings,
+                    height = 34.dp,
+                    horizontalPadding = 12.dp,
                 )
             }
 
@@ -1527,12 +1293,13 @@ private fun DjV2ManualStudio(
             )
         }
 
-        // Section 1: Timing & Cueing (expanded by default)
-        DjCollapsibleSection(
-            title = strings.settingsDjSectionTiming,
-            summary = "${formatDjSeconds(dj.durationSec, strings, false)}, $outSummary / $inSummary",
-            initiallyExpanded = true,
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Section 1: Timing & Cueing (expanded by default)
+            DjCollapsibleSection(
+                title = strings.settingsDjSectionTiming,
+                summary = "${formatDjSeconds(dj.durationSec, strings, false)}, $outSummary / $inSummary",
+                initiallyExpanded = true,
+            ) {
             DjFloatSlider(
                 title = strings.settingsDjDuration,
                 value = dj.durationSec,
@@ -1733,6 +1500,8 @@ private fun DjV2ManualStudio(
             }
         }
 
+        YaDivider()
+
         // Section 2: Style & Volume Curves (expanded by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionCurves,
@@ -1787,6 +1556,8 @@ private fun DjV2ManualStudio(
                 onValueChange = { v -> editDebounced { it.copy(overlapRatio = v) } },
             )
         }
+
+        YaDivider()
 
         // Section 3: 3-Band Isolator & Crossover (collapsed by default)
         DjCollapsibleSection(
@@ -1894,6 +1665,8 @@ private fun DjV2ManualStudio(
             )
         }
 
+        YaDivider()
+
         // Section 4: Color FX, Echo & Turntable (collapsed by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionColorFx,
@@ -1998,6 +1771,8 @@ private fun DjV2ManualStudio(
             )
         }
 
+        YaDivider()
+
         // Section 5: Tempo, Beat & Mastering (collapsed by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionTempoMastering,
@@ -2075,6 +1850,7 @@ private fun DjV2ManualStudio(
                 maxLabel = "0.0 ${strings.settingsUnitDb}",
                 onValueChange = { v -> editDebounced { it.copy(limiterCeilingDb = v) } },
             )
+            }
         }
     }
 }
@@ -2096,9 +1872,10 @@ private fun DjTransitionVisualizer(
         deriveDjBassColor(inColor, ColorInVol, ColorInBass, isDark)
     }
     val containerShape = RoundedCornerShape(16.dp)
-    val surfaceBg = if (isDark) Color(0xFF0E0E13) else Color(0xFFF5F6FA)
     val gridColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-    val playheadColor = colors.controlsColorPrimaryDefaultEnabled
+    val swapZoneColor = colors.controlsColorPrimaryDefaultEnabled
+    val playheadColor = colors.controlsColorPrimaryTextEnabledVariant
+    val playheadInnerColor = colors.backgroundColorPrimaryEnabledBasic
 
     val sampleOutgoingBpm = if (dj.tempoSyncMode != DjTempoSyncMode.Off) 124f else null
     val sampleIncomingBpm = if (dj.tempoSyncMode != DjTempoSyncMode.Off) 128f else null
@@ -2150,9 +1927,9 @@ private fun DjTransitionVisualizer(
         modifier = Modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(surfaceBg)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
             .border(1.dp, colors.outlineColorPrimaryDisabled, containerShape)
-            .padding(14.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -2171,7 +1948,7 @@ private fun DjTransitionVisualizer(
                 text = if (isPreviewPlaying) strings.settingsDjPreviewStop else strings.settingsDjPreviewPlay,
                 icon = if (isPreviewPlaying) YaIconId.PauseSmall else YaIconId.PlaySmall,
                 primary = isPreviewPlaying,
-                height = 30.dp,
+                height = 34.dp,
                 onClick = {
                     if (!isPreviewPlaying && previewProgressState.floatValue >= 0.98f) {
                         previewProgressState.floatValue = 0f
@@ -2185,8 +1962,7 @@ private fun DjTransitionVisualizer(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (isDark) Color(0xFF07070A) else Color(0xFFFFFFFF))
-                .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(12.dp)),
+                .background(colors.backgroundColorPrimaryEnabledBasic),
         ) {
             Canvas(
                 modifier = Modifier
@@ -2251,12 +2027,12 @@ private fun DjTransitionVisualizer(
                 val swapLeftX = w * (swapCenter - halfSwap).coerceIn(0f, 1f)
                 val swapRightX = w * (swapCenter + halfSwap).coerceIn(0f, 1f)
                 drawRect(
-                    color = playheadColor.copy(alpha = if (isDark) 0.14f else 0.10f),
+                    color = swapZoneColor.copy(alpha = if (isDark) 0.14f else 0.10f),
                     topLeft = Offset(swapLeftX, 0f),
                     size = Size((swapRightX - swapLeftX).coerceAtLeast(2f), h),
                 )
                 drawLine(
-                    color = playheadColor.copy(alpha = 0.45f),
+                    color = swapZoneColor.copy(alpha = 0.45f),
                     start = Offset(w * swapCenter, 0f),
                     end = Offset(w * swapCenter, h),
                     strokeWidth = 1.dp.toPx(),
@@ -2347,7 +2123,7 @@ private fun DjTransitionVisualizer(
                     center = Offset(playX, padTop * 0.6f),
                 )
                 drawCircle(
-                    color = Color.White,
+                    color = playheadInnerColor,
                     radius = 2.dp.toPx(),
                     center = Offset(playX, padTop * 0.6f),
                 )
@@ -2369,8 +2145,10 @@ private fun DjTransitionVisualizer(
             if (hasEcho) {
                 DjLegendItem(ColorEchoWash, strings.settingsDjLegendEcho, dashed = false)
             }
-            DjLegendZoneItem(playheadColor.copy(alpha = 0.45f), strings.settingsDjLegendSwapZone)
+            DjLegendZoneItem(swapZoneColor.copy(alpha = 0.45f), strings.settingsDjLegendSwapZone)
         }
+
+        YaDivider()
 
         // Live readout at playhead (isolated composable so 60-120fps preview only recomposes this readout)
         DjVisualizerPlayheadReadout(
@@ -2513,19 +2291,15 @@ private fun DjVisualizerPlayheadReadout(
     )
 
     FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.controlsColorSecondaryDefaultEnabled)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         readoutItems.forEach { item ->
             Text(
                 text = item,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 11.sp,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -2587,115 +2361,21 @@ private fun DjLegendZoneItem(
 }
 
 @Composable
-private fun DjCompactResetButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-
-    Box(
-        modifier = Modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (hovered) colors.controlsColorSecondaryDefaultHovered
-                else colors.controlsColorSecondaryDefaultEnabled,
-            )
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
 private fun DjCollapsibleSection(
     title: String,
     summary: String,
     initiallyExpanded: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = YaWaveTheme.colors
     var expanded by remember { mutableStateOf(initiallyExpanded) }
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(200),
-    )
-    val shape = RoundedCornerShape(16.dp)
-    val cardBg = if (YaWaveTheme.isDark) {
-        colors.surfaceColorPrimaryEnabledList
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic
-    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(cardBg)
-            .border(1.dp, colors.outlineColorPrimaryDisabled, shape),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .hoverable(interaction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = { expanded = !expanded },
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = if (hovered) colors.controlsColorPrimaryTextHovered else colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 16.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (!expanded && summary.isNotEmpty()) {
-                    Text(
-                        text = summary,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            YaIcon(
-                icon = YaIconId.ArrowDown,
-                size = 18.dp,
-                tint = colors.controlsColorPrimaryTextEnabled,
-                modifier = Modifier.rotate(chevronRotation),
-            )
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingItemRow(
+            title = title,
+            description = summary,
+            expanded = expanded,
+            onClick = { expanded = !expanded },
+        )
 
         AnimatedVisibility(
             visible = expanded,
@@ -2705,8 +2385,8 @@ private fun DjCollapsibleSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 content = content,
             )
         }
@@ -2810,14 +2490,14 @@ private fun DjBaseSlider(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp),
+                    .padding(end = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = title,
                     color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 if (description.isNotEmpty()) {
@@ -2825,16 +2505,16 @@ private fun DjBaseSlider(
                         text = description,
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 }
             }
             Text(
                 text = valueLabel,
-                color = colors.controlsColorPrimaryDefaultEnabled,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -2851,15 +2531,15 @@ private fun DjBaseSlider(
             Text(
                 text = minLabel,
                 color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
             Text(
                 text = maxLabel,
                 color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
         }
@@ -2909,14 +2589,14 @@ private fun DjRangeSlider(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp),
+                    .padding(end = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = title,
                     color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 if (description.isNotEmpty()) {
@@ -2924,16 +2604,16 @@ private fun DjRangeSlider(
                         text = description,
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 }
             }
             Text(
                 text = valueLabel,
-                color = colors.controlsColorPrimaryDefaultEnabled,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -2967,15 +2647,15 @@ private fun DjRangeSlider(
             Text(
                 text = minLabel,
                 color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
             Text(
                 text = maxLabel,
                 color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
         }

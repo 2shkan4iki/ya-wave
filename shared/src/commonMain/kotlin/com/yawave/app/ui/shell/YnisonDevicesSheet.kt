@@ -91,7 +91,7 @@ internal fun cloudSyncStatusDotColor(
     state: CloudSyncConnectionState,
     colors: YaWaveColors,
 ): Color = when (state) {
-    CloudSyncConnectionState.Connected -> Color(0xFF34C759)
+    CloudSyncConnectionState.Connected -> colors.messageColorSuccessfulTextEnabled
     CloudSyncConnectionState.Connecting,
     CloudSyncConnectionState.Reconnecting,
     CloudSyncConnectionState.PausedByProtection,
@@ -99,7 +99,7 @@ internal fun cloudSyncStatusDotColor(
     -> colors.controlsColorPrimaryDefaultEnabled
     CloudSyncConnectionState.Displaced,
     CloudSyncConnectionState.Unauthorized,
-    -> Color(0xFFFF453A)
+    -> colors.messageColorErrorTextEnabled
     CloudSyncConnectionState.Disconnected -> colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.5f)
 }
 

@@ -91,6 +91,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSwitch
@@ -504,27 +505,11 @@ private fun CloudSyncSettingsCard(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val cloudSync = state.cloudSync
-    val cardShape = RoundedCornerShape(16.dp)
     var deviceNameInput by remember(state.cloudSyncDeviceName) {
         mutableStateOf(state.cloudSyncDeviceName)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(colors.backgroundColorPrimaryEnabledPopover)
-            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = strings.cloudSyncSectionTitle,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-        )
-
+    SettingSectionGroup(title = strings.cloudSyncSectionTitle) {
         SettingItemRow(
             title = strings.cloudSyncEnabledTitle,
             description = strings.cloudSyncEnabledSubtitle,
@@ -542,35 +527,6 @@ private fun CloudSyncSettingsCard(
             onClick = { store.setCloudSyncPrivateGroup(!state.cloudSyncPrivateGroup) },
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = strings.cloudSyncDeviceNameTitle,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                YaTextField(
-                    value = deviceNameInput,
-                    onValueChange = { deviceNameInput = it },
-                    placeholder = cloudSync.myDeviceTitle.ifBlank { strings.cloudSyncDeviceNamePlaceholder },
-                    leadingIcon = null,
-                    height = 38.dp,
-                    modifier = Modifier.weight(1f),
-                )
-                YaPillButton(
-                    text = strings.settingsApply,
-                    onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
-                    height = 38.dp,
-                    horizontalPadding = 16.dp,
-                )
-            }
-        }
-
         SettingItemRow(
             title = strings.cloudSyncReportPlaysTitle,
             description = strings.cloudSyncReportPlaysSubtitle,
@@ -578,6 +534,36 @@ private fun CloudSyncSettingsCard(
             checked = state.cloudSyncReportPlays,
             onClick = { store.setCloudSyncReportPlays(!state.cloudSyncReportPlays) },
         )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = strings.cloudSyncDeviceNameTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                YaTextField(
+                    value = deviceNameInput,
+                    onValueChange = { deviceNameInput = it },
+                    placeholder = cloudSync.myDeviceTitle.ifBlank { strings.cloudSyncDeviceNamePlaceholder },
+                    leadingIcon = null,
+                    height = 42.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                YaPillButton(
+                    text = strings.settingsApply,
+                    onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
+                    height = 42.dp,
+                    horizontalPadding = 16.dp,
+                )
+            }
+        }
 
         // Live status + active device + short ID + Reconnect button
         val statusColor = cloudSyncStatusDotColor(cloudSync.connectionState, colors)
@@ -593,12 +579,10 @@ private fun CloudSyncSettingsCard(
         val statusErrorDetail = cloudSync.lastErrorMessage
             ?.takeIf { it.isNotBlank() && cloudSync.connectionState != CloudSyncConnectionState.Connected }
 
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.45f))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -608,7 +592,7 @@ private fun CloudSyncSettingsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -619,7 +603,7 @@ private fun CloudSyncSettingsCard(
                     Text(
                         text = "${strings.cloudSyncStatusLabel}: $statusText",
                         color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -634,26 +618,27 @@ private fun CloudSyncSettingsCard(
                 )
                 Text(
                     text = "${strings.cloudSyncDeviceIdLabel}: $shortDeviceId",
-                    color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.78f),
-                    fontSize = 11.sp,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
                     maxLines = 1,
                 )
                 if (statusErrorDetail != null) {
                     Text(
                         text = statusErrorDetail,
-                        color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.65f),
-                        fontSize = 11.sp,
+                        color = colors.messageColorErrorTextEnabled,
+                        fontSize = 12.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            StorageActionPill(
-                label = strings.ynisonReconnect,
-                enabled = state.cloudSyncEnabled,
-                destructive = false,
+            Spacer(Modifier.width(12.dp))
+            YaPillButton(
+                text = strings.ynisonReconnect,
                 onClick = store.cloudSyncController::reconnectNow,
+                enabled = state.cloudSyncEnabled,
+                height = 34.dp,
+                horizontalPadding = 12.dp,
             )
         }
     }
@@ -2082,7 +2067,6 @@ internal fun OfflineRoomSettingsContent(
                 title = strings.offlineRoomBluetoothOffsetTitle,
                 description = strings.offlineRoomBluetoothOffsetDesc,
                 valueMs = state.offlineRoomBluetoothOffsetMs,
-                lang = state.lang,
                 onValueChange = store::setOfflineRoomBluetoothOffsetMs,
             )
         }
@@ -2094,9 +2078,9 @@ private fun OfflineRoomBluetoothOffsetSlider(
     title: String,
     description: String,
     valueMs: Long,
-    lang: String,
     onValueChange: (Long) -> Unit,
 ) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val minValue = -300L
     val maxValue = 300L
@@ -2105,8 +2089,7 @@ private fun OfflineRoomBluetoothOffsetSlider(
     val fraction = (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
     val currentValue by rememberUpdatedState(clamped)
     val currentOnChange by rememberUpdatedState(onValueChange)
-    val msUnit = if (lang == "en") "ms" else "мс"
-    val resetLabel = if (lang == "en") "Reset" else "Сброс"
+    val msUnit = if (strings.langCode == "en") "ms" else "мс"
 
     fun formatOffset(ms: Long): String = if (ms > 0L) "+$ms $msUnit" else "$ms $msUnit"
 
@@ -2142,10 +2125,18 @@ private fun OfflineRoomBluetoothOffsetSlider(
                     )
                 }
             }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (clamped != 0L) {
+                    YaPillButton(
+                        text = strings.reset,
+                        onClick = { currentOnChange(0L) },
+                        height = 34.dp,
+                        horizontalPadding = 12.dp,
+                    )
+                }
                 Text(
                     text = formatOffset(clamped),
                     color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -2153,19 +2144,6 @@ private fun OfflineRoomBluetoothOffsetSlider(
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                if (clamped != 0L) {
-                    Text(
-                        text = resetLabel,
-                        color = colors.controlsColorPrimaryDefaultEnabled,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { currentOnChange(0L) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
             }
         }
 
@@ -3371,7 +3349,7 @@ private fun AppIconPreviewCanvas(
     }
 }
 
-private data class RadioOption<T>(
+internal data class RadioOption<T>(
     val value: T,
     val title: String,
     val description: String = "",
@@ -3379,7 +3357,7 @@ private data class RadioOption<T>(
 )
 
 @Composable
-private fun <T> SettingRadioGroup(
+internal fun <T> SettingRadioGroup(
     title: String,
     options: List<RadioOption<T>>,
     selected: T,
