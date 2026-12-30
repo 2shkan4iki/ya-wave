@@ -159,7 +159,6 @@ object RuStrings : AppStrings {
     override val filterAll: String = "Всё"
     override val tuneWave: String = "Настроить Мою волну"
     override val tuneWaveShort: String = "Настроить"
-    override fun tuneWaveWithCount(count: Int): String = "Настроить · $count"
     override val backToMyWave: String = "Вернуться к Моей волне"
     override val waveSettingsTitle: String = "Настроить волну"
     override val waveSettingsLoadFailed: String = "Не удалось загрузить настройки"
@@ -1065,7 +1064,7 @@ object RuStrings : AppStrings {
         return "$categoriesCount $word"
     }
     override val settingsNotificationsMainGroup: String = "Основное"
-    override val settingsNotificationsMasterTitle: String = "Уведомления"
+    override val settingsNotificationsMasterTitle: String = "Включить уведомления"
     override val settingsNotificationsMasterDesc: String =
         "Локальные уведомления о новых релизах, концертах, подкастах и подборках"
     override val settingsNotificationsPermissionDeniedTitle: String = "Уведомления запрещены в системе"

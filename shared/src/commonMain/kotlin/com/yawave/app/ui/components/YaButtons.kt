@@ -10,7 +10,9 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -41,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -165,6 +169,32 @@ fun YaCircleButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     contentDescription: String? = null,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+) {
+    YaCircleButton(
+        onClick = onClick,
+        modifier = modifier,
+        size = size,
+        primary = primary,
+        enabled = enabled,
+        containerColor = containerColor,
+        contentColor = contentColor,
+    ) { fg ->
+        YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
+    }
+}
+
+@Composable
+fun YaCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    iconContent: @Composable (Color) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
     val interaction = remember { MutableInteractionSource() }
@@ -173,6 +203,7 @@ fun YaCircleButton(
 
     val targetBg = when {
         !enabled -> colors.controlsColorSecondaryDefaultDisabled
+        containerColor != null -> containerColor
         primary && hovered -> colors.controlsColorPrimaryDefaultHovered
         primary -> colors.controlsColorPrimaryDefaultEnabled
         hovered -> colors.controlsColorSecondaryDefaultHovered
@@ -181,6 +212,7 @@ fun YaCircleButton(
 
     val targetFg = when {
         !enabled -> colors.controlsColorSecondaryOnDefaultDisabled
+        contentColor != null -> contentColor
         primary -> colors.controlsColorPrimaryOnDefaultEnabled
         else -> colors.controlsColorSecondaryOnDefaultEnabled
     }
@@ -211,6 +243,7 @@ fun YaCircleButton(
             .scale(btnScale)
             .clip(CircleShape)
             .background(bg, CircleShape)
+            .hoverable(interaction, enabled = enabled)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
@@ -220,7 +253,7 @@ fun YaCircleButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
+        iconContent(fg)
     }
 }
 
@@ -231,17 +264,32 @@ fun YaPillButton(
     modifier: Modifier = Modifier,
     icon: YaIconId? = null,
     primary: Boolean = false,
+    destructive: Boolean = false,
+    outlined: Boolean = false,
+    loading: Boolean = false,
     height: Dp = 40.dp,
+    horizontalPadding: Dp = 16.dp,
     enabled: Boolean = true,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null,
+    leadingContent: (@Composable (Color) -> Unit)? = null,
+    trailingIcon: YaIconId? = null,
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
+    val interactive = enabled && !loading
 
     val targetBg = when {
-        !enabled -> colors.controlsColorSecondaryDefaultDisabled
+        !enabled && !loading -> colors.controlsColorSecondaryDefaultDisabled
+        containerColor != null -> containerColor
+        destructive && hovered -> colors.messageColorErrorTextEnabled.copy(alpha = 0.22f)
+        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.14f)
+        outlined && hovered -> colors.controlsColorSecondaryDefaultHovered
+        outlined -> Color.Transparent
         primary && hovered -> colors.controlsColorPrimaryDefaultHovered
         primary -> colors.controlsColorPrimaryDefaultEnabled
         hovered -> colors.controlsColorSecondaryDefaultHovered
@@ -249,23 +297,34 @@ fun YaPillButton(
     }
 
     val targetFg = when {
-        !enabled -> colors.controlsColorSecondaryOnDefaultDisabled
+        !enabled && !loading -> colors.controlsColorSecondaryOnDefaultDisabled
+        contentColor != null -> contentColor
+        destructive -> colors.messageColorErrorTextEnabled
+        outlined -> colors.controlsColorPrimaryTextEnabledVariant
         primary -> colors.controlsColorPrimaryOnDefaultEnabled
         else -> colors.controlsColorSecondaryOnDefaultEnabled
     }
 
+    val resolvedBorder = when {
+        !enabled && !loading -> if (outlined) colors.outlineColorPrimaryDisabled else null
+        borderColor != null -> borderColor
+        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.30f)
+        outlined -> colors.outlineColorPrimaryDisabled
+        else -> null
+    }
+
     val bg by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
     )
 
     val fg by animateColorAsState(
         targetValue = targetFg,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
     )
 
     val pillScale by animateFloatAsState(
-        targetValue = if (enabled && pressed) 0.97f else 1f,
+        targetValue = if (interactive && pressed) 0.97f else 1f,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
     )
 
@@ -276,9 +335,17 @@ fun YaPillButton(
             .scale(pillScale)
             .clip(pillShape)
             .background(bg, pillShape)
-            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .then(
+                if (resolvedBorder != null) {
+                    Modifier.border(1.dp, resolvedBorder, pillShape)
+                } else {
+                    Modifier
+                },
+            )
+            .hoverable(interaction, enabled = interactive)
+            .then(if (interactive) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
-                enabled = enabled,
+                enabled = interactive,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
@@ -288,25 +355,64 @@ fun YaPillButton(
         Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = horizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            if (icon != null) {
+            if (loading) {
+                YaSpinner(size = 16.dp, strokeWidth = 2.dp, color = fg)
+                if (text.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                }
+            } else if (leadingContent != null) {
+                leadingContent(fg)
+                if (text.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                }
+            } else if (icon != null) {
                 YaIcon(icon = icon, size = 18.dp, tint = fg)
-                Spacer(Modifier.width(8.dp))
+                if (text.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                }
             }
 
-            Text(
-                text = text,
-                color = fg,
-                fontSize = typo.fontSizeLabelM,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (text.isNotEmpty()) {
+                Text(
+                    text = text,
+                    color = fg,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!loading && trailingIcon != null) {
+                if (text.isNotEmpty() || icon != null || leadingContent != null) {
+                    Spacer(Modifier.width(8.dp))
+                }
+                YaIcon(icon = trailingIcon, size = 16.dp, tint = fg)
+            }
         }
+    }
+}
+
+@Composable
+fun YaSortBarsIcon(
+    tint: Color,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = (this.size.height * 0.11f).coerceAtLeast(1.8f)
+        val x0 = this.size.width * 0.12f
+        val y1 = this.size.height * 0.26f
+        val y2 = this.size.height * 0.50f
+        val y3 = this.size.height * 0.74f
+        drawLine(tint, Offset(x0, y1), Offset(this.size.width * 0.88f, y1), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(x0, y2), Offset(this.size.width * 0.64f, y2), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(x0, y3), Offset(this.size.width * 0.42f, y3), strokeWidth = stroke, cap = StrokeCap.Round)
     }
 }
 
@@ -485,7 +591,7 @@ fun AiBadge(
             color = Color.White,
             fontSize = 9.sp,
             lineHeight = 10.sp,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
     }

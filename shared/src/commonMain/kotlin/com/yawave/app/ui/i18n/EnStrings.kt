@@ -159,7 +159,6 @@ object EnStrings : AppStrings {
     override val filterAll: String = "All"
     override val tuneWave: String = "Tune My Vibe"
     override val tuneWaveShort: String = "Tune"
-    override fun tuneWaveWithCount(count: Int): String = "Tune · $count"
     override val backToMyWave: String = "Back to My Vibe"
     override val waveSettingsTitle: String = "Tune My Vibe"
     override val waveSettingsLoadFailed: String = "Failed to load settings"
@@ -1048,7 +1047,7 @@ object EnStrings : AppStrings {
     override fun settingsNotificationsSummaryEnabled(categoriesCount: Int): String =
         if (categoriesCount == 1) "1 category" else "$categoriesCount categories"
     override val settingsNotificationsMainGroup: String = "General"
-    override val settingsNotificationsMasterTitle: String = "Notifications"
+    override val settingsNotificationsMasterTitle: String = "Enable notifications"
     override val settingsNotificationsMasterDesc: String =
         "Local alerts for new releases, concerts, podcasts, and recommendations"
     override val settingsNotificationsPermissionDeniedTitle: String = "Notifications blocked in system settings"

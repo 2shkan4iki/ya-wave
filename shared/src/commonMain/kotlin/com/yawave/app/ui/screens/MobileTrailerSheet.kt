@@ -64,7 +64,10 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.player.progressiveEdgeBlur
@@ -75,11 +78,6 @@ import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-
-private val TrailerSheetBg = Color(0xFF18181A)
-private val TrailerBadgeCrimson = Color(0xFFFF3347)
-private val TrailerActiveDotPurple = Color(0xFF9E7BFF)
-private val TrailerLikedRed = Color(0xFFFF3B30)
 
 @Composable
 fun MobileTrailerSheet(
@@ -97,7 +95,8 @@ fun MobileTrailerSheet(
     sheetModifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    val sheetBg = if (YaWaveTheme.isNewYearTheme) Color(0xFF0C1B2D) else TrailerSheetBg
+    val colors = YaWaveTheme.colors
+    val sheetBg = colors.backgroundColorPrimaryEnabledPopover
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismissOffsetY = remember { Animatable(0f) }
@@ -233,29 +232,20 @@ fun MobileTrailerSheet(
                         .width(36.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.28f)),
+                        .background(colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.35f)),
                 )
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.CloseSmall,
-                        size = 14.dp,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        contentDescription = strings.close,
-                    )
-                }
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    onClick = onClose,
+                    size = 32.dp,
+                    iconSize = 14.dp,
+                    contentDescription = strings.close,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
             }
 
-            // Header row: 64.dp cover + waveform badge | title + entity | 44.dp white play/pause
+            // Header row: 64.dp cover + waveform badge | title + entity | 44.dp play/pause
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -275,7 +265,7 @@ fun MobileTrailerSheet(
                             .align(Alignment.BottomEnd)
                             .size(26.dp)
                             .clip(CircleShape)
-                            .background(TrailerBadgeCrimson)
+                            .background(colors.controlsColorAccentDefaultEnabled)
                             .border(2.dp, sheetBg, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -295,7 +285,7 @@ fun MobileTrailerSheet(
                 ) {
                     Text(
                         text = trailerSheet.headerTitle.ifBlank { strings.trailer },
-                        color = Color.White,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 18.sp,
                         lineHeight = 22.sp,
                         fontWeight = FontWeight.Bold,
@@ -305,7 +295,7 @@ fun MobileTrailerSheet(
                     if (trailerSheet.entityTitle.isNotBlank()) {
                         Text(
                             text = trailerSheet.entityTitle,
-                            color = Color.White.copy(alpha = 0.62f),
+                            color = colors.controlsColorPrimaryTextEnabled,
                             fontSize = 15.sp,
                             lineHeight = 20.sp,
                             maxLines = 1,
@@ -317,25 +307,16 @@ fun MobileTrailerSheet(
                 Spacer(Modifier.width(12.dp))
 
                 val isTrailerPlaying = player.trailerMode && player.isPlaying
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            enabled = !trailerSheet.loading && trailerSheet.tracks.isNotEmpty(),
-                            onClick = onTogglePlayPause,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = if (isTrailerPlaying) YaIconId.Pause else YaIconId.Play,
-                        size = 20.dp,
-                        tint = Color(0xFF141416),
-                        contentDescription = if (isTrailerPlaying) strings.pause else strings.play,
-                    )
-                }
+                YaCircleButton(
+                    icon = if (isTrailerPlaying) YaIconId.Pause else YaIconId.Play,
+                    onClick = onTogglePlayPause,
+                    size = 44.dp,
+                    iconSize = 20.dp,
+                    enabled = !trailerSheet.loading && trailerSheet.tracks.isNotEmpty(),
+                    containerColor = colors.controlsColorPrimaryTextEnabledVariant,
+                    contentColor = sheetBg,
+                    contentDescription = if (isTrailerPlaying) strings.pause else strings.play,
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -348,7 +329,7 @@ fun MobileTrailerSheet(
                         .height(140.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    YaSpinner(size = 28.dp, color = Color.White)
+                    YaSpinner(size = 28.dp, color = colors.controlsColorPrimaryDefaultEnabled)
                 }
             } else {
                 val lightMode = LocalLightMode.current
@@ -423,38 +404,16 @@ fun MobileTrailerSheet(
             Spacer(Modifier.height(16.dp))
 
             // Bottom CTA pill: "Слушать полностью"
-            Box(
+            YaPillButton(
+                text = strings.listenFull,
+                onClick = onListenFull,
+                icon = YaIconId.PlaySmall,
+                height = 48.dp,
+                enabled = !trailerSheet.loading && (trailerSheet.fullTracks.isNotEmpty() || trailerSheet.tracks.isNotEmpty()),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(
-                        enabled = !trailerSheet.loading && (trailerSheet.fullTracks.isNotEmpty() || trailerSheet.tracks.isNotEmpty()),
-                        onClick = onListenFull,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    YaIcon(
-                        icon = YaIconId.PlaySmall,
-                        size = 16.dp,
-                        tint = Color.White,
-                    )
-                    Text(
-                        text = strings.listenFull,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
+                    .padding(horizontal = 20.dp),
+            )
         }
     }
 }
@@ -471,11 +430,8 @@ private fun TrailerTrackRow(
     onMore: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val activeDotColor = if (YaWaveTheme.isNewYearTheme) {
-        YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
-    } else {
-        TrailerActiveDotPurple
-    }
+    val colors = YaWaveTheme.colors
+    val activeDotColor = colors.controlsColorPrimaryDefaultEnabled
     val rowShape = RoundedCornerShape(10.dp)
 
     Box(
@@ -492,7 +448,7 @@ private fun TrailerTrackRow(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                        .background(Color.White.copy(alpha = 0.08f)),
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
                 )
             }
         }
@@ -512,7 +468,7 @@ private fun TrailerTrackRow(
                     YaIcon(
                         icon = YaIconId.Best,
                         size = 11.dp,
-                        tint = Color.White.copy(alpha = 0.72f),
+                        tint = colors.controlsColorPrimaryTextEnabled,
                     )
                     Spacer(Modifier.width(4.dp))
                 }
@@ -526,7 +482,7 @@ private fun TrailerTrackRow(
                 } else {
                     Text(
                         text = (track.position ?: (index + 1)).toString(),
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Normal,
                         textAlign = TextAlign.Center,
@@ -541,7 +497,7 @@ private fun TrailerTrackRow(
             ) {
                 Text(
                     text = track.title,
-                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.92f),
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -549,43 +505,29 @@ private fun TrailerTrackRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (track.explicit) {
-                    ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                    ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
                 }
             }
 
             Spacer(Modifier.width(8.dp))
 
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onToggleLike),
-                contentAlignment = Alignment.Center,
-            ) {
-                YaIcon(
-                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                    size = 18.dp,
-                    tint = if (isLiked) TrailerLikedRed else Color.White.copy(alpha = 0.55f),
-                    contentDescription = if (isLiked) strings.unlike else strings.like,
-                )
-            }
+            YaIconButton(
+                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                onClick = onToggleLike,
+                size = 36.dp,
+                iconSize = 18.dp,
+                tint = if (isLiked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
+                contentDescription = if (isLiked) strings.unlike else strings.like,
+            )
 
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onMore),
-                contentAlignment = Alignment.Center,
-            ) {
-                YaIcon(
-                    icon = YaIconId.MoreSmall,
-                    size = 18.dp,
-                    tint = Color.White.copy(alpha = 0.55f),
-                    contentDescription = strings.more,
-                )
-            }
+            YaIconButton(
+                icon = YaIconId.MoreSmall,
+                onClick = onMore,
+                size = 36.dp,
+                iconSize = 18.dp,
+                tint = colors.controlsColorPrimaryTextEnabled,
+                contentDescription = strings.more,
+            )
         }
     }
 }

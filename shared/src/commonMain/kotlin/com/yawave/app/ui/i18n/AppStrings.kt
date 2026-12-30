@@ -164,7 +164,6 @@ interface AppStrings {
     val filterAll: String
     val tuneWave: String
     val tuneWaveShort: String
-    fun tuneWaveWithCount(count: Int): String
     val backToMyWave: String
     val waveSettingsTitle: String
     val waveSettingsLoadFailed: String

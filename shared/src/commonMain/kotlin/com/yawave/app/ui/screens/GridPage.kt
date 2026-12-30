@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -31,6 +32,7 @@ import com.yawave.app.network.model.Card
 import com.yawave.app.ui.components.MediaCardGridItem
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.rememberSloplessFilteredCards
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.player.progressiveEdgeBlur
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -53,6 +55,7 @@ fun GridPage(
 ) {
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val strings = LocalStrings.current
     val gridTarget = (state.route as? AppRoute.Grid)?.target?.takeIf { it.isNotBlank() } ?: title
     val gridState = rememberRestorableLazyGridState("grid:$gridTarget")
     val visibleCards = rememberSloplessFilteredCards(cards)
@@ -85,41 +88,61 @@ fun GridPage(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 204.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .progressiveEdgeBlur(
-                    topHeight = desktopHeaderHeight + 20.dp,
-                    bottomHeight = 36.dp,
-                    topMaxRadius = 20.dp,
-                    bottomMaxRadius = 18.dp,
-                    enabled = !narrow && !lightMode,
-                    topStrengthProvider = { topBlurFactorState.value },
-                    bottomStrengthProvider = { bottomBlurFactorState.value },
-                ),
-            contentPadding = PaddingValues(
-                start = if (narrow) 16.dp else 24.dp,
-                end = if (narrow) 16.dp else 24.dp,
-                top = if (narrow) topOverlay + 12.dp else desktopHeaderHeight + 8.dp,
-                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
-        ) {
-            itemsIndexed(
-                items = visibleCards,
-                key = { idx, card -> "${card.target}_${card.title}_$idx" },
-                contentType = { _, _ -> "card" },
-            ) { _, card ->
-                MediaCardGridItem(
-                    card = card,
-                    cardWidth = 204.dp,
-                    state = state,
-                    store = store,
-                    allowNonMusicAlbumMenu = true,
+        if (visibleCards.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (narrow) 16.dp else 24.dp,
+                        end = if (narrow) 16.dp else 24.dp,
+                        top = if (narrow) topOverlay + 12.dp else desktopHeaderHeight + 8.dp,
+                        bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = strings.emptyHere,
+                    color = YaWaveTheme.colors.controlsColorPrimaryTextEnabled,
+                    fontSize = YaWaveTheme.typography.fontSizeLabelM,
                 )
+            }
+        } else {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 204.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .progressiveEdgeBlur(
+                        topHeight = desktopHeaderHeight + 20.dp,
+                        bottomHeight = 36.dp,
+                        topMaxRadius = 20.dp,
+                        bottomMaxRadius = 18.dp,
+                        enabled = !narrow && !lightMode,
+                        topStrengthProvider = { topBlurFactorState.value },
+                        bottomStrengthProvider = { bottomBlurFactorState.value },
+                    ),
+                contentPadding = PaddingValues(
+                    start = if (narrow) 16.dp else 24.dp,
+                    end = if (narrow) 16.dp else 24.dp,
+                    top = if (narrow) topOverlay + 12.dp else desktopHeaderHeight + 8.dp,
+                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
+            ) {
+                itemsIndexed(
+                    items = visibleCards,
+                    key = { idx, card -> "${card.target}_${card.title}_$idx" },
+                    contentType = { _, _ -> "card" },
+                ) { _, card ->
+                    MediaCardGridItem(
+                        card = card,
+                        cardWidth = 204.dp,
+                        state = state,
+                        store = store,
+                        allowNonMusicAlbumMenu = true,
+                    )
+                }
             }
         }
 

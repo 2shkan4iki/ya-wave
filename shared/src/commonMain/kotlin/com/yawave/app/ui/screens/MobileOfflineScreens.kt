@@ -2,12 +2,9 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,8 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -80,11 +75,16 @@ import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.ObserveSloplessArtist
 import com.yawave.app.ui.components.isArtistIdHiddenBySlopless
 import com.yawave.app.ui.components.rememberSloplessFilteredTracks
+import com.yawave.app.ui.components.MobileFilterChipsRow
 import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackDropdownMenu
-import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaDropdownMenuItem
+import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaSortBarsIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.AppStrings
@@ -435,10 +435,23 @@ private fun MobileOfflineHubScreen(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    OfflineFilterChipsRow(
-                        selected = selectedFilter,
-                        onSelect = { selectedFilter = it },
-                        modifier = Modifier.padding(horizontal = hPad),
+                    MobileFilterChipsRow(
+                        allLabel = strings.offlineFilterMine,
+                        chips = listOf(strings.offlineFilterAuto, strings.offlineFilterAll),
+                        selectedChip = when (selectedFilter) {
+                            OfflineTrackFilter.Mine -> null
+                            OfflineTrackFilter.Auto -> strings.offlineFilterAuto
+                            OfflineTrackFilter.All -> strings.offlineFilterAll
+                        },
+                        onSelectChip = { chip ->
+                            selectedFilter = when (chip) {
+                                strings.offlineFilterAuto -> OfflineTrackFilter.Auto
+                                strings.offlineFilterAll -> OfflineTrackFilter.All
+                                else -> OfflineTrackFilter.Mine
+                            }
+                        },
+                        onDarkHero = false,
+                        contentPadding = PaddingValues(horizontal = hPad),
                     )
                     Spacer(Modifier.height(12.dp))
                     if (visibleFilteredTracks.isEmpty()) {
@@ -832,12 +845,25 @@ private fun MobileOfflineTracksScreen(
         ) {
             if (narrow) {
                 item(key = "offline_tracks_filter", contentType = "filter_chips") {
-                    OfflineFilterChipsRow(
-                        selected = selectedFilter,
-                        onSelect = { selectedFilter = it },
+                    MobileFilterChipsRow(
+                        allLabel = strings.offlineFilterMine,
+                        chips = listOf(strings.offlineFilterAuto, strings.offlineFilterAll),
+                        selectedChip = when (selectedFilter) {
+                            OfflineTrackFilter.Mine -> null
+                            OfflineTrackFilter.Auto -> strings.offlineFilterAuto
+                            OfflineTrackFilter.All -> strings.offlineFilterAll
+                        },
+                        onSelectChip = { chip ->
+                            selectedFilter = when (chip) {
+                                strings.offlineFilterAuto -> OfflineTrackFilter.Auto
+                                strings.offlineFilterAll -> OfflineTrackFilter.All
+                                else -> OfflineTrackFilter.Mine
+                            }
+                        },
+                        onDarkHero = false,
+                        contentPadding = PaddingValues(horizontal = hPad),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = hPad)
                             .padding(bottom = 12.dp),
                     )
                 }
@@ -920,9 +946,23 @@ private fun MobileOfflineTracksScreen(
                     },
                 )
                 Spacer(Modifier.height(12.dp))
-                OfflineFilterChipsRow(
-                    selected = selectedFilter,
-                    onSelect = { selectedFilter = it },
+                MobileFilterChipsRow(
+                    allLabel = strings.offlineFilterMine,
+                    chips = listOf(strings.offlineFilterAuto, strings.offlineFilterAll),
+                    selectedChip = when (selectedFilter) {
+                        OfflineTrackFilter.Mine -> null
+                        OfflineTrackFilter.Auto -> strings.offlineFilterAuto
+                        OfflineTrackFilter.All -> strings.offlineFilterAll
+                    },
+                    onSelectChip = { chip ->
+                        selectedFilter = when (chip) {
+                            strings.offlineFilterAuto -> OfflineTrackFilter.Auto
+                            strings.offlineFilterAll -> OfflineTrackFilter.All
+                            else -> OfflineTrackFilter.Mine
+                        }
+                    },
+                    onDarkHero = false,
+                    contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1021,9 +1061,8 @@ private fun MobileOfflinePlaylistsScreen(
         ) {
             if (narrow) {
                 item(key = "offline_playlists_tabs", contentType = "playlist_tabs") {
-                    OfflineTwoPillTabs(
-                        leftLabel = strings.offlinePlaylistTabCollected,
-                        rightLabel = strings.offlinePlaylistTabLiked,
+                    PillTabs(
+                        tabs = listOf(strings.offlinePlaylistTabCollected, strings.offlinePlaylistTabLiked),
                         selectedIndex = selectedTab,
                         onSelect = { selectedTab = it },
                         modifier = Modifier
@@ -1091,9 +1130,8 @@ private fun MobileOfflinePlaylistsScreen(
                     },
                 )
                 Spacer(Modifier.height(12.dp))
-                OfflineTwoPillTabs(
-                    leftLabel = strings.offlinePlaylistTabCollected,
-                    rightLabel = strings.offlinePlaylistTabLiked,
+                PillTabs(
+                    tabs = listOf(strings.offlinePlaylistTabCollected, strings.offlinePlaylistTabLiked),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -1613,99 +1651,6 @@ private fun OfflineSectionTitle(
 }
 
 @Composable
-private fun OfflineFilterChipsRow(
-    selected: OfflineTrackFilter,
-    onSelect: (OfflineTrackFilter) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val options = listOf(
-        OfflineTrackFilter.Mine to strings.offlineFilterMine,
-        OfflineTrackFilter.Auto to strings.offlineFilterAuto,
-        OfflineTrackFilter.All to strings.offlineFilterAll,
-    )
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        options.forEach { (filter, label) ->
-            val isSelected = selected == filter
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(
-                                width = 1.5.dp,
-                                color = colors.controlsColorPrimaryTextEnabled,
-                                shape = CircleShape,
-                            )
-                        } else {
-                            Modifier.background(colors.controlsColorSecondaryDefaultEnabled)
-                        },
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onSelect(filter) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OfflineTwoPillTabs(
-    leftLabel: String,
-    rightLabel: String,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        listOf(leftLabel, rightLabel).forEachIndexed { idx, label ->
-            val isSelected = selectedIndex == idx
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (isSelected) colors.controlsColorSecondaryDefaultEnabled else Color.Transparent)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = if (isSelected) {
-                        colors.controlsColorPrimaryTextEnabledVariant
-                    } else {
-                        colors.controlsColorPrimaryTextEnabled
-                    },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun OfflinePlaylistRow(
     playlist: OfflinePlaylistMeta,
     fallbackOwner: String = "",
@@ -2035,121 +1980,36 @@ private fun OfflineSortButton(
     iconTint: Color,
     buttonBg: Color,
 ) {
+    val strings = LocalStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
 
     Box {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(buttonBg)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable { menuExpanded = !menuExpanded },
-            contentAlignment = Alignment.Center,
-        ) {
-            OfflineSortIcon(tint = iconTint, size = 20.dp)
+        YaCircleButton(
+            onClick = { menuExpanded = !menuExpanded },
+            size = 36.dp,
+            containerColor = buttonBg,
+            contentColor = iconTint,
+        ) { fg ->
+            YaSortBarsIcon(tint = fg, size = 18.dp)
         }
 
-        OfflineSortDropdown(
+        YaDropdownPopover(
             expanded = menuExpanded,
-            selectedSort = selectedSort,
-            options = options,
-            onSelect = { option ->
-                onSelectSort(option)
-                menuExpanded = false
-            },
-            onDismiss = { menuExpanded = false },
-        )
-    }
-}
-
-@Composable
-private fun OfflineSortDropdown(
-    expanded: Boolean,
-    selectedSort: OfflineSortOption,
-    options: List<OfflineSortOption>,
-    onSelect: (OfflineSortOption) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val shape = RoundedCornerShape(20.dp)
-
-    YaAnchoredPopup(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        preferAbove = false,
-        horizontalAlignment = Alignment.End,
-        gap = 6.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .width(220.dp)
-                .shadow(16.dp, shape, ambientColor = Color(0x44000000), spotColor = Color(0x44000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {}
-                .padding(vertical = 8.dp),
+            onDismissRequest = { menuExpanded = false },
+            preferAbove = false,
+            horizontalAlignment = Alignment.End,
+            minWidth = 200.dp,
         ) {
             options.forEach { option ->
-                val isSelected = option == selectedSort
-                val label = sortOptionLabel(option, strings)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { onSelect(option) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isSelected) {
-                        YaIcon(
-                            icon = YaIconId.Check,
-                            size = 20.dp,
-                            tint = colors.controlsColorPrimaryTextEnabledVariant,
-                        )
-                    } else {
-                        Spacer(Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = label,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                YaDropdownMenuItem(
+                    text = sortOptionLabel(option, strings),
+                    checked = option == selectedSort,
+                    onClick = {
+                        onSelectSort(option)
+                        menuExpanded = false
+                    },
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun OfflineSortIcon(
-    tint: Color,
-    size: Dp = 20.dp,
-) {
-    Canvas(modifier = Modifier.size(size)) {
-        val barHeight = (this.size.height * 0.11f).coerceAtLeast(1.5f)
-        val radius = CornerRadius(barHeight / 2f, barHeight / 2f)
-        val widths = listOf(0.82f, 0.54f, 0.26f)
-        val yCenters = listOf(0.26f, 0.50f, 0.74f)
-        for (i in widths.indices) {
-            val barW = this.size.width * widths[i]
-            val x = (this.size.width - barW) / 2f
-            val y = this.size.height * yCenters[i] - barHeight / 2f
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(x, y),
-                size = Size(barW, barHeight),
-                cornerRadius = radius,
-            )
         }
     }
 }

@@ -1,12 +1,7 @@
 package com.yawave.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,19 +16,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +37,7 @@ import com.yawave.app.network.model.Album
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.rememberSloplessFilteredTracks
@@ -124,7 +117,7 @@ fun MobileArtistFamiliarScreen(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                FamiliarPillTabs(
+                PillTabs(
                     tabs = listOf(strings.familiarInCollection, strings.familiarInMyWave),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
@@ -312,59 +305,6 @@ fun MobileArtistFamiliarScreen(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FamiliarPillTabs(
-    tabs: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        tabs.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            val tabBg by animateColorAsState(
-                targetValue = if (selected) colors.controlsColorSecondaryOutlineSelected else Color.Transparent,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "familiarTabBg",
-            )
-            val tabFg by animateColorAsState(
-                targetValue = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "familiarTabFg",
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(tabBg)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onSelect(idx) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = tabFg,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

@@ -4809,11 +4809,28 @@ private fun WaveTunePill(
     ) {
         YaIcon(icon = YaIconId.Settings, size = 16.dp, tint = palette.tuneIconTint)
         Text(
-            text = if (badgeCount > 0) strings.tuneWaveWithCount(badgeCount) else strings.tuneWaveShort,
+            text = strings.tuneWaveShort,
             color = palette.tuneTextTint,
             fontSize = typo.fontSizeLabelM,
             fontWeight = FontWeight.Medium,
         )
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.tuneTextTint.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = badgeCount.toString(),
+                    color = palette.tuneTextTint,
+                    fontSize = typo.fontSizeLabelXs,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

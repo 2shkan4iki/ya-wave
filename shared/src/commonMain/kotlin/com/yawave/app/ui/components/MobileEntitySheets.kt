@@ -782,38 +782,29 @@ fun MobileArtistAboutSheetContent(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (isDark) Color.White.copy(alpha = 0.10f)
-                                else colors.controlsColorSecondaryDefaultEnabled,
-                            )
-                            .clickable { onOpenUrl(donation.tipUrl) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .border(1.3.dp, primaryInk, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "₽",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryInk,
-                            )
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = strings.supportAction,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryInk,
-                        )
-                    }
+                    YaPillButton(
+                        text = strings.supportAction,
+                        onClick = { onOpenUrl(donation.tipUrl) },
+                        height = 36.dp,
+                        horizontalPadding = 14.dp,
+                        containerColor = if (isDark) Color.White.copy(alpha = 0.10f) else null,
+                        contentColor = primaryInk,
+                        leadingContent = { fg ->
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .border(1.3.dp, fg, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "₽",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = fg,
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }

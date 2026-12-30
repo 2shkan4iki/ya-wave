@@ -1,8 +1,5 @@
 package com.yawave.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaSpinner
@@ -98,24 +94,14 @@ fun MobileDislikesContent(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(key = "dislikes_tabs", contentType = "tabs") {
-            Row(
+            PillTabs(
+                tabs = listOf(strings.tracksTitle, strings.artistsTitle),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DislikesTabPill(
-                    label = strings.tracksTitle,
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                )
-                DislikesTabPill(
-                    label = strings.artistsTitle,
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                )
-            }
+            )
         }
 
         when {
@@ -267,45 +253,6 @@ fun MobileDislikesContent(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DislikesTabPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-    val bg by animateColorAsState(
-        targetValue = if (selected) colors.controlsColorSecondaryDefaultEnabled else Color.Transparent,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "dislikesTabBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "dislikesTabFg",
-    )
-
-    Box(
-        modifier = Modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = typo.fontSizeLabelM,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
     }
 }
 

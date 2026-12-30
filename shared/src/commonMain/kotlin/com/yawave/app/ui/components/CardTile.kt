@@ -957,7 +957,7 @@ fun PillTabs(
                     text = label,
                     color = tabFg,
                     fontSize = typo.fontSizeLabelM,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }

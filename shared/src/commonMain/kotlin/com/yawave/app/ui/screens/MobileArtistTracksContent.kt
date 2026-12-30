@@ -1,27 +1,15 @@
 package com.yawave.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,24 +19,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.TrackRow
-import com.yawave.app.ui.components.rememberSloplessFilteredTracks
+import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
-import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaSortBarsIcon
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -146,84 +128,40 @@ fun MobileArtistTracksContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val playBg by animateColorAsState(
-                    targetValue = if (canPlay) {
-                        colors.controlsColorPrimaryDefaultEnabled
-                    } else {
-                        colors.controlsColorSecondaryDefaultDisabled
+                YaPillButton(
+                    text = if (isThisSourcePlaying) strings.pause else strings.listen,
+                    onClick = {
+                        if (isThisSourceActive) {
+                            store.togglePlayPause()
+                        } else {
+                            store.playQueue(
+                                tracks = displayTracks,
+                                startIndex = 0,
+                                sourceTitle = page.title,
+                                sourceHeader = strings.popularTracks,
+                                sourceTarget = page.target,
+                            )
+                        }
                     },
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "artistTracksPlayBg",
+                    icon = if (isThisSourcePlaying) YaIconId.PauseFilledXs else YaIconId.PlayFilledXs,
+                    primary = true,
+                    height = 48.dp,
+                    enabled = canPlay,
+                    modifier = Modifier.weight(1f),
                 )
-                val playFg = if (canPlay) {
-                    colors.controlsColorPrimaryOnDefaultEnabled
-                } else {
-                    colors.controlsColorSecondaryOnDefaultDisabled
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(playBg)
-                        .then(if (canPlay) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
-                            enabled = canPlay,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            if (isThisSourceActive) {
-                                store.togglePlayPause()
-                            } else {
-                                store.playQueue(
-                                    tracks = displayTracks,
-                                    startIndex = 0,
-                                    sourceTitle = page.title,
-                                    sourceHeader = strings.popularTracks,
-                                    sourceTarget = page.target,
-                                )
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    ) {
-                        YaIcon(
-                            icon = if (isThisSourcePlaying) YaIconId.PauseSmall else YaIconId.PlaySmall,
-                            size = 18.dp,
-                            tint = playFg,
-                        )
-                        Text(
-                            text = if (isThisSourcePlaying) strings.pause else strings.listen,
-                            color = playFg,
-                            fontSize = typo.fontSizeLabelL,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
 
                 Box {
                     val sortTint = if (sort != ArtistTracksSort.Rating) {
                         colors.controlsColorPrimaryDefaultEnabled
                     } else {
-                        colors.controlsColorPrimaryTextEnabledVariant
+                        null
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(colors.controlsColorSecondaryDefaultEnabled)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { sortMenuOpen = !sortMenuOpen },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SortBarsIcon(tint = sortTint, modifier = Modifier.size(20.dp))
+                    YaCircleButton(
+                        onClick = { sortMenuOpen = !sortMenuOpen },
+                        size = 48.dp,
+                        contentColor = sortTint,
+                    ) { fg ->
+                        YaSortBarsIcon(tint = fg, size = 18.dp)
                     }
 
                     YaDropdownPopover(
@@ -345,38 +283,5 @@ fun MobileArtistTracksContent(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SortBarsIcon(
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeWidth = (h * 0.11f).coerceAtLeast(1.8f)
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.15f, h * 0.27f),
-            end = Offset(w * 0.85f, h * 0.27f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.15f, h * 0.50f),
-            end = Offset(w * 0.65f, h * 0.50f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.15f, h * 0.73f),
-            end = Offset(w * 0.45f, h * 0.73f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
     }
 }

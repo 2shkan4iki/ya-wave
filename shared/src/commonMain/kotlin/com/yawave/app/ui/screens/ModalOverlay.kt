@@ -575,36 +575,12 @@ fun ModalOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val resetInteraction = remember { MutableInteractionSource() }
-                                val resetHovered by resetInteraction.collectIsHoveredAsState()
-                                Box(
-                                    modifier = Modifier
-                                        .height(32.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            if (resetHovered) {
-                                                colors.controlsColorSecondaryDefaultHovered
-                                            } else {
-                                                colors.controlsColorSecondaryDefaultEnabled
-                                            },
-                                        )
-                                        .hoverable(resetInteraction)
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(
-                                            interactionSource = resetInteraction,
-                                            indication = null,
-                                            onClick = store::resetHotkeys,
-                                        )
-                                        .padding(horizontal = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = strings.reset,
-                                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
+                                YaPillButton(
+                                    text = strings.reset,
+                                    onClick = store::resetHotkeys,
+                                    height = 32.dp,
+                                    horizontalPadding = 12.dp,
+                                )
                                 YaCircleButton(
                                     icon = YaIconId.CloseSmall,
                                     onClick = store::closeModal,

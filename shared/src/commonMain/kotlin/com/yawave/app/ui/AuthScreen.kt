@@ -53,6 +53,7 @@ import com.yawave.app.getPlatform
 import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.QrCodeMatrix
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
@@ -80,7 +81,6 @@ fun LoginScreen(
     val isDark = YaWaveTheme.isDark
     val isWinter = YaWaveTheme.isNewYearTheme
     val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
-    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
     val accentColor = colors.controlsColorPrimaryDefaultEnabled
     val waveAccentRgb = remember(accentColor) {
         RgbColor(
@@ -229,37 +229,14 @@ fun LoginScreen(
                     onCancel = onCancelDeviceFlow,
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(pillShape)
-                        .background(
-                            if (state.isLoading) {
-                                colors.controlsColorPrimaryDefaultDisabled
-                            } else {
-                                colors.controlsColorPrimaryDefaultEnabled
-                            },
-                        )
-                        .then(if (!state.isLoading) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(enabled = !state.isLoading, onClick = onStartDeviceFlow),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.isLoading) {
-                        YaSpinner(
-                            size = 20.dp,
-                            strokeWidth = 2.dp,
-                            color = colors.controlsColorPrimaryOnDefaultEnabled,
-                        )
-                    } else {
-                        Text(
-                            text = strings.authButton,
-                            fontSize = typo.fontSizeLabelL,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.controlsColorPrimaryOnDefaultEnabled,
-                        )
-                    }
-                }
+                YaPillButton(
+                    text = if (state.isLoading) "" else strings.authButton,
+                    onClick = onStartDeviceFlow,
+                    modifier = Modifier.fillMaxWidth(),
+                    primary = true,
+                    loading = state.isLoading,
+                    height = 48.dp,
+                )
             }
 
             if (state.error != null) {
@@ -289,7 +266,6 @@ private fun DeviceCodeBlock(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val codeBoxShape = RoundedCornerShape(sizes.radiusSizeL)
-    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
     val qrUrl = deviceCode.urlWithCode
     val qrMatrix = remember(showQrCode, qrUrl) {
         if (showQrCode) QrCodeMatrix.encode(qrUrl) else null
@@ -417,47 +393,28 @@ private fun DeviceCodeBlock(
 
         Spacer(modifier = Modifier.height(sizes.spacerSizeXxxs))
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(pillShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(
-                    onClick = {
-                        if (deviceCode.userCode.isNotBlank()) {
-                            clipboard.setText(AnnotatedString(deviceCode.userCode))
-                            copyNonce++
-                        }
-                        onOpenUrl()
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = strings.authOpenUrl(deviceCode.url),
-                fontSize = typo.fontSizeLabelM,
-                fontWeight = FontWeight.Medium,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-        }
+        YaPillButton(
+            text = strings.authOpenUrl(deviceCode.url),
+            onClick = {
+                if (deviceCode.userCode.isNotBlank()) {
+                    clipboard.setText(AnnotatedString(deviceCode.userCode))
+                    copyNonce++
+                }
+                onOpenUrl()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            height = 44.dp,
+            borderColor = colors.outlineColorPrimaryDisabled,
+        )
 
-        Box(
-            modifier = Modifier
-                .clip(pillShape)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onCancel)
-                .padding(horizontal = sizes.spacerSizeL, vertical = sizes.spacerSizeXs),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = strings.cancel,
-                fontSize = typo.fontSizeLabelM,
-                color = colors.controlsColorPrimaryTextEnabled,
-            )
-        }
+        YaPillButton(
+            text = strings.cancel,
+            onClick = onCancel,
+            outlined = true,
+            height = 36.dp,
+            horizontalPadding = sizes.spacerSizeL,
+            contentColor = colors.controlsColorPrimaryTextEnabled,
+        )
     }
 }
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDivider
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalSplashVisible
@@ -423,26 +424,14 @@ fun OnboardingOverlay(
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(colors.controlsColorSecondaryDefaultEnabled)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = store::completeOnboarding)
-                        .padding(horizontal = if (compact) 14.dp else 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.onboardingSkip,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                YaPillButton(
+                    text = strings.onboardingSkip,
+                    onClick = store::completeOnboarding,
+                    outlined = true,
+                    height = 42.dp,
+                    horizontalPadding = if (compact) 14.dp else 16.dp,
+                    contentColor = colors.controlsColorPrimaryTextEnabled,
+                )
 
                 Spacer(Modifier.weight(1f))
 
@@ -455,73 +444,37 @@ fun OnboardingOverlay(
                         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     ),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(colors.controlsColorSecondaryDefaultEnabled)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable {
-                                if (subSectionStack.isNotEmpty()) {
-                                    subSectionStack = subSectionStack.dropLast(1)
-                                } else {
-                                    currentStep = (safeStep - 1).coerceAtLeast(0)
-                                }
+                    YaPillButton(
+                        text = strings.back,
+                        onClick = {
+                            if (subSectionStack.isNotEmpty()) {
+                                subSectionStack = subSectionStack.dropLast(1)
+                            } else {
+                                currentStep = (safeStep - 1).coerceAtLeast(0)
                             }
-                            .padding(horizontal = if (compact) 14.dp else 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = strings.back,
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = typo.fontSizeLabelM,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                        },
+                        height = 42.dp,
+                        horizontalPadding = if (compact) 14.dp else 16.dp,
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .animateContentSize(tween(durationMillis = 220, easing = FastOutSlowInEasing))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable {
-                            if (subSectionStack.isNotEmpty()) {
-                                subSectionStack = emptyList()
-                            }
-                            if (isLastStep) {
-                                store.completeOnboarding()
-                            } else {
-                                currentStep = (safeStep + 1).coerceAtMost(OnboardingSteps.lastIndex)
-                            }
+                YaPillButton(
+                    text = if (isLastStep) strings.onboardingFinish else strings.next,
+                    onClick = {
+                        if (subSectionStack.isNotEmpty()) {
+                            subSectionStack = emptyList()
                         }
-                        .padding(horizontal = if (compact) 16.dp else 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AnimatedContent(
-                        targetState = isLastStep,
-                        transitionSpec = {
-                            fadeIn(tween(durationMillis = 180))
-                                .togetherWith(fadeOut(tween(durationMillis = 120)))
-                        },
-                        label = "onboardingPrimaryAction",
-                    ) { last ->
-                        Text(
-                            text = if (last) strings.onboardingFinish else strings.next,
-                            color = colors.controlsColorPrimaryOnDefaultEnabled,
-                            fontSize = typo.fontSizeLabelM,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                        if (isLastStep) {
+                            store.completeOnboarding()
+                        } else {
+                            currentStep = (safeStep + 1).coerceAtMost(OnboardingSteps.lastIndex)
+                        }
+                    },
+                    modifier = Modifier.animateContentSize(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+                    primary = true,
+                    height = 42.dp,
+                    horizontalPadding = if (compact) 16.dp else 20.dp,
+                )
             }
         }
 

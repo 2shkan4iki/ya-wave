@@ -277,15 +277,15 @@ fun MobileFilterChipsRow(
     selectedChip: String?,
     onSelectChip: (String?) -> Unit,
     onDarkHero: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
     val useLight = onDarkHero || YaWaveTheme.isDark
 
     LazyRow(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "__all__") {
@@ -354,7 +354,7 @@ private fun MobileFilterChip(
             text = text,
             color = if (selected) textColorSelected else textColorUnselected,
             fontSize = typo.fontSizeLabelM,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

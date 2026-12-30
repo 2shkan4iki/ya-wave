@@ -92,6 +92,7 @@ import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.LocalStrings
@@ -455,33 +456,12 @@ private fun CloudSyncSettingsCard(
                     height = 38.dp,
                     modifier = Modifier.weight(1f),
                 )
-                val applyInteraction = remember { MutableInteractionSource() }
-                val applyHovered by applyInteraction.collectIsHoveredAsState()
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(
-                            if (applyHovered) colors.controlsColorSecondaryDefaultHovered
-                            else colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                        .hoverable(applyInteraction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = applyInteraction,
-                            indication = null,
-                            onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
-                        )
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = strings.settingsApply,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                YaPillButton(
+                    text = strings.settingsApply,
+                    onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
+                    height = 38.dp,
+                    horizontalPadding = 16.dp,
+                )
             }
         }
 
@@ -1134,53 +1114,14 @@ private fun StorageActionPill(
     destructive: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = YaWaveTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(999.dp)
-    val bg = when {
-        !enabled -> colors.controlsColorSecondaryDefaultDisabled
-        destructive && hovered -> colors.messageColorErrorTextEnabled.copy(alpha = 0.22f)
-        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.14f)
-        hovered -> colors.controlsColorSecondaryDefaultHovered
-        else -> colors.controlsColorSecondaryDefaultEnabled
-    }
-    val fg = when {
-        !enabled -> colors.controlsColorPrimaryTextDisabled
-        destructive -> colors.messageColorErrorTextEnabled
-        else -> colors.controlsColorPrimaryTextEnabledVariant
-    }
-
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(bg)
-            .then(
-                if (enabled) {
-                    Modifier
-                        .hoverable(interaction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = onClick,
-                        )
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
+    YaPillButton(
+        text = label,
+        onClick = onClick,
+        destructive = destructive,
+        enabled = enabled,
+        height = 34.dp,
+        horizontalPadding = 12.dp,
+    )
 }
 
 @Composable

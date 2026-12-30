@@ -1,6 +1,5 @@
 package com.yawave.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,6 +73,7 @@ import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.ActiveModal
@@ -96,18 +95,6 @@ internal fun SpecialBannerBlock(
     val bannerTarget = resolveBannerTarget(block)
     val bannerBg = if (YaWaveTheme.isNewYearTheme) Color(0xFF0A1B2E) else Color(0xFF0A0A0A)
     val titleColor = Color.White
-    val buttonInteraction = remember { MutableInteractionSource() }
-    val buttonHovered by buttonInteraction.collectIsHoveredAsState()
-    val buttonBgState = animateColorAsState(
-        targetValue = if (buttonHovered) {
-            colors.controlsColorPrimaryDefaultHovered
-        } else {
-            colors.controlsColorPrimaryDefaultEnabled
-        },
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "bannerBtnBg",
-    )
-    val buttonFg = colors.controlsColorPrimaryOnDefaultEnabled
 
     Row(
         modifier = Modifier
@@ -149,33 +136,18 @@ internal fun SpecialBannerBlock(
             }
             if (b.button.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                Box(
-                    modifier = Modifier
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .drawBehind { drawRect(buttonBgState.value) }
-                        .hoverable(buttonInteraction, enabled = !bannerTarget.isNullOrBlank())
-                        .then(if (!bannerTarget.isNullOrBlank()) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
-                            enabled = !bannerTarget.isNullOrBlank(),
-                            interactionSource = buttonInteraction,
-                            indication = null,
-                        ) {
-                            if (!bannerTarget.isNullOrBlank()) {
-                                store.openTarget(bannerTarget, b.title.ifEmpty { def.title })
-                            }
+                YaPillButton(
+                    text = b.button,
+                    onClick = {
+                        if (!bannerTarget.isNullOrBlank()) {
+                            store.openTarget(bannerTarget, b.title.ifEmpty { def.title })
                         }
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = b.button,
-                        color = buttonFg,
-                        fontSize = typo.fontSizeLabelM,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
+                    },
+                    primary = true,
+                    enabled = !bannerTarget.isNullOrBlank(),
+                    height = 40.dp,
+                    horizontalPadding = 20.dp,
+                )
             }
         }
         if (!b.image.isNullOrBlank()) {
@@ -700,35 +672,14 @@ private fun ConcertPricePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pillBgState = animateColorAsState(
-        targetValue = if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "concertPricePillBg",
+    YaPillButton(
+        text = priceText,
+        onClick = onClick,
+        modifier = modifier,
+        primary = true,
+        height = 34.dp,
+        horizontalPadding = 16.dp,
     )
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .drawBehind { drawRect(pillBgState.value) }
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = priceText,
-            color = colors.controlsColorPrimaryOnDefaultEnabled,
-            fontSize = typo.fontSizeLabelS,
-            lineHeight = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
 }
 
 @Composable
@@ -969,31 +920,20 @@ internal fun DonationCard(
                 )
             }
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "₽",
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelS,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = strings.supportArtist,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelS,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
+            YaPillButton(
+                text = strings.supportArtist,
+                onClick = onClick,
+                height = 34.dp,
+                horizontalPadding = 14.dp,
+                leadingContent = { fg ->
+                    Text(
+                        text = "₽",
+                        color = fg,
+                        fontSize = typo.fontSizeLabelS,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+            )
         }
     }
 }
