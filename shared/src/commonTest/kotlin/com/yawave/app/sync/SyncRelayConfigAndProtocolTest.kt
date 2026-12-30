@@ -6,6 +6,7 @@ import com.yawave.app.sync.clock.NtpClockSynchronizer
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.relay.DEFAULT_SYNC_RELAY_API_KEY
 import com.yawave.app.sync.relay.DEFAULT_SYNC_RELAY_URL
 import com.yawave.app.sync.relay.KtorSyncRelayClient
 import com.yawave.app.sync.relay.RelayHostInbound
@@ -18,6 +19,7 @@ import com.yawave.app.sync.relay.extractRelayHostLabel
 import com.yawave.app.sync.relay.formatJoinCode
 import com.yawave.app.sync.relay.normalizeJoinCode
 import com.yawave.app.sync.relay.normalizeRelayBaseUrl
+import com.yawave.app.sync.relay.resolveEffectiveRelayApiKey
 import com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl
 import com.yawave.app.sync.relay.validateRelayWsPath
 import com.yawave.app.sync.transport.TransportKind
@@ -82,6 +84,14 @@ class SyncRelayConfigAndProtocolTest {
         )
         assertEquals("censor.kajitsy.xyz", extractRelayHostLabel("https://censor.kajitsy.xyz/sync"))
         assertEquals("127.0.0.1:8080", extractRelayHostLabel("http://127.0.0.1:8080/sync"))
+
+        assertTrue(DEFAULT_SYNC_RELAY_API_KEY.isNotBlank())
+        assertEquals(DEFAULT_SYNC_RELAY_API_KEY, resolveEffectiveRelayApiKey(null, null))
+        assertEquals(DEFAULT_SYNC_RELAY_API_KEY, resolveEffectiveRelayApiKey("  ", ""))
+        assertEquals(DEFAULT_SYNC_RELAY_API_KEY, resolveEffectiveRelayApiKey("", "https://censor.kajitsy.xyz/sync/"))
+        assertEquals("", resolveEffectiveRelayApiKey("", "http://127.0.0.1:8080"))
+        assertEquals("custom-key", resolveEffectiveRelayApiKey("  custom-key  ", "http://127.0.0.1:8080"))
+        assertEquals("custom-key", resolveEffectiveRelayApiKey("custom-key", null))
     }
 
     @Test
