@@ -313,7 +313,6 @@ internal fun DjSettingsContent(
             ) {
                 DjTelemetryBadgeRow(
                     active = state.djMix,
-                    engineVersion = dj.engineVersion,
                 )
             }
         }
@@ -412,7 +411,6 @@ private fun DjCrossfadeConflictBanner(
 @Composable
 private fun DjTelemetryBadgeRow(
     active: Boolean,
-    engineVersion: DjEngineVersion,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -431,7 +429,6 @@ private fun DjTelemetryBadgeRow(
         }
     }
 
-    val isV2 = engineVersion == DjEngineVersion.V2
     val bpmText = if (detectedBpm > 0f && bpmConfidence >= 0.35f) {
         strings.settingsDjBpmValue(detectedBpm.roundToInt())
     } else {
@@ -442,25 +439,6 @@ private fun DjTelemetryBadgeRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        DjStatusBadge(
-            text = if (isV2) strings.settingsDjEngineBadgeV2 else strings.settingsDjEngineBadgeV1,
-            bgColor = if (isV2) {
-                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)
-            } else {
-                colors.controlsColorSecondaryDefaultEnabled
-            },
-            borderColor = if (isV2) {
-                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.50f)
-            } else {
-                colors.outlineColorPrimaryDisabled
-            },
-            textColor = if (isV2) {
-                colors.controlsColorPrimaryDefaultEnabled
-            } else {
-                colors.controlsColorPrimaryTextEnabledVariant
-            },
-        )
-
         DjStatusBadge(
             text = bpmText,
             bgColor = colors.controlsColorSecondaryDefaultEnabled,
@@ -521,7 +499,7 @@ private fun DjMixingPulseBadge(text: String) {
             .background(colors.controlsColorPrimaryDefaultEnabled)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
@@ -671,25 +649,16 @@ private fun DjV1SummaryCard(
             .clip(shape)
             .background(cardBg)
             .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-            .padding(18.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = strings.settingsDjV1CardTitle,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = strings.settingsDjV1CardDesc,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Text(
+            text = strings.settingsDjV1CardTitle,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.Bold,
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             DjSpecRow(strings.settingsDjV1SpecDurationLabel, strings.settingsDjV1SpecDurationValue)
@@ -955,7 +924,6 @@ private fun DjV2AutoStudio(
             ) {
                 DjRangeSlider(
                     title = strings.settingsDjAutoOutWindow,
-                    description = strings.settingsDjAutoOutWindowDesc,
                     startValue = effectiveOutMinPct,
                     endValue = effectiveOutMaxPct,
                     min = 0.15f,
@@ -994,7 +962,6 @@ private fun DjV2AutoStudio(
             ) {
                 DjRangeSlider(
                     title = strings.settingsDjAutoInWindow,
-                    description = strings.settingsDjAutoInWindowDesc,
                     startValue = effectiveInMinPct,
                     endValue = effectiveInMaxPct,
                     min = 0.0f,
@@ -1067,7 +1034,6 @@ private fun DjV2AutoStudio(
             ) {
                 DjFloatSlider(
                     title = strings.settingsDjManualSkipDuration,
-                    description = strings.settingsDjManualSkipDurationDesc,
                     value = dj.manualSkipDurationSec,
                     min = 1f,
                     max = 8f,
@@ -1154,7 +1120,7 @@ private fun DjAutoMixMapCard(
 
     val bpmPill = when {
         displayPlan.outgoingBpm != null && displayPlan.incomingBpm != null ->
-            "${displayPlan.outgoingBpm.roundToInt()} → ${displayPlan.incomingBpm.roundToInt()} BPM"
+            "${displayPlan.outgoingBpm.roundToInt()}–${displayPlan.incomingBpm.roundToInt()} BPM"
         displayPlan.outgoingBpm != null || displayPlan.incomingBpm != null ->
             "~${(displayPlan.outgoingBpm ?: displayPlan.incomingBpm)!!.roundToInt()} BPM"
         else -> strings.settingsDjBpmUnknown
@@ -1266,7 +1232,13 @@ private fun DjAutoMixMapCard(
                 textColor = colors.controlsColorPrimaryDefaultEnabled,
             )
             DjStatusBadge(
-                text = "${displayPlan.beatCount} ${strings.settingsDjUnitBeats} · ${formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true)}",
+                text = "${displayPlan.beatCount} ${strings.settingsDjUnitBeats}",
+                bgColor = colors.controlsColorSecondaryDefaultEnabled,
+                borderColor = colors.outlineColorPrimaryDisabled,
+                textColor = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            DjStatusBadge(
+                text = formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true),
                 bgColor = colors.controlsColorSecondaryDefaultEnabled,
                 borderColor = colors.outlineColorPrimaryDisabled,
                 textColor = colors.controlsColorPrimaryTextEnabledVariant,
@@ -1558,12 +1530,11 @@ private fun DjV2ManualStudio(
         // Section 1: Timing & Cueing (expanded by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionTiming,
-            summary = "${formatDjSeconds(dj.durationSec, strings, false)} · $outSummary / $inSummary",
+            summary = "${formatDjSeconds(dj.durationSec, strings, false)}, $outSummary / $inSummary",
             initiallyExpanded = true,
         ) {
             DjFloatSlider(
                 title = strings.settingsDjDuration,
-                description = strings.settingsDjDurationDesc,
                 value = dj.durationSec,
                 min = 2f,
                 max = 32f,
@@ -1576,7 +1547,6 @@ private fun DjV2ManualStudio(
 
             SettingChipRow(
                 title = strings.settingsDjMixOutMode,
-                description = strings.settingsDjMixOutModeDesc,
                 options = DjMixOutMode.entries.map(strings::djMixOutModeLabel),
                 selectedIndex = DjMixOutMode.entries.indexOf(dj.mixOutMode).coerceAtLeast(0),
                 onSelect = { idx ->
@@ -1604,7 +1574,6 @@ private fun DjV2ManualStudio(
                 DjMixOutMode.Percent -> {
                     DjFloatSlider(
                         title = strings.settingsDjMixOutPercent,
-                        description = strings.settingsDjMixOutPercentDesc,
                         value = dj.mixOutPercent,
                         min = 0.15f,
                         max = 0.95f,
@@ -1618,7 +1587,6 @@ private fun DjV2ManualStudio(
                 DjMixOutMode.Timestamp -> {
                     DjFloatSlider(
                         title = strings.settingsDjMixOutTimestamp,
-                        description = strings.settingsDjMixOutTimestampDesc,
                         value = dj.mixOutTimestampSec,
                         min = 15f,
                         max = 360f,
@@ -1646,7 +1614,6 @@ private fun DjV2ManualStudio(
 
             SettingChipRow(
                 title = strings.settingsDjMixInMode,
-                description = strings.settingsDjMixInModeDesc,
                 options = DjMixInMode.entries.map(strings::djMixInModeLabel),
                 selectedIndex = DjMixInMode.entries.indexOf(dj.mixInMode).coerceAtLeast(0),
                 onSelect = { idx ->
@@ -1674,7 +1641,6 @@ private fun DjV2ManualStudio(
                 DjMixInMode.Percent -> {
                     DjFloatSlider(
                         title = strings.settingsDjMixInPercent,
-                        description = strings.settingsDjMixInPercentDesc,
                         value = dj.mixInPercent,
                         min = 0.0f,
                         max = 0.75f,
@@ -1688,7 +1654,6 @@ private fun DjV2ManualStudio(
                 DjMixInMode.Timestamp -> {
                     DjFloatSlider(
                         title = strings.settingsDjMixInTimestamp,
-                        description = strings.settingsDjMixInTimestampDesc,
                         value = dj.mixInTimestampSec,
                         min = 0f,
                         max = 240f,
@@ -1756,7 +1721,6 @@ private fun DjV2ManualStudio(
             ) {
                 DjFloatSlider(
                     title = strings.settingsDjManualSkipDuration,
-                    description = strings.settingsDjManualSkipDurationDesc,
                     value = dj.manualSkipDurationSec,
                     min = 1f,
                     max = 8f,
@@ -1772,7 +1736,7 @@ private fun DjV2ManualStudio(
         // Section 2: Style & Volume Curves (expanded by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionCurves,
-            summary = "${strings.djTransitionStyleLabel(dj.transitionStyle)} · ${strings.djVolumeCurveLabel(dj.volumeCurve)}",
+            summary = "${strings.djTransitionStyleLabel(dj.transitionStyle)}, ${strings.djVolumeCurveLabel(dj.volumeCurve)}",
             initiallyExpanded = true,
         ) {
             SettingChipRow(
@@ -1827,7 +1791,7 @@ private fun DjV2ManualStudio(
         // Section 3: 3-Band Isolator & Crossover (collapsed by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionIsolator,
-            summary = "${dj.lowCrossHz}/${dj.highCrossHz} ${strings.settingsUnitHz} · ${formatPercent(dj.bassSwapPoint)}",
+            summary = "${dj.lowCrossHz}/${dj.highCrossHz} ${strings.settingsUnitHz}, ${formatPercent(dj.bassSwapPoint)}",
             initiallyExpanded = false,
         ) {
             DjIntSlider(
@@ -1933,7 +1897,7 @@ private fun DjV2ManualStudio(
         // Section 4: Color FX, Echo & Turntable (collapsed by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionColorFx,
-            summary = "${strings.djColorFilterTypeLabel(dj.filterType)} · Q ${formatOneDecimal(dj.filterResonanceQ)}",
+            summary = "${strings.djColorFilterTypeLabel(dj.filterType)}, Q ${formatOneDecimal(dj.filterResonanceQ)}",
             initiallyExpanded = false,
         ) {
             SettingChipRow(
@@ -2037,7 +2001,7 @@ private fun DjV2ManualStudio(
         // Section 5: Tempo, Beat & Mastering (collapsed by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionTempoMastering,
-            summary = "${strings.djTempoSyncModeLabel(dj.tempoSyncMode)} · ${strings.djLimiterModeLabel(dj.limiterMode)}",
+            summary = "${strings.djTempoSyncModeLabel(dj.tempoSyncMode)}, ${strings.djLimiterModeLabel(dj.limiterMode)}",
             initiallyExpanded = false,
         ) {
             SettingItemRow(
@@ -2517,6 +2481,7 @@ private class DjVisualizerPathCache {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DjVisualizerPlayheadReadout(
     samples: List<DjTransitionPair>,
@@ -2539,34 +2504,32 @@ private fun DjVisualizerPlayheadReadout(
     } else {
         inFrame.playbackRate
     }
-    val readoutSummary = buildString {
-        append("t=${(progress * 100f).roundToInt()}%")
-        append(" · ${strings.settingsDjReadoutOut} ")
-        append("${(outFrame.lowGain * 100f).roundToInt()}/")
-        append("${(outFrame.midGain * 100f).roundToInt()}/")
-        append("${(outFrame.highGain * 100f).roundToInt()}%")
-        append(" · ${strings.settingsDjReadoutIn} ")
-        append("${(inFrame.lowGain * 100f).roundToInt()}/")
-        append("${(inFrame.midGain * 100f).roundToInt()}/")
-        append("${(inFrame.highGain * 100f).roundToInt()}%")
-        append(" · ${strings.settingsDjReadoutFilter} $filterReadout")
-        append(" · ${strings.settingsDjReadoutSpeed} ${formatPlaybackSpeed(displaySpeed)}")
-    }
+    val readoutItems = listOf(
+        "t=${(progress * 100f).roundToInt()}%",
+        "${strings.settingsDjReadoutOut} ${(outFrame.lowGain * 100f).roundToInt()}/${(outFrame.midGain * 100f).roundToInt()}/${(outFrame.highGain * 100f).roundToInt()}%",
+        "${strings.settingsDjReadoutIn} ${(inFrame.lowGain * 100f).roundToInt()}/${(inFrame.midGain * 100f).roundToInt()}/${(inFrame.highGain * 100f).roundToInt()}%",
+        "${strings.settingsDjReadoutFilter} $filterReadout",
+        "${strings.settingsDjReadoutSpeed} ${formatPlaybackSpeed(displaySpeed)}",
+    )
 
-    Box(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(colors.controlsColorSecondaryDefaultEnabled)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = readoutSummary,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-        )
+        readoutItems.forEach { item ->
+            Text(
+                text = item,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 
@@ -2578,7 +2541,7 @@ private fun DjLegendItem(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (dashed) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2605,7 +2568,7 @@ private fun DjLegendZoneItem(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
@@ -2753,7 +2716,7 @@ private fun DjCollapsibleSection(
 @Composable
 private fun DjFloatSlider(
     title: String,
-    description: String,
+    description: String = "",
     value: Float,
     min: Float,
     max: Float,
@@ -2790,7 +2753,7 @@ private fun DjFloatSlider(
 @Composable
 private fun DjIntSlider(
     title: String,
-    description: String,
+    description: String = "",
     value: Int,
     min: Int,
     max: Int,
@@ -2906,7 +2869,7 @@ private fun DjBaseSlider(
 @Composable
 private fun DjRangeSlider(
     title: String,
-    description: String,
+    description: String = "",
     startValue: Float,
     endValue: Float,
     min: Float,

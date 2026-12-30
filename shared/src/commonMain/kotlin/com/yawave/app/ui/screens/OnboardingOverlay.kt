@@ -193,9 +193,9 @@ fun OnboardingOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (compact) 20.dp else 28.dp,
-                        end = if (compact) 20.dp else 28.dp,
-                        top = if (compact) 18.dp else 24.dp,
+                        start = if (compact) 20.dp else 24.dp,
+                        end = if (compact) 20.dp else 24.dp,
+                        top = if (compact) 16.dp else 24.dp,
                         bottom = 14.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -220,7 +220,6 @@ fun OnboardingOverlay(
                             fontFamily = typo.bodyFontFamily,
                             fontSize = if (compact) 20.sp else 22.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.2.sp,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -252,13 +251,6 @@ fun OnboardingOverlay(
                     }
                 }
 
-                Text(
-                    text = strings.onboardingSubtitle,
-                    fontSize = typo.fontSizeLabelS,
-                    lineHeight = typo.fontLineHeightLabelS,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                )
-
                 // Horizontal scrollable step pills
                 Row(
                     modifier = Modifier
@@ -271,18 +263,27 @@ fun OnboardingOverlay(
                         val selected = idx == safeStep
                         val pillBackground by animateColorAsState(
                             targetValue = if (selected) {
-                                colors.controlsColorPrimaryDefaultEnabled
+                                colors.controlsColorSecondaryOutlineSelected
                             } else {
                                 colors.controlsColorSecondaryDefaultEnabled
                             },
                             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                             label = "onboardingPillBg",
                         )
+                        val pillBorderColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                colors.controlsColorSecondaryOutlineSelectedStroke
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "onboardingPillBorder",
+                        )
                         val pillTextColor by animateColorAsState(
                             targetValue = if (selected) {
-                                colors.controlsColorPrimaryOnDefaultEnabled
-                            } else {
                                 colors.controlsColorPrimaryTextEnabledVariant
+                            } else {
+                                colors.controlsColorPrimaryTextEnabled
                             },
                             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                             label = "onboardingPillText",
@@ -292,6 +293,7 @@ fun OnboardingOverlay(
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(pillBackground)
+                                .border(1.dp, pillBorderColor, RoundedCornerShape(100.dp))
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable {
                                     subSectionStack = emptyList()
@@ -360,7 +362,7 @@ fun OnboardingOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(stepScroll)
-                        .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
+                        .padding(horizontal = if (compact) 20.dp else 24.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     if (isSubSection) {
@@ -380,7 +382,6 @@ fun OnboardingOverlay(
                                 fontFamily = typo.bodyFontFamily,
                                 fontSize = if (compact) 19.sp else 21.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.2.sp,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -392,7 +393,6 @@ fun OnboardingOverlay(
                             fontFamily = typo.bodyFontFamily,
                             fontSize = if (compact) 19.sp else 21.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.2.sp,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
                         )
                     }
@@ -419,7 +419,7 @@ fun OnboardingOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (compact) 16.dp else 28.dp, vertical = 14.dp),
+                    .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -468,7 +468,7 @@ fun OnboardingOverlay(
                                     currentStep = (safeStep - 1).coerceAtLeast(0)
                                 }
                             }
-                            .padding(horizontal = if (compact) 14.dp else 18.dp),
+                            .padding(horizontal = if (compact) 14.dp else 16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -500,7 +500,7 @@ fun OnboardingOverlay(
                                 currentStep = (safeStep + 1).coerceAtMost(OnboardingSteps.lastIndex)
                             }
                         }
-                        .padding(horizontal = if (compact) 18.dp else 22.dp),
+                        .padding(horizontal = if (compact) 16.dp else 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedContent(

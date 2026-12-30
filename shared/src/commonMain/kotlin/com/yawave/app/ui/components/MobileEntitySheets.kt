@@ -36,14 +36,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -262,48 +260,18 @@ fun MobileListEntityMenuSheetContent(
             )
         }
 
-        // 4. Wave Gradient Banner Card
+        // 4. Wave Banner Card
         if (kind == ListEntityKind.Album || kind == ListEntityKind.Playlist) {
             Spacer(Modifier.height(16.dp))
             val bannerShape = RoundedCornerShape(14.dp)
-            val isWinter = YaWaveTheme.isNewYearTheme
-            val bannerStops = if (isWinter) {
-                if (isDark) {
-                    listOf(
-                        Color(0xFF143554),
-                        lerp(Color(0xFF1F5888), colors.controlsColorPrimaryDefaultEnabled, 0.14f),
-                        Color(0xFF143554),
-                    )
-                } else {
-                    listOf(
-                        lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF1F5888), 0.12f),
-                        lerp(colors.controlsColorSecondaryDefaultEnabled, colors.controlsColorPrimaryDefaultEnabled, 0.20f),
-                        lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF143554), 0.10f),
-                    )
-                }
-            } else if (isDark) {
-                listOf(
-                    Color(0xFF5D2A3A),
-                    lerp(Color(0xFF8B3B52), colors.controlsColorPrimaryDefaultEnabled, 0.14f),
-                    Color(0xFF522534),
-                )
-            } else {
-                listOf(
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF8B3B52), 0.12f),
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, colors.controlsColorPrimaryDefaultEnabled, 0.20f),
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF8B3B52), 0.10f),
-                )
-            }
             val bannerBorder = if (isDark) Color.White.copy(alpha = 0.14f) else colors.outlineColorPrimaryDisabled
-            val bannerTextInk = if (isDark) Color.White else primaryInk
-            val bannerSubInk = if (isDark) Color.White.copy(alpha = 0.80f) else secondaryInk
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(68.dp)
                     .clip(bannerShape)
-                    .background(Brush.horizontalGradient(bannerStops))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
                     .border(1.dp, bannerBorder, bannerShape)
                     .clickable {
                         onDismiss()
@@ -315,7 +283,7 @@ fun MobileListEntityMenuSheetContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = if (kind == ListEntityKind.Album) strings.myWaveByAlbum else strings.myWaveByPlaylist,
-                        color = bannerSubInk,
+                        color = secondaryInk,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -326,11 +294,11 @@ fun MobileListEntityMenuSheetContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        YaIcon(icon = YaIconId.PlaySmall, size = 12.dp, tint = bannerTextInk)
+                        YaIcon(icon = YaIconId.PlaySmall, size = 12.dp, tint = primaryInk)
                         Text(
                             text = title,
                             fontFamily = typo.headlineFontFamily,
-                            color = bannerTextInk,
+                            color = primaryInk,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -555,45 +523,17 @@ fun MobileArtistMenuSheetContent(
             }
         }
 
-        // 2. Wave Gradient Banner Card
+        // 2. Wave Banner Card
         Spacer(Modifier.height(18.dp))
         val bannerShape = RoundedCornerShape(14.dp)
-        val bannerStops = if (artist.color != null) {
-            val accent = Color(artist.color.r, artist.color.g, artist.color.b)
-            if (isDark) {
-                listOf(
-                    lerp(Color(0xFF2B2B30), accent, 0.30f),
-                    lerp(Color(0xFF3A3A40), accent, 0.45f),
-                    lerp(Color(0xFF28282D), accent, 0.25f),
-                )
-            } else {
-                listOf(
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, accent, 0.14f),
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, accent, 0.24f),
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, accent, 0.12f),
-                )
-            }
-        } else {
-            if (isDark) {
-                listOf(Color(0xFF47474B), Color(0xFF6A6A70), Color(0xFF424246))
-            } else {
-                listOf(
-                    colors.controlsColorSecondaryDefaultEnabled,
-                    lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF6A6A70), 0.16f),
-                    colors.controlsColorSecondaryDefaultEnabled,
-                )
-            }
-        }
         val bannerBorder = if (isDark) Color.White.copy(alpha = 0.14f) else colors.outlineColorPrimaryDisabled
-        val bannerTextInk = if (isDark) Color.White else primaryInk
-        val bannerSubInk = if (isDark) Color.White.copy(alpha = 0.80f) else secondaryInk
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(68.dp)
                 .clip(bannerShape)
-                .background(Brush.horizontalGradient(bannerStops))
+                .background(colors.controlsColorSecondaryDefaultEnabled)
                 .border(1.dp, bannerBorder, bannerShape)
                 .clickable {
                     onDismiss()
@@ -605,7 +545,7 @@ fun MobileArtistMenuSheetContent(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = strings.myWaveByArtist,
-                    color = bannerSubInk,
+                    color = secondaryInk,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -616,11 +556,11 @@ fun MobileArtistMenuSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    YaIcon(icon = YaIconId.PlaySmall, size = 12.dp, tint = bannerTextInk)
+                    YaIcon(icon = YaIconId.PlaySmall, size = 12.dp, tint = primaryInk)
                     Text(
                         text = artist.name,
                         fontFamily = typo.headlineFontFamily,
-                        color = bannerTextInk,
+                        color = primaryInk,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -850,7 +790,7 @@ fun MobileArtistAboutSheetContent(
                                 else colors.controlsColorSecondaryDefaultEnabled,
                             )
                             .clickable { onOpenUrl(donation.tipUrl) }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -885,7 +825,7 @@ fun MobileArtistAboutSheetContent(
                 text = Fmt.groupDigits(artist.listeners),
                 fontFamily = typo.headlineFontFamily,
                 fontSize = 34.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 color = primaryInk,
             )
             Spacer(Modifier.height(2.dp))
@@ -1156,7 +1096,7 @@ private fun SocialPlatformBadge(
                     text = "VK",
                     color = Color.White,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }

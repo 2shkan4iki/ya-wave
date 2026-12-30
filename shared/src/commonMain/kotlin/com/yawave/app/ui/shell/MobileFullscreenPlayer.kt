@@ -1796,7 +1796,7 @@ internal fun MobileFullscreenPlayerView(
                                 .clickable(onClick = onTryNewPlayer)
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             YaIcon(
                                 icon = YaIconId.Settings,

@@ -225,7 +225,7 @@ fun MobileTrailerSheet(
                             onDragCancel = { settleDismissDrag(0f) },
                         )
                     }
-                    .padding(top = 10.dp, start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    .padding(top = 12.dp, start = 16.dp, end = 16.dp, bottom = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -259,7 +259,7 @@ fun MobileTrailerSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.size(width = 68.dp, height = 68.dp)) {
@@ -338,7 +338,7 @@ fun MobileTrailerSheet(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
 
             // Track list
             if (trailerSheet.loading && trailerSheet.tracks.isEmpty()) {
@@ -420,7 +420,7 @@ fun MobileTrailerSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             // Bottom CTA pill: "Слушать полностью"
             Box(
@@ -481,7 +481,7 @@ private fun TrailerTrackRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(48.dp)
             .clip(rowShape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),
@@ -514,7 +514,7 @@ private fun TrailerTrackRow(
                         size = 11.dp,
                         tint = Color.White.copy(alpha = 0.72f),
                     )
-                    Spacer(Modifier.width(3.dp))
+                    Spacer(Modifier.width(4.dp))
                 }
                 if (isActive) {
                     Box(
@@ -553,7 +553,7 @@ private fun TrailerTrackRow(
                 }
             }
 
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
 
             Box(
                 modifier = Modifier

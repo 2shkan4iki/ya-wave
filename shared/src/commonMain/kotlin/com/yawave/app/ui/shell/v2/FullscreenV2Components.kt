@@ -634,7 +634,7 @@ fun V2WaveformSeekBar(
                             fontSize = typo.fontSizeLabelXs,
                             fontWeight = FontWeight.Medium,
                             style = TextStyle(fontFeatureSettings = "tnum"),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -836,7 +836,7 @@ fun V2BpmTelemetryBadge(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -859,7 +859,7 @@ fun V2BpmTelemetryBadge(
             if (transitionActive) {
                 val styleLabel = activeStyle?.toV2Label() ?: "DJ Mix"
                 Text(
-                    text = "• $styleLabel",
+                    text = styleLabel,
                     color = accentColor,
                     fontSize = typo.fontSizeLabelXs,
                     fontWeight = FontWeight.Medium,
@@ -1198,7 +1198,7 @@ fun V2LyricsCanvas(
                                 fontFamily = typo.headlineFontFamily,
                                 fontSize = lineSizeSp.sp,
                                 lineHeight = (lineSizeSp * lineHeightMultiplier).sp,
-                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                fontWeight = FontWeight.Bold,
                                 color = inkPrimary.copy(alpha = animatedAlpha),
                                 textAlign = textAlign,
                                 style = activeStyle,
@@ -1229,7 +1229,7 @@ fun V2LyricsCanvas(
                     if (!lyrics?.writers.isNullOrBlank() || !lyrics?.source.isNullOrBlank()) {
                         item(key = "v2_lyrics_credits", contentType = "v2_lyrics_credits") {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
                                 horizontalAlignment = columnAlignment,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -1358,7 +1358,7 @@ fun V2UnifiedPanelContent(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (isDarkStage) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f))
-                    .padding(3.dp),
+                    .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 availableTabs.forEach { tab ->
@@ -1390,7 +1390,7 @@ fun V2UnifiedPanelContent(
                             text = label,
                             color = if (isSelected) inkPrimary else inkMuted,
                             fontSize = typo.fontSizeLabelXs,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1567,7 +1567,7 @@ private fun V2QueueTrackRow(
             .background(rowBg)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1603,7 +1603,7 @@ private fun V2QueueTrackRow(
                 text = track.title,
                 color = if (isCurrent) accentColor else inkPrimary,
                 fontSize = 13.sp,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1710,7 +1710,7 @@ private fun V2TrackInfoTab(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = track.title,
@@ -1730,21 +1730,32 @@ private fun V2TrackInfoTab(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val albumLine = buildString {
-                        if (track.albumTitle.isNotBlank()) append(track.albumTitle)
-                        if (track.year != null && track.year > 0) {
-                            if (isNotEmpty()) append(" • ")
-                            append(track.year)
+                    val hasAlbum = track.albumTitle.isNotBlank()
+                    val hasYear = track.year != null && track.year > 0
+                    if (hasAlbum || hasYear) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasAlbum) {
+                                Text(
+                                    text = track.albumTitle,
+                                    color = inkMuted,
+                                    fontSize = typo.fontSizeLabelXs,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                            if (hasYear) {
+                                Text(
+                                    text = track.year.toString(),
+                                    color = inkMuted,
+                                    fontSize = typo.fontSizeLabelXs,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    }
-                    if (albumLine.isNotBlank()) {
-                        Text(
-                            text = albumLine,
-                            color = inkMuted,
-                            fontSize = typo.fontSizeLabelXs,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
@@ -1984,7 +1995,7 @@ private fun V2InfoMetaChip(
             color = if (highlighted) accentColor else inkPrimary.copy(alpha = 0.85f),
             fontSize = typo.fontSizeLabelXs,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
 }
@@ -2011,7 +2022,7 @@ private fun V2QuickActionTile(
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

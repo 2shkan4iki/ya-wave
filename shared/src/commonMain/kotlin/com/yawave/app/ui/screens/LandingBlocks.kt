@@ -597,7 +597,7 @@ internal fun NewReleaseCard(
                 .height(84.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(barColor)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverImage(
@@ -668,7 +668,7 @@ private fun ConcertDateBadge(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = monthShort.uppercase(),
+            text = monthShort,
             color = colors.controlsColorPrimaryOnDefaultEnabled.copy(alpha = 0.78f),
             fontSize = 10.sp,
             lineHeight = 12.sp,
@@ -680,11 +680,11 @@ private fun ConcertDateBadge(
             color = colors.controlsColorPrimaryOnDefaultEnabled,
             fontSize = 21.sp,
             lineHeight = 23.sp,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
         Text(
-            text = weekday.uppercase(),
+            text = weekday,
             color = colors.controlsColorPrimaryOnDefaultEnabled.copy(alpha = 0.78f),
             fontSize = 10.sp,
             lineHeight = 12.sp,
@@ -741,7 +741,7 @@ internal fun BigConcertCard(
     val typo = YaWaveTheme.typography
     val cardWidth = if (narrow) 280.dp else 364.dp
     val coverHeight = if (narrow) 168.dp else 218.dp
-    val metaLine = listOf(card.subtitle, card.sub2).filter { it.isNotBlank() }.joinToString(" • ")
+    val metaParts = listOf(card.subtitle, card.sub2).filter { it.isNotBlank() }
 
     Column(
         modifier = Modifier
@@ -780,16 +780,24 @@ internal fun BigConcertCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (metaLine.isNotEmpty()) {
+        if (metaParts.isNotEmpty()) {
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = metaLine,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = typo.fontSizeLabelS,
-                lineHeight = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                metaParts.forEachIndexed { idx, part ->
+                    Text(
+                        text = part,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (idx == 0) Modifier.weight(1f, fill = false) else Modifier,
+                    )
+                }
+            }
         }
         if (card.extra.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -851,7 +859,7 @@ internal fun ConcertPosterCard(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val metaLine = listOf(card.subtitle, card.sub2).filter { it.isNotBlank() }.joinToString(" • ")
+    val metaParts = listOf(card.subtitle, card.sub2).filter { it.isNotBlank() }
 
     Column(
         modifier = modifier
@@ -890,16 +898,24 @@ internal fun ConcertPosterCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (metaLine.isNotEmpty()) {
+        if (metaParts.isNotEmpty()) {
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = metaLine,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = typo.fontSizeLabelXs,
-                lineHeight = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                metaParts.forEachIndexed { idx, part ->
+                    Text(
+                        text = part,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelXs,
+                        lineHeight = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (idx == 0) Modifier.weight(1f, fill = false) else Modifier,
+                    )
+                }
+            }
         }
         if (card.extra.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -943,7 +959,7 @@ internal fun DonationCard(
                 overflow = TextOverflow.Ellipsis,
             )
             if (card.subtitle.isNotEmpty()) {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = card.subtitle,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -1103,7 +1119,11 @@ private fun QuickAccessCard(
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = title,
                     fontFamily = typo.headlineFontFamily,
@@ -1113,8 +1133,9 @@ private fun QuickAccessCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(8.dp))
                 YaIcon(
                     icon = YaIconId.ArrowRightSmall,
                     size = 16.dp,

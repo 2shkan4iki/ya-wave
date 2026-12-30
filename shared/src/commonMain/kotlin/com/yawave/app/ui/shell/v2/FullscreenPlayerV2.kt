@@ -617,7 +617,7 @@ private fun V2DesktopSleepTimerOverlay(
                             text = strings.sleepTimerEndOfTrack,
                             color = if (endOfTrackActive) accentColor else textPrimary,
                             fontSize = 13.sp,
-                            fontWeight = if (endOfTrackActive) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }

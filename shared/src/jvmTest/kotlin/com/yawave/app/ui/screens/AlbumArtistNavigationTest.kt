@@ -10,11 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Album
@@ -26,7 +24,6 @@ import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class AlbumArtistNavigationTest {
@@ -34,7 +31,8 @@ class AlbumArtistNavigationTest {
     fun clickingSingleAlbumArtistOpensArtistOnMobileAndDesktop() {
         for (mobile in listOf(true, false)) {
             SubtitleScene(album(listOf(Named("alpha", "Alpha"))), mobile).use { fixture ->
-                fixture.clickSubtitleCharacter(1)
+                fixture.assertHasText("2026")
+                fixture.clickText("Alpha")
                 assertEquals(AppRoute.Artist("alpha"), fixture.router.current)
             }
         }
@@ -45,7 +43,8 @@ class AlbumArtistNavigationTest {
         val album = album(listOf(Named("alpha", "Alpha"), Named("beta", "Beta")))
         for (mobile in listOf(true, false)) {
             SubtitleScene(album, mobile).use { fixture ->
-                fixture.clickSubtitleCharacter(1)
+                fixture.assertHasText("2026")
+                fixture.clickText("Alpha, Beta")
                 fixture.settle()
                 assertEquals(albumRoute, fixture.router.current, "The label must first offer a choice")
 
@@ -59,7 +58,7 @@ class AlbumArtistNavigationTest {
     fun albumYearDoesNotNavigate() {
         val album = album(listOf(Named("alpha", "Alpha")))
         SubtitleScene(album, mobile = true).use { fixture ->
-            fixture.clickSubtitleCharacter(fixture.subtitle.indexOf("2026") + 1)
+            fixture.clickText("2026")
             assertEquals(albumRoute, fixture.router.current)
         }
     }
@@ -68,7 +67,8 @@ class AlbumArtistNavigationTest {
     fun albumArtistWithoutNavigableIdDoesNotNavigate() {
         val album = album(listOf(Named("", "Unknown"), Named("various", "Various", various = true)))
         SubtitleScene(album, mobile = true).use { fixture ->
-            fixture.clickSubtitleCharacter(1)
+            fixture.assertHasText("2026")
+            fixture.clickText("Unknown, Various")
             assertEquals(albumRoute, fixture.router.current)
         }
     }
@@ -97,13 +97,8 @@ class AlbumArtistNavigationTest {
             frame()
         }
 
-        fun clickSubtitleCharacter(index: Int) {
-            val node = textNode(subtitle)
-            val layouts = mutableListOf<TextLayoutResult>()
-            val getLayout = assertNotNull(node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action)
-            assertTrue(getLayout(layouts))
-            val bounds = layouts.single().getBoundingBox(index)
-            click(node.boundsInWindow.topLeft + bounds.center)
+        fun assertHasText(text: String) {
+            textNode(text)
         }
 
         fun clickText(text: String) = click(textNode(text).boundsInWindow.center)

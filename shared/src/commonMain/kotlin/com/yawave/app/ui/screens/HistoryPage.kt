@@ -150,7 +150,7 @@ fun HistoryPage(
                                 tabs = hist.days.map { it.date },
                                 selectedIndex = dayIdx,
                                 onSelect = store::selectHistoryDay,
-                                modifier = Modifier.padding(bottom = 14.dp),
+                                modifier = Modifier.padding(bottom = 12.dp),
                             )
                         }
                     }
@@ -172,7 +172,7 @@ fun HistoryPage(
                                         null
                                     },
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(12.dp))
                             }
                         }
                         itemsIndexed(
@@ -248,7 +248,7 @@ fun HistoryPage(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (hist.days.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     PillTabs(
                         tabs = hist.days.map { it.date },
                         selectedIndex = dayIdx,

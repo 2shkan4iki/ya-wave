@@ -241,12 +241,11 @@ fun SettingsPage(
             isMobile = isMobilePlatform,
         )
         val offlineRoomSummary = if (state.offlineRoomEnabled) {
-            val transportLabel = when (effectiveOfflineTransport) {
+            when (effectiveOfflineTransport) {
                 OfflineRoomTransportMode.WIFI -> "Wi-Fi"
                 OfflineRoomTransportMode.BLE -> "Bluetooth LE"
                 OfflineRoomTransportMode.REMOTE -> strings.offlineRoomTransportRemote
             }
-            "${strings.settingsOfflineRoomSummaryEnabled} · $transportLabel"
         } else {
             strings.settingsOfflineRoomSummaryDisabled
         }
@@ -264,7 +263,7 @@ fun SettingsPage(
 
         SettingItemRow(
             title = strings.aboutApp,
-            description = "${strings.aboutClientBanner} · v${AppBuildInfo.VERSION_NAME}",
+            description = "${strings.unofficialClient}, v${AppBuildInfo.VERSION_NAME}",
             onClick = { store.openModal(ActiveModal.About) },
         )
     }
@@ -372,7 +371,6 @@ internal fun GeneralPlaybackSettingsContent(
 
     SettingItemRow(
         title = strings.settingsNormalizeVolume,
-        description = strings.settingsNormalizeVolumeDesc,
         toggle = true,
         checked = state.normalizeVolume,
         onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
@@ -474,7 +472,7 @@ private fun CloudSyncSettingsCard(
                             indication = null,
                             onClick = { store.setCloudSyncDeviceName(deviceNameInput) },
                         )
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -520,7 +518,7 @@ private fun CloudSyncSettingsCard(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -616,7 +614,6 @@ internal fun SystemSettingsContent(
         )
         SettingItemRow(
             title = strings.settingsAutostart,
-            description = strings.settingsAutostartDesc,
             toggle = true,
             checked = state.autostart,
             onClick = { store.setAutostart(!state.autostart) },
@@ -882,7 +879,7 @@ internal fun StorageSettingsContent(
                     AppStorageCategory.Other -> strings.storageCategoryOtherDesc
                 }
                 val desc = if (category == AppStorageCategory.Audio && state.downloadedTracks.isNotEmpty()) {
-                    "$baseDesc • ${strings.tracksCount(state.downloadedTracks.size)}"
+                    "$baseDesc, ${strings.tracksCount(state.downloadedTracks.size)}"
                 } else {
                     baseDesc
                 }
@@ -998,7 +995,6 @@ internal fun StorageSettingsContent(
         )
         SettingItemRow(
             title = strings.settingsAutoLikedDownloads,
-            description = strings.settingsOfflineReserveDesc,
             toggle = true,
             checked = state.offlineWaveSettings.autoLikesEnabled,
             enabled = state.uid.isNotBlank(),
@@ -1031,7 +1027,6 @@ internal fun StorageSettingsContent(
         )
         SettingSteppedSlider(
             title = strings.settingsDownloadSpeedLimit,
-            description = strings.settingsDownloadSpeedLimitDesc,
             options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
             selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
             onSelect = { idx ->
@@ -1045,7 +1040,6 @@ internal fun StorageSettingsContent(
         }
         SettingSteppedSlider(
             title = strings.settingsParallelDownloads,
-            description = strings.settingsParallelDownloadsDesc,
             options = availableParallelPresets.map(strings::formatParallelDownloads),
             selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads, availableParallelPresets),
             onSelect = { idx ->
@@ -1328,7 +1322,6 @@ internal fun AppearanceSettingsContent(
     if (PlatformAppIcon.isSupported) {
         SettingSectionGroup(title = strings.settingsAppIcon) {
             AppIconPicker(
-                description = strings.settingsAppIconDesc,
                 selected = state.effectiveAppIcon,
                 showWinter = state.isNewYearSeason ||
                     state.effectiveAppIcon == AppIconVariant.Winter ||
@@ -1563,7 +1556,6 @@ internal fun AppearanceSettingsContent(
 
         SettingItemRow(
             title = strings.settingsWaveTrackCover,
-            description = strings.settingsWaveTrackCoverDesc,
             toggle = true,
             checked = state.waveTrackCover,
             onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
@@ -1572,7 +1564,6 @@ internal fun AppearanceSettingsContent(
         val selectedWaveFpsIndex = WAVE_FPS_OPTIONS.indexOf(normalizeWaveFps(state.waveFps))
         SettingChipRow(
             title = strings.settingsWaveFps,
-            description = strings.settingsWaveFpsDesc,
             options = WAVE_FPS_OPTIONS.map { fps ->
                 if (fps == WAVE_FPS_VSYNC) strings.settingsWaveFpsVsync else "$fps"
             },
@@ -1688,23 +1679,6 @@ private fun WaveAppearancePreview(
             }
         }
 
-        // Subtle label badge in top-left corner
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp)
-                .clip(RoundedCornerShape(100.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = strings.wavePreviewLabel,
-                color = Color.White.copy(alpha = 0.86f),
-                fontSize = typo.fontSizeLabelXs,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-
         // Center "My Wave" preview emblem
         Row(
             modifier = Modifier
@@ -1719,7 +1693,7 @@ private fun WaveAppearancePreview(
                         store.playWave()
                     }
                 }
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1778,7 +1752,7 @@ internal fun SloplessSettingsContent(
         enter = expandVertically(tween(220)) + fadeIn(tween(220)),
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             SettingRadioGroup(
                 title = strings.settingsSloplessMode,
                 options = listOf(
@@ -1939,7 +1913,6 @@ internal fun NetworkSettingsContent(
                         RadioOption(
                             value = Bypass451Mode.BuiltIn,
                             title = strings.settingsNetworkProxyBuiltIn,
-                            description = strings.settingsNetworkProxyBuiltInDesc,
                             caption = strings.settingsNetworkProxySharedIpWarning,
                         ),
                         RadioOption(
@@ -1988,7 +1961,7 @@ internal fun NetworkSettingsContent(
                                     indication = null,
                                     onClick = { store.setBypass451CustomUrl(proxyInput) },
                                 )
-                                .padding(horizontal = 18.dp),
+                                .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -2061,7 +2034,7 @@ internal fun OfflineRoomSettingsContent(
                 SettingChipRow(
                     title = "",
                     description = if (isMobilePlatform) {
-                        strings.offlineRoomTransportDesc
+                        ""
                     } else {
                         strings.offlineRoomTransportDesktopNote
                     },
@@ -2083,14 +2056,6 @@ internal fun OfflineRoomSettingsContent(
             }
 
             SettingSectionGroup(title = strings.offlineRoomPermissionsSectionTitle) {
-                Text(
-                    text = strings.offlineRoomPermissionsSectionDesc,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-
                 val permissionModes = listOf(
                     GuestPermissionMode.ASK to strings.offlineRoomPermModeAsk,
                     GuestPermissionMode.ALLOW to strings.offlineRoomPermModeAllow,
@@ -2297,7 +2262,7 @@ private fun SettingsPageScaffold(
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(36.dp),
+                verticalArrangement = Arrangement.spacedBy(32.dp),
             ) {
                 content()
             }
@@ -2345,7 +2310,7 @@ private fun SettingsPageScaffold(
                 modifier = Modifier
                     .widthIn(max = maxContentWidth)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(36.dp),
+                verticalArrangement = Arrangement.spacedBy(32.dp),
             ) {
                 content()
             }
@@ -2458,7 +2423,6 @@ internal fun NotificationsSettingsContent(
         ) {
             SettingItemRow(
                 title = strings.settingsNotificationsGrantPermission,
-                description = strings.settingsNotificationsGrantPermissionDesc,
                 onClick = { store.setNotificationsEnabled(true) },
             )
         }
@@ -2563,7 +2527,6 @@ internal fun DevToolsSettingsContent(
 
         SettingChipRow(
             title = strings.settingsNotificationsIntervalTitle,
-            description = strings.settingsNotificationsIntervalDesc,
             options = intervalOptions,
             selectedIndex = selectedIntervalIndex,
             onSelect = { idx ->
@@ -2586,7 +2549,6 @@ internal fun DevToolsSettingsContent(
 
         SettingItemRow(
             title = strings.settingsNotificationsSendTest,
-            description = strings.settingsNotificationsSendTestDesc,
             onClick = store::sendTestNotification,
         )
 
@@ -2709,7 +2671,6 @@ internal fun DevToolsSettingsContent(
 
         SettingItemRow(
             title = strings.settingsDevToolsReopenOnboarding,
-            description = strings.settingsDevToolsReopenOnboardingDesc,
             onClick = store::reopenOnboarding,
         )
 
@@ -3077,7 +3038,7 @@ internal fun SettingChipRow(
 ) {
     val colors = YaWaveTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (description.isNotEmpty()) {
+        if (title.isNotEmpty() || description.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (title.isNotEmpty()) {
                     Text(
@@ -3088,22 +3049,16 @@ internal fun SettingChipRow(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                Text(
-                    text = description,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                if (description.isNotEmpty()) {
+                    Text(
+                        text = description,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
-        } else if (title.isNotEmpty()) {
-            Text(
-                text = title,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3255,7 +3210,7 @@ private fun AccentColorPicker(
                             Modifier
                         },
                     )
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -3272,7 +3227,6 @@ private fun AccentColorPicker(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppIconPicker(
-    description: String,
     selected: AppIconVariant,
     showWinter: Boolean,
     onSelect: (AppIconVariant) -> Unit,
@@ -3283,68 +3237,58 @@ private fun AppIconPicker(
         AppIconVariant.entries.filter { it != AppIconVariant.Winter || showWinter }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = description,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium,
-        )
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            visibleVariants.forEach { variant ->
-                val isSelected = variant == selected
-                val interaction = remember { MutableInteractionSource() }
-                val hovered by interaction.collectIsHoveredAsState()
-                val ringColor = when {
-                    isSelected -> colors.controlsColorPrimaryDefaultEnabled
-                    hovered -> colors.controlsColorPrimaryTextEnabledVariant.copy(alpha = 0.45f)
-                    else -> colors.outlineColorPrimaryDisabled
-                }
-                Column(
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        visibleVariants.forEach { variant ->
+            val isSelected = variant == selected
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            val ringColor = when {
+                isSelected -> colors.controlsColorPrimaryDefaultEnabled
+                hovered -> colors.controlsColorPrimaryTextEnabledVariant.copy(alpha = 0.45f)
+                else -> colors.outlineColorPrimaryDisabled
+            }
+            Column(
+                modifier = Modifier
+                    .width(68.dp)
+                    .hoverable(interaction)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = { onSelect(variant) },
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val iconShape = RoundedCornerShape(14.dp)
+                Box(
                     modifier = Modifier
-                        .width(68.dp)
-                        .hoverable(interaction)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = { onSelect(variant) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .size(56.dp)
+                        .clip(iconShape)
+                        .border(2.5.dp, ringColor, iconShape),
                 ) {
-                    val iconShape = RoundedCornerShape(14.dp)
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(iconShape)
-                            .border(2.5.dp, ringColor, iconShape),
-                    ) {
-                        AppIconPreviewCanvas(
-                            variant = variant,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Text(
-                        text = strings.appIconName(variant),
-                        color = if (isSelected) {
-                            colors.controlsColorPrimaryTextEnabledVariant
-                        } else {
-                            colors.controlsColorPrimaryTextEnabled
-                        },
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    AppIconPreviewCanvas(
+                        variant = variant,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
+                Text(
+                    text = strings.appIconName(variant),
+                    color = if (isSelected) {
+                        colors.controlsColorPrimaryTextEnabledVariant
+                    } else {
+                        colors.controlsColorPrimaryTextEnabled
+                    },
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -3450,7 +3394,7 @@ private fun AppIconPreviewCanvas(
 private data class RadioOption<T>(
     val value: T,
     val title: String,
-    val description: String,
+    val description: String = "",
     val caption: String = "",
 )
 

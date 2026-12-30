@@ -998,7 +998,7 @@ class SettingsPageRenderTest {
             formatDjSettingsStatus(AppUiState(djMix = true, djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1)), enStrings),
         )
         assertEquals(
-            "v2 · Auto · Club Set",
+            "Auto v2 (Club set)",
             formatDjSettingsStatus(
                 AppUiState(
                     djMix = true,
@@ -1014,7 +1014,7 @@ class SettingsPageRenderTest {
                     djSettings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2, DjV2Mode.Manual),
                 ),
                 enStrings,
-            ).startsWith("v2 · Manual · "),
+            ).startsWith("Club ("),
         )
 
         // Verify preset selection updates settings

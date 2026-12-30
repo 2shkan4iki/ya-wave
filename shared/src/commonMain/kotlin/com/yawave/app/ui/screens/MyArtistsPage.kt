@@ -1,9 +1,6 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +37,6 @@ import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
 import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.ObserveSloplessArtist
@@ -153,12 +148,12 @@ fun MyArtistsPage(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(12.dp))
                         }
                         item(key = "mobile_top_row", contentType = "top_artists_row") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }, contentType = { "top_artist_tile" }) { idx ->
                                     val top = split.topFive[idx]
@@ -174,8 +169,8 @@ fun MyArtistsPage(
                                     }
                                     val badgeTint = when {
                                         isTopOne -> colors.controlsColorPrimaryDefaultEnabled
-                                        top.progress == "up" -> Color(0xFF34C759)
-                                        top.progress == "down" -> Color(0xFFFF453A)
+                                        top.progress == "up" -> colors.messageColorSuccessfulTextEnabled
+                                        top.progress == "down" -> colors.messageColorErrorTextEnabled
                                         top.progress == "new" -> colors.controlsColorPrimaryDefaultEnabled
                                         else -> colors.controlsColorPrimaryTextEnabled
                                     }
@@ -233,7 +228,7 @@ fun MyArtistsPage(
                                 }
                             }
                             if (split.remaining.isNotEmpty()) {
-                                Spacer(Modifier.height(26.dp))
+                                Spacer(Modifier.height(24.dp))
                             }
                         }
                     }
@@ -250,7 +245,7 @@ fun MyArtistsPage(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                         }
                         items(split.remaining, key = { "mobile_liked_${it.id}" }, contentType = { "artist_row" }) { artist ->
                             ObserveSloplessArtist(artist.id)
@@ -261,16 +256,16 @@ fun MyArtistsPage(
                                     .clip(RoundedCornerShape(12.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { store.navigate(AppRoute.Artist(artist.id)) }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 CoverImage(
                                     url = artist.cover,
-                                    size = 62.dp,
+                                    size = 64.dp,
                                     round = true,
                                     requestPx = 200,
                                 )
-                                Spacer(Modifier.width(14.dp))
+                                Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = artist.name,
                                     color = colors.controlsColorPrimaryTextEnabledVariant,

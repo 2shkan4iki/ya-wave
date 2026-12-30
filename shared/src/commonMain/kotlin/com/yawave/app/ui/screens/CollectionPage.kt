@@ -4,9 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +44,10 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
 import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
-import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
@@ -161,28 +156,20 @@ fun CollectionPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (narrow) 16.dp else 24.dp)
+                        .padding(horizontal = 24.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(colors.controlsColorSecondaryDefaultEnabled)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        YaIcon(
-                            icon = YaIconId.DownloadSmall,
-                            size = 20.dp,
-                            tint = colors.controlsColorPrimaryDefaultEnabled,
-                        )
-                    }
+                    YaIcon(
+                        icon = YaIconId.DownloadSmall,
+                        size = 20.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = strings.offlineHubTitle,
@@ -220,158 +207,28 @@ fun CollectionPage(
             return@LazyColumn
         }
 
-        // Mobile: vibrant "My Vibe by Collection" wave banner at top
-        if (narrow) {
-            item {
-                val waveBannerBrush = remember {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFD60A67),
-                            Color(0xFFFF1E7A),
-                            Color(0xFFB5005C),
-                            Color(0xFFE61982),
-                        ),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(waveBannerBrush)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable {
-                            store.playWave(
-                                seedOverride = listOf(com.yawave.app.network.model.WAVE),
-                                titleOverride = strings.navCollection,
-                                headerOverride = strings.myWaveByCollection,
-                            )
-                            store.navigate(AppRoute.Wave)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFFFF72B6).copy(alpha = 0.45f),
-                                        Color.Transparent,
-                                    ),
-                                ),
-                            ),
-                    )
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = strings.myWaveByCollection,
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = typo.fontSizeLabelXs,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            YaIcon(
-                                icon = YaIconId.PlaySmall,
-                                size = 14.dp,
-                                tint = Color.White,
-                            )
-                            Text(
-                                text = strings.navCollection,
-                                fontFamily = typo.headlineFontFamily,
-                                color = Color.White,
-                                fontSize = typo.fontSizeLabelL,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Liked tracks section
         item {
-            if (narrow) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { store.openTarget("likes", strings.likesTitle) },
-                    ) {
-                        LikesCover(
-                            url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
-                            size = 54.dp,
-                            cornerRadius = 10.dp,
-                            requestPx = 200,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        BlockHeader(
-                            title = strings.likesTitle,
-                            subtitle = Fmt.tracksWord(data.likesCount),
-                            onMoreClick = { store.openTarget("likes", strings.likesTitle) },
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    val mobilePreview = rememberSloplessFilteredTracks(data.likesPreview).take(12)
-                    MobileTrackColumnsGrid(
-                        tracks = mobilePreview,
-                        rowsPerColumn = 3,
-                        maxColumns = 4,
-                    ) { idx, track ->
-                        TrackRow(
-                            track = track,
-                            isCurrent = state.player.currentTrack?.id == track.id,
-                            isPlaying = state.player.isPlaying,
-                            isLiked = track.id in state.likedTrackIds,
-                            compact = true,
-                            onPlay = {
-                                store.playOrTogglePreviewQueueTrack(
-                                    mobilePreview,
-                                    idx,
-                                    strings.likesTitle,
-                                    strings.playlist,
-                                    "likes",
-                                )
-                            },
-                            onLike = { store.toggleLike(track) },
-                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                        )
-                    }
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { store.openTarget("likes", strings.likesTitle) },
+                ) {
+                    LikesCover(
+                        url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
+                        size = 58.dp,
+                        cornerRadius = 10.dp,
+                        requestPx = 200,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    BlockHeader(
+                        title = strings.likesTitle,
+                        subtitle = Fmt.tracksWord(data.likesCount),
+                        onMoreClick = { store.openTarget("likes", strings.likesTitle) },
+                    )
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { store.openTarget("likes", strings.likesTitle) },
-                    ) {
-                        LikesCover(
-                            url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
-                            size = 58.dp,
-                            cornerRadius = 10.dp,
-                            requestPx = 200,
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        BlockHeader(
-                            title = strings.likesTitle,
-                            subtitle = Fmt.tracksWord(data.likesCount),
-                            onMoreClick = { store.openTarget("likes", strings.likesTitle) },
-                        )
-                    }
                     Spacer(Modifier.height(12.dp))
                     val preview = rememberSloplessFilteredTracks(data.likesPreview).take(8)
                     if (preview.size <= 4) {
@@ -448,7 +305,6 @@ fun CollectionPage(
                             }
                         }
                     }
-                }
             }
         }
 
@@ -479,14 +335,14 @@ fun CollectionPage(
                             title = strings.myPlaylists,
                         )
                     },
-                    modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
+                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
                 if (data.playlistTabs.size > 1) {
                     PillTabs(
                         tabs = data.playlistTabs.map { it.first },
                         selectedIndex = selectedTab,
                         onSelect = store::selectCollectionPlaylistTab,
-                        modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp),
                     )
                 }
                 val shelfItems: List<Any> = listOf("NEW_PLAYLIST_TILE") + playlists
@@ -610,7 +466,7 @@ fun CollectionPage(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = strings.create,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -620,7 +476,7 @@ fun CollectionPage(
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(132.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 } else {
@@ -650,7 +506,7 @@ fun CollectionPage(
                                 modifier = Modifier.align(Alignment.BottomStart),
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = room.name,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -660,7 +516,7 @@ fun CollectionPage(
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(132.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -681,14 +537,14 @@ fun CollectionPage(
                                 title = strings.favoriteAlbums,
                             )
                         },
-                        modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp),
                     )
                     if (data.albumTabs.size > 1) {
                         PillTabs(
                             tabs = data.albumTabs.map { it.first },
                             selectedIndex = selectedTab,
                             onSelect = store::selectCollectionAlbumTab,
-                            modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp),
                         )
                     }
                     Shelf(
@@ -716,8 +572,8 @@ fun CollectionPage(
         // Podcasts, books, and dislikes links
         item {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -734,7 +590,7 @@ fun CollectionPage(
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.weight(1f))
                     YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
                 }
                 Row(
@@ -752,7 +608,7 @@ fun CollectionPage(
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.weight(1f))
                     YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
                 }
                 val offlineDurationMs = remember(state.downloadedTracks) {
@@ -773,16 +629,16 @@ fun CollectionPage(
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
+                    Spacer(Modifier.weight(1f))
                     if (offlineDurationMs > 0L) {
-                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = strings.offlineDurationFormatted(offlineDurationMs),
                             color = colors.controlsColorPrimaryTextEnabled,
                             fontSize = typo.fontSizeLabelM,
                         )
+                        Spacer(Modifier.width(8.dp))
                     }
+                    YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
                 }
             }
         }

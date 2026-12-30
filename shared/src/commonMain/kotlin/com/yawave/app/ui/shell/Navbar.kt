@@ -352,7 +352,7 @@ fun DesktopNavbar(
                             color = itemColor,
                             fontSize = typo.fontSizeLabelM,
                             lineHeight = typo.fontLineHeightLabelM,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -514,11 +514,6 @@ fun DesktopNavbar(
                 targetValue = if (profileHovered || accountMenuOpen) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
                 animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
             )
-
-            val avatarScale by animateFloatAsState(
-                targetValue = if (profileHovered) 1.05f else 1f,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -552,7 +547,6 @@ fun DesktopNavbar(
                         size = 34.dp,
                         round = true,
                         requestPx = 100,
-                        modifier = Modifier.scale(avatarScale),
                     )
                 }
                 if (!collapsed) {

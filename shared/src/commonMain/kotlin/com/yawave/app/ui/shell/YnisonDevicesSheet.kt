@@ -430,7 +430,7 @@ private fun YnisonDeviceRow(
                 text = title,
                 color = if (isActive) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 13.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -830,7 +830,7 @@ fun RemoteDeviceBannerStrip(
                 )
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable { onToggleSimultaneousPlayback(!simultaneousPlaybackEnabled) }
-                .padding(horizontal = 9.dp, vertical = 3.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
                 text = strings.ynisonSimultaneousBadge,
@@ -846,7 +846,7 @@ fun RemoteDeviceBannerStrip(
                 .background(accent)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(onClick = onSwitchHere)
-                .padding(horizontal = 10.dp, vertical = 3.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
                 text = strings.ynisonSwitchHere,

@@ -289,7 +289,7 @@ fun ArtistPage(
                 top = if (narrow) 0.dp else desktopHeaderHeight + 4.dp,
                 bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
+            verticalArrangement = Arrangement.spacedBy(if (narrow) 24.dp else 32.dp),
         ) {
 
         if (page.loading && artist == null) {
@@ -429,7 +429,7 @@ fun ArtistPage(
                             color = Color.White,
                             fontSize = typo.fontSizeHeadlineXl,
                             lineHeight = typo.fontLineHeightHeadlineXl,
-                            fontWeight = FontWeight.Black,
+                            fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -567,17 +567,13 @@ fun ArtistPage(
                         color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = typo.fontSizeHeadlineXxl,
                         lineHeight = typo.fontLineHeightHeadlineXxl,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (artist.listeners != null && artist.listeners > 0L) {
                         Spacer(Modifier.height(8.dp))
                         Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.controlsColorSecondaryDefaultEnabled)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -723,7 +719,7 @@ fun ArtistPage(
                             val rel = artist.release
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                 BlockHeader(title = strings.newRelease)
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(12.dp))
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -735,7 +731,7 @@ fun ArtistPage(
                                 ) {
                                     CoverImage(
                                         url = rel.covers.firstOrNull(),
-                                        size = 74.dp,
+                                        size = 72.dp,
                                         cornerRadius = 10.dp,
                                         requestPx = 200,
                                     )
@@ -788,7 +784,7 @@ fun ArtistPage(
                                 onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             MobileTrackColumnsGrid(
                                 tracks = visiblePopular,
                                 rowsPerColumn = 3,
@@ -818,10 +814,10 @@ fun ArtistPage(
                         }
                         if (artist.familiarTracks > 0L || artist.familiarAlbums > 0L) {
                             Spacer(Modifier.height(24.dp))
-                            val familiarSubtitle = buildList {
+                            val familiarParts = buildList {
                                 if (artist.familiarTracks > 0L) add(Fmt.tracksWord(artist.familiarTracks))
                                 if (artist.familiarAlbums > 0L) add(Fmt.albumsWord(artist.familiarAlbums))
-                            }.joinToString(" · ")
+                            }
                             val openFamiliar: () -> Unit = {
                                 store.navigate(AppRoute.ArtistFamiliar(artist.id, artist.name))
                             }
@@ -852,12 +848,45 @@ fun ArtistPage(
                                         tint = Color.White,
                                     )
                                 }
-                                Spacer(Modifier.width(14.dp))
-                                BlockHeader(
-                                    title = strings.familiarToYou,
-                                    subtitle = familiarSubtitle,
-                                    onMoreClick = openFamiliar,
-                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = strings.familiarToYou,
+                                            fontFamily = typo.headlineFontFamily,
+                                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                                            fontSize = typo.fontSizeHeadlineM,
+                                            lineHeight = typo.fontLineHeightHeadlineM,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        YaIcon(
+                                            icon = YaIconId.ArrowRightSmall,
+                                            size = 18.dp,
+                                            tint = colors.controlsColorPrimaryTextEnabled,
+                                        )
+                                    }
+                                    if (familiarParts.isNotEmpty()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            familiarParts.forEach { part ->
+                                                Text(
+                                                    text = part,
+                                                    color = colors.controlsColorPrimaryTextEnabled,
+                                                    fontSize = typo.fontSizeLabelM,
+                                                    lineHeight = typo.fontLineHeightLabelM,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -867,7 +896,7 @@ fun ArtistPage(
                             title = strings.popularTracks,
                             onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         visiblePopular.take(5).forEachIndexed { idx, track ->
                             TrackRow(
                                 track = track,
@@ -903,7 +932,7 @@ fun ArtistPage(
                                     title = strings.popularTracks,
                                     onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(12.dp))
                                 visiblePopular.take(5).forEachIndexed { idx, track ->
                                     TrackRow(
                                         track = track,
@@ -929,7 +958,7 @@ fun ArtistPage(
                         }
                         Column(modifier = Modifier.weight(0.4f)) {
                             BlockHeader(title = strings.newRelease)
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             val rel = artist.release
                             val relAlbum = albumFromTargetOrNull(
                                 target = rel.target,

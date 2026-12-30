@@ -331,7 +331,7 @@ internal fun EqualizerControls(
                                 text = label,
                                 color = if (isChanged) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
                                 fontSize = typo.fontSizeLabelXs,
-                                fontWeight = if (isChanged) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = FontWeight.Normal,
                             )
                         }
                     }
@@ -341,7 +341,7 @@ internal fun EqualizerControls(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val presetInteraction = remember { MutableInteractionSource() }
                     val presetHovered by presetInteraction.collectIsHoveredAsState()
-                    val currentPresetName = AudioEq.PRESETS.getOrNull(eq.presetIndex)?.name ?: AudioEq.PRESETS[0].name
+                    val currentPresetName = strings.eqPresetName(eq.presetIndex.coerceIn(0, AudioEq.PRESETS.lastIndex))
 
                     Row(
                         modifier = Modifier
@@ -422,7 +422,7 @@ internal fun EqualizerControls(
                                         text = strings.eqPresetName(idx),
                                         color = if (active) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                                         fontSize = typo.fontSizeLabelS,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                     if (active) {
                                         YaIcon(

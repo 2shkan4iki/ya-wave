@@ -256,7 +256,7 @@ fun CollectionSectionPage(
                     }
                 }
                 if (section.tabs.size > 1) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     PillTabs(
                         tabs = section.tabs.map { it.first },
                         selectedIndex = selectedTab,

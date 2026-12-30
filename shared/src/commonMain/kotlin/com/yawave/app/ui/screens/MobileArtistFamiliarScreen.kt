@@ -40,12 +40,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Album
+import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.rememberSloplessFilteredTracks
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
@@ -118,7 +119,7 @@ fun MobileArtistFamiliarScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 2.dp),
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 } else {
                     Spacer(Modifier.height(8.dp))
                 }
@@ -132,7 +133,7 @@ fun MobileArtistFamiliarScreen(
                         .padding(horizontal = 16.dp),
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
 
@@ -194,7 +195,7 @@ fun MobileArtistFamiliarScreen(
                                 text = strings.tracksTitle,
                                 fontFamily = typo.headlineFontFamily,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = 22.sp,
+                                fontSize = typo.fontSizeHeadlineS,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -242,7 +243,7 @@ fun MobileArtistFamiliarScreen(
                                 text = strings.albumsTitle,
                                 fontFamily = typo.headlineFontFamily,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = 22.sp,
+                                fontSize = typo.fontSizeHeadlineS,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -353,14 +354,14 @@ private fun FamiliarPillTabs(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onSelect(idx) }
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     color = tabFg,
                     fontSize = typo.fontSizeLabelM,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -432,5 +433,11 @@ private fun FamiliarAlbumRow(
                 )
             }
         }
+        Spacer(Modifier.width(8.dp))
+        YaIcon(
+            icon = YaIconId.ArrowRight,
+            size = 16.dp,
+            tint = colors.controlsColorPrimaryTextEnabled,
+        )
     }
 }

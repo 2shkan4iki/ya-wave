@@ -1961,13 +1961,6 @@ fun WavePage(
                 if (currentTrack != null) {
                     if (!showCoverBackdrop && desktopSquareCoverAlpha > 0.01f) {
                         val coverInteraction = remember { MutableInteractionSource() }
-                        val coverHovered by coverInteraction.collectIsHoveredAsState()
-
-                        val coverScale by animateFloatAsState(
-                            targetValue = if (coverHovered) 1.02f else 1f,
-                            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                            label = "waveCoverHoverScale",
-                        )
                         val showDesktopOutgoing by remember { derivedStateOf { desktopCoverSpinAnim.value < 0.5f } }
                         Box(
                             modifier = Modifier
@@ -1977,8 +1970,8 @@ fun WavePage(
                                 .graphicsLayer {
                                     val spinFrame = evaluateMiniPlayerCoverSpin(desktopCoverSpinAnim.value, desktopSpinDir)
                                     rotationY = spinFrame.rotationYDeg
-                                    scaleX = coverScale * spinFrame.scale
-                                    scaleY = coverScale * spinFrame.scale
+                                    scaleX = spinFrame.scale
+                                    scaleY = spinFrame.scale
                                     alpha = desktopSquareCoverAlpha
                                     cameraDistance = 8.5f * this.density
                                 }
@@ -1994,7 +1987,6 @@ fun WavePage(
                                         Modifier
                                     },
                                 )
-                                .hoverable(coverInteraction)
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable(interactionSource = coverInteraction, indication = null) {
                                     if (!currentTrack.albumId.isNullOrBlank()) {

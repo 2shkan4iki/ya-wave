@@ -1803,7 +1803,7 @@ fun MiniPlayer(
                             )
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onToggleSimultaneousPlayback(!cloudSync.simultaneousPlaybackEnabled) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
                             text = strings.ynisonSimultaneousBadge,
@@ -1819,7 +1819,7 @@ fun MiniPlayer(
                             .background(remoteAccent)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(onClick = onTakeOverHere)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
                             text = strings.ynisonSwitchHere,
@@ -2017,7 +2017,7 @@ fun MiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 9.dp),
+                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val coverShape = RoundedCornerShape(10.dp)
@@ -2128,7 +2128,7 @@ fun MiniPlayer(
                             } else {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         text = track?.title ?: strings.myWave,
@@ -2262,7 +2262,7 @@ fun MiniPlayer(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 3.dp)
+                    .padding(bottom = 2.dp)
                     .height(progressBarHeight)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)),

@@ -51,7 +51,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -381,7 +380,7 @@ fun TrackDropdownMenu(
                                 callbacks.onOpenArtist(artist.id)
                                 onDismiss()
                             }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CoverImage(url = artist.cover, size = 24.dp, round = true, requestPx = 100)
@@ -1930,7 +1929,7 @@ fun WaveTuneDropdown(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 82.dp, bottom = navBottom + 28.dp, start = 20.dp, end = 20.dp)
+                            .padding(top = 82.dp, bottom = navBottom + 24.dp, start = 20.dp, end = 20.dp)
                             .height(120.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1974,7 +1973,7 @@ fun WaveTuneDropdown(
                             .verticalScroll(scrollState)
                             .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
                     ) {
                         Spacer(Modifier.height(60.dp))
 
@@ -2095,7 +2094,7 @@ fun WaveTuneDropdown(
                                 1.00f to Color.Transparent,
                             ),
                         )
-                        .padding(top = 34.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                        .padding(top = 32.dp, bottom = 16.dp, start = 20.dp, end = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -2498,33 +2497,13 @@ fun MobileTrackMenuSheetContent(
         if (onStartWave != null) {
             Spacer(Modifier.height(14.dp))
             val bannerShape = RoundedCornerShape(14.dp)
-            val isWinter = YaWaveTheme.isNewYearTheme
-            val bannerBgStops = if (isWinter && isDark) {
-                listOf(
-                    Color(0xFF122D48),
-                    lerp(Color(0xFF1E4F7A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
-                    Color(0xFF122D48),
-                )
-            } else if (isDark) {
-                listOf(
-                    Color(0xFF2B223C),
-                    lerp(Color(0xFF42305A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
-                    Color(0xFF282036),
-                )
-            } else {
-                listOf(
-                    colors.controlsColorSecondaryDefaultEnabled,
-                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f),
-                    colors.controlsColorSecondaryDefaultEnabled,
-                )
-            }
             val bannerBorder = if (isDark) Color.White.copy(alpha = 0.12f) else colors.outlineColorPrimaryDisabled
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(68.dp)
                     .clip(bannerShape)
-                    .background(Brush.horizontalGradient(bannerBgStops))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
                     .border(1.dp, bannerBorder, bannerShape)
                     .clickable {
                         onDismiss()

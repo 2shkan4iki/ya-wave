@@ -151,7 +151,7 @@ private fun MobileOfflineHubScreen(
     val typo = YaWaveTheme.typography
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
@@ -414,14 +414,26 @@ private fun MobileOfflineHubScreen(
                         onClick = { store.navigate(AppRoute.Offline(OfflineSection.Tracks)) },
                         horizontalPadding = hPad,
                     )
-                    Text(
-                        text = "${strings.tracksCountFormatted(visibleFilteredTracks.size)} · ${strings.offlineDurationFormatted(totalFilteredDurationMs)}",
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
                         modifier = Modifier.padding(horizontal = hPad),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.tracksCountFormatted(visibleFilteredTracks.size),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = strings.offlineDurationFormatted(totalFilteredDurationMs),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     OfflineFilterChipsRow(
                         selected = selectedFilter,
@@ -459,7 +471,7 @@ private fun MobileOfflineHubScreen(
             // Section 2: "Ещё в скачанном"
             if (state.downloadedPlaylists.isNotEmpty() || state.downloadedAlbums.isNotEmpty()) {
                 item(key = "more_section", contentType = "shelf") {
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(24.dp))
                     OfflineSectionTitle(title = strings.offlineMoreTitle, horizontalPadding = hPad)
                     Spacer(Modifier.height(12.dp))
                     LazyRow(
@@ -539,7 +551,7 @@ private fun MobileOfflineHubScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
-                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                    .padding(start = hPad, end = hPad, top = 20.dp, bottom = 12.dp),
                 trailingAction = if (state.downloadedTracks.isNotEmpty()) {
                     {
                         YaPillButton(
@@ -575,7 +587,7 @@ private fun OfflineHubTracksColumns(
     val columns = remember(tracks) { tracks.chunked(3) }
     val rowListState = rememberLazyListState()
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = rowListState)
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnWidth = if (narrow) {
@@ -722,7 +734,7 @@ private fun MobileOfflineTracksScreen(
     val colors = YaWaveTheme.colors
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
@@ -885,7 +897,7 @@ private fun MobileOfflineTracksScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
-                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                    .padding(start = hPad, end = hPad, top = 20.dp, bottom = 12.dp),
             ) {
                 DesktopOfflineHeader(
                     title = strings.offlineTracksTitle,
@@ -935,7 +947,7 @@ private fun MobileOfflinePlaylistsScreen(
     val colors = YaWaveTheme.colors
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
@@ -1060,7 +1072,7 @@ private fun MobileOfflinePlaylistsScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
-                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                    .padding(start = hPad, end = hPad, top = 20.dp, bottom = 12.dp),
             ) {
                 DesktopOfflineHeader(
                     title = strings.offlinePlaylistsTitle,
@@ -1109,7 +1121,7 @@ private fun MobileOfflineAlbumsScreen(
     val typo = YaWaveTheme.typography
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
@@ -1255,7 +1267,7 @@ private fun MobileOfflineAlbumsScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
-                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                    .padding(start = hPad, end = hPad, top = 20.dp, bottom = 12.dp),
                 trailingAction = {
                     OfflineSortButton(
                         selectedSort = selectedSort,
@@ -1291,7 +1303,7 @@ private fun MobileOfflineArtistsScreen(
     val colors = YaWaveTheme.colors
     val topOverlay = LocalMobileTopOverlayPadding.current
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
-    val hPad = if (narrow) 16.dp else 28.dp
+    val hPad = if (narrow) 16.dp else 24.dp
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
@@ -1411,7 +1423,7 @@ private fun MobileOfflineArtistsScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offlineDesktopHeaderVeil({ topBlurFactorState.value }, lightMode, baseBg)
-                    .padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                    .padding(start = hPad, end = hPad, top = 20.dp, bottom = 12.dp),
                 trailingAction = {
                     OfflineSortButton(
                         selectedSort = selectedSort,
@@ -1643,7 +1655,7 @@ private fun OfflineFilterChipsRow(
                     text = label,
                     color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
@@ -1684,7 +1696,7 @@ private fun OfflineTwoPillTabs(
                         colors.controlsColorPrimaryTextEnabled
                     },
                     fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1707,7 +1719,7 @@ private fun OfflinePlaylistRow(
             .fillMaxWidth()
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = 7.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (playlist.isLikes) {
@@ -1737,17 +1749,23 @@ private fun OfflinePlaylistRow(
             )
             val tracksLabel = strings.tracksCountFormatted(playlist.trackIds.size)
             val resolvedOwner = playlist.owner.trim().ifEmpty { fallbackOwner.trim() }
-            val subtitleText = listOf(resolvedOwner, tracksLabel)
-                .filter { it.isNotEmpty() }
-                .joinToString(" · ")
+            val subtitleParts = listOf(resolvedOwner, tracksLabel).filter { it.isNotEmpty() }
             Spacer(Modifier.height(3.dp))
-            Text(
-                text = subtitleText,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                subtitleParts.forEachIndexed { idx, part ->
+                    Text(
+                        text = part,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (idx == 0) Modifier.weight(1f, fill = false) else Modifier,
+                    )
+                }
+            }
         }
         Spacer(Modifier.width(8.dp))
         YaIcon(
@@ -1765,18 +1783,18 @@ private fun OfflineAlbumRow(
     horizontalPadding: Dp = 16.dp,
 ) {
     val colors = YaWaveTheme.colors
-    val subtitle = remember(album.artists, album.year) {
+    val subtitleParts = remember(album.artists, album.year) {
         listOfNotNull(
             album.artists.takeIf { it.isNotBlank() },
             album.year?.toString(),
-        ).joinToString(" · ")
+        )
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = 7.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverImage(
@@ -1795,15 +1813,23 @@ private fun OfflineAlbumRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) {
+            if (subtitleParts.isNotEmpty()) {
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    text = subtitle,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    subtitleParts.forEachIndexed { idx, part ->
+                        Text(
+                            text = part,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (idx == 0) Modifier.weight(1f, fill = false) else Modifier,
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -1825,11 +1851,12 @@ private fun OfflineArtistRow(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val resolvedCover = rememberResolvedArtistCover(artist)
-    val subtitleText = remember(artist.trackIds.size, artist.albumCount, strings) {
-        if (artist.albumCount > 0) {
-            "${strings.tracksCountFormatted(artist.trackIds.size)} · ${strings.albumsCountFormatted(artist.albumCount)}"
-        } else {
-            strings.tracksCountFormatted(artist.trackIds.size)
+    val subtitleParts = remember(artist.trackIds.size, artist.albumCount, strings) {
+        buildList {
+            add(strings.tracksCountFormatted(artist.trackIds.size))
+            if (artist.albumCount > 0) {
+                add(strings.albumsCountFormatted(artist.albumCount))
+            }
         }
     }
     Row(
@@ -1837,7 +1864,7 @@ private fun OfflineArtistRow(
             .fillMaxWidth()
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(enabled = artist.id.isNotBlank(), onClick = onClick)
-            .padding(horizontal = horizontalPadding, vertical = 7.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverImage(
@@ -1857,13 +1884,20 @@ private fun OfflineArtistRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitleText,
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                subtitleParts.forEach { part ->
+                    Text(
+                        text = part,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         if (artist.id.isNotBlank()) {
             Spacer(Modifier.width(8.dp))
@@ -2086,7 +2120,7 @@ private fun OfflineSortDropdown(
                         text = label,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 16.sp,
-                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                        fontWeight = FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

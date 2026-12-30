@@ -207,7 +207,6 @@ interface AppStrings {
     val listeningHistory: String
     val aboutApp: String
     val unofficialClient: String
-    val aboutClientBanner: String
     val aboutDisclaimer: String
     val aboutUserAgreement: String
     val aboutRecommendationRules: String
@@ -273,8 +272,6 @@ interface AppStrings {
     val settingsDjTelemetryMixing: String
     val settingsDjBpmUnknown: String
     fun settingsDjBpmValue(bpm: Int): String
-    val settingsDjEngineBadgeV1: String
-    val settingsDjEngineBadgeV2: String
     val settingsDjEngineTitle: String
     val settingsDjEngineV1Title: String
     val settingsDjEngineV1Subtitle: String
@@ -309,9 +306,7 @@ interface AppStrings {
     val settingsDjAutoAllowMidIn: String
     val settingsDjAutoAllowMidInDesc: String
     val settingsDjAutoOutWindow: String
-    val settingsDjAutoOutWindowDesc: String
     val settingsDjAutoInWindow: String
-    val settingsDjAutoInWindowDesc: String
     val settingsDjAutoFxTitle: String
     val settingsDjAutoAllowTempoSync: String
     val settingsDjAutoAllowTempoSyncDesc: String
@@ -320,27 +315,20 @@ interface AppStrings {
     val settingsDjAutoAllowVinylBrake: String
     val settingsDjAutoAllowVinylBrakeDesc: String
     val settingsDjMixOutMode: String
-    val settingsDjMixOutModeDesc: String
     fun djMixOutModeLabel(mode: DjMixOutMode): String
     val settingsDjMixOutPercent: String
-    val settingsDjMixOutPercentDesc: String
     val settingsDjMixOutTimestamp: String
-    val settingsDjMixOutTimestampDesc: String
     val settingsDjMixOutPhraseZone: String
     val settingsDjMixOutPhraseZoneDesc: String
     fun djPhraseZoneLabel(zone: DjPhraseZone): String
     val settingsDjMixInMode: String
-    val settingsDjMixInModeDesc: String
     fun djMixInModeLabel(mode: DjMixInMode): String
     val settingsDjMixInPercent: String
-    val settingsDjMixInPercentDesc: String
     val settingsDjMixInTimestamp: String
-    val settingsDjMixInTimestampDesc: String
     val settingsDjMixInPhraseTarget: String
     val settingsDjMixInPhraseTargetDesc: String
     fun djInPhraseTargetLabel(target: DjInPhraseTarget): String
     val settingsDjV1CardTitle: String
-    val settingsDjV1CardDesc: String
     val settingsDjV1SpecDurationLabel: String
     val settingsDjV1SpecDurationValue: String
     val settingsDjV1SpecCrossLabel: String
@@ -366,7 +354,6 @@ interface AppStrings {
     fun djPresetLabel(preset: DjPreset): String
     val settingsDjSectionTiming: String
     val settingsDjDuration: String
-    val settingsDjDurationDesc: String
     val settingsDjEarlyOutro: String
     val settingsDjEarlyOutroDesc: String
     val settingsDjCueInSkip: String
@@ -378,7 +365,6 @@ interface AppStrings {
     val settingsDjMixOnManualSkip: String
     val settingsDjMixOnManualSkipDesc: String
     val settingsDjManualSkipDuration: String
-    val settingsDjManualSkipDurationDesc: String
     val settingsDjSectionCurves: String
     val settingsDjTransitionStyle: String
     fun djTransitionStyleLabel(style: DjTransitionStyle): String
@@ -452,7 +438,6 @@ interface AppStrings {
     val settingsTrackColorDesc: String
     val settingsAccentColor: String
     val settingsAppIcon: String
-    val settingsAppIconDesc: String
     fun appIconName(variant: AppIconVariant): String
     val settingsApply: String
     val settingsFullscreenPlayerGroup: String
@@ -481,9 +466,7 @@ interface AppStrings {
     val settingsWaveVideoClips: String
     val settingsWaveVideoClipsDesc: String
     val settingsWaveTrackCover: String
-    val settingsWaveTrackCoverDesc: String
     val settingsWaveFps: String
-    val settingsWaveFpsDesc: String
     val settingsWaveFpsVsync: String
     val settingsSloplessDetectAi: String
     val settingsSloplessDetectAiDesc: String
@@ -521,7 +504,6 @@ interface AppStrings {
     val settingsNetworkBypass451Desc: String
     val settingsNetworkProxySource: String
     val settingsNetworkProxyBuiltIn: String
-    val settingsNetworkProxyBuiltInDesc: String
     val settingsNetworkProxyCustom: String
     val settingsNetworkProxyCustomDesc: String
     val settingsNetworkProxyPlaceholder: String
@@ -540,7 +522,6 @@ interface AppStrings {
     val settingsSidebarSections: String
     val settingsNavigationBar: String
     val settingsNormalizeVolume: String
-    val settingsNormalizeVolumeDesc: String
     val settingsCrossfade: String
     val settingsCrossfadeDesc: String
     fun secondsShort(seconds: Int): String
@@ -550,7 +531,6 @@ interface AppStrings {
     val settingsLessAi: String
     val settingsLessAiDesc: String
     val settingsAutostart: String
-    val settingsAutostartDesc: String
     val settingsRunInBackground: String
     val settingsRunInBackgroundDesc: String
     val settingsLightMode: String
@@ -585,15 +565,12 @@ interface AppStrings {
     val settingsAutoDownloadListened: String
     val settingsAutoDownloadListenedDesc: String
     val settingsDownloadSpeedLimit: String
-    val settingsDownloadSpeedLimitDesc: String
     val settingsDownloadSpeedUnlimited: String
     fun formatDownloadSpeedLimit(kbps: Int): String
     val settingsParallelDownloads: String
-    val settingsParallelDownloadsDesc: String
     fun formatParallelDownloads(limit: Int): String
     val settingsAutoWaveDownloads: String
     val settingsAutoLikedDownloads: String
-    val settingsOfflineReserveDesc: String
     val settingsOfflineReserveQuota: String
     val settingsOfflineReserveQuotaDesc: String
     fun formatOfflineReserveQuota(bytes: Long): String
@@ -747,12 +724,10 @@ interface AppStrings {
     fun tracksCountFormatted(count: Int): String
     fun albumsCountFormatted(count: Int): String
     fun offlineDurationFormatted(totalMs: Long): String
-    val wavePreviewLabel: String
 
     // First-login onboarding
     fun onboardingWelcome(name: String): String
     val onboardingWelcomeDefault: String
-    val onboardingSubtitle: String
     val onboardingSkip: String
     val onboardingFinish: String
     val onboardingLanguage: String
@@ -762,19 +737,16 @@ interface AppStrings {
 
     // Offline room settings, share sheet & guest permissions
     val settingsOfflineRoom: String
-    val settingsOfflineRoomSummaryEnabled: String
     val settingsOfflineRoomSummaryDisabled: String
     val settingsOfflineRoomDesc: String
     val offlineRoomEnableTitle: String
     val offlineRoomEnableDesc: String
     val offlineRoomTransportTitle: String
-    val offlineRoomTransportDesc: String
     val offlineRoomTransportWifi: String
     val offlineRoomTransportBle: String
     val offlineRoomTransportRemote: String
     val offlineRoomTransportDesktopNote: String
     val offlineRoomPermissionsSectionTitle: String
-    val offlineRoomPermissionsSectionDesc: String
     val offlineRoomPermPausePlay: String
     val offlineRoomPermSeek: String
     val offlineRoomPermSkip: String
@@ -785,7 +757,6 @@ interface AppStrings {
     val offlineRoomBluetoothOffsetTitle: String
     val offlineRoomBluetoothOffsetDesc: String
     val offlineRoomOpenRoomTitle: String
-    val offlineRoomOpenRoomDesc: String
     val offlineRoomCreateButton: String
     val offlineRoomJoinButton: String
     val offlineRoomJoinOverlayTitle: String
@@ -916,7 +887,6 @@ interface AppStrings {
     val settingsNotificationsPermissionDeniedTitle: String
     val settingsNotificationsPermissionDeniedDesc: String
     val settingsNotificationsGrantPermission: String
-    val settingsNotificationsGrantPermissionDesc: String
     val settingsNotificationsIosSideloadTitle: String
     val settingsNotificationsIosSideloadDesc: String
     val settingsNotificationsCategoriesGroup: String
@@ -935,7 +905,6 @@ interface AppStrings {
     val settingsNotifTrackSwitchDesc: String
     val settingsNotificationsScheduleGroup: String
     val settingsNotificationsIntervalTitle: String
-    val settingsNotificationsIntervalDesc: String
     fun settingsNotificationsIntervalOption(hours: Int): String
     val settingsNotificationsCheckNow: String
     val settingsNotificationsChecking: String
@@ -944,7 +913,6 @@ interface AppStrings {
     val settingsNotificationsCheckSeeded: String
     val settingsNotificationsCheckOffline: String
     val settingsNotificationsSendTest: String
-    val settingsNotificationsSendTestDesc: String
     val settingsNotificationsTestTitle: String
     val settingsNotificationsTestBody: String
     val settingsNotificationsTestSent: String
@@ -1007,7 +975,6 @@ interface AppStrings {
     val fsV2ArtistsSection: String
     val fsV2QuickActions: String
     val settingsDevToolsReopenOnboarding: String
-    val settingsDevToolsReopenOnboardingDesc: String
     val settingsDevToolsSyncRelayUrlTitle: String
     val settingsDevToolsSyncRelayUrlDesc: String
     val settingsDevToolsSyncRelayApiKeyTitle: String

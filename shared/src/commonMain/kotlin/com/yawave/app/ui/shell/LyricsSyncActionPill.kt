@@ -161,16 +161,18 @@ internal fun LyricsSyncActionPill(
             }
 
             else -> {
-                val label = when {
-                    actions.error != null -> "${strings.lyricsSyncFailed} · ${strings.lyricsSyncRetry}"
+                val isError = actions.error != null
+                val primaryText = when {
+                    isError -> strings.lyricsSyncFailed
                     modelState is LyricsModelState.Ready -> strings.lyricsSyncButton
                     else -> strings.lyricsSyncButtonWithSize
                 }
+                val secondaryText = if (isError) strings.lyricsSyncRetry else null
                 AnimatedContent(
-                    targetState = label,
+                    targetState = primaryText to secondaryText,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "lyricsSyncPillLabel",
-                ) { text ->
+                ) { (primary, secondary) ->
                     Row(
                         modifier = Modifier
                             .clip(pillShape)
@@ -180,16 +182,26 @@ internal fun LyricsSyncActionPill(
                             .clickable(onClick = actions.onSyncTrack)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = text,
+                            text = primary,
                             color = inkColor.copy(alpha = 0.90f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (secondary != null) {
+                            Text(
+                                text = secondary,
+                                color = inkColor.copy(alpha = 0.90f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

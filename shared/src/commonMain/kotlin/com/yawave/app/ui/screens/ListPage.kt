@@ -902,13 +902,13 @@ private fun ListPageMobileTopBarRegistration(
                     } else {
                         strings.albumWord
                     }
-                    listOfNotNull(albumKindWord, page.album?.year?.toString()).joinToString(" · ")
+                    listOfNotNull(albumKindWord, page.album?.year?.toString()).joinToString(", ")
                 }
                 ListEntityKind.Playlist -> {
                     listOfNotNull(
                         strings.playlistWord,
                         page.playlist?.owner?.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
+                    ).joinToString(", ")
                 }
                 ListEntityKind.Likes -> ""
             }
@@ -1188,14 +1188,14 @@ private fun ListPageMobileLikesHero(
                 Modifier
             },
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
             text = page.title.ifEmpty { strings.likesTitle },
             fontFamily = typo.headlineFontFamily,
             color = Color.White,
             fontSize = typo.fontSizeHeadlineL,
             lineHeight = typo.fontLineHeightHeadlineL,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -1254,11 +1254,7 @@ private fun ListPageMobileEntityHero(
     val heroSubColor = if (heroTheme.hasDarkHero) Color.White.copy(alpha = 0.78f) else colors.controlsColorPrimaryTextEnabled
     val album = page.album
     val mobileSubtitle = when {
-        album != null -> buildList {
-            val artists = album.artists.ifBlank { album.artistList.joinToString(", ") { it.name } }
-            if (artists.isNotBlank()) add(artists)
-            if (album.year != null) add(album.year.toString())
-        }.joinToString(" · ").ifBlank { page.subtitle }
+        album != null -> album.year?.toString().orEmpty().ifBlank { page.subtitle }
         else -> page.subtitle
     }
     val mobileActions = when (entityMeta.entityKind) {
@@ -1391,19 +1387,20 @@ private fun ListPageMobileEntityHero(
                 },
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
             text = page.title.ifEmpty { strings.trackListFallback },
             fontFamily = typo.headlineFontFamily,
             color = heroTitleColor,
             fontSize = typo.fontSizeHeadlineM,
             lineHeight = typo.fontLineHeightHeadlineM,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (mobileSubtitle.isNotBlank()) {
+        val hasAlbumArtists = album != null && (album.artists.isNotBlank() || album.artistList.isNotEmpty())
+        if (mobileSubtitle.isNotBlank() || hasAlbumArtists) {
             Spacer(Modifier.height(6.dp))
             if (album != null) {
                 AlbumArtistSubtitle(
@@ -1594,7 +1591,7 @@ private fun ListPageDesktopHeader(
             }
         }
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
 }
 
 @Composable

@@ -172,7 +172,7 @@ fun ModalOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = 16.dp),
             ) {
                 SoundSettingsModalContent(
                     state = state,
@@ -511,7 +511,7 @@ fun ModalOverlay(
                                                     text = localizeWaveText(opt.name, strings.langCode),
                                                     color = if (active) colors.controlsColorPrimaryOnDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                                                     fontSize = typo.fontSizeLabelS,
-                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                    fontWeight = FontWeight.Medium,
                                                 )
                                             }
                                         }
@@ -701,12 +701,22 @@ fun ModalOverlay(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = "Ya Wave · v${AppBuildInfo.VERSION_NAME}",
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeLabelM,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "YaWave",
+                                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                                    fontSize = typo.fontSizeLabelM,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "v${AppBuildInfo.VERSION_NAME}",
+                                    color = colors.controlsColorPrimaryTextEnabled,
+                                    fontSize = typo.fontSizeLabelS,
+                                )
+                            }
                             Text(
                                 text = strings.unofficialClient,
                                 color = colors.controlsColorPrimaryTextEnabled,
@@ -1092,8 +1102,8 @@ internal fun MobileOfflineRoomJoinModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
-                .padding(bottom = 18.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -1172,8 +1182,8 @@ internal fun MobileTrackShareModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
-                .padding(bottom = 18.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1559,7 +1569,7 @@ private fun ImageViewerLightbox(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(vertical = 56.dp),
+                .padding(vertical = 48.dp),
             contentAlignment = Alignment.Center,
         ) {
             val hasTitle = !modal.title.isNullOrBlank()

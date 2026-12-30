@@ -178,7 +178,7 @@ fun LandingPage(
                 top = if (narrow) topOverlay + 12.dp else desktopHeaderBaseHeight + 8.dp,
                 bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
 
             if (page == null || (page.loading && skeleton == null)) {
@@ -661,7 +661,7 @@ private fun StickyCompactTabs(
                     text = label,
                     color = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
                     fontSize = typo.fontSizeLabelS,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
@@ -772,7 +772,7 @@ private fun InStyleArtistTabs(
                     text = label,
                     color = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
                     fontSize = typo.fontSizeLabelS,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }

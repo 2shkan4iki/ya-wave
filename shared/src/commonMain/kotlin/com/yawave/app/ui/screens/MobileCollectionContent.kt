@@ -105,23 +105,15 @@ fun MobileCollectionContent(
                     .background(colors.controlsColorSecondaryDefaultEnabled)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.DownloadSmall,
-                        size = 20.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                    )
-                }
+                YaIcon(
+                    icon = YaIconId.DownloadSmall,
+                    size = 20.dp,
+                    tint = colors.controlsColorPrimaryDefaultEnabled,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.offlineHubTitle,
@@ -183,7 +175,7 @@ fun MobileCollectionContent(
                     cornerRadius = 12.dp,
                     requestPx = 240,
                 )
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +185,7 @@ fun MobileCollectionContent(
                             text = strings.likesTitle,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
                             fontFamily = typo.headlineFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 26.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -253,12 +245,12 @@ fun MobileCollectionContent(
         val topArtists = data?.topArtists.orEmpty()
         if (topArtists.isNotEmpty()) {
             item(key = "artists_row") {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 FavoriteArtistsShelf(
                     topArtists = topArtists,
                     store = store,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
 
@@ -281,7 +273,7 @@ fun MobileCollectionContent(
                 ) {
                     CollectionTileItem(
                         title = strings.playlists,
-                        subtitle = strings.likesTitle,
+                        subtitle = "",
                         icon = YaIconId.NavCollection,
                         coverUrl = likesCoverUrl ?: playlists.firstOrNull()?.covers?.firstOrNull(),
                         isLikesCover = true,
@@ -392,7 +384,7 @@ private fun MobileCollectionSectionHeading(
                     Modifier
                 },
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -400,7 +392,7 @@ private fun MobileCollectionSectionHeading(
             text = title,
             color = colors.controlsColorPrimaryTextEnabledVariant,
             fontFamily = typo.headlineFontFamily,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 24.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -428,9 +420,10 @@ private fun CollectionTileItem(
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
     Row(
         modifier = modifier
-            .height(78.dp)
+            .height(80.dp)
             .clip(RoundedCornerShape(12.dp))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),
@@ -468,7 +461,7 @@ private fun CollectionTileItem(
             Text(
                 text = title,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 17.sp,
+                fontSize = typo.fontSizeLabelL,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
@@ -479,7 +472,7 @@ private fun CollectionTileItem(
                 Text(
                     text = subtitle,
                     color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 14.sp,
+                    fontSize = typo.fontSizeLabelM,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

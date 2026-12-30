@@ -144,7 +144,7 @@ fun MobileArtistTracksContent(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val playBg by animateColorAsState(
                     targetValue = if (canPlay) {

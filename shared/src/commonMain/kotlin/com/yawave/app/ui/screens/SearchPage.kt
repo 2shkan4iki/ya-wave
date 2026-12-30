@@ -1008,7 +1008,7 @@ private fun SearchSuggestionsBar(
                             .background(colors.controlsColorSecondaryDefaultEnabled)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onSelect(suggestion) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(
                             text = suggestion,
