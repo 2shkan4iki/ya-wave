@@ -77,6 +77,7 @@ import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.hasMeaningfulSyncedLyrics
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.RgbColor
@@ -346,6 +347,7 @@ class AppStore(
             downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
             maxParallelDownloads = initialSettings.maxParallelDownloads,
             autoDownloadListened = initialSettings.autoDownloadListened,
+            autoSyncLyrics = initialSettings.autoSyncLyrics,
             offlineMode = initialSettings.offlineMode,
             manualOfflineMode = initialSettings.offlineMode,
             autoOfflineMode = false,
@@ -569,6 +571,10 @@ class AppStore(
     private var currentTrackResolvedUrl: Pair<String, String>? = null
     private var currentTrackAnalysisJob: Job? = null
     private var currentAnalysisTrackId: String? = null
+    private var lyricsAlignJob: Job? = null
+    private var lyricsAlignTrackId: String? = null
+    val lyricsModelState: StateFlow<com.yawave.app.lyrics.LyricsModelState>
+        get() = com.yawave.app.lyrics.LyricsModelManager.state
     private var nextTrackAnalysisJob: Job? = null
     private var nextAnalysisTrackId: String? = null
     private var djMixOutBypassedForGen: Long = -1L
@@ -601,6 +607,7 @@ class AppStore(
     internal var shuffleOrder: List<Int> = emptyList()
 
     init {
+        com.yawave.app.lyrics.LyricsModelManager.refreshState()
         api.offlineMode = _state.value.offlineMode
         api.setSubscriptionTier(effectiveInitialTier)
         api.quality = if (!effectiveInitialTier.isConfirmedPlus && initialUiAudioQuality == 0) 1 else initialUiAudioQuality
@@ -1073,6 +1080,7 @@ class AppStore(
             downloadSpeedLimitKbps = st.downloadSpeedLimitKbps,
             maxParallelDownloads = st.maxParallelDownloads,
             autoDownloadListened = st.autoDownloadListened,
+            autoSyncLyrics = st.autoSyncLyrics,
             offlineMode = st.manualOfflineMode,
             sidebarCollapsed = st.sidebarCollapsed,
             onboardingCompleted = !st.showOnboarding,
@@ -2143,6 +2151,166 @@ class AppStore(
     fun setFullscreenV2StageStyle(style: FullscreenV2StageStyle) = settingsController.setFullscreenV2StageStyle(style)
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
+    fun setAutoSyncLyrics(enabled: Boolean) = settingsController.setAutoSyncLyrics(enabled)
+
+    fun downloadLyricsSyncModel(syncCurrentAfter: Boolean = false) {
+        com.yawave.app.lyrics.LyricsModelManager.startDownload { ok ->
+            if (ok && syncCurrentAfter) {
+                scope.launch {
+                    syncCurrentTrackLyrics(autoDownloadIfMissing = false)
+                }
+            }
+        }
+    }
+
+    fun cancelLyricsSyncModelDownload() {
+        com.yawave.app.lyrics.LyricsModelManager.cancelDownload()
+    }
+
+    fun deleteLyricsSyncModel() {
+        lyricsAlignJob?.cancel()
+        lyricsAlignJob = null
+        lyricsAlignTrackId = null
+        scope.launch {
+            com.yawave.app.lyrics.LyricsModelManager.deleteModel()
+            _state.update { st ->
+                st.copy(
+                    autoSyncLyrics = false,
+                    player = st.player.copy(
+                        lyricsAligning = false,
+                        lyricsAlignProgress = 0f,
+                        lyricsAlignError = null,
+                    ),
+                )
+            }
+            persistSettingsNow()
+        }
+    }
+
+    fun syncCurrentTrackLyrics(autoDownloadIfMissing: Boolean = true) {
+        val st = _state.value
+        val track = st.player.currentTrack ?: return
+        val lyrics = st.player.lyrics ?: return
+        if (lyrics.hasMeaningfulSyncedLyrics()) return
+        if (lyrics.text.none { com.yawave.app.network.model.isMeaningfulLyricLine(it) }) return
+        if (!com.yawave.app.lyrics.PlatformTinyAsrEngine.isRuntimeSupported) return
+
+        if (!com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
+            if (autoDownloadIfMissing) {
+                downloadLyricsSyncModel(syncCurrentAfter = true)
+            }
+            return
+        }
+
+        if (lyricsAlignJob?.isActive == true && lyricsAlignTrackId == track.id) return
+        val initialAudioSource = currentTrackResolvedUrl?.takeIf { it.first == track.id }?.second
+            ?: OfflineMusicStore.localFilePath(track.id, st.uid)
+
+        lyricsAlignJob?.cancel()
+        lyricsAlignTrackId = track.id
+        val durSec = (track.durationMs / 1000f).coerceAtLeast(0f)
+        _state.update { cur ->
+            if (cur.player.currentTrack?.id != track.id) cur
+            else cur.copy(
+                player = cur.player.copy(
+                    lyricsAligning = true,
+                    lyricsAlignProgress = 0.02f,
+                    lyricsAlignError = null,
+                ),
+            )
+        }
+
+        lyricsAlignJob = scope.launch {
+            try {
+                val audioSource = initialAudioSource ?: resolveSyncOnlineStream(track.id)?.localUrlOrPath
+                if (audioSource.isNullOrBlank()) {
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { cur ->
+                            cur.copy(
+                                player = cur.player.copy(
+                                    lyricsAligning = false,
+                                    lyricsAlignProgress = 0f,
+                                    lyricsAlignError = "no_audio_source",
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val aligned = com.yawave.app.lyrics.LyricsAutoAligner.alignTrackLyrics(
+                    trackId = track.id,
+                    audioUrlOrPath = audioSource,
+                    userAgent = api.userAgent(),
+                    plainLyrics = lyrics,
+                    durationHintSec = durSec,
+                    onProgress = { pct ->
+                        _state.update { cur ->
+                            if (cur.player.currentTrack?.id != track.id) cur
+                            else cur.copy(player = cur.player.copy(lyricsAlignProgress = pct))
+                        }
+                    },
+                )
+                if (_state.value.player.currentTrack?.id != track.id) return@launch
+                if (aligned != null && aligned.hasMeaningfulSyncedLyrics()) {
+                    _state.update { cur ->
+                        cur.copy(
+                            player = cur.player.copy(
+                                lyrics = aligned,
+                                lyricsAligning = false,
+                                lyricsAlignProgress = 1f,
+                                lyricsAlignError = null,
+                            ),
+                        )
+                    }
+                    val uid = _state.value.uid
+                    withContext(ioDispatcher) {
+                        if (OfflineMusicStore.isDownloaded(track.id, uid)) {
+                            OfflineMusicStore.updateTrackLyrics(
+                                trackId = track.id,
+                                lyrics = OfflineLyricsData.fromLyrics(aligned),
+                                accountUid = uid,
+                            )
+                        }
+                    }
+                } else {
+                    _state.update { cur ->
+                        if (cur.player.currentTrack?.id != track.id) cur
+                        else cur.copy(
+                            player = cur.player.copy(
+                                lyricsAligning = false,
+                                lyricsAlignProgress = 0f,
+                                lyricsAlignError = "failed",
+                            ),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { cur ->
+                        cur.copy(
+                            player = cur.player.copy(
+                                lyricsAligning = false,
+                                lyricsAlignProgress = 0f,
+                                lyricsAlignError = "failed",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun maybeAutoSyncCurrentTrackLyrics() {
+        val st = _state.value
+        if (!st.autoSyncLyrics) return
+        if (!com.yawave.app.lyrics.LyricsModelManager.isModelReady()) return
+        val lyrics = st.player.lyrics ?: return
+        if (lyrics.hasMeaningfulSyncedLyrics()) return
+        if (lyrics.text.none { com.yawave.app.network.model.isMeaningfulLyricLine(it) }) return
+        syncCurrentTrackLyrics(autoDownloadIfMissing = false)
+    }
     fun resetNotificationSeenState() = settingsController.resetNotificationSeenState()
     fun reopenOnboarding() = settingsController.reopenOnboarding()
     fun devResetApiProtectionGuard() = settingsController.devResetApiProtectionGuard()
@@ -3879,6 +4047,7 @@ class AppStore(
                 val lyrics = loadLyricsForTrack(track)
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
+                    maybeAutoSyncCurrentTrackLyrics()
                 }
             }
         }
@@ -5178,6 +5347,21 @@ class AppStore(
             currentTrackAnalysisJob = null
             currentAnalysisTrackId = null
         }
+        if (lyricsAlignTrackId != track.id) {
+            lyricsAlignJob?.cancel()
+            lyricsAlignJob = null
+            lyricsAlignTrackId = null
+            _state.update { st ->
+                if (!st.player.lyricsAligning && st.player.lyricsAlignError == null) st
+                else st.copy(
+                    player = st.player.copy(
+                        lyricsAligning = false,
+                        lyricsAlignProgress = 0f,
+                        lyricsAlignError = null,
+                    ),
+                )
+            }
+        }
         val curPlayerForPlan = _state.value.player
         val upcomingNextIdForPlan = if (!curPlayerForPlan.trailerMode && curPlayerForPlan.repeatMode != RepeatMode.One) {
             computeNextIndex(curPlayerForPlan, reshuffleOnWrap = false)?.let { curPlayerForPlan.queue.getOrNull(it)?.id }
@@ -5578,6 +5762,7 @@ class AppStore(
         if (gen == playbackGeneration) {
             currentTrackResolvedUrl = track.id to url
             scheduleCurrentTrackAnalysisIfNeeded()
+            maybeAutoSyncCurrentTrackLyrics()
         }
         if (_state.value.player.currentTrack?.id == track.id) {
             _state.update { it.copy(player = it.player.copy(formatLabel = formatLabel)) }
@@ -7091,6 +7276,7 @@ class AppStore(
                     _state.update { st ->
                         st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
                     }
+                    maybeAutoSyncCurrentTrackLyrics()
                 }
             }
             if (fetchOnlineMetadata) {
@@ -7203,21 +7389,33 @@ class AppStore(
         val cachedLyrics = withContext(ioDispatcher) {
             OfflineMusicStore.trackLyrics(track.id, uid)
         }
-        cachedLyrics?.toLyrics()?.takeIf { it.hasMeaningfulContent() }?.let { return it }
+        cachedLyrics?.toLyrics()?.takeIf { it.hasMeaningfulContent() }?.let { offline ->
+            return applyCachedAiSyncedLyricsIfAvailable(track.id, offline)
+        }
         if (_state.value.offlineMode || !_state.value.networkAvailable) return null
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
-        if (lyrics.hasMeaningfulContent()) {
+        val enriched = applyCachedAiSyncedLyricsIfAvailable(track.id, lyrics)
+        if (enriched.hasMeaningfulContent()) {
             withContext(ioDispatcher) {
                 if (OfflineMusicStore.isDownloaded(track.id, uid)) {
                     OfflineMusicStore.updateTrackLyrics(
                         trackId = track.id,
-                        lyrics = OfflineLyricsData.fromLyrics(lyrics),
+                        lyrics = OfflineLyricsData.fromLyrics(enriched),
                         accountUid = uid,
                     )
                 }
             }
         }
-        return lyrics
+        return enriched
+    }
+
+    private suspend fun applyCachedAiSyncedLyricsIfAvailable(trackId: String, lyrics: Lyrics): Lyrics {
+        if (lyrics.hasMeaningfulSyncedLyrics()) return lyrics
+        if (lyrics.text.none { com.yawave.app.network.model.isMeaningfulLyricLine(it) }) return lyrics
+        val cached = withContext(ioDispatcher) {
+            com.yawave.app.lyrics.LyricsModelManager.loadCachedSyncedLyrics(trackId, lyrics.text, lyrics.writers)
+        }
+        return cached ?: lyrics
     }
 
     internal fun loadTrackAbout(track: Track) {

@@ -192,6 +192,7 @@ data class PersistedSettings(
     val fullscreenV2PromoDismissed: Boolean = false,
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
+    val autoSyncLyrics: Boolean = false,
     val fullscreenV2AutoHideHud: Boolean = true,
     val fullscreenV2HideControlsBackdrop: Boolean = true,
     val fullscreenV2ControlsProgressiveBlur: Boolean = false,

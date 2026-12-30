@@ -982,6 +982,21 @@ interface AppStrings {
     val fsV2StageCinematic: String
     val fsV2LyricsFullscreen: String
     val fsV2LyricsFullscreenDesc: String
+    val lyricsSyncButton: String
+    val lyricsSyncButtonWithSize: String
+    fun lyricsSyncDownloading(percent: Int): String
+    fun lyricsSyncInProgress(percent: Int): String
+    val lyricsSyncFailed: String
+    val lyricsSyncRetry: String
+    val lyricsAutoSyncTitle: String
+    val lyricsAutoSyncDesc: String
+    val lyricsSyncModelTitle: String
+    fun lyricsSyncModelReady(size: String): String
+    val lyricsSyncModelMissing: String
+    val lyricsSyncModelUnsupported: String
+    val lyricsSyncModelDownload: String
+    val lyricsSyncModelCancel: String
+    val lyricsSyncModelDelete: String
     val fsV2AutoHideHud: String
     val fsV2AutoHideHudDesc: String
     val fsV2UpNext: String

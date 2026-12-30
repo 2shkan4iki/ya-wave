@@ -3700,6 +3700,12 @@ internal fun SyncedLyricsPanel(
                     }
 
                     if (!hasSynced) {
+                        item(key = "plain_sync_pill", contentType = "lyrics_sync_pill") {
+                            LyricsSyncActionPill(
+                                centered = true,
+                                inkColor = Color.White,
+                            )
+                        }
                         itemsIndexed(plain, key = { i, _ -> "plain:$i" }, contentType = { _, line -> if (line.isBlank()) "lyrics_spacer" else "lyrics_plain" }) { _, line ->
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(if (compact) 8.dp else 16.dp))

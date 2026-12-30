@@ -21,6 +21,7 @@ jave = "4.2.0"
 jmdns = "3.6.0"
 oboe = "1.11.2"
 okhttp = "4.12.0"
+onnxruntime = "1.32.0"
 
 [libraries]
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
@@ -56,6 +57,8 @@ ktor-server-partial-content = { module = "io.ktor:ktor-server-partial-content", 
 jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
 oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+onnxruntime-jvm = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
 coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }

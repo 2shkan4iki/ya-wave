@@ -1390,6 +1390,85 @@ internal fun AppearanceSettingsContent(
             onClick = { store.setPlayerBeatPulse(!state.playerBeatPulse) },
         )
 
+        if (com.yawave.app.lyrics.PlatformTinyAsrEngine.isRuntimeSupported) {
+            val colors = YaWaveTheme.colors
+            val lyricsModelState by store.lyricsModelState.collectAsState()
+            LaunchedEffect(Unit) {
+                com.yawave.app.lyrics.LyricsModelManager.refreshState()
+            }
+            SettingItemRow(
+                title = strings.lyricsAutoSyncTitle,
+                description = strings.lyricsAutoSyncDesc,
+                toggle = true,
+                checked = state.autoSyncLyrics,
+                onClick = {
+                    val next = !state.autoSyncLyrics
+                    store.setAutoSyncLyrics(next)
+                    if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
+                        store.downloadLyricsSyncModel(syncCurrentAfter = true)
+                    }
+                },
+            )
+            val modelDesc = when (val ms = lyricsModelState) {
+                is com.yawave.app.lyrics.LyricsModelState.Ready -> strings.lyricsSyncModelReady(formatStorageSizeBytes(ms.sizeBytes))
+                is com.yawave.app.lyrics.LyricsModelState.Downloading -> strings.lyricsSyncDownloading((ms.progress * 100f).toInt().coerceIn(0, 99))
+                is com.yawave.app.lyrics.LyricsModelState.Unsupported -> strings.lyricsSyncModelUnsupported
+                is com.yawave.app.lyrics.LyricsModelState.Error -> "${strings.lyricsSyncFailed} (${ms.message})"
+                com.yawave.app.lyrics.LyricsModelState.NotDownloaded -> strings.lyricsSyncModelMissing
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = strings.lyricsSyncModelTitle,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = modelDesc,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                }
+                when (lyricsModelState) {
+                    is com.yawave.app.lyrics.LyricsModelState.Downloading -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelCancel,
+                            enabled = true,
+                            destructive = false,
+                            onClick = store::cancelLyricsSyncModelDownload,
+                        )
+                    }
+                    is com.yawave.app.lyrics.LyricsModelState.Ready -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelDelete,
+                            enabled = true,
+                            destructive = true,
+                            onClick = store::deleteLyricsSyncModel,
+                        )
+                    }
+                    is com.yawave.app.lyrics.LyricsModelState.Unsupported -> Unit
+                    else -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelDownload,
+                            enabled = true,
+                            destructive = false,
+                            onClick = { store.downloadLyricsSyncModel(syncCurrentAfter = false) },
+                        )
+                    }
+                }
+            }
+        }
+
         if (showDesktopPlayerToggles) {
             SettingItemRow(
                 title = strings.settingsPlayerCoverShake,
