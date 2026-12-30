@@ -58,6 +58,17 @@ import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.RoomCompatibilityStatus
+import com.yawave.app.sync.relay.DEFAULT_SYNC_RELAY_URL
+import com.yawave.app.sync.relay.KtorSyncRelayClient
+import com.yawave.app.sync.relay.RelayGuestRoomTransport
+import com.yawave.app.sync.relay.RelayHostRoomTransport
+import com.yawave.app.sync.relay.SyncRelayClient
+import com.yawave.app.sync.relay.extractRelayHostLabel
+import com.yawave.app.sync.relay.formatJoinCode
+import com.yawave.app.sync.relay.normalizeJoinCode
+import com.yawave.app.sync.relay.normalizeRelayBaseUrl
+import com.yawave.app.sync.relay.resolveEffectiveRelayBaseUrl
+import com.yawave.app.sync.relay.validateRelayWsPath
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.SyncInvitePayload
@@ -157,6 +168,20 @@ class SyncRoomController(
     private val transferHttpClient: HttpClient? = null,
     private val localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
     private val blePermissionsRequester: suspend (forHost: Boolean) -> SyncPermissionStatus = ::ensureBlePermissions,
+    private val relayBaseUrlProvider: () -> String = { DEFAULT_SYNC_RELAY_URL },
+    private val relayApiKeyProvider: () -> String = { "" },
+    private val relayClient: SyncRelayClient = KtorSyncRelayClient(),
+    private val relayHostTransportFactory: ((
+        baseUrl: String,
+        wsPath: String,
+        hostToken: String,
+        onExplicitClose: suspend () -> Unit,
+    ) -> RoomTransport)? = null,
+    private val relayGuestTransportFactory: ((
+        baseUrl: String,
+        wsPath: String,
+        guestToken: String,
+    ) -> RoomTransport)? = null,
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -233,6 +258,7 @@ class SyncRoomController(
     private val guestRequestSeq = AtomicLong(0L)
     private val sessionGeneration = AtomicLong(0L)
     private val pinAuthGeneration = AtomicLong(0L)
+    private val remoteCodeGeneration = AtomicLong(0L)
 
     private data class DetachedSyncSession(
         val generation: Long,
@@ -260,6 +286,8 @@ class SyncRoomController(
     private var roomActionJob: Job? = null
     @Volatile
     private var pinAuthJob: Job? = null
+    @Volatile
+    private var remoteCodeJob: Job? = null
     private var hostPlaybackJob: Job? = null
     private var hostQueueJob: Job? = null
 
@@ -379,12 +407,23 @@ class SyncRoomController(
     fun startHostRoom(
         preferBleOnly: Boolean = false,
         preferHotspot: Boolean = false,
+        preferRemoteRelay: Boolean = false,
         hostPlatform: String = currentSyncPlatformName(),
     ) {
         if (!featureEnabled || released) return
         proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен", errorRequiresSettings = false) }
+            maybeStartProximityScanner()
+            return
+        }
+        if (preferRemoteRelay && (offlineModeProvider() || !networkAvailableProvider())) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Для удалённой комнаты нужен доступ в интернет (отключите офлайн-режим)",
+                    errorRequiresSettings = false,
+                )
+            }
             maybeStartProximityScanner()
             return
         }
@@ -405,6 +444,164 @@ class SyncRoomController(
                         }
                     }
                     if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
+
+                    if (preferRemoteRelay) {
+                        val baseUrl = resolveEffectiveRelayBaseUrl(relayBaseUrlProvider())
+                        _state.update {
+                            it.copy(
+                                isActive = true,
+                                role = SyncRole.HOST,
+                                roomId = null,
+                                phase = SyncSessionPhase.CONNECTING,
+                                errorMessage = null,
+                                errorRequiresSettings = false,
+                                statusMessage = "Создание удалённой комнаты…",
+                                pendingManualWifi = null,
+                                remoteJoinCode = null,
+                            )
+                        }
+
+                        val created = relayClient.createRoom(
+                            baseUrl = baseUrl,
+                            maxPeers = LocalSyncHostServer.MAX_PEERS,
+                            apiKey = relayApiKeyProvider().takeIf { it.isNotBlank() },
+                        ).getOrElse { err ->
+                            if (err is CancellationException) throw err
+                            handled = true
+                            if (sessionGeneration.load() == myGen && !released) {
+                                _state.update {
+                                    it.copy(
+                                        isActive = false,
+                                        role = null,
+                                        roomId = null,
+                                        phase = SyncSessionPhase.ERROR,
+                                        statusMessage = null,
+                                        errorMessage = err.message ?: "Не удалось создать удалённую комнату",
+                                        errorRequiresSettings = false,
+                                    )
+                                }
+                                maybeStartProximityScanner()
+                            }
+                            return@withLock
+                        }
+
+                        if (sessionGeneration.load() != myGen || released || !featureEnabled) {
+                            withContext(ioDispatcher + NonCancellable) {
+                                runCatching {
+                                    relayClient.closeRoom(baseUrl, created.roomId, created.hostToken)
+                                }
+                            }
+                            return@withLock
+                        }
+
+                        roomId = created.roomId
+                        val formattedCode = formatJoinCode(created.joinCode)
+                        val invite = SyncInvitePayload(
+                            protocolVersion = localCapabilities.roomVersion,
+                            roomId = created.roomId,
+                            hostPlatform = hostPlatform,
+                            transportMode = InviteTransportMode.REMOTE_RELAY,
+                            sessionToken = created.guestToken,
+                            relayUrl = baseUrl,
+                            joinCode = formattedCode,
+                            wsPath = created.wsPath,
+                            minCompatibleVersion = localCapabilities.minCompatibleVersion,
+                            compatibilityTag = localCapabilities.compatibilityTag,
+                        )
+                        val transport = createRelayHostTransport(
+                            baseUrl = baseUrl,
+                            wsPath = created.wsPath,
+                            hostToken = created.hostToken,
+                            onExplicitClose = {
+                                relayClient.closeRoom(baseUrl, created.roomId, created.hostToken)
+                            },
+                        )
+                        val createdResolver = createResolver(created.roomId)
+                        resolver = createdResolver
+                        val createdEngine = RoomSyncEngine(
+                            transport = transport,
+                            audioPlayer = player,
+                            trackResolver = createHostAwareTrackResolver(createdResolver),
+                            clock = clock,
+                            parentScope = controllerScope,
+                            offlineModeProvider = offlineModeProvider,
+                            networkAvailableProvider = networkAvailableProvider,
+                            ensureHostTrackTransferPath = { trackId -> ensureHostTrackTransferPath(trackId) },
+                            localCapabilities = localCapabilities,
+                        )
+                        engine = createdEngine
+                        createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
+
+                        activeRoomId = created.roomId
+                        activeTrackResolver = createdResolver
+                        activeEngine = createdEngine
+                        activeHostServer = null
+                        activeGuestEndpoint = null
+
+                        observeEngineState(createdEngine)
+                        PlatformSyncSessionKeeper.acquireHostSession(created.roomId)
+
+                        try {
+                            createdEngine.start(SyncRole.HOST)
+                            if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
+                            createdEngine.hostUpdateGuestPermissions(hostGuestPermissions)
+                            if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
+                            createdEngine.hostUpdateDjSettings(hostDjSettings)
+                            if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
+
+                            _state.update {
+                                it.copy(
+                                    isActive = true,
+                                    role = SyncRole.HOST,
+                                    roomId = created.roomId,
+                                    transportKind = transport.kind,
+                                    inviteUri = invite.toUri(),
+                                    wifiQrPayload = null,
+                                    roomPin = null,
+                                    isVerifyingPin = false,
+                                    remoteJoinCode = formattedCode,
+                                    isJoiningByCode = false,
+                                    hostEndpointLabel = extractRelayHostLabel(baseUrl),
+                                    statusMessage = "Удалённая комната открыта",
+                                    errorMessage = null,
+                                    errorRequiresSettings = false,
+                                )
+                            }
+                            handled = true
+                        } catch (err: Throwable) {
+                            if (err is CancellationException || sessionGeneration.load() != myGen || released || !featureEnabled) {
+                                throw err
+                            }
+                            handled = true
+                            withContext(ioDispatcher + NonCancellable) {
+                                cancelSessionJobsAndBookkeeping()
+                                clearActiveSessionRefsIfMatching(createdEngine, null, createdResolver, created.roomId)
+                                teardownDetachedResourcesLocked(
+                                    DetachedSyncSession(
+                                        generation = myGen,
+                                        engine = createdEngine,
+                                        hostServer = null,
+                                        trackResolver = createdResolver,
+                                        roomId = created.roomId,
+                                    ),
+                                    stopDiscovery = false,
+                                )
+                            }
+                            resetUiStateToIdle(clearStatus = true)
+                            _state.update {
+                                it.copy(
+                                    isActive = false,
+                                    role = null,
+                                    roomId = null,
+                                    phase = SyncSessionPhase.ERROR,
+                                    errorMessage = err.message ?: "Не удалось подключиться к серверу синхронизации",
+                                    errorRequiresSettings = false,
+                                )
+                            }
+                            maybeStartProximityScanner()
+                        }
+                        return@withLock
+                    }
 
                     val createdRoomId = generateRoomId()
                     roomId = createdRoomId
@@ -747,6 +944,78 @@ class SyncRoomController(
                 errorMessage = "Введите пин-код комнаты с экрана хоста",
                 errorRequiresSettings = false,
             )
+        }
+    }
+
+    fun joinByRemoteCode(code: String) {
+        if (!featureEnabled || released) return
+        cancelPendingPinAuth()
+        if (offlineModeProvider() || !networkAvailableProvider()) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Для подключения по коду нужен доступ в интернет (отключите офлайн-режим)",
+                    errorRequiresSettings = false,
+                )
+            }
+            return
+        }
+        val normalized = normalizeJoinCode(code)
+        if (normalized.length != 8) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Введите 8-символьный код комнаты (например, ABCD-EFGH)",
+                    errorRequiresSettings = false,
+                )
+            }
+            return
+        }
+        val myCodeGen = remoteCodeGeneration.incrementAndFetch()
+        val startSessionGen = sessionGeneration.load()
+        _state.update {
+            it.copy(
+                isJoiningByCode = true,
+                errorMessage = null,
+                errorRequiresSettings = false,
+            )
+        }
+        remoteCodeJob = controllerScope.launch {
+            try {
+                val baseUrl = resolveEffectiveRelayBaseUrl(relayBaseUrlProvider())
+                val resolved = relayClient.resolveJoinCode(baseUrl = baseUrl, code = normalized)
+                if (released || !featureEnabled || remoteCodeGeneration.load() != myCodeGen || sessionGeneration.load() != startSessionGen) {
+                    return@launch
+                }
+                resolved.fold(
+                    onSuccess = { room ->
+                        _state.update { it.copy(isJoiningByCode = false) }
+                        val invite = SyncInvitePayload(
+                            roomId = room.roomId,
+                            hostPlatform = "remote",
+                            transportMode = InviteTransportMode.REMOTE_RELAY,
+                            sessionToken = room.guestToken,
+                            relayUrl = baseUrl,
+                            joinCode = formatJoinCode(normalized),
+                            wsPath = room.wsPath,
+                        )
+                        connectWithInvite(invite, skipPreJoinCompatibilityCheck = true)
+                    },
+                    onFailure = { err ->
+                        if (err is CancellationException) throw err
+                        _state.update {
+                            it.copy(
+                                isJoiningByCode = false,
+                                errorMessage = err.message ?: "Не удалось найти комнату по коду",
+                                errorRequiresSettings = false,
+                            )
+                        }
+                    },
+                )
+            } finally {
+                if (remoteCodeGeneration.load() == myCodeGen) {
+                    remoteCodeJob = null
+                    _state.update { if (it.isJoiningByCode) it.copy(isJoiningByCode = false) else it }
+                }
+            }
         }
     }
 
@@ -1112,7 +1381,7 @@ class SyncRoomController(
                 if (localCover != null) {
                     activeHostServer?.registerCoverForTransfer(track.id, localCover)
                 }
-                val coverPath = if (localCover != null) {
+                val coverPath = if (localCover != null && activeHostServer != null) {
                     "/covers/${track.id.encodeURLPathPart()}"
                 } else {
                     track.coverUrl(200)
@@ -1285,6 +1554,7 @@ class SyncRoomController(
                         teardownDetachedResourcesLocked(detached, stopDiscovery = true)
                     }
                     clientToClose?.let { runCatching { it.close() } }
+                    runCatching { relayClient.close() }
                 }
             } finally {
                 cleanupJob.cancel()
@@ -1300,10 +1570,86 @@ class SyncRoomController(
             maybeStartProximityScanner()
             return
         }
+        if (invite.transportMode == InviteTransportMode.REMOTE_RELAY) {
+            if (offlineModeProvider() || !networkAvailableProvider()) {
+                _state.update {
+                    it.copy(
+                        errorMessage = "Для подключения к удалённой комнате нужен доступ в интернет (отключите офлайн-режим)",
+                        errorRequiresSettings = false,
+                    )
+                }
+                maybeStartProximityScanner()
+                return
+            }
+            val rawRelayUrl = invite.relayUrl?.takeIf { it.isNotBlank() } ?: relayBaseUrlProvider()
+            val normalizedRelayUrl = runCatching { normalizeRelayBaseUrl(rawRelayUrl) }.getOrElse { err ->
+                _state.update {
+                    it.copy(
+                        errorMessage = err.message ?: "Некорректный адрес сервера синхронизации",
+                        errorRequiresSettings = false,
+                    )
+                }
+                maybeStartProximityScanner()
+                return
+            }
+            val rawWsPath = invite.wsPath?.takeIf { it.isNotBlank() } ?: "/v1/rooms/${invite.roomId}/ws"
+            val wsPath = validateRelayWsPath(rawWsPath)
+            if (wsPath == null) {
+                _state.update {
+                    it.copy(
+                        errorMessage = "Некорректный путь WebSocket в приглашении",
+                        errorRequiresSettings = false,
+                    )
+                }
+                maybeStartProximityScanner()
+                return
+            }
+            val endpointLabel = extractRelayHostLabel(normalizedRelayUrl)
+            launchGuestJoin(
+                roomIdHint = invite.roomId,
+                endpointLabelOverride = endpointLabel,
+            ) {
+                val transport = createRelayGuestTransport(
+                    baseUrl = normalizedRelayUrl,
+                    wsPath = wsPath,
+                    guestToken = invite.sessionToken,
+                )
+                GuestJoinOutcome.Connected(transport = transport, endpoint = null)
+            }
+            return
+        }
         launchGuestJoin(roomIdHint = invite.roomId) {
             discoveryCoordinator.joinFromInvite(invite = invite, clock = clock)
         }
     }
+
+    private fun createRelayHostTransport(
+        baseUrl: String,
+        wsPath: String,
+        hostToken: String,
+        onExplicitClose: suspend () -> Unit,
+    ): RoomTransport = relayHostTransportFactory?.invoke(baseUrl, wsPath, hostToken, onExplicitClose)
+        ?: RelayHostRoomTransport(
+            baseUrl = baseUrl,
+            wsPath = wsPath,
+            hostToken = hostToken,
+            clock = clock,
+            onExplicitClose = onExplicitClose,
+            parentScope = controllerScope,
+        )
+
+    private fun createRelayGuestTransport(
+        baseUrl: String,
+        wsPath: String,
+        guestToken: String,
+    ): RoomTransport = relayGuestTransportFactory?.invoke(baseUrl, wsPath, guestToken)
+        ?: RelayGuestRoomTransport(
+            baseUrl = baseUrl,
+            wsPath = wsPath,
+            guestToken = guestToken,
+            clock = clock,
+            parentScope = controllerScope,
+        )
 
     private fun checkPreJoinCompatibility(remoteCaps: OfflineRoomCapabilities): Boolean {
         val preCheck = OfflineRoomNegotiator.evaluatePair(localCapabilities, remoteCaps)
@@ -1335,6 +1681,7 @@ class SyncRoomController(
 
     private fun launchGuestJoin(
         roomIdHint: String? = null,
+        endpointLabelOverride: String? = null,
         outcomeProvider: suspend () -> GuestJoinOutcome,
     ) {
         if (!featureEnabled || released) return
@@ -1437,7 +1784,7 @@ class SyncRoomController(
                                         role = SyncRole.GUEST,
                                         roomId = resolvedRoomId,
                                         transportKind = outcome.transport.kind,
-                                        hostEndpointLabel = outcome.endpoint?.let { ep -> "${ep.hostIp}:${ep.port}" },
+                                        hostEndpointLabel = endpointLabelOverride ?: outcome.endpoint?.let { ep -> "${ep.hostIp}:${ep.port}" },
                                         pendingManualWifi = null,
                                         statusMessage = "Подключено к комнате",
                                         errorMessage = null,
@@ -1884,7 +2231,7 @@ class SyncRoomController(
         if (localCover != null) {
             activeHostServer?.registerCoverForTransfer(track.id, localCover)
         }
-        val cover = if (localCover != null) {
+        val cover = if (localCover != null && activeHostServer != null) {
             "/covers/${track.id.encodeURLPathPart()}"
         } else {
             track.coverUrl(200)
@@ -1914,7 +2261,16 @@ class SyncRoomController(
         pinAuthGeneration.incrementAndFetch()
         pinAuthJob?.cancel()
         pinAuthJob = null
-        _state.update { if (it.isVerifyingPin) it.copy(isVerifyingPin = false) else it }
+        remoteCodeGeneration.incrementAndFetch()
+        remoteCodeJob?.cancel()
+        remoteCodeJob = null
+        _state.update {
+            if (it.isVerifyingPin || it.isJoiningByCode) {
+                it.copy(isVerifyingPin = false, isJoiningByCode = false)
+            } else {
+                it
+            }
+        }
     }
 
     private fun detachActiveSessionAndResetUi(clearStatus: Boolean): DetachedSyncSession {
@@ -2043,6 +2399,8 @@ class SyncRoomController(
                 wifiQrPayload = null,
                 roomPin = null,
                 isVerifyingPin = false,
+                remoteJoinCode = null,
+                isJoiningByCode = false,
                 hostEndpointLabel = null,
                 pendingManualWifi = null,
                 effectiveGuestPermissions = hostGuestPermissions,

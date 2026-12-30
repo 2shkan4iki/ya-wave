@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 enum class OfflineRoomTransportMode {
     WIFI,
     BLE,
+    REMOTE,
 }
 
 @Serializable
@@ -87,4 +88,10 @@ data class SyncRoomDjSettings(
 fun effectiveOfflineRoomTransport(
     mode: OfflineRoomTransportMode,
     isMobile: Boolean,
-): OfflineRoomTransportMode = if (isMobile) mode else OfflineRoomTransportMode.WIFI
+): OfflineRoomTransportMode = if (isMobile) {
+    mode
+} else if (mode == OfflineRoomTransportMode.BLE) {
+    OfflineRoomTransportMode.WIFI
+} else {
+    mode
+}

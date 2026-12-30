@@ -66,7 +66,7 @@ class OfflineRoomSettingsPersistenceTest {
     }
 
     @Test
-    fun effectiveTransportForcesWifiOnDesktopAndPreservesBleOnMobile() {
+    fun effectiveTransportForcesWifiOnDesktopForBleAndPreservesRemoteOnBoth() {
         assertEquals(
             OfflineRoomTransportMode.WIFI,
             effectiveOfflineRoomTransport(OfflineRoomTransportMode.WIFI, isMobile = true),
@@ -76,6 +76,10 @@ class OfflineRoomSettingsPersistenceTest {
             effectiveOfflineRoomTransport(OfflineRoomTransportMode.BLE, isMobile = true),
         )
         assertEquals(
+            OfflineRoomTransportMode.REMOTE,
+            effectiveOfflineRoomTransport(OfflineRoomTransportMode.REMOTE, isMobile = true),
+        )
+        assertEquals(
             OfflineRoomTransportMode.WIFI,
             effectiveOfflineRoomTransport(OfflineRoomTransportMode.WIFI, isMobile = false),
         )
@@ -83,6 +87,24 @@ class OfflineRoomSettingsPersistenceTest {
             OfflineRoomTransportMode.WIFI,
             effectiveOfflineRoomTransport(OfflineRoomTransportMode.BLE, isMobile = false),
         )
+        assertEquals(
+            OfflineRoomTransportMode.REMOTE,
+            effectiveOfflineRoomTransport(OfflineRoomTransportMode.REMOTE, isMobile = false),
+        )
+    }
+
+    @Test
+    fun devSyncRelaySettingsRoundTripAndTrim() {
+        val original = PersistedSettings(
+            offlineRoomTransportMode = OfflineRoomTransportMode.REMOTE.name,
+            devSyncRelayUrl = "  https://relay.example.org/sync  ",
+            devSyncRelayApiKey = "  key-123  ",
+        )
+        val decoded = PersistedSettings.decodeOrDefault(PersistedSettings.encode(original))
+        assertEquals(OfflineRoomTransportMode.REMOTE.name, decoded.offlineRoomTransportMode)
+        assertEquals(OfflineRoomTransportMode.REMOTE, decoded.parsedOfflineRoomTransportMode(isMobile = false))
+        assertEquals("https://relay.example.org/sync", decoded.devSyncRelayUrl)
+        assertEquals("key-123", decoded.devSyncRelayApiKey)
     }
 
     @Test

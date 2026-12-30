@@ -54,6 +54,7 @@ interface ClockSynchronizer {
     companion object {
         const val DEFAULT_WIFI_BURST_COUNT: Int = 5
         const val DEFAULT_BLE_BURST_COUNT: Int = 7
+        const val DEFAULT_REMOTE_BURST_COUNT: Int = 7
     }
 }
 
@@ -213,6 +214,7 @@ class NtpClockSynchronizer(
         fun recommendedBurstCount(kind: TransportKind): Int = when (kind) {
             TransportKind.LOCAL_BLE -> ClockSynchronizer.DEFAULT_BLE_BURST_COUNT
             TransportKind.LOCAL_WIFI_WEBSOCKET -> ClockSynchronizer.DEFAULT_WIFI_BURST_COUNT
+            TransportKind.REMOTE_RELAY_WEBSOCKET -> ClockSynchronizer.DEFAULT_REMOTE_BURST_COUNT
         }
 
         private fun medianOfSorted(sorted: List<Long>): Long {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
@@ -354,7 +355,11 @@ internal fun SyncRoomControlsContent(
             syncState.isActive -> {
                 ActiveStatusCard(
                     state = syncState,
-                    hostProximityHint = if (syncState.role == SyncRole.HOST && isMobilePlatform) {
+                    hostProximityHint = if (
+                        syncState.role == SyncRole.HOST &&
+                        isMobilePlatform &&
+                        syncState.transportKind != TransportKind.REMOTE_RELAY_WEBSOCKET
+                    ) {
                         strings.offlineRoomProximityHostHint
                     } else {
                         null
@@ -366,8 +371,12 @@ internal fun SyncRoomControlsContent(
                         inviteUri = syncState.inviteUri!!,
                         wifiQrPayload = syncState.wifiQrPayload,
                         roomPin = syncState.roomPin,
+                        remoteJoinCode = syncState.remoteJoinCode,
                         onCopyPin = {
                             syncState.roomPin?.let { pin -> clipboard.setText(AnnotatedString(pin)) }
+                        },
+                        onCopyJoinCode = {
+                            syncState.remoteJoinCode?.let { code -> clipboard.setText(AnnotatedString(code)) }
                         },
                         onCopyLink = { clipboard.setText(AnnotatedString(syncState.inviteUri!!)) },
                     )
@@ -412,12 +421,15 @@ internal fun SyncRoomControlsContent(
                         height = 42.dp,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            val useBle = effectiveTransport == OfflineRoomTransportMode.BLE &&
+                            val useRemote = effectiveTransport == OfflineRoomTransportMode.REMOTE
+                            val useBle = !useRemote &&
+                                effectiveTransport == OfflineRoomTransportMode.BLE &&
                                 syncState.canUseBle &&
                                 isMobilePlatform
                             controller.startHostRoom(
                                 preferBleOnly = useBle,
                                 preferHotspot = false,
+                                preferRemoteRelay = useRemote,
                             )
                         },
                     )
@@ -444,6 +456,7 @@ internal fun OfflineRoomJoinOverlayContent(
     val syncState by controller.state.collectAsState()
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
+    var remoteCodeInput by rememberSaveable { mutableStateOf("") }
     var inviteInput by rememberSaveable { mutableStateOf("") }
     var endpointInput by rememberSaveable { mutableStateOf("") }
     var tokenInput by rememberSaveable { mutableStateOf("") }
@@ -503,6 +516,61 @@ internal fun OfflineRoomJoinOverlayContent(
                 },
             )
         }
+
+        val normalizedRemoteCode = com.yawave.app.sync.relay.normalizeJoinCode(remoteCodeInput)
+        Text(
+            text = strings.offlineRoomRemoteCodeSectionTitle,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            YaTextField(
+                value = remoteCodeInput,
+                onValueChange = { raw ->
+                    remoteCodeInput = com.yawave.app.sync.relay.formatJoinCode(raw)
+                    inputError = null
+                    controller.clearError()
+                },
+                placeholder = strings.offlineRoomRemoteCodePlaceholder,
+                leadingIcon = null,
+                height = 38.dp,
+                inputTransformation = InputTransformation {
+                    val original = asCharSequence().toString()
+                    val formatted = com.yawave.app.sync.relay.formatJoinCode(original)
+                    if (formatted != original) {
+                        replace(0, length, formatted)
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Done,
+                ),
+                onKeyboardAction = {
+                    if (normalizedRemoteCode.length == 8 && !syncState.isJoiningByCode) {
+                        controller.joinByRemoteCode(remoteCodeInput)
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            YaPillButton(
+                text = if (syncState.isJoiningByCode) {
+                    strings.offlineRoomRemoteCodeJoining
+                } else {
+                    strings.offlineRoomRemoteCodeJoinButton
+                },
+                primary = true,
+                enabled = normalizedRemoteCode.length == 8 && !syncState.isJoiningByCode,
+                height = 38.dp,
+                onClick = { controller.joinByRemoteCode(remoteCodeInput) },
+            )
+        }
+
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1024,10 +1092,15 @@ private fun ActiveStatusCard(
         }
 
         StatusMetricRow("Комната", state.roomId ?: "—")
-        StatusMetricRow("Транспорт", transportLabel(state.transportKind))
+        StatusMetricRow("Транспорт", transportLabel(state.transportKind, strings))
         StatusMetricRow("Подключено устройств", state.connectedPeers.toString())
         state.hostEndpointLabel?.let { endpoint ->
-            StatusMetricRow("Адрес хоста", endpoint)
+            val endpointTitle = if (state.transportKind == TransportKind.REMOTE_RELAY_WEBSOCKET) {
+                "Сервер"
+            } else {
+                "Адрес хоста"
+            }
+            StatusMetricRow(endpointTitle, endpoint)
         }
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
@@ -1074,13 +1147,17 @@ internal fun HostQrInviteCard(
     inviteUri: String,
     wifiQrPayload: String?,
     roomPin: String? = null,
+    remoteJoinCode: String? = null,
     onCopyPin: () -> Unit = {},
+    onCopyJoinCode: () -> Unit = {},
     onCopyLink: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     var showWifiQr by rememberSaveable(inviteUri, wifiQrPayload) { mutableStateOf(false) }
     var copied by remember(inviteUri) { mutableStateOf(false) }
     var pinCopied by remember(roomPin) { mutableStateOf(false) }
+    var codeCopied by remember(remoteJoinCode) { mutableStateOf(false) }
     val activePayload = if (showWifiQr && !wifiQrPayload.isNullOrBlank()) wifiQrPayload else inviteUri
 
     SyncCardContainer {
@@ -1108,6 +1185,56 @@ internal fun HostQrInviteCard(
                         onClick = { showWifiQr = true },
                     )
                 }
+            }
+        }
+
+        if (!remoteJoinCode.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.controlsColorSecondaryCardEnabled)
+                    .border(
+                        1.dp,
+                        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.55f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = strings.offlineRoomRemoteCodeLabel,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = com.yawave.app.sync.relay.formatJoinCode(remoteJoinCode),
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(
+                        text = strings.offlineRoomRemoteCodeHint,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                YaPillButton(
+                    text = if (codeCopied) "Скопировано" else "Копировать",
+                    icon = if (codeCopied) YaIconId.Check else null,
+                    height = 34.dp,
+                    onClick = {
+                        onCopyJoinCode()
+                        codeCopied = true
+                    },
+                )
             }
         }
 
@@ -1508,9 +1635,10 @@ private fun phaseLabel(phase: SyncSessionPhase): String = when (phase) {
     SyncSessionPhase.ERROR -> "Ошибка"
 }
 
-private fun transportLabel(kind: TransportKind?): String = when (kind) {
+private fun transportLabel(kind: TransportKind?, strings: AppStrings): String = when (kind) {
     TransportKind.LOCAL_WIFI_WEBSOCKET -> "Локальный Wi-Fi / LAN"
     TransportKind.LOCAL_BLE -> "Bluetooth LE"
+    TransportKind.REMOTE_RELAY_WEBSOCKET -> strings.offlineRoomTransportRemote
     null -> "—"
 }
 
