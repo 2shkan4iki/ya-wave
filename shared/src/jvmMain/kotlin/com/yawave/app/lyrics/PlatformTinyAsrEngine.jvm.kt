@@ -26,6 +26,7 @@ actual object PlatformTinyAsrEngine {
         eouIdx: Int,
         contextSize: Int,
         maxTokensPerStep: Int,
+        blankBias: Float,
     ): List<TimedTokenId> = JavaTinyAsrEngine.decodeContinuous(
         modelDirPath = modelDirPath,
         encoderOutFlat = encoderOutFlat,
@@ -36,6 +37,7 @@ actual object PlatformTinyAsrEngine {
         eouIdx = eouIdx,
         contextSize = contextSize,
         maxTokensPerStep = maxTokensPerStep,
+        blankBias = blankBias,
     )
 
     actual fun releaseSessions() = JavaTinyAsrEngine.releaseSessions()

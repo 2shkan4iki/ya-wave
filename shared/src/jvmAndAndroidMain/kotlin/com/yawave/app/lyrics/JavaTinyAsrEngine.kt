@@ -138,6 +138,7 @@ internal object JavaTinyAsrEngine {
         eouIdx: Int,
         contextSize: Int,
         maxTokensPerStep: Int,
+        blankBias: Float = 0.0f,
     ): List<TimedTokenId> = withContext(Dispatchers.IO) {
         if (totalFrames <= 0 || encDim <= 0 || encoderOutFlat.size < totalFrames * encDim) {
             return@withContext emptyList()
@@ -203,7 +204,10 @@ internal object JavaTinyAsrEngine {
                     var argmaxTok = blankIdx
                     for (v in 0 until vocabSize) {
                         if (v < vocabMask.size && vocabMask[v]) continue
-                        val lv = logitsBuf.get(v)
+                        var lv = logitsBuf.get(v)
+                        if (v == blankIdx && blankBias != 0.0f) {
+                            lv -= blankBias
+                        }
                         if (lv > maxLogit) {
                             maxLogit = lv
                             argmaxTok = v

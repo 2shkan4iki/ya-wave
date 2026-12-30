@@ -27,7 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
                                              blankIdx:(int32_t)blankIdx
                                                eouIdx:(int32_t)eouIdx
                                           contextSize:(int32_t)contextSize
-                                     maxTokensPerStep:(int32_t)maxTokensPerStep;
+                                     maxTokensPerStep:(int32_t)maxTokensPerStep
+                                            blankBias:(float)blankBias;
 
 - (void)releaseSessions;
 

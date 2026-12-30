@@ -222,11 +222,12 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
                                              blankIdx:(int32_t)blankIdx
                                                eouIdx:(int32_t)eouIdx
                                           contextSize:(int32_t)contextSize
-                                     maxTokensPerStep:(int32_t)maxTokensPerStep {
+                                     maxTokensPerStep:(int32_t)maxTokensPerStep
+                                            blankBias:(float)blankBias {
 #if !YW_HAS_ONNXRUNTIME
     (void)modelDir; (void)encoderOutFlat; (void)totalFrames; (void)encDim;
     (void)vocabMask; (void)vocabSize; (void)blankIdx; (void)eouIdx;
-    (void)contextSize; (void)maxTokensPerStep;
+    (void)contextSize; (void)maxTokensPerStep; (void)blankBias;
     return @[];
 #else
     if (!encoderOutFlat || totalFrames <= 0 || encDim <= 0 || contextSize <= 0) return @[];
@@ -329,8 +330,12 @@ static bool yw_ort_ok(const OrtApi* api, OrtStatus* status) {
         int32_t bestTok = blankIdx;
         for (size_t v = 0; v < lCount; ++v) {
             if (vocabMask && static_cast<int32_t>(v) < vocabSize && vocabMask[v]) continue;
-            if (lPtr[v] > maxLogit) {
-                maxLogit = lPtr[v];
+            float lv = lPtr[v];
+            if (static_cast<int32_t>(v) == blankIdx && blankBias != 0.0f) {
+                lv -= blankBias;
+            }
+            if (lv > maxLogit) {
+                maxLogit = lv;
                 bestTok = static_cast<int32_t>(v);
             }
         }

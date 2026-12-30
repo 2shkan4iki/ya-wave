@@ -163,4 +163,96 @@ class LyricsAlignerJvmIntegrationTest {
         assertTrue(medErr < 0.35f, "Expected median error < 0.35s on real Pop song, got ${medErr}s")
         assertTrue(pct500 >= 80.0, "Expected >= 80% lines within 0.5s, got $pct500%")
     }
+
+    @Test
+    fun adaptiveBlankBiasRecoversLoudRussianTrackWhenProvided() {
+        val modelDirPath = System.getenv("YAWAVE_LYRICS_TEST_MODEL_DIR")?.takeIf { it.isNotBlank() } ?: return
+        val pcmPath = System.getenv("YAWAVE_LYRICS_TEST_RU_PCM16K")?.takeIf { it.isNotBlank() } ?: return
+        val lyricsJsonPath = System.getenv("YAWAVE_LYRICS_TEST_RU_LYRICS_JSON")?.takeIf { it.isNotBlank() } ?: return
+
+        val modelDir = File(modelDirPath)
+        val pcmFile = File(pcmPath)
+        val lyricsFile = File(lyricsJsonPath)
+        if (!modelDir.isDirectory || !pcmFile.isFile || !lyricsFile.isFile) return
+
+        val rawBytes = pcmFile.readBytes()
+        val bb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val pcm = FloatArray(rawBytes.size / 2) { bb.short.toFloat() / 32768.0f }
+        KaldiFbankExtractor.applyVocalBandFilterInPlace(pcm, KaldiFbankExtractor.SAMPLE_RATE)
+
+        val cfg = HttpClientFactory.json.decodeFromString<TinyAsrModelConfig>(File(modelDir, "config.json").readText())
+        val tokens = HttpClientFactory.json.decodeFromString<List<String>>(File(modelDir, "tokens.json").readText())
+        val offlineData = HttpClientFactory.json.decodeFromString<com.yawave.app.network.OfflineLyricsData>(lyricsFile.readText())
+        val plainLines = offlineData.text
+        val lang = LyricsTextAligner.detectLanguage(plainLines)
+        assertEquals("ru", lang)
+        val langId = cfg.languageSlots[lang] ?: 1
+        val mask = buildTinyAsrLanguageMask(tokens, cfg, lang)
+
+        val sr = KaldiFbankExtractor.SAMPLE_RATE
+        val chunkSamples = 30 * sr
+        val actualDurSec = pcm.size.toFloat() / sr
+        val encodedChunks = ArrayList<EncodedAudioChunk>()
+        val chunkMeta = ArrayList<Pair<Float, Float>>()
+        var totalEncFrames = 0
+        var encDim = 0
+
+        val aligned = runBlocking {
+            var pos = 0
+            while (pos < pcm.size) {
+                val len = (pos + chunkSamples).coerceAtMost(pcm.size) - pos
+                if (len < 1600 && encodedChunks.isNotEmpty()) break
+                val fb = KaldiFbankExtractor.extract(pcm, offset = pos, length = len)
+                val enc = PlatformTinyAsrEngine.encodeChunk(modelDir.absolutePath, fb.features, fb.numFrames, langId)
+                if (enc != null && enc.numFrames > 0) {
+                    encDim = enc.dim
+                    encodedChunks.add(enc)
+                    chunkMeta.add((pos.toFloat() / sr) to (len.toFloat() / sr))
+                    totalEncFrames += enc.numFrames
+                }
+                pos += chunkSamples
+            }
+            val allEnc = FloatArray(totalEncFrames * encDim)
+            val frameTimes = FloatArray(totalEncFrames + 1)
+            var cursor = 0
+            for (i in encodedChunks.indices) {
+                val c = encodedChunks[i]
+                val (sSec, dSec) = chunkMeta[i]
+                val spf = dSec / c.numFrames.toFloat()
+                c.data.copyInto(allEnc, destinationOffset = cursor * encDim)
+                for (f in 0 until c.numFrames) frameTimes[cursor + f] = sSec + f * spf
+                cursor += c.numFrames
+            }
+            frameTimes[totalEncFrames] = actualDurSec
+
+            var best: LyricsTextAligner.AlignmentResult? = null
+            for (bias in floatArrayOf(0.0f, 3.5f, 4.2f)) {
+                val toks = PlatformTinyAsrEngine.decodeContinuous(
+                    modelDirPath = modelDir.absolutePath,
+                    encoderOutFlat = allEnc,
+                    totalFrames = totalEncFrames,
+                    encDim = encDim,
+                    vocabMask = mask,
+                    blankIdx = cfg.blankIdx,
+                    eouIdx = cfg.eouIdx,
+                    contextSize = cfg.contextSize,
+                    maxTokensPerStep = cfg.maxTokensPerStep,
+                    blankBias = bias,
+                )
+                val pieces = toks.mapNotNull { tok ->
+                    val piece = tokens.getOrNull(tok.tokenId)?.replace('▁', ' ') ?: return@mapNotNull null
+                    val ts = (frameTimes[tok.startFrame.coerceIn(0, totalEncFrames)] - LyricsAutoAligner.TDT_EMISSION_LATENCY_SEC).coerceAtLeast(0f)
+                    val te = (frameTimes[tok.endFrame.coerceIn(0, totalEncFrames)] - LyricsAutoAligner.TDT_EMISSION_LATENCY_SEC).coerceAtLeast(ts)
+                    LyricsTextAligner.TimedPiece(piece, ts, te)
+                }
+                val cand = LyricsTextAligner.align(pieces, plainLines, actualDurSec)
+                println("KOTLIN-JVM RU bias=$bias: toks=${pieces.size}, matched=${cand?.matchedLines ?: 0}/${cand?.totalMeaningfulLines ?: plainLines.size}")
+                if (cand != null && (best == null || cand.matchedLines > best.matchedLines)) best = cand
+                if (best != null && best.matchedLineRatio >= 0.65f) break
+            }
+            best
+        }
+        assertNotNull(aligned, "Adaptive blankBias must align loud Russian track")
+        assertTrue(aligned.matchedLineRatio >= 0.60f, "Expected >= 60% lines matched, got ${aligned.matchedLineRatio}")
+    }
 }

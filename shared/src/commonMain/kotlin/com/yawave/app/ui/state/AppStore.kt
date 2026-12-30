@@ -2193,9 +2193,8 @@ class AppStore(
         }
 
         if (lyricsAlignJob?.isActive == true && lyricsAlignTrackId == track.id) return
-        val audioSource = currentTrackResolvedUrl?.takeIf { it.first == track.id }?.second
+        val initialAudioSource = currentTrackResolvedUrl?.takeIf { it.first == track.id }?.second
             ?: OfflineMusicStore.localFilePath(track.id, st.uid)
-            ?: return
 
         lyricsAlignJob?.cancel()
         lyricsAlignTrackId = track.id
@@ -2213,6 +2212,21 @@ class AppStore(
 
         lyricsAlignJob = scope.launch {
             try {
+                val audioSource = initialAudioSource ?: resolveSyncOnlineStream(track.id)?.localUrlOrPath
+                if (audioSource.isNullOrBlank()) {
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { cur ->
+                            cur.copy(
+                                player = cur.player.copy(
+                                    lyricsAligning = false,
+                                    lyricsAlignProgress = 0f,
+                                    lyricsAlignError = "no_audio_source",
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 val aligned = com.yawave.app.lyrics.LyricsAutoAligner.alignTrackLyrics(
                     trackId = track.id,
                     audioUrlOrPath = audioSource,

@@ -1,5 +1,6 @@
 package com.yawave.app.lyrics
 
+import com.yawave.app.network.ErrorLogStorage
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.isMeaningfulLyricLine
@@ -31,6 +32,8 @@ object LyricsAutoAligner {
      * Pop/Rock/Hip-Hop benchmarks: +0.35..+0.49s after vocal onset).
      */
     internal const val TDT_EMISSION_LATENCY_SEC: Float = 0.35f
+    private val ADAPTIVE_BLANK_BIASES: FloatArray = floatArrayOf(0.0f, 3.5f, 4.2f)
+    private const val GOOD_MATCH_RATIO: Float = 0.65f
 
     suspend fun alignTrackLyrics(
         trackId: String,
@@ -74,8 +77,15 @@ object LyricsAutoAligner {
                     trackId = trackId,
                     urlOrPath = audioUrlOrPath,
                     userAgent = userAgent,
-                ) ?: return@withContext null
-                if (pcm.size < KaldiFbankExtractor.SAMPLE_RATE * 2) return@withContext null
+                )
+                if (pcm == null || pcm.size < KaldiFbankExtractor.SAMPLE_RATE * 2) {
+                    runCatching {
+                        ErrorLogStorage.appendError(
+                            "lyrics-sync: audio decode failed for track=$trackId (samples=${pcm?.size ?: -1})",
+                        )
+                    }
+                    return@withContext null
+                }
 
                 val actualDurationSec = pcm.size.toFloat() / KaldiFbankExtractor.SAMPLE_RATE.toFloat()
                 onProgress(0.18f)
@@ -146,43 +156,68 @@ object LyricsAutoAligner {
                 }
                 frameTimesSec[totalEncFrames] = actualDurationSec
 
-                // 6. Single continuous greedy TDT decode pass across the full song
-                val decodedTokens = PlatformTinyAsrEngine.decodeContinuous(
-                    modelDirPath = modelDir,
-                    encoderOutFlat = allEncFlat,
-                    totalFrames = totalEncFrames,
-                    encDim = encDim,
-                    vocabMask = vocabMask,
-                    blankIdx = config.blankIdx,
-                    eouIdx = config.eouIdx,
-                    contextSize = config.contextSize,
-                    maxTokensPerStep = config.maxTokensPerStep,
-                )
-                onProgress(0.92f)
-                coroutineContext.ensureActive()
+                // 6. Adaptive continuous greedy TDT decode across the full song.
+                // Standard pass (blankBias=0) is optimal for clear vocals; on dense/loud mixes
+                // (rock, hyperpop, distorted vocals), re-decoding the ALREADY-ENCODED frames with
+                // a blank logit penalty recovers sung words at ~0.5s cost without re-encoding.
+                val targetDurSec = if (durationHintSec > 0f) maxOf(actualDurationSec, durationHintSec) else actualDurationSec
+                var bestAligned: LyricsTextAligner.AlignmentResult? = null
+                var lastTokenCount = 0
 
-                val allPieces = ArrayList<LyricsTextAligner.TimedPiece>(decodedTokens.size)
-                for (tok in decodedTokens) {
-                    val rawPiece = tokens.getOrNull(tok.tokenId) ?: continue
-                    val rawStart = frameTimesSec[tok.startFrame.coerceIn(0, totalEncFrames)]
-                    val rawEnd = frameTimesSec[tok.endFrame.coerceIn(0, totalEncFrames)]
-                    val startSec = (rawStart - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(0f)
-                    val endSec = (rawEnd - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(startSec)
-                    allPieces.add(
-                        LyricsTextAligner.TimedPiece(
-                            text = rawPiece.replace('▁', ' '),
-                            startSec = startSec,
-                            endSec = endSec,
-                        )
+                for ((passIdx, bias) in ADAPTIVE_BLANK_BIASES.withIndex()) {
+                    coroutineContext.ensureActive()
+                    val decodedTokens = PlatformTinyAsrEngine.decodeContinuous(
+                        modelDirPath = modelDir,
+                        encoderOutFlat = allEncFlat,
+                        totalFrames = totalEncFrames,
+                        encDim = encDim,
+                        vocabMask = vocabMask,
+                        blankIdx = config.blankIdx,
+                        eouIdx = config.eouIdx,
+                        contextSize = config.contextSize,
+                        maxTokensPerStep = config.maxTokensPerStep,
+                        blankBias = bias,
                     )
+                    lastTokenCount = decodedTokens.size
+                    val allPieces = ArrayList<LyricsTextAligner.TimedPiece>(decodedTokens.size)
+                    for (tok in decodedTokens) {
+                        val rawPiece = tokens.getOrNull(tok.tokenId) ?: continue
+                        val rawStart = frameTimesSec[tok.startFrame.coerceIn(0, totalEncFrames)]
+                        val rawEnd = frameTimesSec[tok.endFrame.coerceIn(0, totalEncFrames)]
+                        val startSec = (rawStart - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(0f)
+                        val endSec = (rawEnd - TDT_EMISSION_LATENCY_SEC).coerceAtLeast(startSec)
+                        allPieces.add(
+                            LyricsTextAligner.TimedPiece(
+                                text = rawPiece.replace('▁', ' '),
+                                startSec = startSec,
+                                endSec = endSec,
+                            )
+                        )
+                    }
+
+                    val candidate = LyricsTextAligner.align(
+                        pieces = allPieces,
+                        plainLines = plainLines,
+                        durationSec = targetDurSec,
+                    )
+                    if (candidate != null && (bestAligned == null || candidate.matchedLines > bestAligned.matchedLines)) {
+                        bestAligned = candidate
+                    }
+                    onProgress((0.86f + 0.04f * (passIdx + 1)).coerceAtMost(0.96f))
+                    if (bestAligned != null && bestAligned.matchedLineRatio >= GOOD_MATCH_RATIO) {
+                        break
+                    }
                 }
 
-                // 7. Monotonic DP alignment to plain lyrics
-                val aligned = LyricsTextAligner.align(
-                    pieces = allPieces,
-                    plainLines = plainLines,
-                    durationSec = if (durationHintSec > 0f) maxOf(actualDurationSec, durationHintSec) else actualDurationSec,
-                ) ?: return@withContext null
+                val aligned = bestAligned
+                if (aligned == null) {
+                    runCatching {
+                        ErrorLogStorage.appendError(
+                            "lyrics-sync: low alignment match for track=$trackId (lang=$language, frames=$totalEncFrames, lastTokens=$lastTokenCount)",
+                        )
+                    }
+                    return@withContext null
+                }
 
                 onProgress(0.98f)
                 LyricsModelManager.saveCachedSyncedLyrics(
@@ -200,7 +235,12 @@ object LyricsAutoAligner {
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                runCatching {
+                    ErrorLogStorage.appendError(
+                        "lyrics-sync: exception for track=$trackId: ${t::class.simpleName}: ${t.message}",
+                    )
+                }
                 null
             }
         }

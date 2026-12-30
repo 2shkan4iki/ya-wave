@@ -36,6 +36,7 @@ actual object PlatformTinyAsrEngine {
         eouIdx: Int,
         contextSize: Int,
         maxTokensPerStep: Int,
+        blankBias: Float,
     ): List<TimedTokenId> {
         val handler = IosTinyAsrBridge.currentHandler() ?: return emptyList()
         if (!handler.isRuntimeSupported) return emptyList()
@@ -50,6 +51,7 @@ actual object PlatformTinyAsrEngine {
                 eouIdx = eouIdx,
                 contextSize = contextSize,
                 maxTokensPerStep = maxTokensPerStep,
+                blankBias = blankBias,
             )
             val count = packed.size / 3
             val out = ArrayList<TimedTokenId>(count)

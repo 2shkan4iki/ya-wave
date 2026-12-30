@@ -63,8 +63,16 @@ actual object PlatformAudioPcmDecoder {
                         cancelToken = activeToken,
                     )
                     coroutineContext.ensureActive()
-                    if (rc == 1 && totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 5) return@withTimeoutOrNull null
-                    if (totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 2) return@withTimeoutOrNull null
+                    if ((rc == 1 && totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 5) ||
+                        totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 2
+                    ) {
+                        runCatching {
+                            com.yawave.app.network.ErrorLogStorage.appendError(
+                                "lyrics-sync-decode(android): track=$trackId rc=$rc samples=$totalSamples",
+                            )
+                        }
+                        return@withTimeoutOrNull null
+                    }
 
                     val out = FloatArray(totalSamples)
                     var off = 0

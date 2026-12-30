@@ -36,6 +36,7 @@ interface IosTinyAsrHandler {
         eouIdx: Int,
         contextSize: Int,
         maxTokensPerStep: Int,
+        blankBias: Float,
     ): IntArray
 
     fun releaseSessions()

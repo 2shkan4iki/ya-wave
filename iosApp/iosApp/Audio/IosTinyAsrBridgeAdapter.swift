@@ -46,7 +46,8 @@ final class IosTinyAsrBridgeAdapter: NSObject, IosTinyAsrHandler {
         blankIdx: Int32,
         eouIdx: Int32,
         contextSize: Int32,
-        maxTokensPerStep: Int32
+        maxTokensPerStep: Int32,
+        blankBias: Float
     ) -> KotlinIntArray {
         let encCount = Int(encoderOutFlat.size)
         var encBuf = [Float](repeating: 0, count: encCount)
@@ -75,7 +76,8 @@ final class IosTinyAsrBridgeAdapter: NSObject, IosTinyAsrHandler {
                     blankIdx: blankIdx,
                     eouIdx: eouIdx,
                     contextSize: contextSize,
-                    maxTokensPerStep: maxTokensPerStep
+                    maxTokensPerStep: maxTokensPerStep,
+                    blankBias: blankBias
                 )
             }
         }

@@ -38,6 +38,7 @@ expect object PlatformTinyAsrEngine {
         eouIdx: Int,
         contextSize: Int,
         maxTokensPerStep: Int,
+        blankBias: Float = 0.0f,
     ): List<TimedTokenId>
 
     fun releaseSessions()
