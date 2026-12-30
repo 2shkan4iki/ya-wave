@@ -1309,8 +1309,8 @@ class SettingsPageRenderTest {
         val store = AppStore(api = api, scope = scope)
         val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
 
-        // 1. Root SettingsPage contains System and does not duplicate moved items
-        val rootScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
+        // 1. Root SettingsPage groups all top-level navigation cleanly with zero orphan toggles
+        val rootScene = ImageComposeScene(width = 1024, height = 1600, density = Density(1f)) {
             YaWaveTheme(dark = true) {
                 CompositionLocalProvider(
                     LocalSpriteSheet provides sprite,
@@ -1328,25 +1328,45 @@ class SettingsPageRenderTest {
         try {
             rootScene.render()
             val rootTexts = collectSemanticsTexts(rootScene)
+            assertTrue(ruStrings.settingsGroupPlayback in rootTexts)
+            assertTrue(ruStrings.settingsGroupInterface in rootTexts)
+            assertTrue(ruStrings.settingsGroupDataSystem in rootTexts)
+            assertTrue(ruStrings.settingsGroupAccount in rootTexts)
             assertTrue(ruStrings.settingsGeneralPlayback in rootTexts)
+            assertTrue(ruStrings.settingsOfflineRoom in rootTexts)
             assertTrue(ruStrings.settingsAppearance in rootTexts)
             assertTrue(ruStrings.settingsSidebarSections in rootTexts)
+            assertTrue(ruStrings.settingsNotifications in rootTexts)
+            assertTrue(ruStrings.settingsStorage in rootTexts)
+            assertTrue(ruStrings.settingsNetwork in rootTexts)
             assertTrue(ruStrings.settingsSystem in rootTexts)
-            assertTrue(ruStrings.settingsAddToEnd in rootTexts)
-            assertTrue(ruStrings.settingsOfflineRoom in rootTexts)
+            assertFalse(ruStrings.settingsAddToEnd in rootTexts, "Add to end should live inside General & playback")
             assertFalse(ruStrings.settingsDjMix in rootTexts, "DJ Mix should live inside General & playback")
             assertFalse(ruStrings.settingsSlopless in rootTexts, "Slopless should live inside General & playback")
             assertFalse(ruStrings.settingsCensorship in rootTexts, "Censorship should live inside General & playback")
             assertFalse(ruStrings.settingsInterfaceLanguage in rootTexts, "Language should live inside System")
-            assertFalse(ruStrings.settingsNetwork in rootTexts, "Network should live inside System")
             assertFalse(ruStrings.settingsAutostart in rootTexts, "Autostart should live inside System")
             assertFalse(ruStrings.settingsRunInBackground in rootTexts, "Run in background should live inside System")
+
+            // Click storage row on root to navigate to dedicated Storage settings screen
+            val storageNode = findSemanticsNodeByText(rootScene, ruStrings.settingsStorage)
+            assertTrue(storageNode != null, "Expected storage row semantics node on root")
+            val storageCenter = storageNode.boundsInRoot.center
+            rootScene.sendPointerEvent(PointerEventType.Press, storageCenter)
+            rootScene.sendPointerEvent(PointerEventType.Release, storageCenter)
+            rootScene.render(nanoTime = 100_000_000L)
+
+            assertEquals(
+                AppRoute.SettingsDetail(SettingsSection.Storage),
+                store.state.value.route,
+                "Clicking Storage row on root should navigate to SettingsSection.Storage",
+            )
         } finally {
             rootScene.close()
         }
 
-        // 2. GeneralPlayback contains DJ Mix, Pro DJ Studio, Slopless, and Censorship
-        val generalScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+        // 2. GeneralPlayback contains Normalize, DJ Mix, Pro DJ Studio, Add to end, Slopless, and Censorship
+        val generalScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
             YaWaveTheme(dark = true) {
                 CompositionLocalProvider(
                     LocalSpriteSheet provides sprite,
@@ -1364,15 +1384,17 @@ class SettingsPageRenderTest {
         try {
             generalScene.render()
             val generalTexts = collectSemanticsTexts(generalScene)
+            assertTrue(ruStrings.settingsNormalizeVolume in generalTexts)
             assertTrue(ruStrings.settingsDjMix in generalTexts)
             assertTrue(ruStrings.settingsDjOpenStudio in generalTexts)
+            assertTrue(ruStrings.settingsAddToEnd in generalTexts)
             assertTrue(ruStrings.settingsSlopless in generalTexts)
             assertTrue(ruStrings.settingsCensorship in generalTexts)
         } finally {
             generalScene.close()
         }
 
-        // 3. System contains Autostart, Run in background, Network, expandable Storage, Error logs, and expandable Language list
+        // 3. System contains Language, Light mode, Auto Game Mode, Autostart, Run in background, and Error logs (no Network/Storage)
         val systemScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
             val uiState by store.state.collectAsState()
             YaWaveTheme(dark = true) {
@@ -1392,17 +1414,17 @@ class SettingsPageRenderTest {
         try {
             systemScene.render()
             val initialTexts = collectSemanticsTexts(systemScene)
+            assertTrue(ruStrings.settingsInterfaceLanguage in initialTexts)
             assertTrue(ruStrings.settingsLightMode in initialTexts)
             assertTrue(ruStrings.settingsAutoLightModeGameMode in initialTexts)
             assertTrue(ruStrings.settingsAutostart in initialTexts)
             assertTrue(ruStrings.settingsRunInBackground in initialTexts)
-            assertTrue(ruStrings.settingsNetwork in initialTexts)
-            assertTrue(ruStrings.settingsStorage in initialTexts)
             assertTrue(ruStrings.settingsNetworkErrorLogs in initialTexts)
-            assertTrue(ruStrings.settingsInterfaceLanguage in initialTexts)
             assertTrue("Русский" in initialTexts)
             assertFalse("English" in initialTexts, "Language list should start collapsed")
-            assertFalse(ruStrings.settingsAutoDownloadListened in initialTexts, "Storage section should start collapsed")
+            assertFalse(ruStrings.settingsNetwork in initialTexts, "Network should live on root under Data & system")
+            assertFalse(ruStrings.settingsStorage in initialTexts, "Storage should live on root under Data & system")
+            assertFalse(ruStrings.settingsAutoDownloadListened in initialTexts, "Storage controls should not live inside System")
 
             // Toggle Light mode and Auto-enable in Game Mode rows
             assertFalse(store.state.value.lightMode)
@@ -1422,20 +1444,6 @@ class SettingsPageRenderTest {
             systemScene.sendPointerEvent(PointerEventType.Release, autoGameModeCenter)
             systemScene.render(nanoTime = 200_000_000L)
             assertFalse(store.state.value.autoLightModeInGameMode, "Auto-enable in Game Mode should toggle off")
-
-            // Click storage row to navigate to dedicated Storage settings screen
-            val storageNode = findSemanticsNodeByText(systemScene, ruStrings.settingsStorage)
-            assertTrue(storageNode != null, "Expected storage row semantics node")
-            val storageCenter = storageNode.boundsInRoot.center
-            systemScene.sendPointerEvent(PointerEventType.Press, storageCenter)
-            systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
-            systemScene.render(nanoTime = 300_000_000L)
-
-            assertEquals(
-                AppRoute.SettingsDetail(SettingsSection.Storage),
-                store.state.value.route,
-                "Clicking Storage row should navigate to SettingsSection.Storage",
-            )
 
             // Click language row to expand vertical language list
             val langNode = findSemanticsNodeByText(systemScene, ruStrings.settingsInterfaceLanguage)
@@ -1520,7 +1528,7 @@ class SettingsPageRenderTest {
             val networkTexts = collectSemanticsTexts(networkScene)
             assertTrue(ruStrings.settingsOfflineMode in networkTexts)
             assertTrue(ruStrings.settingsNetworkBypass451 in networkTexts)
-            assertFalse(ruStrings.settingsStorage in networkTexts, "Storage should live inside System")
+            assertFalse(ruStrings.settingsStorage in networkTexts, "Storage should live on root under Data & system")
             assertFalse(ruStrings.settingsNetworkErrorLogs in networkTexts, "Error logs should live inside System")
         } finally {
             networkScene.close()

@@ -253,6 +253,24 @@ interface AppStrings {
     fun eqPresetName(index: Int): String
 
     // Settings page
+    val settingsGroupPlayback: String
+    val settingsGroupInterface: String
+    val settingsGroupDataSystem: String
+    val settingsGroupAccount: String
+    val settingsPlaybackMixingGroup: String
+    val settingsPlaybackPlaylistsLyricsGroup: String
+    val settingsPlaybackContentGroup: String
+    val settingsSystemLanguageGroup: String
+    val settingsSystemPerformanceGroup: String
+    val settingsSystemAppGroup: String
+    val settingsSystemDiagnosticsGroup: String
+    val settingsSloplessDetectionGroup: String
+    val settingsSloplessFilteringGroup: String
+    val settingsCensorshipReplacementsGroup: String
+    val settingsStorageAutoDownloadsGroup: String
+    val settingsStorageLimitsGroup: String
+    val settingsNetworkConnectionGroup: String
+    val settingsNetworkBypassGroup: String
     val settingsGeneralPlayback: String
     val settingsAppearance: String
     val settingsSlopless: String
@@ -556,7 +574,6 @@ interface AppStrings {
     val storageClearCache: String
     val storageClearCacheDesc: String
     val storageQuotaUsage: String
-    val storageDownloadsSection: String
     val storageCategoryCleared: String
     val settingsOfflineMode: String
     val settingsOfflineModeDesc: String

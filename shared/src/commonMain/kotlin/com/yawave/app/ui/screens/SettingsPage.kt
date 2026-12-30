@@ -187,55 +187,6 @@ fun SettingsPage(
         narrow = narrow,
         modifier = modifier,
     ) {
-        SettingItemRow(
-            title = strings.settingsGeneralPlayback,
-            onClick = { openSection(SettingsSection.GeneralPlayback) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsAppearance,
-            onClick = { openSection(SettingsSection.Appearance) },
-        )
-
-        SettingItemRow(
-            title = if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections,
-            onClick = { openSection(SettingsSection.SidebarSections) },
-        )
-
-        val enabledNotifCategories = (if (state.notifyNewReleases) 1 else 0) +
-            (if (state.notifyConcerts) 1 else 0) +
-            (if (state.notifyPodcasts) 1 else 0) +
-            (if (state.notifyRecommendations) 1 else 0)
-        val notificationsSummary = if (state.notificationsEnabled) {
-            strings.settingsNotificationsSummaryEnabled(enabledNotifCategories)
-        } else {
-            strings.settingsNotificationsSummaryDisabled
-        }
-        SettingItemRow(
-            title = strings.settingsNotifications,
-            description = notificationsSummary,
-            onClick = { openSection(SettingsSection.Notifications) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsSystem,
-            onClick = { openSection(SettingsSection.System) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsAddToEnd,
-            toggle = true,
-            checked = state.addToEnd,
-            onClick = { store.setAddToEnd(!state.addToEnd) },
-        )
-
-        if (remember { !getPlatform().isMobile }) {
-            SettingItemRow(
-                title = strings.hotkeys,
-                onClick = { store.openModal(ActiveModal.Shortcuts) },
-            )
-        }
-
         val isMobilePlatform = remember { getPlatform().isMobile }
         val effectiveOfflineTransport = effectiveOfflineRoomTransport(
             mode = state.offlineRoomTransportMode,
@@ -250,23 +201,86 @@ fun SettingsPage(
         } else {
             strings.settingsOfflineRoomSummaryDisabled
         }
-        SettingItemRow(
-            title = strings.settingsOfflineRoom,
-            description = offlineRoomSummary,
-            onClick = { openSection(SettingsSection.OfflineRoom) },
-        )
 
-        SettingItemRow(
-            title = strings.logout,
-            description = state.accountLogin.ifEmpty { state.accountName },
-            onClick = onLogout,
-        )
+        SettingSectionGroup(title = strings.settingsGroupPlayback) {
+            SettingItemRow(
+                title = strings.settingsGeneralPlayback,
+                onClick = { openSection(SettingsSection.GeneralPlayback) },
+            )
 
-        SettingItemRow(
-            title = strings.aboutApp,
-            description = "${strings.unofficialClient}, v${AppBuildInfo.VERSION_NAME}",
-            onClick = { store.openModal(ActiveModal.About) },
-        )
+            SettingItemRow(
+                title = strings.settingsOfflineRoom,
+                description = offlineRoomSummary,
+                onClick = { openSection(SettingsSection.OfflineRoom) },
+            )
+        }
+
+        val enabledNotifCategories = (if (state.notifyNewReleases) 1 else 0) +
+            (if (state.notifyConcerts) 1 else 0) +
+            (if (state.notifyPodcasts) 1 else 0) +
+            (if (state.notifyRecommendations) 1 else 0)
+        val notificationsSummary = if (state.notificationsEnabled) {
+            strings.settingsNotificationsSummaryEnabled(enabledNotifCategories)
+        } else {
+            strings.settingsNotificationsSummaryDisabled
+        }
+
+        SettingSectionGroup(title = strings.settingsGroupInterface) {
+            SettingItemRow(
+                title = strings.settingsAppearance,
+                onClick = { openSection(SettingsSection.Appearance) },
+            )
+
+            SettingItemRow(
+                title = if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections,
+                onClick = { openSection(SettingsSection.SidebarSections) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsNotifications,
+                description = notificationsSummary,
+                onClick = { openSection(SettingsSection.Notifications) },
+            )
+
+            if (!isMobilePlatform) {
+                SettingItemRow(
+                    title = strings.hotkeys,
+                    onClick = { store.openModal(ActiveModal.Shortcuts) },
+                )
+            }
+        }
+
+        SettingSectionGroup(title = strings.settingsGroupDataSystem) {
+            SettingItemRow(
+                title = strings.settingsStorage,
+                description = store.formatStorageSummary(state.storageBreakdown, state.downloadedTracks.size, state.offlineSizeBytes),
+                onClick = { openSection(SettingsSection.Storage) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsNetwork,
+                onClick = { openSection(SettingsSection.Network) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsSystem,
+                onClick = { openSection(SettingsSection.System) },
+            )
+        }
+
+        SettingSectionGroup(title = strings.settingsGroupAccount) {
+            SettingItemRow(
+                title = strings.logout,
+                description = state.accountLogin.ifEmpty { state.accountName },
+                onClick = onLogout,
+            )
+
+            SettingItemRow(
+                title = strings.aboutApp,
+                description = "${strings.unofficialClient}, v${AppBuildInfo.VERSION_NAME}",
+                onClick = { store.openModal(ActiveModal.About) },
+            )
+        }
     }
 }
 
@@ -334,58 +348,150 @@ internal fun GeneralPlaybackSettingsContent(
     val strings = LocalStrings.current
     val openSection = rememberOpenSettingsSection(store)
 
-    SettingItemRow(
-        title = strings.settingsDjMix,
-        description = strings.settingsDjMixDesc,
-        toggle = true,
-        checked = state.djMix,
-        enabled = !state.crossfade,
-        onClick = { store.setDjMix(!state.djMix) },
-    )
-
-    SettingItemRow(
-        title = strings.settingsDjOpenStudio,
-        description = formatDjSettingsStatus(state, strings),
-        onClick = { openSection(SettingsSection.DjMix) },
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SettingSectionGroup(title = strings.settingsPlaybackMixingGroup) {
         SettingItemRow(
-            title = strings.settingsCrossfade,
-            description = strings.settingsCrossfadeDesc,
+            title = strings.settingsNormalizeVolume,
             toggle = true,
-            checked = state.crossfade,
-            enabled = !state.djMix,
-            onClick = { store.setCrossfade(!state.crossfade) },
+            checked = state.normalizeVolume,
+            onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
         )
-        AnimatedVisibility(
-            visible = state.crossfade,
-            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
-        ) {
-            CrossfadeSecondsSlider(
-                value = state.crossfadeSecs,
-                onValueChange = store::setCrossfadeSecs,
+
+        SettingItemRow(
+            title = strings.settingsDjMix,
+            description = strings.settingsDjMixDesc,
+            toggle = true,
+            checked = state.djMix,
+            enabled = !state.crossfade,
+            onClick = { store.setDjMix(!state.djMix) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDjOpenStudio,
+            description = formatDjSettingsStatus(state, strings),
+            onClick = { openSection(SettingsSection.DjMix) },
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingItemRow(
+                title = strings.settingsCrossfade,
+                description = strings.settingsCrossfadeDesc,
+                toggle = true,
+                checked = state.crossfade,
+                enabled = !state.djMix,
+                onClick = { store.setCrossfade(!state.crossfade) },
             )
+            AnimatedVisibility(
+                visible = state.crossfade,
+                enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+            ) {
+                CrossfadeSecondsSlider(
+                    value = state.crossfadeSecs,
+                    onValueChange = store::setCrossfadeSecs,
+                )
+            }
         }
     }
 
-    SettingItemRow(
-        title = strings.settingsNormalizeVolume,
-        toggle = true,
-        checked = state.normalizeVolume,
-        onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
-    )
+    SettingSectionGroup(title = strings.settingsPlaybackPlaylistsLyricsGroup) {
+        SettingItemRow(
+            title = strings.settingsAddToEnd,
+            toggle = true,
+            checked = state.addToEnd,
+            onClick = { store.setAddToEnd(!state.addToEnd) },
+        )
 
-    SettingItemRow(
-        title = strings.settingsSlopless,
-        onClick = { openSection(SettingsSection.Slopless) },
-    )
+        if (com.yawave.app.lyrics.PlatformTinyAsrEngine.isRuntimeSupported) {
+            val colors = YaWaveTheme.colors
+            val lyricsModelState by store.lyricsModelState.collectAsState()
+            LaunchedEffect(Unit) {
+                com.yawave.app.lyrics.LyricsModelManager.refreshState()
+            }
+            SettingItemRow(
+                title = strings.lyricsAutoSyncTitle,
+                description = strings.lyricsAutoSyncDesc,
+                toggle = true,
+                checked = state.autoSyncLyrics,
+                onClick = {
+                    val next = !state.autoSyncLyrics
+                    store.setAutoSyncLyrics(next)
+                    if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
+                        store.downloadLyricsSyncModel(syncCurrentAfter = true)
+                    }
+                },
+            )
+            val modelDesc = when (val ms = lyricsModelState) {
+                is com.yawave.app.lyrics.LyricsModelState.Ready -> strings.lyricsSyncModelReady(formatStorageSizeBytes(ms.sizeBytes))
+                is com.yawave.app.lyrics.LyricsModelState.Downloading -> strings.lyricsSyncDownloading((ms.progress * 100f).toInt().coerceIn(0, 99))
+                is com.yawave.app.lyrics.LyricsModelState.Unsupported -> strings.lyricsSyncModelUnsupported
+                is com.yawave.app.lyrics.LyricsModelState.Error -> "${strings.lyricsSyncFailed} (${ms.message})"
+                com.yawave.app.lyrics.LyricsModelState.NotDownloaded -> strings.lyricsSyncModelMissing
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = strings.lyricsSyncModelTitle,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = modelDesc,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                }
+                when (lyricsModelState) {
+                    is com.yawave.app.lyrics.LyricsModelState.Downloading -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelCancel,
+                            enabled = true,
+                            destructive = false,
+                            onClick = store::cancelLyricsSyncModelDownload,
+                        )
+                    }
+                    is com.yawave.app.lyrics.LyricsModelState.Ready -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelDelete,
+                            enabled = true,
+                            destructive = true,
+                            onClick = store::deleteLyricsSyncModel,
+                        )
+                    }
+                    is com.yawave.app.lyrics.LyricsModelState.Unsupported -> Unit
+                    else -> {
+                        StorageActionButton(
+                            label = strings.lyricsSyncModelDownload,
+                            enabled = true,
+                            destructive = false,
+                            onClick = { store.downloadLyricsSyncModel(syncCurrentAfter = false) },
+                        )
+                    }
+                }
+            }
+        }
+    }
 
-    SettingItemRow(
-        title = strings.settingsCensorship,
-        onClick = { openSection(SettingsSection.Censorship) },
-    )
+    SettingSectionGroup(title = strings.settingsPlaybackContentGroup) {
+        SettingItemRow(
+            title = strings.settingsSlopless,
+            onClick = { openSection(SettingsSection.Slopless) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsCensorship,
+            onClick = { openSection(SettingsSection.Censorship) },
+        )
+    }
 
     CloudSyncSettingsCard(state = state, store = store)
 }
@@ -559,7 +665,6 @@ internal fun SystemSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
-    val openSection = rememberOpenSettingsSection(store)
     var languageExpanded by remember { mutableStateOf(false) }
     val languageOptions = remember {
         listOf(
@@ -576,76 +681,77 @@ internal fun SystemSettingsContent(
     } else {
         strings.settingsLightModeDesc
     }
-    SettingItemRow(
-        title = strings.settingsLightMode,
-        description = lightModeDesc,
-        toggle = true,
-        checked = state.lightMode,
-        onClick = { store.setLightMode(!state.lightMode) },
-    )
 
-    if (showDesktopSettings) {
-        SettingItemRow(
-            title = strings.settingsAutoLightModeGameMode,
-            description = strings.settingsAutoLightModeGameModeDesc,
-            toggle = true,
-            checked = state.autoLightModeInGameMode,
-            onClick = { store.setAutoLightModeInGameMode(!state.autoLightModeInGameMode) },
-        )
-        SettingItemRow(
-            title = strings.settingsAutostart,
-            toggle = true,
-            checked = state.autostart,
-            onClick = { store.setAutostart(!state.autostart) },
-        )
-        SettingItemRow(
-            title = strings.settingsRunInBackground,
-            description = strings.settingsRunInBackgroundDesc,
-            toggle = true,
-            checked = state.runInBackground,
-            onClick = { store.setRunInBackground(!state.runInBackground) },
-        )
+    SettingSectionGroup(title = strings.settingsSystemLanguageGroup) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingItemRow(
+                title = strings.settingsInterfaceLanguage,
+                description = currentLangLabel,
+                expanded = languageExpanded,
+                onClick = { languageExpanded = !languageExpanded },
+            )
+            AnimatedVisibility(
+                visible = languageExpanded,
+                enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+            ) {
+                SettingRadioGroup(
+                    title = "",
+                    options = languageOptions,
+                    selected = selectedLang,
+                    onSelect = { code ->
+                        store.requestLangChange(code)
+                        languageExpanded = false
+                    },
+                )
+            }
+        }
     }
 
-    SettingItemRow(
-        title = strings.settingsNetwork,
-        onClick = { openSection(SettingsSection.Network) },
-    )
-
-    SettingItemRow(
-        title = strings.settingsStorage,
-        description = store.formatStorageSummary(state.storageBreakdown, state.downloadedTracks.size, state.offlineSizeBytes),
-        onClick = { openSection(SettingsSection.Storage) },
-    )
-
-    SettingItemRow(
-        title = strings.settingsNetworkErrorLogs,
-        description = strings.settingsNetworkErrorLogsDesc,
-        onClick = store::openErrorLogs,
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    SettingSectionGroup(title = strings.settingsSystemPerformanceGroup) {
         SettingItemRow(
-            title = strings.settingsInterfaceLanguage,
-            description = currentLangLabel,
-            expanded = languageExpanded,
-            onClick = { languageExpanded = !languageExpanded },
+            title = strings.settingsLightMode,
+            description = lightModeDesc,
+            toggle = true,
+            checked = state.lightMode,
+            onClick = { store.setLightMode(!state.lightMode) },
         )
-        AnimatedVisibility(
-            visible = languageExpanded,
-            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
-        ) {
-            SettingRadioGroup(
-                title = "",
-                options = languageOptions,
-                selected = selectedLang,
-                onSelect = { code ->
-                    store.requestLangChange(code)
-                    languageExpanded = false
-                },
+
+        if (showDesktopSettings) {
+            SettingItemRow(
+                title = strings.settingsAutoLightModeGameMode,
+                description = strings.settingsAutoLightModeGameModeDesc,
+                toggle = true,
+                checked = state.autoLightModeInGameMode,
+                onClick = { store.setAutoLightModeInGameMode(!state.autoLightModeInGameMode) },
             )
         }
+    }
+
+    if (showDesktopSettings) {
+        SettingSectionGroup(title = strings.settingsSystemAppGroup) {
+            SettingItemRow(
+                title = strings.settingsAutostart,
+                toggle = true,
+                checked = state.autostart,
+                onClick = { store.setAutostart(!state.autostart) },
+            )
+            SettingItemRow(
+                title = strings.settingsRunInBackground,
+                description = strings.settingsRunInBackgroundDesc,
+                toggle = true,
+                checked = state.runInBackground,
+                onClick = { store.setRunInBackground(!state.runInBackground) },
+            )
+        }
+    }
+
+    SettingSectionGroup(title = strings.settingsSystemDiagnosticsGroup) {
+        SettingItemRow(
+            title = strings.settingsNetworkErrorLogs,
+            description = strings.settingsNetworkErrorLogsDesc,
+            onClick = store::openErrorLogs,
+        )
     }
 }
 
@@ -926,8 +1032,8 @@ internal fun StorageSettingsContent(
         }
     }
 
-    // Section 2: Downloads, Auto-Save & Quota Controls
-    SettingSectionGroup(title = strings.storageDownloadsSection) {
+    // Section 2: Auto-downloads & Reserve Quota
+    SettingSectionGroup(title = strings.settingsStorageAutoDownloadsGroup) {
         if (!state.hasPlus) {
             val safeShape = RoundedCornerShape(14.dp)
             Row(
@@ -1005,6 +1111,10 @@ internal fun StorageSettingsContent(
             enabled = state.uid.isNotBlank(),
             onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
         )
+    }
+
+    // Section 3: Download Limits
+    SettingSectionGroup(title = strings.settingsStorageLimitsGroup) {
         SettingSteppedSlider(
             title = strings.settingsDownloadSpeedLimit,
             options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
@@ -1316,6 +1426,36 @@ internal fun AppearanceSettingsContent(
             )
         }
 
+        if (state.devNewFullscreenPlayer && state.fullscreenV2Settings.stageStyle == FullscreenV2StageStyle.FluidGlass) {
+            val availableCoverStyles = remember(state.devFullscreenCoverSpin) {
+                CoverTransitionStyle.entries.filter {
+                    it != CoverTransitionStyle.Spin || state.devFullscreenCoverSpin
+                }
+            }
+            SettingChipRow(
+                title = strings.settingsCoverTransitionStyle,
+                description = strings.settingsCoverTransitionStyleDesc,
+                options = availableCoverStyles.map { style ->
+                    when (style) {
+                        CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
+                        CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
+                        CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
+                        CoverTransitionStyle.Spin -> strings.coverTransitionSpin
+                    }
+                },
+                selectedIndex = availableCoverStyles.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
+                onSelect = { idx -> availableCoverStyles.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
+            )
+        }
+
+        SettingItemRow(
+            title = strings.settingsMixTransitionAnimation,
+            description = strings.settingsMixTransitionAnimationDesc,
+            toggle = true,
+            checked = state.mixTransitionAnimation,
+            onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
+        )
+
         SettingItemRow(
             title = strings.settingsPlayerBeatPulse,
             description = strings.settingsPlayerBeatPulseDesc,
@@ -1323,85 +1463,6 @@ internal fun AppearanceSettingsContent(
             checked = state.playerBeatPulse,
             onClick = { store.setPlayerBeatPulse(!state.playerBeatPulse) },
         )
-
-        if (com.yawave.app.lyrics.PlatformTinyAsrEngine.isRuntimeSupported) {
-            val colors = YaWaveTheme.colors
-            val lyricsModelState by store.lyricsModelState.collectAsState()
-            LaunchedEffect(Unit) {
-                com.yawave.app.lyrics.LyricsModelManager.refreshState()
-            }
-            SettingItemRow(
-                title = strings.lyricsAutoSyncTitle,
-                description = strings.lyricsAutoSyncDesc,
-                toggle = true,
-                checked = state.autoSyncLyrics,
-                onClick = {
-                    val next = !state.autoSyncLyrics
-                    store.setAutoSyncLyrics(next)
-                    if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
-                        store.downloadLyricsSyncModel(syncCurrentAfter = true)
-                    }
-                },
-            )
-            val modelDesc = when (val ms = lyricsModelState) {
-                is com.yawave.app.lyrics.LyricsModelState.Ready -> strings.lyricsSyncModelReady(formatStorageSizeBytes(ms.sizeBytes))
-                is com.yawave.app.lyrics.LyricsModelState.Downloading -> strings.lyricsSyncDownloading((ms.progress * 100f).toInt().coerceIn(0, 99))
-                is com.yawave.app.lyrics.LyricsModelState.Unsupported -> strings.lyricsSyncModelUnsupported
-                is com.yawave.app.lyrics.LyricsModelState.Error -> "${strings.lyricsSyncFailed} (${ms.message})"
-                com.yawave.app.lyrics.LyricsModelState.NotDownloaded -> strings.lyricsSyncModelMissing
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = strings.lyricsSyncModelTitle,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = modelDesc,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                    )
-                }
-                when (lyricsModelState) {
-                    is com.yawave.app.lyrics.LyricsModelState.Downloading -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelCancel,
-                            enabled = true,
-                            destructive = false,
-                            onClick = store::cancelLyricsSyncModelDownload,
-                        )
-                    }
-                    is com.yawave.app.lyrics.LyricsModelState.Ready -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelDelete,
-                            enabled = true,
-                            destructive = true,
-                            onClick = store::deleteLyricsSyncModel,
-                        )
-                    }
-                    is com.yawave.app.lyrics.LyricsModelState.Unsupported -> Unit
-                    else -> {
-                        StorageActionButton(
-                            label = strings.lyricsSyncModelDownload,
-                            enabled = true,
-                            destructive = false,
-                            onClick = { store.downloadLyricsSyncModel(syncCurrentAfter = false) },
-                        )
-                    }
-                }
-            }
-        }
 
         if (showDesktopPlayerToggles) {
             SettingItemRow(
@@ -1427,36 +1488,6 @@ internal fun AppearanceSettingsContent(
         }
 
         SettingItemRow(
-            title = strings.settingsMixTransitionAnimation,
-            description = strings.settingsMixTransitionAnimationDesc,
-            toggle = true,
-            checked = state.mixTransitionAnimation,
-            onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
-        )
-
-        if (state.devNewFullscreenPlayer && state.fullscreenV2Settings.stageStyle == FullscreenV2StageStyle.FluidGlass) {
-            val availableCoverStyles = remember(state.devFullscreenCoverSpin) {
-                CoverTransitionStyle.entries.filter {
-                    it != CoverTransitionStyle.Spin || state.devFullscreenCoverSpin
-                }
-            }
-            SettingChipRow(
-                title = strings.settingsCoverTransitionStyle,
-                description = strings.settingsCoverTransitionStyleDesc,
-                options = availableCoverStyles.map { style ->
-                    when (style) {
-                        CoverTransitionStyle.DepthDissolve -> strings.coverTransitionDepthDissolve
-                        CoverTransitionStyle.CinemaWipe -> strings.coverTransitionCinemaWipe
-                        CoverTransitionStyle.CoverFlow -> strings.coverTransitionCoverFlow
-                        CoverTransitionStyle.Spin -> strings.coverTransitionSpin
-                    }
-                },
-                selectedIndex = availableCoverStyles.indexOf(state.coverTransitionStyle).coerceAtLeast(0),
-                onSelect = { idx -> availableCoverStyles.getOrNull(idx)?.let(store::setCoverTransitionStyle) },
-            )
-        }
-
-        SettingItemRow(
             title = strings.settingsPlayerVideoClips,
             description = strings.settingsPlayerVideoClipsDesc,
             toggle = true,
@@ -1466,6 +1497,21 @@ internal fun AppearanceSettingsContent(
     }
 
     SettingSectionGroup(title = strings.settingsMyWaveScreenGroup) {
+        SettingItemRow(
+            title = strings.settingsWaveTrackCover,
+            toggle = true,
+            checked = state.waveTrackCover,
+            onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsWaveVideoClips,
+            description = strings.settingsWaveVideoClipsDesc,
+            toggle = true,
+            checked = state.waveVideoClips,
+            onClick = { store.setWaveVideoClips(!state.waveVideoClips) },
+        )
+
         SettingItemRow(
             title = strings.settingsWaveAuraPulse,
             description = strings.settingsWaveAuraPulseDesc,
@@ -1486,21 +1532,6 @@ internal fun AppearanceSettingsContent(
                 onValueChange = store::setPlayerPulseSharpness,
             )
         }
-
-        SettingItemRow(
-            title = strings.settingsWaveVideoClips,
-            description = strings.settingsWaveVideoClipsDesc,
-            toggle = true,
-            checked = state.waveVideoClips,
-            onClick = { store.setWaveVideoClips(!state.waveVideoClips) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsWaveTrackCover,
-            toggle = true,
-            checked = state.waveTrackCover,
-            onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
-        )
 
         val selectedWaveFpsIndex = WAVE_FPS_OPTIONS.indexOf(normalizeWaveFps(state.waveFps))
         SettingChipRow(
@@ -1662,38 +1693,40 @@ internal fun SloplessSettingsContent(
 ) {
     val strings = LocalStrings.current
 
-    SettingItemRow(
-        title = strings.settingsSloplessDetectAi,
-        description = strings.settingsSloplessDetectAiDesc,
-        toggle = true,
-        checked = state.sloplessEnabled,
-        onClick = { store.setSloplessEnabled(!state.sloplessEnabled) },
-    )
+    SettingSectionGroup(title = strings.settingsSloplessDetectionGroup) {
+        SettingItemRow(
+            title = strings.settingsSloplessDetectAi,
+            description = strings.settingsSloplessDetectAiDesc,
+            toggle = true,
+            checked = state.sloplessEnabled,
+            onClick = { store.setSloplessEnabled(!state.sloplessEnabled) },
+        )
 
-    SettingItemRow(
-        title = strings.settingsSloplessBlockAi,
-        description = strings.settingsSloplessBlockAiDesc,
-        toggle = true,
-        checked = state.sloplessBlockEnabled,
-        enabled = state.sloplessEnabled,
-        onClick = { store.setSloplessBlockEnabled(!state.sloplessBlockEnabled) },
-    )
+        SettingItemRow(
+            title = strings.settingsSloplessBlockAi,
+            description = strings.settingsSloplessBlockAiDesc,
+            toggle = true,
+            checked = state.sloplessBlockEnabled,
+            enabled = state.sloplessEnabled,
+            onClick = { store.setSloplessBlockEnabled(!state.sloplessBlockEnabled) },
+        )
 
-    SettingItemRow(
-        title = strings.settingsSloplessHideFromLists,
-        description = strings.settingsSloplessHideFromListsDesc,
-        toggle = true,
-        checked = state.sloplessHideFromLists,
-        enabled = state.sloplessEnabled,
-        onClick = { store.setSloplessHideFromLists(!state.sloplessHideFromLists) },
-    )
+        SettingItemRow(
+            title = strings.settingsSloplessHideFromLists,
+            description = strings.settingsSloplessHideFromListsDesc,
+            toggle = true,
+            checked = state.sloplessHideFromLists,
+            enabled = state.sloplessEnabled,
+            onClick = { store.setSloplessHideFromLists(!state.sloplessHideFromLists) },
+        )
+    }
 
     AnimatedVisibility(
         visible = state.sloplessEnabled,
         enter = expandVertically(tween(220)) + fadeIn(tween(220)),
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        SettingSectionGroup(title = strings.settingsSloplessFilteringGroup) {
             SettingRadioGroup(
                 title = strings.settingsSloplessMode,
                 options = listOf(
@@ -1748,41 +1781,45 @@ internal fun CensorshipSettingsContent(
     val strings = LocalStrings.current
     val uriHandler = LocalUriHandler.current
 
-    SettingItemRow(
-        title = strings.settingsAllowExplicit,
-        description = strings.settingsAllowExplicitDesc,
-        toggle = true,
-        checked = state.allowExplicit,
-        onClick = { store.setAllowExplicit(!state.allowExplicit) },
-    )
+    SettingSectionGroup(title = strings.settingsGroupPlayback) {
+        SettingItemRow(
+            title = strings.settingsAllowExplicit,
+            description = strings.settingsAllowExplicitDesc,
+            toggle = true,
+            checked = state.allowExplicit,
+            onClick = { store.setAllowExplicit(!state.allowExplicit) },
+        )
 
-    SettingItemRow(
-        title = strings.settingsUncensoredTracks,
-        description = strings.settingsUncensoredTracksDesc,
-        toggle = true,
-        checked = state.uncensoredTracks,
-        onClick = { store.setUncensoredTracks(!state.uncensoredTracks) },
-    )
+        SettingItemRow(
+            title = strings.settingsUncensoredTracks,
+            description = strings.settingsUncensoredTracksDesc,
+            toggle = true,
+            checked = state.uncensoredTracks,
+            onClick = { store.setUncensoredTracks(!state.uncensoredTracks) },
+        )
+    }
 
-    SettingItemRow(
-        title = strings.settingsCensorshipAddTrackToDb,
-        description = strings.settingsCensorshipAddTrackToDbDesc,
-        onClick = { runCatching { uriHandler.openUri(FCK_CENSOR_SUBMIT_TRACK_URL) } },
-    )
+    SettingSectionGroup(title = strings.settingsCensorshipReplacementsGroup) {
+        SettingItemRow(
+            title = strings.settingsCensorshipAddTrackToDb,
+            description = strings.settingsCensorshipAddTrackToDbDesc,
+            onClick = { runCatching { uriHandler.openUri(FCK_CENSOR_SUBMIT_TRACK_URL) } },
+        )
 
-    SettingItemRow(
-        title = strings.settingsExportLocalReplacements,
-        description = strings.settingsExportLocalReplacementsDesc,
-        enabled = state.uncensoredTracks,
-        onClick = store::exportLocalReplacements,
-    )
+        SettingItemRow(
+            title = strings.settingsImportLocalReplacements,
+            description = strings.settingsImportLocalReplacementsDesc,
+            enabled = state.uncensoredTracks,
+            onClick = store::importLocalReplacements,
+        )
 
-    SettingItemRow(
-        title = strings.settingsImportLocalReplacements,
-        description = strings.settingsImportLocalReplacementsDesc,
-        enabled = state.uncensoredTracks,
-        onClick = store::importLocalReplacements,
-    )
+        SettingItemRow(
+            title = strings.settingsExportLocalReplacements,
+            description = strings.settingsExportLocalReplacementsDesc,
+            enabled = state.uncensoredTracks,
+            onClick = store::exportLocalReplacements,
+        )
+    }
 }
 
 @Composable
@@ -1825,7 +1862,7 @@ internal fun NetworkSettingsContent(
         mutableStateOf(state.bypass451CustomUrl)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    SettingSectionGroup(title = strings.settingsNetworkConnectionGroup) {
         SettingItemRow(
             title = strings.settingsOfflineMode,
             description = strings.settingsOfflineModeDesc,
@@ -1833,7 +1870,9 @@ internal fun NetworkSettingsContent(
             checked = state.offlineMode,
             onClick = { store.setOfflineMode(!state.offlineMode) },
         )
+    }
 
+    SettingSectionGroup(title = strings.settingsNetworkBypassGroup) {
         SettingItemRow(
             title = strings.settingsNetworkBypass451,
             description = strings.settingsNetworkBypass451Desc,
@@ -2857,7 +2896,7 @@ internal fun SettingSectionGroup(
     content: @Composable () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
             text = title,
             color = colors.controlsColorPrimaryTextEnabledVariant,
