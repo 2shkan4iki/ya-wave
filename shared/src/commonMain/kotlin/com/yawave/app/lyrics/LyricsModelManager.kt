@@ -232,7 +232,14 @@ object LyricsModelManager {
             HttpClientFactory.json.decodeFromString<CachedSyncedPayload>(raw)
         }.getOrNull() ?: return null
         if (payload.plainHash != computePlainHash(plainLines) || payload.lines.isEmpty()) return null
-        val synced = payload.lines.map { SyncLine(from = it.from, to = it.to, text = it.text) }
+        val synced = payload.lines.mapIndexed { idx, line ->
+            val nextFrom = payload.lines.getOrNull(idx + 1)?.from
+            val continuousTo = when {
+                nextFrom != null && nextFrom > line.from -> nextFrom
+                else -> line.to
+            }
+            SyncLine(from = line.from, to = continuousTo, text = line.text)
+        }
         return Lyrics(
             synced = synced,
             source = payload.source,

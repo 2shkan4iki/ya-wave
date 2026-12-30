@@ -211,10 +211,20 @@ object LyricsTextAligner {
             }
         }
 
+        // Keep each line continuously active until the next line starts (matching LRC `parseLrc`
+        // behavior) so `computeLyricsSyncState` never drops into artificial pauses between lines.
+        // Only the final line keeps its acoustic end timestamp so `LyricsPhase.Finished` triggers
+        // cleanly during the outro.
         val syncLines = cleanedLines.mapIndexed { idx, text ->
+            val from = lineStarts[idx]
+            val to = if (idx < cleanedLines.lastIndex) {
+                lineStarts[idx + 1]
+            } else {
+                lineEnds[idx].coerceAtLeast(from + 2.0f).coerceAtMost(safeDur)
+            }
             SyncLine(
-                from = lineStarts[idx],
-                to = lineEnds[idx].takeIf { it > lineStarts[idx] },
+                from = from,
+                to = to.takeIf { it > from },
                 text = text,
             )
         }

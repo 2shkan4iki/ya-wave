@@ -119,9 +119,10 @@ class LyricsAlignmentCoreTest {
         assertTrue(abs(result.lines[1].from - 5.0f) < 0.25f)
         assertTrue(abs(result.lines[2].from - 15.0f) < 0.25f)
         assertTrue(abs(result.lines[3].from - 19.2f) < 0.25f)
-        // Strictly monotonic
+        // Strictly monotonic and continuous (no inter-line pauses)
         for (i in 1 until result.lines.size) {
             assertTrue(result.lines[i].from > result.lines[i - 1].from)
+            assertEquals(result.lines[i].from, result.lines[i - 1].to)
         }
     }
 
