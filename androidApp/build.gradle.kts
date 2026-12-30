@@ -27,12 +27,17 @@ val resolvedAppVersionCode: Int =
     (providers.gradleProperty("appVersionCode").orNull?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty("app.versionCode").get()).toInt()
 
+val resolvedNdkVersion: String? = rootProject.extra["resolvedAndroidNdkVersion"] as String?
+
 android {
     namespace = "com.yawave.app"
     compileSdk {
         version = release(libs.versions.android.compileSdk.get().toInt()) {
             minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
         }
+    }
+    if (resolvedNdkVersion != null) {
+        ndkVersion = resolvedNdkVersion
     }
 
     defaultConfig {
