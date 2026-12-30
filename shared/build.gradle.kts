@@ -106,11 +106,15 @@ kotlin {
         }
         val jvmAndAndroidMain = create("jvmAndAndroidMain") {
             dependsOn(commonMain.get())
+            dependencies {
+                compileOnly(libs.onnxruntime.jvm)
+            }
         }
         androidMain {
             dependsOn(jvmAndAndroidMain)
             dependencies {
                 implementation(project(":native-audio"))
+                implementation(libs.onnxruntime.android)
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.androidx.appcompat)
                 implementation(libs.androidx.work.runtime)
@@ -151,6 +155,7 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.jna)
                 implementation(libs.jmdns)
+                implementation(libs.onnxruntime.jvm)
             }
         }
         iosMain {

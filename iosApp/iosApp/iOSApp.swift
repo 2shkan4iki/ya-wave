@@ -315,11 +315,13 @@ struct iOSApp: App {
     private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
     private let nativeAudioAdapter = IosNativeAudioBridgeAdapter()
     private let systemVolumeAdapter = IosSystemVolumeBridgeAdapter()
+    private let tinyAsrAdapter = IosTinyAsrBridgeAdapter()
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
         IosNativeAudioBridge.shared.register(handler: nativeAudioAdapter)
         IosSystemVolumeBridge.shared.register(handler: systemVolumeAdapter)
+        IosTinyAsrBridge.shared.register(handler: tinyAsrAdapter)
         DownloadLiveActivityManager.shared.registerBackgroundTasks()
         IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }

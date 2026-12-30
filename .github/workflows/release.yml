@@ -506,6 +506,17 @@ jobs:
           chmod +x scripts/audio/*.sh
           ./scripts/audio/build-ffmpeg-ios.sh --device-only
 
+      - name: Cache iOS ONNX Runtime XCFramework
+        uses: actions/cache@v5
+        with:
+          path: third_party/onnxruntime/ios
+          key: ort-ios-v1-${{ hashFiles('scripts/audio/fetch-onnxruntime-ios.sh') }}
+
+      - name: Fetch iOS ONNX Runtime XCFramework
+        run: |
+          chmod +x scripts/audio/fetch-onnxruntime-ios.sh
+          ./scripts/audio/fetch-onnxruntime-ios.sh
+
       - name: Build unsigned iOS app
         id: build_ios_app
         timeout-minutes: 75
