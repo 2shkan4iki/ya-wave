@@ -1226,18 +1226,18 @@ fun V2LyricsCanvas(
                                 horizontalAlignment = columnAlignment,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                if (!lyrics?.writers.isNullOrBlank()) {
+                                if (!lyrics.writers.isNullOrBlank()) {
                                     Text(
-                                        text = strings.lyricsWriters(lyrics!!.writers),
+                                        text = strings.lyricsWriters(lyrics.writers),
                                         color = inkPrimary.copy(alpha = 0.46f),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
                                         textAlign = textAlign,
                                     )
                                 }
-                                if (!lyrics?.source.isNullOrBlank()) {
+                                if (!lyrics.source.isNullOrBlank()) {
                                     Text(
-                                        text = strings.sourceLabel(lyrics!!.source),
+                                        text = strings.sourceLabel(lyrics.source),
                                         color = inkPrimary.copy(alpha = 0.46f),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,

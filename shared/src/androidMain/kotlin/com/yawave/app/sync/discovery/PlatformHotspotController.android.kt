@@ -258,13 +258,13 @@ actual class PlatformHotspotController actual constructor() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val softAp = reservation.softApConfiguration
             rawSsid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                softAp?.wifiSsid?.bytes?.decodeToString()?.takeIf { it.isNotEmpty() }
-                    ?: @Suppress("DEPRECATION") softAp?.ssid
+                softAp.wifiSsid?.bytes?.decodeToString()?.takeIf { it.isNotEmpty() }
+                    ?: @Suppress("DEPRECATION") softAp.ssid
             } else {
                 @Suppress("DEPRECATION")
-                softAp?.ssid
+                softAp.ssid
             }
-            rawPassphrase = softAp?.passphrase
+            rawPassphrase = softAp.passphrase
         } else {
             @Suppress("DEPRECATION")
             val wifiConfig = reservation.wifiConfiguration

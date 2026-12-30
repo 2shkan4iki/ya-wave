@@ -284,7 +284,7 @@ actual object LocalAudioReplacements {
             }
         } finally {
             if (didStartScope) {
-                sourceUrl?.stopAccessingSecurityScopedResource()
+                sourceUrl.stopAccessingSecurityScopedResource()
             }
         }
     }
@@ -539,7 +539,7 @@ actual object LocalAudioReplacements {
             LocalZipStats(tracks = importedTrackIds.size, hasMetadata = importedJson)
         } finally {
             if (didStartScope) {
-                sourceUrl?.stopAccessingSecurityScopedResource()
+                sourceUrl.stopAccessingSecurityScopedResource()
             }
         }
     }

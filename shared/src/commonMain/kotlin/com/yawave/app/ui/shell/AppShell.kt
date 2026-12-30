@@ -650,7 +650,7 @@ fun AppShell(
                         } else {
                             null
                         },
-                        underlayOverlay = if (!showBottomBar && prevShowBottomBar && prevRoute != null && prevTopBarController != null) {
+                        underlayOverlay = if (!showBottomBar && prevShowBottomBar && prevTopBarController != null) {
                             {
                                 Column(
                                     modifier = Modifier

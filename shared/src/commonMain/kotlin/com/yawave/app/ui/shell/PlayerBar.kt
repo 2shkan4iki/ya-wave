@@ -517,8 +517,8 @@ fun DesktopPlayerBar(
     var showTrackMenu by remember { mutableStateOf(false) }
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val isRemoteVolume = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
-    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice!!.volume else player.volume
-    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice!!.volume <= 0f else player.muted
+    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice.volume else player.volume
+    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice.volume <= 0f else player.muted
     val currentVolume by rememberUpdatedState(effectiveVolume)
     val currentMuted by rememberUpdatedState(effectiveMuted)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)

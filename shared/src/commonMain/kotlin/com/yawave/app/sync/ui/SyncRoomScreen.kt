@@ -29,6 +29,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -295,6 +296,8 @@ internal fun SyncRoomControlsContent(
         mode = resolvedUiState.offlineRoomTransportMode,
         isMobile = isMobilePlatform,
     )
+    // LocalClipboard requires platform-specific ClipEntry with no commonMain factory.
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
     val compat = syncState.compatibility
@@ -1287,10 +1290,15 @@ private fun TelemetryCalibrationCard(
                         )
                     }
                 }
+                val bluetoothOffsetValue = state.bluetoothLatencyOffsetMs.toFloat().coerceIn(-300f, 300f)
+                val bluetoothOffsetSliderState = rememberSliderState(
+                    value = bluetoothOffsetValue,
+                    trackRange = -300f..300f,
+                )
+                bluetoothOffsetSliderState.value = bluetoothOffsetValue
                 Slider(
-                    value = state.bluetoothLatencyOffsetMs.toFloat().coerceIn(-300f, 300f),
+                    state = bluetoothOffsetSliderState,
                     onValueChange = { onBluetoothOffsetChange(it.roundToLong()) },
-                    valueRange = -300f..300f,
                     colors = SliderDefaults.colors(
                         thumbColor = colors.controlsColorPrimaryDefaultEnabled,
                         activeTrackColor = colors.controlsColorPrimaryDefaultEnabled,

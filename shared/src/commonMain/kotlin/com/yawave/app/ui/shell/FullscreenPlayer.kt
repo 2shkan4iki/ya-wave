@@ -929,7 +929,7 @@ fun FullscreenPlayer(
         }
 
         if (resolvedBitmap != null) {
-            val wasAlreadyShownDirectly = heroCoverUrl != null && heroCoverUrl == swipeCommittedCoverUrl
+            val wasAlreadyShownDirectly = heroCoverUrl == swipeCommittedCoverUrl
             val processed = withContext(Dispatchers.Default) {
                 val avgColor = extractBottomAverageColor(resolvedBitmap)
                 val auraColors = extractCoverAuraColors(resolvedBitmap)
@@ -1481,7 +1481,7 @@ fun FullscreenPlayer(
                                     )
                                 }
                             }
-                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot?.blurredBottom) {
+                            CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
                                 Image(
                                     bitmap = currRaw,
                                     contentDescription = null,
@@ -1512,7 +1512,7 @@ fun FullscreenPlayer(
                             }
                         } else {
                             if (currRaw != null) {
-                                CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot?.blurredBottom) {
+                                CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
                                     Image(
                                         bitmap = currRaw,
                                         contentDescription = null,
@@ -2070,8 +2070,8 @@ private fun DesktopFullscreenContent(
     val centeredX = ((maxWidth - posterSize) / 2).coerceAtLeast(24.dp)
     val sideX = ((maxWidth / 4) - (posterSize / 2)).coerceAtLeast(32.dp)
     val isRemoteVolume = cloudSync.isRemoteControlling && cloudSync.activeDevice != null
-    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice!!.volume else player.volume
-    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice!!.volume <= 0f else player.muted
+    val effectiveVolume = if (isRemoteVolume) cloudSync.activeDevice.volume else player.volume
+    val effectiveMuted = if (isRemoteVolume) cloudSync.activeDevice.volume <= 0f else player.muted
 
     val posterX by animateDpAsState(
         targetValue = if (hasSide) sideX else centeredX,
@@ -2929,7 +2929,7 @@ private fun DesktopPoster(
             } else {
                 null
             },
-            trailing = if (hasBadges && track != null) {
+            trailing = if (hasBadges) {
                 {
                     if (track.explicit) {
                         ExplicitMark(tint = Color.White.copy(alpha = 0.55f))

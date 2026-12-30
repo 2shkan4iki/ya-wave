@@ -1392,7 +1392,7 @@ private fun V2DesktopCoverHero(
                             outgoingCover != null &&
                             outgoingCover != incomingCover
                         if (canMixCrossfade) {
-                            val p = mixSyncValue!!.coerceIn(0f, 1f)
+                            val p = mixSyncValue.coerceIn(0f, 1f)
                             CoverImage(
                                 url = outgoingCover,
                                 size = null,
@@ -1558,7 +1558,7 @@ private fun V2DesktopTrackTitleAndArtists(
                     modifier = Modifier
                         .hoverable(titleInteraction)
                         .then(
-                            if (interactive && albumId != null && track != null) {
+                            if (interactive && albumId != null) {
                                 Modifier
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { onOpenAlbum(albumId, track.albumTitle) }
@@ -1584,7 +1584,7 @@ private fun V2DesktopTrackTitleAndArtists(
             } else {
                 null
             },
-            trailing = if (hasBadges && track != null) {
+            trailing = if (hasBadges) {
                 {
                     if (track.explicit) {
                         ExplicitMark(tint = inkPrimary.copy(alpha = 0.62f))

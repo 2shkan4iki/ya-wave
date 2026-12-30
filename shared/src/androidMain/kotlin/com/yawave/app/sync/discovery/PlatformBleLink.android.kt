@@ -454,6 +454,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         var gatt: BluetoothGatt? = null
         return try {
             gatt = try {
+                @Suppress("DEPRECATION")
                 device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             } catch (_: SecurityException) {
                 return null
@@ -712,6 +713,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
 
         val gatt = runCatching {
+            @Suppress("DEPRECATION")
             foundDevice.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         }.getOrElse { err ->
             pendingConnectDeferred = null

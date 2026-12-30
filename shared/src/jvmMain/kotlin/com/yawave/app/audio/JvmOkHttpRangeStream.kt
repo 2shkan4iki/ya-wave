@@ -148,14 +148,7 @@ object JvmOkHttpRangeStream {
                                 data = ByteArray(0),
                             )
                         }
-                        val body = response.body ?: return RangeResult(
-                            httpStatus = status,
-                            totalLength = totalLength,
-                            bytesRead = 0L,
-                            acceptRanges = acceptRanges,
-                            errorCode = HTTP_OK,
-                            data = null,
-                        )
+                        val body = response.body
                         val targetSize = length.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                         val buffer = ByteArray(targetSize)
                         var totalRead = 0

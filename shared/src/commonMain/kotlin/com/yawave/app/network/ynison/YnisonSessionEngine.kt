@@ -1333,7 +1333,7 @@ class YnisonSessionEngine(
             is YnisonReconnectDecision.Retry -> {
                 val guardBlocked = protectionGuard?.isBlocked(RequestClass.Catalog) == true
                 val retryAt = if (guardBlocked) {
-                    protectionGuard?.state?.value?.blockedUntilEpochMs
+                    protectionGuard.state.value.blockedUntilEpochMs
                 } else {
                     null
                 }

@@ -605,7 +605,6 @@ class LocalSyncHostServerTest {
                     expectedSizeBytes = LocalTrackFetcher.MAX_TRACK_DOWNLOAD_BYTES + 1L,
                 )
             }
-            Unit
         } finally {
             fetcher.close()
             server.stop()

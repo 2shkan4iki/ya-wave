@@ -338,6 +338,9 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../native-audio-core/include",
 					"$(SRCROOT)/../native-audio-core/src",
+					"$(inherited)",
+				);
+				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/include",
 					"$(inherited)",
 				);
@@ -384,6 +387,9 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../native-audio-core/include",
 					"$(SRCROOT)/../native-audio-core/src",
+					"$(inherited)",
+				);
+				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/include",
 					"$(inherited)",
 				);

@@ -103,7 +103,7 @@ jobs:
             mingw-w64-ucrt-x86_64-zlib
 
       - name: Cache desktop FFmpeg (Windows x86_64)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: third_party/ffmpeg/desktop/windows-x86_64
           key: ffmpeg-desktop-win64-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-desktop.sh') }}
@@ -234,7 +234,7 @@ jobs:
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
       - name: Cache desktop FFmpeg (Linux x86_64)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: third_party/ffmpeg/desktop/linux-x86_64
           key: ffmpeg-desktop-linux64-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-desktop.sh') }}
@@ -360,7 +360,7 @@ jobs:
           fi
 
       - name: Cache Android audio-only FFmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: third_party/ffmpeg/android
           key: ffmpeg-android-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-android.sh') }}
@@ -488,7 +488,7 @@ jobs:
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
       - name: Cache Kotlin/Native (konan)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
@@ -496,7 +496,7 @@ jobs:
             konan-${{ runner.os }}-
 
       - name: Cache iOS audio-only FFmpeg XCFramework
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: third_party/ffmpeg/ios
           key: ffmpeg-ios-device-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-ios.sh') }}

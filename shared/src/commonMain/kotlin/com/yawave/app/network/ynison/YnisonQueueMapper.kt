@@ -199,7 +199,7 @@ object YnisonQueueMapper {
 
         val rawShuffle = state.options.shuffleIndices
         val validShuffle = rawShuffle != null && isValidPermutation(rawShuffle, size)
-        val shuffleOrder = if (validShuffle) rawShuffle!! else emptyList()
+        val shuffleOrder = if (validShuffle) rawShuffle else emptyList()
 
         val waveSeedsFromEntity = waveEntity?.seeds
             ?.map { it.trim() }
