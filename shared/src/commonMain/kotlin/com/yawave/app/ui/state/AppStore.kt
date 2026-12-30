@@ -776,7 +776,7 @@ class AppStore(
         }
         scope.launch {
             syncRoomController.state
-                .map { it.isActive to it.role }
+                .map { Triple(it.isActive, it.role, it.transportKind != null) }
                 .distinctUntilChanged()
                 .collect { cloudSyncController.onSyncRoomStateChanged() }
         }
@@ -3106,8 +3106,19 @@ class AppStore(
         val currentRemoved = p.index in validIndices
         val nextQueue = p.queue.filterIndexed { idx, _ -> idx !in validIndices }
         if (nextQueue.isEmpty()) {
+            metadataJob?.cancel()
             stopPlayback()
-            _state.update { it.copy(player = it.player.copy(queue = emptyList(), index = -1)) }
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        queue = emptyList(),
+                        index = -1,
+                        lyrics = null,
+                        lyricsLoading = false,
+                        similarTracks = emptyList(),
+                    ),
+                )
+            }
             shuffleOrder = emptyList()
             syncHostQueueToRoom()
             cloudSyncController.onLocalStateChanged()
@@ -3116,12 +3127,24 @@ class AppStore(
         val removedBefore = validIndices.count { it < p.index }
         val nextIndex = (p.index - removedBefore).coerceIn(0, nextQueue.lastIndex)
         shuffleOrder = if (p.shuffle) buildShuffleOrder(nextQueue.size, nextIndex) else emptyList()
+        val clearMetadataForPausedSwitch = currentRemoved && !p.isPlaying
         _state.update { st ->
-            st.copy(player = st.player.copy(queue = nextQueue, index = nextIndex))
+            st.copy(
+                player = st.player.copy(
+                    queue = nextQueue,
+                    index = nextIndex,
+                    lyrics = if (clearMetadataForPausedSwitch) null else st.player.lyrics,
+                    lyricsLoading = if (clearMetadataForPausedSwitch) false else st.player.lyricsLoading,
+                    similarTracks = if (clearMetadataForPausedSwitch) emptyList() else st.player.similarTracks,
+                ),
+            )
         }
         if (currentRemoved && p.isPlaying) {
             selectQueueIndexInternal(nextIndex, recordFeedback = false)
         } else {
+            if (clearMetadataForPausedSwitch) {
+                nextQueue.getOrNull(nextIndex)?.let(::loadTrackMetadata)
+            }
             if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
                 scheduleNextTrackPreload()
             }
@@ -5668,7 +5691,6 @@ class AppStore(
                 syncHostQueueToRoom()
                 return
             }
-            activeAudioGen = gen
             expectedAudioInstance = 0L
             playbackWatchdog?.cancel()
             val startMs = ((pendingSeekSec ?: 0f) * 1000f).toLong().coerceAtLeast(0L)
@@ -5684,6 +5706,7 @@ class AppStore(
                 expectFlac = expectFlac,
                 onHostPlayerLoaded = {
                     if (gen == playbackGeneration) {
+                        activeAudioGen = gen
                         player.setTrackNormalizationGainDb(normGainDb)
                         expectedAudioInstance = player.state.value.playbackInstanceId
                     }
@@ -5879,8 +5902,9 @@ class AppStore(
             _playbackPositionSec.value
         }
         val startPosMs = (livePosSec * 1000f).toLong().coerceAtLeast(0L)
-        activeAudioGen = gen
-        if (!alreadyLoadedInPlayer) {
+        if (alreadyLoadedInPlayer) {
+            activeAudioGen = gen
+        } else {
             expectedAudioInstance = 0L
         }
         playbackWatchdog?.cancel()
@@ -5896,6 +5920,7 @@ class AppStore(
             alreadyLoadedInHostPlayer = alreadyLoadedInPlayer,
             onHostPlayerLoaded = {
                 if (!alreadyLoadedInPlayer && gen == playbackGeneration && audioPlayer != null) {
+                    activeAudioGen = gen
                     expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
             },
@@ -6151,8 +6176,13 @@ class AppStore(
                     val nextIsWaveQueue = syncState.hostIsWaveQueue
                     _playbackPositionSec.value = nextPosSec
                     updateMediaTimeline(positionSec = nextPosSec, playbackRate = 1f, isBuffering = false)
+                    val nextCurrentTrack = guestQueue.getOrNull(nextIndex)
+                    var shouldLoadGuestMetadata: Track? = null
                     _state.update { cur ->
                         val p = cur.player
+                        val prevCurrentTrack = p.currentTrack
+                        val sameCurrentTrack = prevCurrentTrack?.id != null &&
+                            prevCurrentTrack.id == nextCurrentTrack?.id
                         val queueUnchanged = p.queue.size == guestQueue.size &&
                             p.queue.indices.all { i ->
                                 val existing = p.queue[i]
@@ -6165,6 +6195,15 @@ class AppStore(
                                     existing.color == (incoming.color ?: existing.color)
                             }
                         val modalUnchanged = cur.activeModal != ActiveModal.WaveTune
+                        val metadataHydrated = sameCurrentTrack &&
+                            (prevCurrentTrack.title != nextCurrentTrack.title ||
+                                prevCurrentTrack.artists != nextCurrentTrack.artists) &&
+                            p.lyrics == null
+                        shouldLoadGuestMetadata = if (nextCurrentTrack != null && (!sameCurrentTrack || metadataHydrated)) {
+                            nextCurrentTrack
+                        } else {
+                            null
+                        }
                         if (cur.isSyncRoomGuest &&
                             cur.syncRoomTransitionStartSec == nextTransitionStartSec &&
                             cur.syncRoomTransitionStartAuthoritative == nextTransitionStartAuthoritative &&
@@ -6196,13 +6235,14 @@ class AppStore(
                                     sourceTitle = "",
                                     sourceHeader = "",
                                     sourceTarget = "",
-                                    lyrics = if (queueUnchanged && p.index == nextIndex) p.lyrics else null,
-                                    lyricsLoading = if (queueUnchanged && p.index == nextIndex) p.lyricsLoading else false,
-                                    similarTracks = if (queueUnchanged && p.index == nextIndex) p.similarTracks else emptyList(),
+                                    lyrics = if (sameCurrentTrack) p.lyrics else null,
+                                    lyricsLoading = if (sameCurrentTrack) p.lyricsLoading else false,
+                                    similarTracks = if (sameCurrentTrack) p.similarTracks else emptyList(),
                                 ),
                             )
                         }
                     }
+                    shouldLoadGuestMetadata?.let(::loadTrackMetadata)
                     if (hasNewTransitionEvent) {
                         lastHandledGuestTransitionEventId = transitionEvent.eventId
                         val currentState = _state.value
@@ -6280,6 +6320,7 @@ class AppStore(
                     guestTrackColorCache.clear()
                     if (wasGuest) {
                         if (wasProjecting) {
+                            metadataJob?.cancel()
                             _playbackPositionSec.value = 0f
                         }
                         _state.update { cur ->
@@ -8874,11 +8915,19 @@ class AppStore(
     ) {
         if (queue.isEmpty()) return
         val safeIndex = index.coerceIn(0, queue.lastIndex)
+        val nextTrack = queue[safeIndex]
         val safePos = positionSec.coerceAtLeast(0f)
         val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
         _playbackPositionSec.value = safePos
         updateMediaTimeline(positionSec = safePos, playbackRate = safeSpeed, isBuffering = false, bumpEpoch = true)
+        var shouldLoadMetadata = false
         _state.update { st ->
+            val prevTrack = st.player.currentTrack
+            val trackChanged = prevTrack?.id != nextTrack.id
+            val metadataHydrated = !trackChanged &&
+                (prevTrack.title != nextTrack.title || prevTrack.artists != nextTrack.artists) &&
+                st.player.lyrics == null
+            shouldLoadMetadata = trackChanged || metadataHydrated
             st.copy(
                 wave = if (isWaveQueue) {
                     st.wave.copy(
@@ -8901,8 +8950,14 @@ class AppStore(
                     sourceTitle = sourceTitle.ifBlank { st.player.sourceTitle },
                     sourceHeader = sourceHeader.ifBlank { st.player.sourceHeader },
                     sourceTarget = sourceTarget.ifBlank { st.player.sourceTarget },
+                    lyrics = if (trackChanged) null else st.player.lyrics,
+                    lyricsLoading = if (trackChanged) false else st.player.lyricsLoading,
+                    similarTracks = if (trackChanged) emptyList() else st.player.similarTracks,
                 ),
             )
+        }
+        if (shouldLoadMetadata) {
+            loadTrackMetadata(nextTrack)
         }
     }
 

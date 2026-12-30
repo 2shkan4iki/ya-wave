@@ -989,4 +989,68 @@ class CloudSyncControllerTest {
 
         store.release()
     }
+
+    @Test
+    fun remoteProjectionReloadsLyricsWhenRemoteTrackChanges() = runTest {
+        val connector = FakeConnector()
+        val api = testApi(testScheduler) { path ->
+            when (path) {
+                "/tracks/t1/lyrics" -> HttpStatusCode.OK to
+                    """{"result":{"downloadUrl":"https://cdn.test/lyrics/t1.lrc","major":{"prettyName":"Yandex"}}}"""
+                "/lyrics/t1.lrc" -> HttpStatusCode.OK to "[00:01.00] First track lyric"
+                "/tracks/t2/lyrics" -> HttpStatusCode.OK to
+                    """{"result":{"downloadUrl":"https://cdn.test/lyrics/t2.lrc","major":{"prettyName":"Yandex"}}}"""
+                "/lyrics/t2.lrc" -> HttpStatusCode.OK to "[00:01.00] Second track lyric"
+                else -> null
+            }
+        }
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = plusAccount(),
+            ynisonConnector = connector,
+            cloudSyncClockMs = { testScheduler.currentTime },
+        )
+        runCurrent()
+
+        val socket = connector.sockets[0]
+        val myId = store.cloudSyncController.myDeviceId
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1", "t2"),
+                currentIndex = 0,
+                paused = false,
+                revision = "rev-1",
+                timestampMs = 1_000_000L,
+            ),
+        )
+        runCurrent()
+        assertEquals("t1", store.state.value.player.currentTrack?.id)
+        assertEquals(
+            "First track lyric",
+            store.state.value.player.lyrics?.synced?.firstOrNull()?.text,
+        )
+
+        socket.emit(
+            fullStateEvent(
+                activeDeviceId = "remote-phone",
+                myDeviceId = myId,
+                trackIds = listOf("t1", "t2"),
+                currentIndex = 1,
+                paused = false,
+                revision = "rev-2",
+                timestampMs = 1_001_000L,
+            ),
+        )
+        runCurrent()
+        assertEquals("t2", store.state.value.player.currentTrack?.id)
+        assertEquals(
+            "Second track lyric",
+            store.state.value.player.lyrics?.synced?.firstOrNull()?.text,
+        )
+
+        store.release()
+    }
 }

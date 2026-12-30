@@ -1976,4 +1976,110 @@ class OfflineRoomStoreIntegrationTest {
             runtimeJob.cancel()
         }
     }
+
+    @Test
+    fun hostAndGuestUpdateLyricsWhenHostSwitchesTracksAndPreserveGuestLyricsOnQueueTailChange() = runTest {
+        val runtimeJob = SupervisorJob()
+        val runtimeScope = CoroutineScope(runtimeJob + Dispatchers.Default)
+        val lyricsEngine = MockEngine.create {
+            this.dispatcher = Dispatchers.Default
+            addHandler { request ->
+                val path = request.url.encodedPath
+                val content = when {
+                    path.endsWith("/get-file-info") -> {
+                        val trackId = request.url.parameters["trackId"] ?: "1"
+                        """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.test/$trackId.mp3"}}}"""
+                    }
+                    path == "/tracks/1/lyrics" ->
+                        """{"result":{"downloadUrl":"https://cdn.test/lyrics/1.lrc","major":{"prettyName":"Yandex"}}}"""
+                    path == "/lyrics/1.lrc" -> "[00:01.00] Host track one lyric"
+                    path == "/tracks/2/lyrics" ->
+                        """{"result":{"downloadUrl":"https://cdn.test/lyrics/2.lrc","major":{"prettyName":"Yandex"}}}"""
+                    path == "/lyrics/2.lrc" -> "[00:01.00] Host track two lyric"
+                    else -> """{"result":{}}"""
+                }
+                respond(
+                    content = content,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val hostApi = YaMusicApi(HttpClient(lyricsEngine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
+        val guestApi = YaMusicApi(HttpClient(lyricsEngine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = hostApi,
+            scope = runtimeScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 51L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = hostPlayer,
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = guestApi,
+            scope = runtimeScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 52L, login = "guest"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = guestPlayer,
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        try {
+            val track1 = sampleTrack("1", "Song One")
+            val track2 = sampleTrack("2", "Song Two")
+            val track3 = sampleTrack("3", "Song Three")
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                guestStore.state.value.isSyncRoomGuest &&
+                    guestStore.syncRoomController.state.value.connectedPeers >= 1
+            }
+
+            hostStore.playQueue(listOf(track1, track2), startIndex = 0)
+            awaitUntil(onTimeout = {
+                "track1 lyrics: host=${hostStore.state.value.player.lyrics}, guest=${guestStore.state.value.player.lyrics}"
+            }) {
+                hostStore.state.value.player.lyrics?.synced?.firstOrNull()?.text == "Host track one lyric" &&
+                    guestStore.state.value.player.lyrics?.synced?.firstOrNull()?.text == "Host track one lyric"
+            }
+
+            // Updating upcoming tracks on host must not wipe guest lyrics for the active track
+            hostStore.appendToQueue(track3)
+            awaitUntil {
+                guestStore.state.value.player.queue.any { it.id == "3" }
+            }
+            assertEquals(
+                "Host track one lyric",
+                guestStore.state.value.player.lyrics?.synced?.firstOrNull()?.text,
+            )
+
+            // Switching track on host must update lyrics on both host and guest
+            hostStore.nextTrack()
+            awaitUntil(onTimeout = {
+                "track2 lyrics: host=${hostStore.state.value.player.lyrics}, guest=${guestStore.state.value.player.lyrics}"
+            }) {
+                hostStore.state.value.player.currentTrack?.id == "2" &&
+                    guestStore.state.value.player.currentTrack?.id == "2" &&
+                    hostStore.state.value.player.lyrics?.synced?.firstOrNull()?.text == "Host track two lyric" &&
+                    guestStore.state.value.player.lyrics?.synced?.firstOrNull()?.text == "Host track two lyric"
+            }
+        } finally {
+            guestStore.release()
+            hostStore.release()
+            runtimeJob.cancel()
+        }
+    }
 }

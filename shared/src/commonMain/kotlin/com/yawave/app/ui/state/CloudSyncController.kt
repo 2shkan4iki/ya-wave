@@ -537,7 +537,7 @@ class CloudSyncController internal constructor(
     internal fun onSyncRoomStateChanged() {
         updatePlayReporterSuppression()
         if (!enabled || released) return
-        if (store.syncRoomController.isActiveGuest) {
+        if (store.syncRoomController.isActiveHost || store.syncRoomController.isActiveGuest) {
             if (engineRunning) {
                 stopEngine(releaseActivityIfActive = false)
             }
@@ -573,7 +573,7 @@ class CloudSyncController internal constructor(
         if (!st.cloudSyncEnabled) return false
         if (st.offlineMode || !st.networkAvailable) return false
         if (st.wave.playbackMode == WavePlaybackMode.Offline) return false
-        if (store.syncRoomController.isActiveGuest) return false
+        if (store.syncRoomController.isActiveHost || store.syncRoomController.isActiveGuest) return false
         if (store.api.token.isBlank()) return false
         return true
     }
