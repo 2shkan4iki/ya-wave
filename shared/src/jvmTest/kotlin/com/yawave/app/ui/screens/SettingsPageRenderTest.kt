@@ -1136,7 +1136,7 @@ class SettingsPageRenderTest {
             try {
                 scene.render()
                 val texts = collectSemanticsTexts(scene)
-                assertTrue(texts.contains("Офлайн-комната"), "Expected Offline Room row in SettingsPage")
+                assertTrue(texts.contains("Комнаты"), "Expected Rooms row in SettingsPage")
             } finally {
                 scene.close()
             }
@@ -1179,8 +1179,8 @@ class SettingsPageRenderTest {
                         "Old 'Подключиться (Гость)' card must be replaced with a join overlay button",
                     )
                     assertFalse(
-                        texts.contains("Открыть офлайн-комнату"),
-                        "Nested 'Открыть офлайн-комнату' entry must be removed from Offline Room settings",
+                        texts.contains("Открыть комнату"),
+                        "Nested 'Открыть комнату' entry must be removed from Rooms settings",
                     )
                     assertFalse(
                         texts.contains("Открыть настройки"),

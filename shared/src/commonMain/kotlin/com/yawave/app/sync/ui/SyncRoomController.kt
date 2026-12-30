@@ -650,7 +650,7 @@ class SyncRoomController(
                                     roomId = null,
                                     phase = SyncSessionPhase.ERROR,
                                     statusMessage = null,
-                                    errorMessage = err.message ?: "Не удалось создать офлайн-комнату",
+                                    errorMessage = err.message ?: "Не удалось создать комнату",
                                     errorRequiresSettings = (err as? SyncPermissionRequiredException)?.requiresSettings == true,
                                 )
                             }
