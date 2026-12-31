@@ -73,3 +73,9 @@
 -keep class * implements com.yawave.app.audio.JvmNativePcmCallback {
     public boolean onPcmChunk(short[], int);
 }
+
+# ONNX Runtime JNI bindings and callbacks invoked from native code.
+# Fp16Conversions uses signature-polymorphic MethodHandle.invokeExact(short)/(float),
+# which ProGuard flags as an unresolved library member on java.lang.invoke.MethodHandle.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.platform.Fp16Conversions
