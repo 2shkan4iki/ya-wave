@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.ai.translate.LyricsTranslationTarget
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.DjEngineVersion
@@ -1348,6 +1349,47 @@ internal class SettingsController(
         if (enabled) {
             store.maybeAutoSyncCurrentTrackLyrics()
         }
+    }
+
+    fun setLyricsTranslationEnabled(enabled: Boolean) {
+        store._state.update { st ->
+            st.copy(
+                lyricsTranslationEnabled = enabled,
+                lyricsTranslationVisible = if (enabled) st.lyricsTranslationVisible || st.lyricsTranslations.isNotEmpty() else false,
+            )
+        }
+        store.persistSettingsNow()
+        if (enabled) {
+            store.maybeAutoTranslateCurrentTrackLyrics()
+        }
+    }
+
+    fun setLyricsTranslationTarget(target: LyricsTranslationTarget) {
+        if (store._state.value.lyricsTranslationTarget == target) return
+        store._state.update { st ->
+            st.copy(
+                lyricsTranslationTarget = target,
+                lyricsTranslations = emptyMap(),
+                lyricsTranslateProgress = 0f,
+                lyricsTranslateError = null,
+            )
+        }
+        store.persistSettingsNow()
+        val st = store._state.value
+        if (st.lyricsTranslationEnabled || st.lyricsTranslationVisible) {
+            store.maybeAutoTranslateCurrentTrackLyrics()
+        }
+    }
+
+    fun setDjAiAnalysisEnabled(enabled: Boolean) {
+        store._state.update { it.copy(djAiAnalysisEnabled = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setKaraokeDefaultVocalLevel(level: Float) {
+        val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0.15f
+        store._state.update { it.copy(karaokeDefaultVocalLevel = clamped) }
+        store.persistSettingsNow()
     }
 
     fun reopenOnboarding() {

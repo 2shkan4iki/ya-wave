@@ -949,6 +949,14 @@ private fun DjAutoMixMapCard(
         else -> strings.settingsDjBpmUnknown
     }
 
+    val keyPill = when {
+        displayPlan.outgoingKey != null && displayPlan.incomingKey != null ->
+            "${displayPlan.outgoingKey} → ${displayPlan.incomingKey}"
+        displayPlan.outgoingKey != null -> displayPlan.outgoingKey
+        displayPlan.incomingKey != null -> displayPlan.incomingKey
+        else -> null
+    }
+
     val gainDb = 20f * log10(displayPlan.incomingGainTrim.coerceIn(0.1f, 4f))
     val gainLabel = "${formatSignedOneDecimal(gainDb)} ${strings.settingsUnitDb}"
     val clashPct = (displayPlan.vocalClashScore * 100f).roundToInt().coerceIn(0, 100)
@@ -1017,6 +1025,15 @@ private fun DjAutoMixMapCard(
             DjMetaTag("${displayPlan.beatCount} ${strings.settingsDjUnitBeats}")
             DjMetaTag(formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true))
             DjMetaTag(bpmPill)
+            if (keyPill != null) {
+                DjMetaTag(keyPill)
+            }
+            if (displayPlan.aiAnalyzed) {
+                DjMetaTag(
+                    text = strings.djAiBadge,
+                    textColor = colors.controlsColorPrimaryDefaultEnabled,
+                )
+            }
             DjMetaTag(gainLabel)
             DjMetaTag(
                 text = strings.settingsDjMixMapVocalClash(clashPct),

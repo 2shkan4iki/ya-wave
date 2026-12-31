@@ -1152,7 +1152,42 @@ fun AppShell(
                     onCancelModelDownload = store::cancelLyricsSyncModelDownload,
                 )
             }
-            CompositionLocalProvider(LocalLyricsSyncActions provides lyricsSyncActions) {
+            val lyricsAiActions = remember(
+                state.lyricsTranslationVisible,
+                state.lyricsTranslations,
+                state.lyricsTranslating,
+                state.lyricsTranslateProgress,
+                state.lyricsTranslateError,
+                state.karaokeActive,
+                state.karaokeVocalLevel,
+                state.karaokeSeparating,
+                state.karaokeProgress,
+                state.karaokeError,
+                store,
+            ) {
+                LyricsAiActions(
+                    translationVisible = state.lyricsTranslationVisible,
+                    translations = state.lyricsTranslations,
+                    translating = state.lyricsTranslating,
+                    translateProgress = state.lyricsTranslateProgress,
+                    translateError = state.lyricsTranslateError,
+                    karaokeActive = state.karaokeActive,
+                    karaokeVocalLevel = state.karaokeVocalLevel,
+                    karaokeSeparating = state.karaokeSeparating,
+                    karaokeProgress = state.karaokeProgress,
+                    karaokeError = state.karaokeError,
+                    aiModelStatesFlow = store.aiModelStates,
+                    onToggleTranslation = store::toggleLyricsTranslation,
+                    onCancelModelDownload = store::cancelAiModelDownload,
+                    onToggleKaraoke = store::toggleKaraoke,
+                    onSetKaraokeVocalLevel = store::setKaraokeVocalLevel,
+                    onCancelKaraokeSeparation = store::cancelKaraokeSeparation,
+                )
+            }
+            CompositionLocalProvider(
+                LocalLyricsSyncActions provides lyricsSyncActions,
+                LocalLyricsAiActions provides lyricsAiActions,
+            ) {
             if (state.devNewFullscreenPlayer) {
                 FullscreenPlayerV2(
                     player = state.player,

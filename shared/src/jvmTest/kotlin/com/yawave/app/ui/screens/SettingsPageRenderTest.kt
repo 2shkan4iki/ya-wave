@@ -1846,6 +1846,61 @@ class SettingsPageRenderTest {
         api.close()
     }
 
+    @Test
+    fun aiSettingsDetailPageRendersCleanlyInRuAndEn() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        for (lang in listOf("ru", "en")) {
+            val strings = com.yawave.app.ui.i18n.stringsForLang(lang)
+            for (dark in listOf(true, false)) {
+                val scene = ImageComposeScene(width = 1024, height = 1600, density = Density(1f)) {
+                    YaWaveTheme(dark = dark) {
+                        CompositionLocalProvider(
+                            LocalSpriteSheet provides sprite,
+                            com.yawave.app.ui.i18n.LocalStrings provides strings,
+                        ) {
+                            SettingsDetailPage(
+                                section = SettingsSection.Ai,
+                                state = AppUiState(
+                                    route = AppRoute.SettingsDetail(SettingsSection.Ai),
+                                    darkTheme = dark,
+                                    lang = lang,
+                                    autoSyncLyrics = true,
+                                    lyricsTranslationEnabled = true,
+                                    djAiAnalysisEnabled = true,
+                                    karaokeDefaultVocalLevel = 0.25f,
+                                ),
+                                store = store,
+                                narrow = false,
+                            )
+                        }
+                    }
+                }
+                try {
+                    val img = scene.render()
+                    assertEquals(1024, img.width)
+                    assertEquals(1600, img.height)
+                    val texts = collectSemanticsTexts(scene)
+                    assertTrue(strings.settingsAi in texts, "AI settings title missing ($lang)")
+                    assertTrue(strings.aiSectionLyricsSync in texts, "AI lyrics sync section missing ($lang)")
+                    assertTrue(strings.aiSectionTranslation in texts, "AI translation section missing ($lang)")
+                    assertTrue(strings.aiSectionDjMix in texts, "AI DJ Mix section missing ($lang)")
+                    assertTrue(strings.aiSectionKaraoke in texts, "AI karaoke section missing ($lang)")
+                    assertTrue(strings.aiSectionStorage in texts, "AI storage section missing ($lang)")
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
     private fun findSemanticsNodeByText(scene: ImageComposeScene, target: String): SemanticsNode? {
         fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
             yield(node)

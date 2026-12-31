@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.yawave.app.ai.translate.LyricsTranslationTarget
 import com.yawave.app.getPlatform
 import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
@@ -454,6 +455,21 @@ data class AppUiState(
     val maxParallelDownloads: Int = 2,
     val autoDownloadListened: Boolean = false,
     val autoSyncLyrics: Boolean = false,
+    val lyricsTranslationEnabled: Boolean = false,
+    val lyricsTranslationTarget: LyricsTranslationTarget = LyricsTranslationTarget.Auto,
+    val lyricsTranslationVisible: Boolean = false,
+    val lyricsTranslations: Map<String, String> = emptyMap(),
+    val lyricsTranslating: Boolean = false,
+    val lyricsTranslateProgress: Float = 0f,
+    val lyricsTranslateError: String? = null,
+    val djAiAnalysisEnabled: Boolean = true,
+    val karaokeDefaultVocalLevel: Float = 0.15f,
+    val karaokeActive: Boolean = false,
+    val karaokeVocalLevel: Float = 1.0f,
+    val karaokeSeparating: Boolean = false,
+    val karaokeProgress: Float = 0f,
+    val karaokeError: String? = null,
+    val karaokeReadyTrackId: String? = null,
     val offlineMode: Boolean = false,
     val manualOfflineMode: Boolean = false,
     val autoOfflineMode: Boolean = false,

@@ -1,5 +1,13 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.ai.AiModelId
+import com.yawave.app.ai.AiModelManager
+import com.yawave.app.ai.AiModelState
+import com.yawave.app.ai.dj.AiDjTrackAnalyzer
+import com.yawave.app.ai.karaoke.KaraokeStemSeparator
+import com.yawave.app.ai.translate.LyricsTranslationTarget
+import com.yawave.app.ai.translate.LyricsTranslator
+import com.yawave.app.ai.translate.TranslateDirection
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.AutoDjPlanner
@@ -348,6 +356,11 @@ class AppStore(
             maxParallelDownloads = initialSettings.maxParallelDownloads,
             autoDownloadListened = initialSettings.autoDownloadListened,
             autoSyncLyrics = initialSettings.autoSyncLyrics,
+            lyricsTranslationEnabled = initialSettings.lyricsTranslationEnabled,
+            lyricsTranslationTarget = initialSettings.parsedLyricsTranslationTarget(),
+            lyricsTranslationVisible = initialSettings.lyricsTranslationEnabled,
+            djAiAnalysisEnabled = initialSettings.djAiAnalysisEnabled,
+            karaokeDefaultVocalLevel = initialSettings.karaokeDefaultVocalLevel,
             offlineMode = initialSettings.offlineMode,
             manualOfflineMode = initialSettings.offlineMode,
             autoOfflineMode = false,
@@ -578,8 +591,13 @@ class AppStore(
     private var currentAnalysisTrackId: String? = null
     private var lyricsAlignJob: Job? = null
     private var lyricsAlignTrackId: String? = null
+    private var lyricsTranslateJob: Job? = null
+    private var lyricsTranslateTrackId: String? = null
+    private var karaokeSeparateJob: Job? = null
+    private var karaokeSeparateTrackId: String? = null
     val lyricsModelState: StateFlow<com.yawave.app.lyrics.LyricsModelState>
         get() = com.yawave.app.lyrics.LyricsModelManager.state
+    val aiModelStates: StateFlow<Map<AiModelId, AiModelState>> = AiModelManager.states
     private var nextTrackAnalysisJob: Job? = null
     private var nextAnalysisTrackId: String? = null
     private var djMixOutBypassedForGen: Long = -1L
@@ -613,6 +631,7 @@ class AppStore(
 
     init {
         com.yawave.app.lyrics.LyricsModelManager.refreshState()
+        AiModelManager.refreshAll()
         api.offlineMode = _state.value.offlineMode
         api.setSubscriptionTier(effectiveInitialTier)
         api.quality = if (!effectiveInitialTier.isConfirmedPlus && initialUiAudioQuality == 0) 1 else initialUiAudioQuality
@@ -971,6 +990,15 @@ class AppStore(
         currentTrackAnalysisJob = null
         nextTrackAnalysisJob?.cancel()
         nextTrackAnalysisJob = null
+        lyricsAlignJob?.cancel()
+        lyricsAlignJob = null
+        lyricsAlignTrackId = null
+        lyricsTranslateJob?.cancel()
+        lyricsTranslateJob = null
+        lyricsTranslateTrackId = null
+        karaokeSeparateJob?.cancel()
+        karaokeSeparateJob = null
+        karaokeSeparateTrackId = null
         settingsSaveJob?.cancel()
         notificationPollJob?.cancel()
         notificationPollJob = null
@@ -1086,6 +1114,10 @@ class AppStore(
             maxParallelDownloads = st.maxParallelDownloads,
             autoDownloadListened = st.autoDownloadListened,
             autoSyncLyrics = st.autoSyncLyrics,
+            lyricsTranslationEnabled = st.lyricsTranslationEnabled,
+            lyricsTranslationTarget = st.lyricsTranslationTarget.storageKey,
+            djAiAnalysisEnabled = st.djAiAnalysisEnabled,
+            karaokeDefaultVocalLevel = st.karaokeDefaultVocalLevel,
             offlineMode = st.manualOfflineMode,
             sidebarCollapsed = st.sidebarCollapsed,
             onboardingCompleted = !st.showOnboarding,
@@ -2157,6 +2189,395 @@ class AppStore(
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
     fun setAutoSyncLyrics(enabled: Boolean) = settingsController.setAutoSyncLyrics(enabled)
+    fun setLyricsTranslationEnabled(enabled: Boolean) = settingsController.setLyricsTranslationEnabled(enabled)
+    fun setLyricsTranslationTarget(target: LyricsTranslationTarget) = settingsController.setLyricsTranslationTarget(target)
+    fun setDjAiAnalysisEnabled(enabled: Boolean) = settingsController.setDjAiAnalysisEnabled(enabled)
+    fun setKaraokeDefaultVocalLevel(level: Float) = settingsController.setKaraokeDefaultVocalLevel(level)
+
+    fun downloadAiModel(id: AiModelId) {
+        AiModelManager.startDownload(id) { ok ->
+            if (ok) {
+                scope.launch {
+                    if (_state.value.storageBreakdown.scanned) {
+                        refreshStorageBreakdown()
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelAiModelDownload(id: AiModelId) {
+        AiModelManager.cancelDownload(id)
+    }
+
+    fun deleteAiModel(id: AiModelId) {
+        when (id) {
+            AiModelId.LyricsSync -> {
+                lyricsAlignJob?.cancel()
+                lyricsAlignJob = null
+                lyricsAlignTrackId = null
+                scope.launch {
+                    AiModelManager.deleteModel(id)
+                    _state.update { st ->
+                        st.copy(
+                            autoSyncLyrics = false,
+                            player = st.player.copy(
+                                lyricsAligning = false,
+                                lyricsAlignProgress = 0f,
+                                lyricsAlignError = null,
+                            ),
+                        )
+                    }
+                    persistSettingsNow()
+                    refreshStorageBreakdown()
+                }
+            }
+            AiModelId.TranslateEnRu, AiModelId.TranslateRuEn -> {
+                lyricsTranslateJob?.cancel()
+                lyricsTranslateJob = null
+                lyricsTranslateTrackId = null
+                val dir = if (id == AiModelId.TranslateEnRu) TranslateDirection.EnToRu else TranslateDirection.RuToEn
+                LyricsTranslator.releaseResources(dir)
+                scope.launch {
+                    AiModelManager.deleteModel(id)
+                    _state.update { st ->
+                        st.copy(
+                            lyricsTranslating = false,
+                            lyricsTranslateProgress = 0f,
+                            lyricsTranslateError = null,
+                        )
+                    }
+                    refreshStorageBreakdown()
+                }
+            }
+            AiModelId.DjMixAi -> {
+                AiDjTrackAnalyzer.releaseSessions()
+                scope.launch {
+                    AiModelManager.deleteModel(id)
+                    refreshStorageBreakdown()
+                }
+            }
+            AiModelId.Karaoke -> {
+                karaokeSeparateJob?.cancel()
+                karaokeSeparateJob = null
+                karaokeSeparateTrackId = null
+                KaraokeStemSeparator.releaseSessions()
+                audioPlayer?.setKaraokeStem(null, 1f)
+                scope.launch {
+                    AiModelManager.deleteModel(id)
+                    _state.update { st ->
+                        st.copy(
+                            karaokeActive = false,
+                            karaokeVocalLevel = 1f,
+                            karaokeSeparating = false,
+                            karaokeProgress = 0f,
+                            karaokeError = null,
+                            karaokeReadyTrackId = null,
+                        )
+                    }
+                    refreshStorageBreakdown()
+                }
+            }
+        }
+    }
+
+    fun clearAiCache() {
+        scope.launch {
+            withContext(ioDispatcher) {
+                AiModelManager.clearAllAiCaches()
+            }
+            _state.update { st ->
+                st.copy(
+                    karaokeReadyTrackId = if (st.karaokeActive) st.karaokeReadyTrackId else null,
+                )
+            }
+            refreshStorageBreakdown()
+        }
+    }
+
+    fun clearKaraokeCache() {
+        scope.launch {
+            withContext(ioDispatcher) {
+                AiModelManager.clearCacheSubdir(KaraokeStemSeparator.CACHE_SUBDIR)
+            }
+            _state.update { st ->
+                st.copy(
+                    karaokeReadyTrackId = if (st.karaokeActive) st.karaokeReadyTrackId else null,
+                )
+            }
+            refreshStorageBreakdown()
+        }
+    }
+
+    fun toggleLyricsTranslation() {
+        val st = _state.value
+        if (st.lyricsTranslationVisible && st.lyricsTranslations.isNotEmpty()) {
+            _state.update { it.copy(lyricsTranslationVisible = false) }
+            return
+        }
+        if (st.lyricsTranslations.isNotEmpty()) {
+            _state.update { it.copy(lyricsTranslationVisible = true) }
+            return
+        }
+        translateCurrentTrackLyrics(allowDownload = true)
+    }
+
+    fun translateCurrentTrackLyrics(allowDownload: Boolean = true) {
+        val st = _state.value
+        val track = st.player.currentTrack ?: return
+        val lyrics = st.player.lyrics ?: return
+        if (!lyrics.hasMeaningfulContent()) return
+
+        val direction = LyricsTranslator.detectDirection(lyrics, st.lyricsTranslationTarget, st.lang) ?: return
+        if (!AiModelManager.isModelReady(direction.modelId)) {
+            if (allowDownload) {
+                AiModelManager.startDownload(direction.modelId) { ok ->
+                    if (ok) {
+                        scope.launch {
+                            translateCurrentTrackLyrics(allowDownload = false)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if (lyricsTranslateJob?.isActive == true && lyricsTranslateTrackId == track.id) return
+        lyricsTranslateJob?.cancel()
+        lyricsTranslateTrackId = track.id
+        _state.update { cur ->
+            if (cur.player.currentTrack?.id != track.id) cur
+            else cur.copy(
+                lyricsTranslating = true,
+                lyricsTranslateProgress = 0.02f,
+                lyricsTranslateError = null,
+            )
+        }
+
+        lyricsTranslateJob = scope.launch {
+            try {
+                val result = LyricsTranslator.translateLyrics(
+                    trackId = track.id,
+                    lyrics = lyrics,
+                    direction = direction,
+                    onProgress = { p ->
+                        _state.update { cur ->
+                            if (cur.player.currentTrack?.id != track.id) cur
+                            else cur.copy(lyricsTranslateProgress = p)
+                        }
+                    },
+                )
+                if (_state.value.player.currentTrack?.id != track.id) return@launch
+                if (result != null && result.lineTranslations.isNotEmpty()) {
+                    _state.update { cur ->
+                        if (cur.player.currentTrack?.id != track.id) cur
+                        else cur.copy(
+                            lyricsTranslations = result.lineTranslations,
+                            lyricsTranslationVisible = true,
+                            lyricsTranslating = false,
+                            lyricsTranslateProgress = 1f,
+                            lyricsTranslateError = null,
+                        )
+                    }
+                } else {
+                    _state.update { cur ->
+                        if (cur.player.currentTrack?.id != track.id) cur
+                        else cur.copy(
+                            lyricsTranslating = false,
+                            lyricsTranslateProgress = 0f,
+                            lyricsTranslateError = "failed",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { cur ->
+                        cur.copy(
+                            lyricsTranslating = false,
+                            lyricsTranslateProgress = 0f,
+                            lyricsTranslateError = "failed",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun maybeAutoTranslateCurrentTrackLyrics() {
+        val st = _state.value
+        if (!st.lyricsTranslationEnabled) return
+        val lyrics = st.player.lyrics ?: return
+        if (!lyrics.hasMeaningfulContent()) return
+        val direction = LyricsTranslator.detectDirection(lyrics, st.lyricsTranslationTarget, st.lang) ?: return
+        if (!AiModelManager.isModelReady(direction.modelId)) return
+        translateCurrentTrackLyrics(allowDownload = false)
+    }
+
+    fun toggleKaraoke() {
+        val st = _state.value
+        val track = st.player.currentTrack ?: return
+        if (st.karaokeActive) {
+            audioPlayer?.setKaraokeStem(null, 1f)
+            _state.update {
+                it.copy(
+                    karaokeActive = false,
+                    karaokeVocalLevel = 1f,
+                    karaokeError = null,
+                )
+            }
+            return
+        }
+        val cachedPath = KaraokeStemSeparator.cachedStemPath(track.id)
+        if (!cachedPath.isNullOrBlank()) {
+            val level = st.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
+            audioPlayer?.setKaraokeStem(cachedPath, level)
+            _state.update {
+                it.copy(
+                    karaokeActive = true,
+                    karaokeVocalLevel = level,
+                    karaokeReadyTrackId = track.id,
+                    karaokeError = null,
+                )
+            }
+            return
+        }
+        if (!KaraokeStemSeparator.isReady()) {
+            AiModelManager.startDownload(AiModelId.Karaoke) { ok ->
+                if (ok) {
+                    scope.launch {
+                        separateCurrentTrackKaraoke()
+                    }
+                }
+            }
+            return
+        }
+        separateCurrentTrackKaraoke()
+    }
+
+    fun separateCurrentTrackKaraoke() {
+        val st = _state.value
+        val track = st.player.currentTrack ?: return
+        if (!KaraokeStemSeparator.isReady()) return
+        val cachedPath = KaraokeStemSeparator.cachedStemPath(track.id)
+        if (!cachedPath.isNullOrBlank()) {
+            val level = st.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
+            audioPlayer?.setKaraokeStem(cachedPath, level)
+            _state.update { cur ->
+                if (cur.player.currentTrack?.id != track.id) cur
+                else cur.copy(
+                    karaokeActive = true,
+                    karaokeVocalLevel = level,
+                    karaokeSeparating = false,
+                    karaokeProgress = 1f,
+                    karaokeError = null,
+                    karaokeReadyTrackId = track.id,
+                )
+            }
+            return
+        }
+        if (karaokeSeparateJob?.isActive == true && karaokeSeparateTrackId == track.id) return
+
+        val initialAudioSource = currentTrackResolvedUrl?.takeIf { it.first == track.id }?.second
+            ?: OfflineMusicStore.localFilePath(track.id, st.uid)
+
+        karaokeSeparateJob?.cancel()
+        karaokeSeparateTrackId = track.id
+        _state.update { cur ->
+            if (cur.player.currentTrack?.id != track.id) cur
+            else cur.copy(
+                karaokeSeparating = true,
+                karaokeProgress = 0.02f,
+                karaokeError = null,
+            )
+        }
+
+        karaokeSeparateJob = scope.launch {
+            try {
+                val audioSource = initialAudioSource ?: resolveSyncOnlineStream(track.id)?.localUrlOrPath
+                if (audioSource.isNullOrBlank()) {
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { cur ->
+                            cur.copy(
+                                karaokeSeparating = false,
+                                karaokeProgress = 0f,
+                                karaokeError = "no_audio_source",
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val stemPath = KaraokeStemSeparator.separateTrack(
+                    trackId = track.id,
+                    urlOrPath = audioSource,
+                    userAgent = api.userAgent(),
+                    onProgress = { pct ->
+                        _state.update { cur ->
+                            if (cur.player.currentTrack?.id != track.id) cur
+                            else cur.copy(karaokeProgress = pct)
+                        }
+                    },
+                )
+                if (_state.value.player.currentTrack?.id != track.id) return@launch
+                if (!stemPath.isNullOrBlank()) {
+                    val level = _state.value.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
+                    audioPlayer?.setKaraokeStem(stemPath, level)
+                    _state.update { cur ->
+                        if (cur.player.currentTrack?.id != track.id) cur
+                        else cur.copy(
+                            karaokeActive = true,
+                            karaokeVocalLevel = level,
+                            karaokeSeparating = false,
+                            karaokeProgress = 1f,
+                            karaokeError = null,
+                            karaokeReadyTrackId = track.id,
+                        )
+                    }
+                } else {
+                    _state.update { cur ->
+                        if (cur.player.currentTrack?.id != track.id) cur
+                        else cur.copy(
+                            karaokeSeparating = false,
+                            karaokeProgress = 0f,
+                            karaokeError = "failed",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { cur ->
+                        cur.copy(
+                            karaokeSeparating = false,
+                            karaokeProgress = 0f,
+                            karaokeError = "failed",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setKaraokeVocalLevel(level: Float) {
+        val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0.15f
+        _state.update { it.copy(karaokeVocalLevel = clamped) }
+        audioPlayer?.setKaraokeVocalLevel(clamped)
+    }
+
+    fun cancelKaraokeSeparation() {
+        karaokeSeparateJob?.cancel()
+        karaokeSeparateJob = null
+        karaokeSeparateTrackId = null
+        _state.update {
+            it.copy(
+                karaokeSeparating = false,
+                karaokeProgress = 0f,
+                karaokeError = null,
+            )
+        }
+    }
 
     fun downloadLyricsSyncModel(syncCurrentAfter: Boolean = false) {
         com.yawave.app.lyrics.LyricsModelManager.startDownload { ok ->
@@ -4053,6 +4474,7 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
                     maybeAutoSyncCurrentTrackLyrics()
+                    maybeAutoTranslateCurrentTrackLyrics()
                 }
             }
         }
@@ -4965,14 +5387,31 @@ class AppStore(
             try {
                 val waitMs = (crossfadeActiveUntilMs - currentEpochMillis()).coerceIn(0L, 35_000L)
                 if (waitMs > 0L) delay(waitMs)
-                val profile = PlatformTrackAnalyzer.analyzeTrack(
+                val baseProfile = PlatformTrackAnalyzer.analyzeTrack(
                     trackId = current.id,
                     urlOrPath = resolvedUrl,
                     userAgent = api.userAgent(),
                     durationHintSec = durSec,
                 )
-                if (profile != null) {
-                    putCachedTrackProfile(profile)
+                if (baseProfile != null) {
+                    val finalProfile = if (_state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
+                        try {
+                            val aiResult = AiDjTrackAnalyzer.loadCached(current.id)
+                                ?: AiDjTrackAnalyzer.analyzeTrack(
+                                    trackId = current.id,
+                                    urlOrPath = resolvedUrl,
+                                    userAgent = api.userAgent(),
+                                )
+                            if (aiResult != null) AiDjTrackAnalyzer.mergeIntoProfile(baseProfile, aiResult) else baseProfile
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            baseProfile
+                        }
+                    } else {
+                        baseProfile
+                    }
+                    putCachedTrackProfile(finalProfile)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -5036,14 +5475,31 @@ class AppStore(
             try {
                 val waitMs = (crossfadeActiveUntilMs - currentEpochMillis()).coerceIn(0L, 35_000L)
                 if (waitMs > 0L) delay(waitMs)
-                val profile = PlatformTrackAnalyzer.analyzeTrack(
+                val baseProfile = PlatformTrackAnalyzer.analyzeTrack(
                     trackId = nextTrack.id,
                     urlOrPath = resolvedUrl,
                     userAgent = api.userAgent(),
                     durationHintSec = durSec,
                 )
-                if (profile != null) {
-                    putCachedTrackProfile(profile)
+                if (baseProfile != null) {
+                    val finalProfile = if (_state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
+                        try {
+                            val aiResult = AiDjTrackAnalyzer.loadCached(nextTrack.id)
+                                ?: AiDjTrackAnalyzer.analyzeTrack(
+                                    trackId = nextTrack.id,
+                                    urlOrPath = resolvedUrl,
+                                    userAgent = api.userAgent(),
+                                )
+                            if (aiResult != null) AiDjTrackAnalyzer.mergeIntoProfile(baseProfile, aiResult) else baseProfile
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            baseProfile
+                        }
+                    } else {
+                        baseProfile
+                    }
+                    putCachedTrackProfile(finalProfile)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -5364,6 +5820,38 @@ class AppStore(
                         lyricsAlignProgress = 0f,
                         lyricsAlignError = null,
                     ),
+                )
+            }
+        }
+        if (lyricsTranslateTrackId != track.id) {
+            lyricsTranslateJob?.cancel()
+            lyricsTranslateJob = null
+            lyricsTranslateTrackId = null
+            _state.update { st ->
+                st.copy(
+                    lyricsTranslations = emptyMap(),
+                    lyricsTranslating = false,
+                    lyricsTranslateProgress = 0f,
+                    lyricsTranslateError = null,
+                    lyricsTranslationVisible = st.lyricsTranslationEnabled,
+                )
+            }
+        }
+        karaokeSeparateJob?.cancel()
+        karaokeSeparateJob = null
+        karaokeSeparateTrackId = null
+        audioPlayer?.setKaraokeStem(null, 1f)
+        _state.update { st ->
+            if (!st.karaokeActive && !st.karaokeSeparating && st.karaokeError == null && st.karaokeReadyTrackId == null && st.karaokeVocalLevel == 1f) {
+                st
+            } else {
+                st.copy(
+                    karaokeActive = false,
+                    karaokeSeparating = false,
+                    karaokeProgress = 0f,
+                    karaokeError = null,
+                    karaokeVocalLevel = 1f,
+                    karaokeReadyTrackId = null,
                 )
             }
         }
@@ -7282,6 +7770,7 @@ class AppStore(
                         st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
                     }
                     maybeAutoSyncCurrentTrackLyrics()
+                    maybeAutoTranslateCurrentTrackLyrics()
                 }
             }
             if (fetchOnlineMetadata) {

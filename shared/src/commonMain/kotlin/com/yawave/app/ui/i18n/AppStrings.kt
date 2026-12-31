@@ -1013,6 +1013,55 @@ interface AppStrings {
     val notifTitleRecommendation: String
     val notifTitleSummary: String
     fun notifMoreItemsBody(count: Int): String
+
+    // AI & on-device neural features
+    val settingsAi: String
+    val settingsAiSummaryNone: String
+    fun settingsAiSummaryReady(count: Int, sizeFormatted: String): String
+    val aiRuntimeHeaderTitle: String
+    val aiRuntimeHeaderDesc: String
+    val aiSectionLyricsSync: String
+    val aiSectionTranslation: String
+    val aiSectionDjMix: String
+    val aiSectionKaraoke: String
+    val aiSectionStorage: String
+    val aiTranslateAutoTitle: String
+    val aiTranslateAutoDesc: String
+    val aiTranslateTargetTitle: String
+    val aiTranslateTargetAuto: String
+    val aiTranslateTargetRu: String
+    val aiTranslateTargetEn: String
+    val aiTranslateModelEnRuTitle: String
+    val aiTranslateModelRuEnTitle: String
+    val aiDjEnableTitle: String
+    val aiDjEnableDesc: String
+    val aiDjModelTitle: String
+    val aiDjModelDesc: String
+    val aiKaraokeDefaultVocalTitle: String
+    val aiKaraokeDefaultVocalDesc: String
+    val aiKaraokeModelTitle: String
+    val aiKaraokeModelDesc: String
+    fun aiModelReady(sizeFormatted: String): String
+    fun aiModelNotDownloaded(sizeFormatted: String): String
+    fun aiModelDownloading(percent: Int): String
+    val aiModelDownload: String
+    val aiModelCancel: String
+    val aiModelDelete: String
+    val aiModelUnsupported: String
+    fun aiModelError(msg: String): String
+    val aiClearCacheTitle: String
+    fun aiClearCacheDesc(sizeFormatted: String): String
+    val aiClearCacheAction: String
+    val lyricsTranslateButton: String
+    val lyricsTranslateHide: String
+    fun lyricsTranslating(percent: Int): String
+    val lyricsTranslateFailed: String
+    val karaokeButton: String
+    val karaokeActiveLabel: String
+    fun karaokeSeparating(percent: Int): String
+    val karaokeFailed: String
+    fun karaokeVocalLevelLabel(percent: Int): String
+    val djAiBadge: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

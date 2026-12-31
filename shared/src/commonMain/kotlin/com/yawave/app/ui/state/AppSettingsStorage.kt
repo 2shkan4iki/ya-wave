@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.ai.translate.LyricsTranslationTarget
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.notifications.DEFAULT_NOTIFICATION_CHECK_INTERVAL_MINUTES
@@ -193,6 +194,10 @@ data class PersistedSettings(
     val fullscreenV2StageStyle: String = FullscreenV2StageStyle.FluidGlass.storageKey,
     val fullscreenV2LyricsFullscreen: Boolean = false,
     val autoSyncLyrics: Boolean = false,
+    val lyricsTranslationEnabled: Boolean = false,
+    val lyricsTranslationTarget: String = LyricsTranslationTarget.Auto.storageKey,
+    val djAiAnalysisEnabled: Boolean = true,
+    val karaokeDefaultVocalLevel: Float = 0.15f,
     val fullscreenV2AutoHideHud: Boolean = true,
     val fullscreenV2HideControlsBackdrop: Boolean = true,
     val fullscreenV2ControlsProgressiveBlur: Boolean = false,
@@ -238,6 +243,8 @@ data class PersistedSettings(
         cloudSyncDeviceName = cloudSyncDeviceName.trim().take(64),
         notificationsCheckIntervalMinutes = normalizeNotificationCheckIntervalMinutes(notificationsCheckIntervalMinutes),
         fullscreenV2StageStyle = FullscreenV2StageStyle.fromStorageKey(fullscreenV2StageStyle).storageKey,
+        lyricsTranslationTarget = parsedLyricsTranslationTarget().storageKey,
+        karaokeDefaultVocalLevel = if (karaokeDefaultVocalLevel.isFinite()) karaokeDefaultVocalLevel.coerceIn(0f, 1f) else 0.15f,
         coverTransitionStyle = CoverTransitionStyle.fromStorageKey(coverTransitionStyle)
             .let { parsed ->
                 if (!devFullscreenCoverSpin && parsed == CoverTransitionStyle.Spin) {
@@ -270,6 +277,9 @@ data class PersistedSettings(
 
     fun parsedBypass451Mode(): Bypass451Mode =
         Bypass451Mode.entries.firstOrNull { it.name == bypass451Mode } ?: Bypass451Mode.BuiltIn
+
+    fun parsedLyricsTranslationTarget(): LyricsTranslationTarget =
+        LyricsTranslationTarget.fromStorageKey(lyricsTranslationTarget)
 
     fun parsedOfflineRoomTransportMode(isMobile: Boolean = true): OfflineRoomTransportMode {
         val parsed = OfflineRoomTransportMode.entries.firstOrNull { it.name == offlineRoomTransportMode }

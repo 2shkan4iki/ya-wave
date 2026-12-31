@@ -3521,6 +3521,7 @@ internal fun SyncedLyricsPanel(
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
+    val aiActions = LocalLyricsAiActions.current
     val synced = lyrics?.synced.orEmpty()
     val plain = lyrics?.text.orEmpty()
     val hasSynced = hasSyncedLyrics(lyrics)
@@ -3603,9 +3604,9 @@ internal fun SyncedLyricsPanel(
             if (!hasSynced || userScrolled) return@LaunchedEffect
 
             val itemIndex = when (syncState.phase) {
-                LyricsPhase.Waiting, LyricsPhase.Countdown -> 0
-                LyricsPhase.Active -> (syncState.targetIndex + 1).coerceIn(0, synced.size)
-                LyricsPhase.Finished -> synced.size
+                LyricsPhase.Waiting, LyricsPhase.Countdown -> 1
+                LyricsPhase.Active -> (syncState.targetIndex + 2).coerceIn(1, synced.size + 1)
+                LyricsPhase.Finished -> synced.size + 1
             }
             val itemHeightPx = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == itemIndex }
@@ -3670,7 +3671,16 @@ internal fun SyncedLyricsPanel(
                             }
                         },
                 ) {
-                    // Item 0: intro loader / countdown before first lyric line
+                    // Item 0: AI action bar (Sync for plain, Translate & Karaoke for both)
+                    item(key = "lyrics_ai_bar", contentType = "lyrics_ai_bar") {
+                        LyricsAiActionBar(
+                            hasSynced = hasSynced,
+                            centered = true,
+                            inkColor = Color.White,
+                        )
+                    }
+
+                    // Item 1: intro loader / countdown before first lyric line
                     item(key = "intro", contentType = "lyrics_intro") {
                         when {
                             hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
@@ -3700,12 +3710,6 @@ internal fun SyncedLyricsPanel(
                     }
 
                     if (!hasSynced) {
-                        item(key = "plain_sync_pill", contentType = "lyrics_sync_pill") {
-                            LyricsSyncActionPill(
-                                centered = true,
-                                inkColor = Color.White,
-                            )
-                        }
                         itemsIndexed(plain, key = { i, _ -> "plain:$i" }, contentType = { _, line -> if (line.isBlank()) "lyrics_spacer" else "lyrics_plain" }) { _, line ->
                             if (line.isBlank()) {
                                 Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
@@ -3720,22 +3724,47 @@ internal fun SyncedLyricsPanel(
                                         activeScale = activeLineScale,
                                     )
                                 }
-                                Text(
-                                    text = line,
-                                    fontFamily = typo.headlineFontFamily,
-                                    fontSize = lineFontSizeSp.sp,
-                                    lineHeight = (lineFontSizeSp * 1.24f).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
-                                    textAlign = TextAlign.Center,
-                                    style = lyricTextStyle,
+                                val translated = if (aiActions?.translationVisible == true) {
+                                    aiActions.translations[line.trim()]
+                                } else {
+                                    null
+                                }
+                                Column(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                )
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = line,
+                                        fontFamily = typo.headlineFontFamily,
+                                        fontSize = lineFontSizeSp.sp,
+                                        lineHeight = (lineFontSizeSp * 1.24f).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
+                                        textAlign = TextAlign.Center,
+                                        style = lyricTextStyle,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (!translated.isNullOrBlank()) {
+                                        val translatedSizeSp = (lineFontSizeSp * 0.56f).coerceIn(13f, 20f)
+                                        Text(
+                                            text = translated,
+                                            fontFamily = typo.headlineFontFamily,
+                                            fontSize = translatedSizeSp.sp,
+                                            lineHeight = (translatedSizeSp * 1.24f).sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFFF2F2F2).copy(alpha = 0.88f * 0.68f),
+                                            textAlign = TextAlign.Center,
+                                            style = lyricTextStyle,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Items 1..N: synced lyric lines
+                    // Items 2..N+1: synced lyric lines
                     itemsIndexed(synced, key = { i, line -> "$i:${line.from}" }, contentType = { _, line -> if (line.text.isBlank()) "lyrics_spacer" else "lyrics_synced" }) { i, line ->
                         if (line.text.isBlank()) {
                             Spacer(Modifier.height(0.dp))
@@ -3778,16 +3807,13 @@ internal fun SyncedLyricsPanel(
                             )
                         }
                         val lineClickInteraction = remember { MutableInteractionSource() }
+                        val translated = if (aiActions?.translationVisible == true) {
+                            aiActions.translations[line.text.trim()]
+                        } else {
+                            null
+                        }
 
-                        Text(
-                            text = line.text,
-                            fontFamily = typo.headlineFontFamily,
-                            fontSize = lineFontSizeSp.sp,
-                            lineHeight = (lineFontSizeSp * 1.24f).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha),
-                            textAlign = TextAlign.Center,
-                            style = lyricTextStyle,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
@@ -3803,7 +3829,35 @@ internal fun SyncedLyricsPanel(
                                     onSeekSec(line.from + 0.01f)
                                 }
                                 .padding(vertical = 2.dp),
-                        )
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = line.text,
+                                fontFamily = typo.headlineFontFamily,
+                                fontSize = lineFontSizeSp.sp,
+                                lineHeight = (lineFontSizeSp * 1.24f).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha),
+                                textAlign = TextAlign.Center,
+                                style = lyricTextStyle,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (!translated.isNullOrBlank()) {
+                                val translatedSizeSp = (lineFontSizeSp * 0.56f).coerceIn(13f, 20f)
+                                Text(
+                                    text = translated,
+                                    fontFamily = typo.headlineFontFamily,
+                                    fontSize = translatedSizeSp.sp,
+                                    lineHeight = (translatedSizeSp * 1.24f).sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha * 0.68f),
+                                    textAlign = TextAlign.Center,
+                                    style = lyricTextStyle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
 
                     // Footer: writers & source

@@ -204,6 +204,17 @@ fun SettingsPage(
             strings.settingsOfflineRoomSummaryDisabled
         }
 
+        val aiModelStates by store.aiModelStates.collectAsState()
+        val readyAiModels = aiModelStates.values.filterIsInstance<com.yawave.app.ai.AiModelState.Ready>()
+        val aiSummary = if (readyAiModels.isNotEmpty()) {
+            strings.settingsAiSummaryReady(
+                readyAiModels.size,
+                formatStorageSizeBytes(readyAiModels.sumOf { it.sizeBytes }),
+            )
+        } else {
+            strings.settingsAiSummaryNone
+        }
+
         SettingSectionGroup(title = strings.settingsGroupPlayback) {
             SettingItemRow(
                 title = strings.settingsGeneralPlayback,
@@ -214,6 +225,12 @@ fun SettingsPage(
                 title = strings.settingsOfflineRoom,
                 description = offlineRoomSummary,
                 onClick = { openSection(SettingsSection.OfflineRoom) },
+            )
+
+            SettingItemRow(
+                title = strings.settingsAi,
+                description = aiSummary,
+                onClick = { openSection(SettingsSection.Ai) },
             )
         }
 
@@ -307,6 +324,7 @@ fun SettingsDetailPage(
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
+        SettingsSection.Ai -> strings.settingsAi
         SettingsSection.DevTools -> strings.settingsDevTools
     }
 
@@ -321,6 +339,7 @@ fun SettingsDetailPage(
             section == SettingsSection.DjMix ||
             section == SettingsSection.OfflineRoom ||
             section == SettingsSection.Storage ||
+            section == SettingsSection.Ai ||
             section == SettingsSection.DevTools
         ) 560.dp else 482.dp,
         modifier = modifier,
@@ -337,6 +356,7 @@ fun SettingsDetailPage(
             SettingsSection.Network -> NetworkSettingsContent(state, store)
             SettingsSection.Storage -> StorageSettingsContent(state, store)
             SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
+            SettingsSection.Ai -> AiSettingsContent(state = state, store = store)
             SettingsSection.DevTools -> DevToolsSettingsContent(state, store)
         }
     }
@@ -403,85 +423,21 @@ internal fun GeneralPlaybackSettingsContent(
             onClick = { store.setAddToEnd(!state.addToEnd) },
         )
 
-        if (com.yawave.app.lyrics.PlatformTinyAsrEngine.isRuntimeSupported) {
-            val colors = YaWaveTheme.colors
-            val lyricsModelState by store.lyricsModelState.collectAsState()
-            LaunchedEffect(Unit) {
-                com.yawave.app.lyrics.LyricsModelManager.refreshState()
-            }
-            SettingItemRow(
-                title = strings.lyricsAutoSyncTitle,
-                description = strings.lyricsAutoSyncDesc,
-                toggle = true,
-                checked = state.autoSyncLyrics,
-                onClick = {
-                    val next = !state.autoSyncLyrics
-                    store.setAutoSyncLyrics(next)
-                    if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
-                        store.downloadLyricsSyncModel(syncCurrentAfter = true)
-                    }
-                },
+        val aiModelStates by store.aiModelStates.collectAsState()
+        val readyAiModels = aiModelStates.values.filterIsInstance<com.yawave.app.ai.AiModelState.Ready>()
+        val aiSummary = if (readyAiModels.isNotEmpty()) {
+            strings.settingsAiSummaryReady(
+                readyAiModels.size,
+                formatStorageSizeBytes(readyAiModels.sumOf { it.sizeBytes }),
             )
-            val modelDesc = when (val ms = lyricsModelState) {
-                is com.yawave.app.lyrics.LyricsModelState.Ready -> strings.lyricsSyncModelReady(formatStorageSizeBytes(ms.sizeBytes))
-                is com.yawave.app.lyrics.LyricsModelState.Downloading -> strings.lyricsSyncDownloading((ms.progress * 100f).toInt().coerceIn(0, 99))
-                is com.yawave.app.lyrics.LyricsModelState.Unsupported -> strings.lyricsSyncModelUnsupported
-                is com.yawave.app.lyrics.LyricsModelState.Error -> "${strings.lyricsSyncFailed} (${ms.message})"
-                com.yawave.app.lyrics.LyricsModelState.NotDownloaded -> strings.lyricsSyncModelMissing
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = strings.lyricsSyncModelTitle,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = modelDesc,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                    )
-                }
-                when (lyricsModelState) {
-                    is com.yawave.app.lyrics.LyricsModelState.Downloading -> {
-                        YaPillButton(
-                            text = strings.lyricsSyncModelCancel,
-                            onClick = store::cancelLyricsSyncModelDownload,
-                            height = 34.dp,
-                            horizontalPadding = 12.dp,
-                        )
-                    }
-                    is com.yawave.app.lyrics.LyricsModelState.Ready -> {
-                        YaPillButton(
-                            text = strings.lyricsSyncModelDelete,
-                            onClick = store::deleteLyricsSyncModel,
-                            destructive = true,
-                            height = 34.dp,
-                            horizontalPadding = 12.dp,
-                        )
-                    }
-                    is com.yawave.app.lyrics.LyricsModelState.Unsupported -> Unit
-                    else -> {
-                        YaPillButton(
-                            text = strings.lyricsSyncModelDownload,
-                            onClick = { store.downloadLyricsSyncModel(syncCurrentAfter = false) },
-                            height = 34.dp,
-                            horizontalPadding = 12.dp,
-                        )
-                    }
-                }
-            }
+        } else {
+            strings.settingsAiSummaryNone
         }
+        SettingItemRow(
+            title = strings.settingsAi,
+            description = aiSummary,
+            onClick = { openSection(SettingsSection.Ai) },
+        )
     }
 
     SettingSectionGroup(title = strings.settingsPlaybackContentGroup) {
