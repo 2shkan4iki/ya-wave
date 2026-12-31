@@ -370,8 +370,11 @@
 					"onnxruntime",
 					"-framework",
 					"Accelerate",
+					"-framework",
+					"CoreML",
 					"-lc++",
 					"-lz",
+					"-lsqlite3",
 				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "iosApp/iosApp-Bridging-Header.h";
@@ -429,8 +432,11 @@
 					"onnxruntime",
 					"-framework",
 					"Accelerate",
+					"-framework",
+					"CoreML",
 					"-lc++",
 					"-lz",
+					"-lsqlite3",
 				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "iosApp/iosApp-Bridging-Header.h";
