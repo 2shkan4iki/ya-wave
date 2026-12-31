@@ -10,12 +10,16 @@
 
 ## Возможности
 
-- Вход в аккаунт, главная, поиск, чарты, коллекция, история, «Моя волна»
+- Вход в аккаунт, главная, поиск, чарты, коллекция, история, «Моя волна» с видеоклипами
 - Страницы артистов, альбомов и плейлистов, «Мои артисты», дизлайки
-- Плеер с эквалайзером, DJ-кроссовером и визуализацией баса
+- Полноэкранный плеер V2 (FluidGlass-сцена, адаптивные тексты, выбор переходов обложек, 3D-перелистывание свайпом/перетаскиванием) и классический V1
+- Кроссплатформенный нативный двухдековый аудиодвижок на C++20 (Oboe / AVAudioEngine / miniaudio + FFmpeg) с нормализацией громкости EBU R128, эквалайзером, DJ-кроссовером и визуализацией баса
+- Локальный ИИ на устройстве (ONNX Runtime): караоке с разделением вокала в реальном времени (Spleeter), DJ-анализ ритма и тональности (Beat This! + S-KEY) и синхронизация текстов (TinyASR), с переключателем Light mode и отдельной категорией **ИИ-модели** в Хранилище
+- Облачная синхронизация (Ynison v2) с передачей воспроизведения между устройствами и удалённым управлением
+- Комнаты (Rooms): синхронное прослушивание в локальной сети (LAN/офлайн) и через удалённый SyncRelay
 - Офлайн-режим: скачивание треков и воспроизведение без сети
-- Локализация интерфейса, онбординг
-- Встроенная проверка и загрузка обновлений
+- Прогрессивное размытие краёв, сезонные темы, варианты иконки приложения, виджеты для главного экрана Android и локальные уведомления
+- Локализация интерфейса (EN/RU), онбординг, встроенная проверка и загрузка обновлений
 
 ### Окно и системный трей на компьютере
 
@@ -30,7 +34,9 @@
 ## Стек
 
 - Kotlin 2.4, Compose Multiplatform 1.13
-- Ktor (HTTP и WebSocket), kotlinx.serialization, kotlinx.coroutines
+- Ktor (HTTP, WebSocket и CIO-сервер), kotlinx.serialization, kotlinx.coroutines
+- Нативный двухдековый аудиодвижок на C++20 (`native-audio-core`) с FFmpeg 7.1.1, Oboe (Android), AVAudioEngine (iOS) и miniaudio (десктоп)
+- ONNX Runtime 1.32 для локального ИИ (караоке, DJ-анализ, синхронизация текстов)
 - Coil 3 для изображений
 - Gradle (Kotlin DSL), AGP 9
 
@@ -38,13 +44,16 @@
 
 | Путь | Назначение |
 | --- | --- |
-| `shared/` | Общий код: сеть, аудио, авторизация, UI, обновления |
-| `androidApp/` | Android-приложение (minSdk 26) |
-| `iosApp/` | iOS-приложение (Xcode) и виджет загрузок |
+| `shared/` | Общий код: сеть, аудио, ИИ, синхронизация, авторизация, UI, обновления |
+| `native-audio-core/` | Общий двухдековый аудиодвижок и анализатор на C++20 + FFmpeg |
+| `native-audio/` | Мост JNI/Oboe для Android |
+| `native-audio-desktop/` | Мост JNI/miniaudio для десктопа |
+| `androidApp/` | Android-приложение (minSdk 26) и виджеты главного экрана |
+| `iosApp/` | iOS-приложение (Xcode) и нативные мосты аудио/ONNX |
 | `desktopApp/` | Десктопное приложение (JVM) |
-| `packaging/` | Сборка AppImage, пакета Arch, установщика Windows (Inno Setup) |
+| `packaging/` | Сборка AppImage, пакета Arch, Flatpak и установщика Windows (Inno Setup) |
 | `assets/branding/` | Логотипы и баннеры |
-| `tools/` | Скрипты генерации темы и палитры |
+| `tools/` | Скрипты генерации темы, иконок и палитры |
 
 ## Сборка и запуск
 
@@ -70,12 +79,13 @@ iOS: откройте `iosApp/iosApp.xcodeproj` в Xcode и запустите �
 ./gradlew :desktopApp:packageReleaseRpm  # Fedora/openSUSE
 ./gradlew :desktopApp:packageReleaseDmg  # macOS
 
-# AppImage и пакеты Arch Linux
+# AppImage, пакеты Arch Linux и Flatpak
 ./gradlew :desktopApp:createReleaseDistributable
 DIST_DIR="desktopApp/build/compose/binaries/main-release/app/YaWave"
 VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 ./packaging/linux/build-appimage.sh "$DIST_DIR" "$VERSION" dist/linux
 ./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "$VERSION" dist/linux
+./packaging/linux/build-flatpak.sh "$DIST_DIR" "$VERSION" dist/linux
 ```
 
 Из release-пакетов удаляется неиспользуемый JVM-код. В Linux установите `binutils`, чтобы также удалить неиспользуемые нативные символы. Результаты находятся в `desktopApp/build/compose/binaries/main-release/`.
