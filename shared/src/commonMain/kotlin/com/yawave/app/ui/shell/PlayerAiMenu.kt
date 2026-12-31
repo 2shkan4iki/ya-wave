@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,8 +52,10 @@ import com.yawave.app.lyrics.LyricsModelState
 import com.yawave.app.lyrics.PlatformTinyAsrEngine
 import com.yawave.app.ui.components.SettingsSliderTrack
 import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -99,7 +102,6 @@ fun PlayerAiSparkleIcon(
         val w = this.size.width
         val h = this.size.height
 
-        // Main 4-point sparkle centered slightly bottom-left to balance the accent star
         val cx = w * 0.44f
         val cy = h * 0.54f
         val r = w * 0.38f
@@ -115,7 +117,6 @@ fun PlayerAiSparkleIcon(
         }
         drawPath(path = mainStar, color = tint)
 
-        // Small accent 4-point star in top-right
         val sx = w * 0.78f
         val sy = h * 0.22f
         val sr = w * 0.16f
@@ -141,6 +142,7 @@ internal fun BoxScope.PlayerAiButtonGlyph(
     status: PlayerAiStatus,
     tint: Color,
     accentColor: Color,
+    expanded: Boolean = false,
     iconSize: Dp = 18.dp,
     badgePadding: Dp = 7.dp,
 ) {
@@ -153,7 +155,7 @@ internal fun BoxScope.PlayerAiButtonGlyph(
         )
     } else {
         PlayerAiSparkleIcon(
-            tint = if (status.hasActiveAi) accentColor else tint,
+            tint = if (expanded || status.hasActiveAi) accentColor else tint,
             size = iconSize,
         )
         if (status.hasActiveAi) {
@@ -170,7 +172,7 @@ internal fun BoxScope.PlayerAiButtonGlyph(
 }
 
 /**
- * Circular frosted-glass AI trigger button for classic V1 Desktop player (48.dp default).
+ * Borderless, backdrop-free circular AI trigger button for classic V1 Desktop player.
  */
 @Composable
 internal fun PlayerAiTriggerButton(
@@ -185,21 +187,20 @@ internal fun PlayerAiTriggerButton(
     val status = rememberPlayerAiStatus()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val bg by animateColorAsState(
+    val iconTint by animateColorAsState(
         targetValue = when {
-            hovered || expanded -> inkColor.copy(alpha = 0.18f)
-            status.hasActiveAi || status.isBusy -> accentColor.copy(alpha = 0.16f)
-            else -> inkColor.copy(alpha = 0.08f)
+            expanded || status.hasActiveAi -> accentColor
+            hovered -> inkColor
+            else -> inkColor.copy(alpha = 0.82f)
         },
         animationSpec = tween(durationMillis = 140),
-        label = "playerAiTriggerBg",
+        label = "playerAiTriggerTint",
     )
 
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(bg, CircleShape)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -211,8 +212,9 @@ internal fun PlayerAiTriggerButton(
     ) {
         PlayerAiButtonGlyph(
             status = status,
-            tint = inkColor,
+            tint = iconTint,
             accentColor = accentColor,
+            expanded = expanded,
             iconSize = iconSize,
             badgePadding = 9.dp,
         )
@@ -220,9 +222,8 @@ internal fun PlayerAiTriggerButton(
 }
 
 /**
- * Unified frosted-glass AI features menu content shared across Desktop popup and Mobile bottom sheet.
- * Consolidates Lyrics Sync, Karaoke + Vocal Level slider, AI DJ Key badge,
- * and a direct link to AI Settings.
+ * Native YaWave-styled AI features menu content shared across Desktop popup and Mobile bottom sheet,
+ * matching [YnisonDevicesContent] surface tokens, typography, row styling, switches, and footer link.
  */
 @Composable
 internal fun PlayerAiFeaturesMenuContent(
@@ -231,14 +232,18 @@ internal fun PlayerAiFeaturesMenuContent(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     modifier: Modifier = Modifier,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedDarkFlag = isDarkSurface
+    @Suppress("UNUSED_VARIABLE")
+    val unusedAccentFlag = accentColor
+
     val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val accent = colors.controlsColorPrimaryDefaultEnabled
     val syncActions = LocalLyricsSyncActions.current
     val aiActions = LocalLyricsAiActions.current
     val syncModelState = syncActions?.modelStateFlow?.collectAsState()?.value
     val modelStates = aiActions?.aiModelStatesFlow?.collectAsState()?.value.orEmpty()
-
-    val inkColor = if (isDarkSurface) Color.White else Color(0xFF141416)
-    val dividerColor = inkColor.copy(alpha = 0.09f)
 
     val showSyncRow = aiActions?.hasLyrics == true &&
         !aiActions.hasSyncedLyrics &&
@@ -254,106 +259,60 @@ internal fun PlayerAiFeaturesMenuContent(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header: Title + AI Settings link
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                PlayerAiSparkleIcon(
-                    tint = accentColor,
-                    size = 17.dp,
-                )
-                Text(
-                    text = strings.playerAiMenuTitle,
-                    color = inkColor.copy(alpha = 0.96f),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (aiActions != null) {
-                Text(
-                    text = strings.playerAiOpenSettings,
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .padding(start = 10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable {
-                            onDismiss()
-                            aiActions.onOpenAiSettings()
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(dividerColor),
+        // Header — matches YnisonDevicesContent header typography
+        Text(
+            text = strings.playerAiMenuTitle,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
 
-        // 1. Lyrics Sync row (unsynced lyrics + TinyASR supported)
-        if (showSyncRow) {
-            when {
-                syncModelState is LyricsModelState.Downloading -> {
-                    val pct = (syncModelState.progress * 100f).toInt().coerceIn(0, 99)
-                    AiMenuDownloadRow(
-                        label = strings.lyricsSyncDownloading(pct),
-                        cancelLabel = strings.lyricsSyncModelCancel,
-                        progress = syncModelState.progress,
-                        inkColor = inkColor,
-                        accentColor = accentColor,
-                        onCancel = syncActions.onCancelModelDownload,
-                    )
-                }
-
-                syncActions.aligning -> {
-                    val pct = (syncActions.progress * 100f).toInt().coerceIn(0, 99)
-                    AiMenuBusyRow(
-                        label = strings.lyricsSyncInProgress(pct),
-                        inkColor = inkColor,
-                        accentColor = accentColor,
-                    )
-                }
-
-                else -> {
-                    val isError = syncActions.error != null
-                    val label = when {
-                        isError -> "${strings.lyricsSyncFailed} · ${strings.lyricsSyncRetry}"
-                        syncModelState is LyricsModelState.Ready -> strings.lyricsSyncButton
-                        else -> strings.lyricsSyncButtonWithSize
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 1. Lyrics Sync row (unsynced lyrics + TinyASR supported)
+            if (showSyncRow) {
+                when {
+                    syncModelState is LyricsModelState.Downloading -> {
+                        val pct = (syncModelState.progress * 100f).toInt().coerceIn(0, 99)
+                        AiMenuDownloadRow(
+                            label = strings.lyricsSyncDownloading(pct),
+                            cancelLabel = strings.lyricsSyncModelCancel,
+                            progress = syncModelState.progress,
+                            onCancel = syncActions.onCancelModelDownload,
+                        )
                     }
-                    AiMenuActionRow(
-                        title = label,
-                        active = false,
-                        isError = isError,
-                        inkColor = inkColor,
-                        accentColor = accentColor,
-                        onClick = syncActions.onSyncTrack,
-                    )
+
+                    syncActions.aligning -> {
+                        val pct = (syncActions.progress * 100f).toInt().coerceIn(0, 99)
+                        AiMenuBusyRow(
+                            label = strings.lyricsSyncInProgress(pct),
+                        )
+                    }
+
+                    else -> {
+                        val isError = syncActions.error != null
+                        val title = when {
+                            isError -> strings.lyricsSyncFailed
+                            syncModelState is LyricsModelState.Ready -> strings.lyricsSyncButton
+                            else -> strings.lyricsSyncButtonWithSize
+                        }
+                        val subtitle = if (isError) strings.lyricsSyncRetry else null
+                        AiMenuActionRow(
+                            title = title,
+                            subtitle = subtitle,
+                            isError = isError,
+                            onClick = syncActions.onSyncTrack,
+                        )
+                    }
                 }
             }
-        }
 
-        // 2. Karaoke row + inline Vocal Level slider
-        if (showKaraokeRow) {
-            val karaokeModelState = modelStates[AiModelId.Karaoke]
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 2. Karaoke toggle row + inline Vocal Level slider
+            if (showKaraokeRow) {
+                val karaokeModelState = modelStates[AiModelId.Karaoke]
                 when {
                     karaokeModelState is AiModelState.Downloading -> {
                         val pct = (karaokeModelState.progress * 100f).toInt().coerceIn(0, 99)
@@ -361,8 +320,6 @@ internal fun PlayerAiFeaturesMenuContent(
                             label = strings.aiModelDownloading(pct),
                             cancelLabel = strings.aiModelCancel,
                             progress = karaokeModelState.progress,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
                             onCancel = { aiActions.onCancelModelDownload(AiModelId.Karaoke) },
                         )
                     }
@@ -373,26 +330,22 @@ internal fun PlayerAiFeaturesMenuContent(
                             label = strings.karaokeSeparating(pct),
                             cancelLabel = strings.aiModelCancel,
                             onCancel = aiActions.onCancelKaraokeSeparation,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
                         )
                     }
 
                     else -> {
                         val active = aiActions.karaokeActive
                         val isError = aiActions.karaokeError != null && !active
-                        val label = when {
-                            active -> strings.karaokeActiveLabel
-                            isError -> strings.karaokeFailed
-                            else -> strings.karaokeButton
-                        }
-                        AiMenuActionRow(
-                            title = label,
-                            active = active,
+                        AiMenuToggleRow(
+                            title = strings.karaokeButton,
+                            subtitle = when {
+                                isError -> strings.karaokeFailed
+                                active -> strings.karaokeActiveLabel
+                                else -> null
+                            },
+                            checked = active,
                             isError = isError,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                            onClick = aiActions.onToggleKaraoke,
+                            onToggle = aiActions.onToggleKaraoke,
                         )
                     }
                 }
@@ -400,20 +353,18 @@ internal fun PlayerAiFeaturesMenuContent(
                 if (aiActions.karaokeActive) {
                     val vocalLevel = aiActions.karaokeVocalLevel.coerceIn(0f, 1f)
                     val pct = (vocalLevel * 100f).roundToInt()
-                    val sliderShape = RoundedCornerShape(12.dp)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(sliderShape)
-                            .background(inkColor.copy(alpha = 0.07f))
-                            .border(1.dp, inkColor.copy(alpha = 0.10f), sliderShape)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = strings.karaokeVocalLevelLabel(pct),
-                            color = inkColor.copy(alpha = 0.88f),
-                            fontSize = 12.sp,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -430,32 +381,57 @@ internal fun PlayerAiFeaturesMenuContent(
             }
         }
 
-        // 4. AI DJ Key badge footer
-        if (trackKey != null) {
-            Spacer(Modifier.height(2.dp))
-            val chipShape = RoundedCornerShape(999.dp)
+        if (aiActions != null) {
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+            // Footer: optional DJ Key info on left + Open AI Settings link on right (matches YnisonDevicesContent)
             Row(
-                modifier = Modifier
-                    .clip(chipShape)
-                    .background(inkColor.copy(alpha = 0.08f))
-                    .border(1.dp, inkColor.copy(alpha = 0.12f), chipShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.85f)),
-                )
+                if (trackKey != null) {
+                    Text(
+                        text = strings.playerAiDjKeyLabel(trackKey),
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+
+                Spacer(Modifier.width(8.dp))
+                val settingsLinkInteraction = remember { MutableInteractionSource() }
+                val settingsLinkHovered by settingsLinkInteraction.collectIsHoveredAsState()
                 Text(
-                    text = strings.playerAiDjKeyLabel(trackKey),
-                    color = inkColor.copy(alpha = 0.82f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = strings.playerAiOpenSettings,
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (settingsLinkHovered) {
+                                colors.controlsColorSecondaryDefaultHovered
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .hoverable(settingsLinkInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = settingsLinkInteraction,
+                            indication = null,
+                        ) {
+                            onDismiss()
+                            aiActions.onOpenAiSettings()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
         }
@@ -465,78 +441,147 @@ internal fun PlayerAiFeaturesMenuContent(
 @Composable
 private fun AiMenuActionRow(
     title: String,
-    active: Boolean,
-    isError: Boolean,
-    inkColor: Color,
-    accentColor: Color,
+    subtitle: String? = null,
+    isError: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val bg = when {
-        active -> accentColor.copy(alpha = if (hovered) 0.24f else 0.18f)
-        hovered -> inkColor.copy(alpha = 0.12f)
-        else -> inkColor.copy(alpha = 0.07f)
-    }
-    val border = when {
-        active -> accentColor.copy(alpha = 0.52f)
-        isError -> YaWaveTheme.colors.messageColorErrorTextEnabled.copy(alpha = 0.45f)
-        else -> inkColor.copy(alpha = 0.10f)
+    val bgColor = if (hovered) {
+        colors.controlsColorSecondaryDefaultHovered
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
+            .background(bgColor, shape)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = title,
-            color = if (isError) {
-                YaWaveTheme.colors.messageColorErrorTextEnabled
-            } else {
-                inkColor.copy(alpha = if (active) 0.98f else 0.90f)
-            },
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (active) {
-            Box(
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(accentColor),
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = if (isError) {
+                    colors.messageColorErrorTextEnabled
+                } else {
+                    colors.controlsColorPrimaryTextEnabledVariant
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun AiMenuToggleRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    isError: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bgColor = if (hovered) {
+        colors.controlsColorSecondaryDefaultHovered
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bgColor, shape)
+            .hoverable(interaction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onToggle,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = if (checked) {
+                    colors.controlsColorPrimaryDefaultEnabled
+                } else {
+                    colors.controlsColorPrimaryTextEnabledVariant
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = if (isError) {
+                        colors.messageColorErrorTextEnabled
+                    } else {
+                        colors.controlsColorPrimaryTextEnabled
+                    },
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        YaSwitch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+        )
     }
 }
 
 @Composable
 private fun AiMenuBusyRow(
     label: String,
-    inkColor: Color,
-    accentColor: Color,
     cancelLabel: String? = null,
     onCancel: (() -> Unit)? = null,
 ) {
+    val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(inkColor.copy(alpha = 0.08f))
-            .border(1.dp, inkColor.copy(alpha = 0.12f), shape)
+            .background(colors.controlsColorSecondaryDefaultEnabled, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -549,14 +594,14 @@ private fun AiMenuBusyRow(
             YaSpinner(
                 size = 14.dp,
                 strokeWidth = 2.dp,
-                color = accentColor,
-                trackColor = inkColor.copy(alpha = 0.16f),
+                color = colors.controlsColorPrimaryDefaultEnabled,
+                trackColor = colors.outlineColorPrimaryDisabled,
             )
             Text(
                 text = label,
-                color = inkColor.copy(alpha = 0.90f),
+                color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -564,12 +609,12 @@ private fun AiMenuBusyRow(
         if (cancelLabel != null && onCancel != null) {
             Text(
                 text = cancelLabel,
-                color = inkColor.copy(alpha = 0.68f),
+                color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .padding(start = 10.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onCancel)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -583,17 +628,15 @@ private fun AiMenuDownloadRow(
     label: String,
     cancelLabel: String,
     progress: Float,
-    inkColor: Color,
-    accentColor: Color,
     onCancel: () -> Unit,
 ) {
+    val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(inkColor.copy(alpha = 0.08f))
-            .border(1.dp, inkColor.copy(alpha = 0.12f), shape)
+            .background(colors.controlsColorSecondaryDefaultEnabled, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -604,21 +647,21 @@ private fun AiMenuDownloadRow(
         ) {
             Text(
                 text = label,
-                color = inkColor.copy(alpha = 0.92f),
+                color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
             Text(
                 text = cancelLabel,
-                color = inkColor.copy(alpha = 0.68f),
+                color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .padding(start = 10.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onCancel)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -630,21 +673,21 @@ private fun AiMenuDownloadRow(
                 .fillMaxWidth()
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(inkColor.copy(alpha = 0.14f)),
+                .background(colors.outlineColorPrimaryDisabled),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(clampedProgress)
                     .clip(CircleShape)
-                    .background(accentColor),
+                    .background(colors.controlsColorPrimaryDefaultEnabled),
             )
         }
     }
 }
 
 /**
- * Anchored frosted-glass popup for Desktop fullscreen players (V1 & V2).
+ * Anchored native popover for Desktop fullscreen players (V1 & V2), matching [YnisonDevicesPopup].
  */
 @Composable
 internal fun PlayerAiDesktopPopup(
@@ -654,17 +697,8 @@ internal fun PlayerAiDesktopPopup(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     preferAbove: Boolean = false,
 ) {
+    val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(16.dp)
-    val surfaceBg = if (isDarkSurface) {
-        Color(0xFF1A1A1E).copy(alpha = 0.94f)
-    } else {
-        Color(0xFFF6F6F8).copy(alpha = 0.96f)
-    }
-    val borderColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
-    }
 
     YaAnchoredPopup(
         expanded = expanded,
@@ -684,9 +718,9 @@ internal fun PlayerAiDesktopPopup(
                     spotColor = Color.Black.copy(alpha = 0.55f),
                 )
                 .clip(shape)
-                .background(surfaceBg, shape)
-                .border(1.dp, borderColor, shape)
-                .padding(14.dp),
+                .background(colors.backgroundColorPrimaryEnabledPopover, shape)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                .padding(16.dp),
         ) {
             PlayerAiFeaturesMenuContent(
                 onDismiss = onDismissRequest,
@@ -699,7 +733,7 @@ internal fun PlayerAiDesktopPopup(
 }
 
 /**
- * Self-contained Desktop AI button + anchored frosted popup (used directly in V1 Desktop).
+ * Self-contained Desktop AI button + anchored native popover (used directly in V1 Desktop).
  */
 @Composable
 internal fun PlayerAiDesktopButton(
@@ -733,7 +767,7 @@ internal fun PlayerAiDesktopButton(
 }
 
 /**
- * Frosted bottom sheet overlay with scrim dismiss for Mobile fullscreen players (V1 & V2).
+ * Native bottom sheet overlay matching [YnisonDevicesBottomSheet] for Mobile fullscreen players (V1 & V2).
  */
 @Composable
 internal fun PlayerAiMobileSheet(
@@ -742,15 +776,11 @@ internal fun PlayerAiMobileSheet(
     isDarkSurface: Boolean = true,
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
 ) {
-    val sheetBg = if (isDarkSurface) {
-        Color(0xFF1A1A1E).copy(alpha = 0.96f)
-    } else {
-        Color(0xFFF6F6F8).copy(alpha = 0.98f)
-    }
+    val colors = YaWaveTheme.colors
     YaMobileBottomSheetOverlay(
         expanded = visible,
         onDismissRequest = onDismiss,
-        backgroundColor = sheetBg,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
     ) {
         PlayerAiFeaturesMenuContent(
             onDismiss = onDismiss,
@@ -758,7 +788,7 @@ internal fun PlayerAiMobileSheet(
             accentColor = accentColor,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
 }

@@ -1872,7 +1872,7 @@ private fun V2MobileFloatingDock(
                     V2GlassIconButton(
                         onClick = onOpenAiSheet,
                         size = actionBtnSize,
-                        active = isAiSheetOpen || aiStatus.hasActiveAi || aiStatus.isBusy,
+                        active = false,
                         isDarkStage = isDarkStage,
                         accentColor = accentColor,
                         showBackground = false,
@@ -1881,6 +1881,7 @@ private fun V2MobileFloatingDock(
                             status = aiStatus,
                             tint = inkPrimary.copy(alpha = 0.88f),
                             accentColor = accentColor,
+                            expanded = isAiSheetOpen,
                             iconSize = actionIconSize,
                             badgePadding = 6.dp,
                         )

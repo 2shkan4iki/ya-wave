@@ -940,14 +940,16 @@ internal fun FullscreenV2DesktopView(
                         V2GlassIconButton(
                             onClick = { showAiPopup = !showAiPopup },
                             size = 40.dp,
-                            active = showAiPopup || aiStatus.hasActiveAi || aiStatus.isBusy,
+                            active = false,
                             isDarkStage = isDarkStage,
                             accentColor = accent,
+                            showBackground = false,
                         ) {
                             PlayerAiButtonGlyph(
                                 status = aiStatus,
                                 tint = inkPrimary.copy(alpha = 0.92f),
                                 accentColor = accent,
+                                expanded = showAiPopup,
                                 iconSize = 18.dp,
                                 badgePadding = 7.dp,
                             )

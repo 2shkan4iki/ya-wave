@@ -1360,23 +1360,25 @@ internal fun MobileFullscreenPlayerView(
                             }
                             if (showAiPill) {
                                 val aiStatus = rememberPlayerAiStatus()
-                                MobilePlayerPillButton(
-                                    active = aiSheetOpen || aiStatus.hasActiveAi || aiStatus.isBusy,
-                                    width = pillWidth,
-                                    onClick = { aiSheetOpen = true },
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = pillWidth, height = 42.dp)
+                                        .clip(RoundedCornerShape(21.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { aiSheetOpen = true },
+                                        ),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        PlayerAiButtonGlyph(
-                                            status = aiStatus,
-                                            tint = Color.White.copy(alpha = 0.85f),
-                                            accentColor = activePillTint,
-                                            iconSize = 20.dp,
-                                            badgePadding = 7.dp,
-                                        )
-                                    }
+                                    PlayerAiButtonGlyph(
+                                        status = aiStatus,
+                                        tint = Color.White.copy(alpha = 0.85f),
+                                        accentColor = activePillTint,
+                                        expanded = aiSheetOpen,
+                                        iconSize = 20.dp,
+                                        badgePadding = 7.dp,
+                                    )
                                 }
                             }
                             MobilePlayerPillButton(
