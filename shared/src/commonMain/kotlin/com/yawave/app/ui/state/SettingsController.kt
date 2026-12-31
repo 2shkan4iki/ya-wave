@@ -1353,12 +1353,24 @@ internal class SettingsController(
     fun setDjAiAnalysisEnabled(enabled: Boolean) {
         store._state.update { it.copy(djAiAnalysisEnabled = enabled) }
         store.persistSettingsNow()
+        if (enabled && !com.yawave.app.ai.dj.AiDjTrackAnalyzer.isReady()) {
+            store.downloadAiModel(com.yawave.app.ai.AiModelId.DjMixAi)
+        }
     }
 
     fun setKaraokeDefaultVocalLevel(level: Float) {
         val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0.15f
-        store._state.update { it.copy(karaokeDefaultVocalLevel = clamped) }
-        store.persistSettingsNow()
+        val isKaraokeOn = store._state.value.karaokeActive
+        store._state.update { st ->
+            st.copy(
+                karaokeDefaultVocalLevel = clamped,
+                karaokeVocalLevel = if (st.karaokeActive) clamped else st.karaokeVocalLevel,
+            )
+        }
+        if (isKaraokeOn) {
+            store.audioPlayer?.setKaraokeVocalLevel(clamped)
+        }
+        store.persistSettingsDebounced()
     }
 
     fun reopenOnboarding() {

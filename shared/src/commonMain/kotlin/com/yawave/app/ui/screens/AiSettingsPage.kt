@@ -128,6 +128,15 @@ internal fun AiSettingsContent(
     }
 
     SettingSectionGroup(title = strings.aiSectionKaraoke) {
+        SettingItemRow(
+            title = strings.karaokeButton,
+            description = strings.aiKaraokeModelDesc,
+            toggle = true,
+            checked = state.karaokeActive,
+            enabled = AiModelManager.isModelSupported(AiModelId.Karaoke),
+            onClick = store::toggleKaraoke,
+        )
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

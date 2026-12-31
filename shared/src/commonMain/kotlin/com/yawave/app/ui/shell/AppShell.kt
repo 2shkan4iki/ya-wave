@@ -1161,8 +1161,11 @@ fun AppShell(
             val lyricsAiActions = remember(
                 state.player.lyrics,
                 currentTrackKey,
+                state.autoSyncLyrics,
+                state.djAiAnalysisEnabled,
                 state.karaokeActive,
                 state.karaokeVocalLevel,
+                state.karaokeDefaultVocalLevel,
                 state.karaokeSeparating,
                 state.karaokeProgress,
                 state.karaokeError,
@@ -1170,7 +1173,7 @@ fun AppShell(
             ) {
                 LyricsAiActions(
                     karaokeActive = state.karaokeActive,
-                    karaokeVocalLevel = state.karaokeVocalLevel,
+                    karaokeVocalLevel = if (state.karaokeActive) state.karaokeVocalLevel else state.karaokeDefaultVocalLevel,
                     karaokeSeparating = state.karaokeSeparating,
                     karaokeProgress = state.karaokeProgress,
                     karaokeError = state.karaokeError,
@@ -1179,6 +1182,15 @@ fun AppShell(
                     onToggleKaraoke = store::toggleKaraoke,
                     onSetKaraokeVocalLevel = store::setKaraokeVocalLevel,
                     onCancelKaraokeSeparation = store::cancelKaraokeSeparation,
+                    autoSyncLyrics = state.autoSyncLyrics,
+                    djAiAnalysisEnabled = state.djAiAnalysisEnabled,
+                    onSetAutoSyncLyrics = { next ->
+                        store.setAutoSyncLyrics(next)
+                        if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
+                            store.downloadLyricsSyncModel(syncCurrentAfter = true)
+                        }
+                    },
+                    onSetDjAiAnalysisEnabled = store::setDjAiAnalysisEnabled,
                     hasLyrics = hasAvailableLyricsContent(state.player.lyrics),
                     hasSyncedLyrics = state.player.lyrics?.synced?.isNotEmpty() == true,
                     currentTrackKey = currentTrackKey,

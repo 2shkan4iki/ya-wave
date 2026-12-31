@@ -355,6 +355,8 @@ class AppStore(
             autoSyncLyrics = initialSettings.autoSyncLyrics,
             djAiAnalysisEnabled = initialSettings.djAiAnalysisEnabled,
             karaokeDefaultVocalLevel = initialSettings.karaokeDefaultVocalLevel,
+            karaokeActive = initialSettings.karaokeEnabled,
+            karaokeVocalLevel = if (initialSettings.karaokeEnabled) initialSettings.karaokeDefaultVocalLevel else 1.0f,
             offlineMode = initialSettings.offlineMode,
             manualOfflineMode = initialSettings.offlineMode,
             autoOfflineMode = false,
@@ -1104,6 +1106,7 @@ class AppStore(
             autoDownloadListened = st.autoDownloadListened,
             autoSyncLyrics = st.autoSyncLyrics,
             djAiAnalysisEnabled = st.djAiAnalysisEnabled,
+            karaokeEnabled = st.karaokeActive,
             karaokeDefaultVocalLevel = st.karaokeDefaultVocalLevel,
             offlineMode = st.manualOfflineMode,
             sidebarCollapsed = st.sidebarCollapsed,
@@ -2242,6 +2245,7 @@ class AppStore(
                             karaokeReadyTrackId = null,
                         )
                     }
+                    persistSettingsNow()
                     refreshStorageBreakdown()
                 }
             }
@@ -2282,16 +2286,63 @@ class AppStore(
     }
 
     fun toggleKaraoke() {
+        setKaraokeEnabled(!_state.value.karaokeActive)
+    }
+
+    fun setKaraokeEnabled(enabled: Boolean) {
         val st = _state.value
-        val track = st.player.currentTrack ?: return
-        if (st.karaokeActive) {
+        if (!enabled) {
+            karaokeSeparateJob?.cancel()
+            karaokeSeparateJob = null
+            karaokeSeparateTrackId = null
             audioPlayer?.setKaraokeStem(null, 1f)
             _state.update {
                 it.copy(
                     karaokeActive = false,
+                    karaokeSeparating = false,
+                    karaokeProgress = 0f,
                     karaokeVocalLevel = 1f,
+                    karaokeReadyTrackId = null,
                     karaokeError = null,
                 )
+            }
+            persistSettingsNow()
+            return
+        }
+        val level = st.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
+        _state.update {
+            it.copy(
+                karaokeActive = true,
+                karaokeVocalLevel = level,
+                karaokeError = null,
+            )
+        }
+        persistSettingsNow()
+
+        if (!KaraokeStemSeparator.isReady()) {
+            AiModelManager.startDownload(AiModelId.Karaoke) { ok ->
+                if (ok && _state.value.karaokeActive) {
+                    scope.launch {
+                        maybeApplyKaraokeToCurrentTrack()
+                    }
+                }
+            }
+            return
+        }
+        maybeApplyKaraokeToCurrentTrack()
+    }
+
+    private fun maybeApplyKaraokeToCurrentTrack() {
+        val st = _state.value
+        if (!st.karaokeActive) return
+        val track = st.player.currentTrack ?: return
+        if (!KaraokeStemSeparator.isReady()) {
+            AiModelManager.startDownload(AiModelId.Karaoke) { ok ->
+                if (ok && _state.value.karaokeActive) {
+                    scope.launch {
+                        maybeApplyKaraokeToCurrentTrack()
+                    }
+                }
             }
             return
         }
@@ -2299,23 +2350,15 @@ class AppStore(
         if (!cachedPath.isNullOrBlank()) {
             val level = st.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
             audioPlayer?.setKaraokeStem(cachedPath, level)
-            _state.update {
-                it.copy(
-                    karaokeActive = true,
+            _state.update { cur ->
+                if (cur.player.currentTrack?.id != track.id || !cur.karaokeActive) cur
+                else cur.copy(
                     karaokeVocalLevel = level,
+                    karaokeSeparating = false,
+                    karaokeProgress = 1f,
                     karaokeReadyTrackId = track.id,
                     karaokeError = null,
                 )
-            }
-            return
-        }
-        if (!KaraokeStemSeparator.isReady()) {
-            AiModelManager.startDownload(AiModelId.Karaoke) { ok ->
-                if (ok) {
-                    scope.launch {
-                        separateCurrentTrackKaraoke()
-                    }
-                }
             }
             return
         }
@@ -2324,6 +2367,7 @@ class AppStore(
 
     fun separateCurrentTrackKaraoke() {
         val st = _state.value
+        if (!st.karaokeActive) return
         val track = st.player.currentTrack ?: return
         if (!KaraokeStemSeparator.isReady()) return
         val cachedPath = KaraokeStemSeparator.cachedStemPath(track.id)
@@ -2331,7 +2375,7 @@ class AppStore(
             val level = st.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
             audioPlayer?.setKaraokeStem(cachedPath, level)
             _state.update { cur ->
-                if (cur.player.currentTrack?.id != track.id) cur
+                if (cur.player.currentTrack?.id != track.id || !cur.karaokeActive) cur
                 else cur.copy(
                     karaokeActive = true,
                     karaokeVocalLevel = level,
@@ -2380,17 +2424,18 @@ class AppStore(
                     userAgent = api.userAgent(),
                     onProgress = { pct ->
                         _state.update { cur ->
-                            if (cur.player.currentTrack?.id != track.id) cur
+                            if (cur.player.currentTrack?.id != track.id || !cur.karaokeActive) cur
                             else cur.copy(karaokeProgress = pct)
                         }
                     },
                 )
-                if (_state.value.player.currentTrack?.id != track.id) return@launch
+                val latest = _state.value
+                if (!latest.karaokeActive || latest.player.currentTrack?.id != track.id) return@launch
                 if (!stemPath.isNullOrBlank()) {
-                    val level = _state.value.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
+                    val level = latest.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
                     audioPlayer?.setKaraokeStem(stemPath, level)
                     _state.update { cur ->
-                        if (cur.player.currentTrack?.id != track.id) cur
+                        if (cur.player.currentTrack?.id != track.id || !cur.karaokeActive) cur
                         else cur.copy(
                             karaokeActive = true,
                             karaokeVocalLevel = level,
@@ -2428,21 +2473,21 @@ class AppStore(
 
     fun setKaraokeVocalLevel(level: Float) {
         val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0.15f
-        _state.update { it.copy(karaokeVocalLevel = clamped) }
-        audioPlayer?.setKaraokeVocalLevel(clamped)
+        val isKaraokeOn = _state.value.karaokeActive
+        _state.update { st ->
+            st.copy(
+                karaokeDefaultVocalLevel = clamped,
+                karaokeVocalLevel = if (st.karaokeActive) clamped else st.karaokeVocalLevel,
+            )
+        }
+        if (isKaraokeOn) {
+            audioPlayer?.setKaraokeVocalLevel(clamped)
+        }
+        persistSettingsDebounced()
     }
 
     fun cancelKaraokeSeparation() {
-        karaokeSeparateJob?.cancel()
-        karaokeSeparateJob = null
-        karaokeSeparateTrackId = null
-        _state.update {
-            it.copy(
-                karaokeSeparating = false,
-                karaokeProgress = 0f,
-                karaokeError = null,
-            )
-        }
+        setKaraokeEnabled(false)
     }
 
     fun downloadLyricsSyncModel(syncCurrentAfter: Boolean = false) {
@@ -5693,15 +5738,13 @@ class AppStore(
         karaokeSeparateTrackId = null
         audioPlayer?.setKaraokeStem(null, 1f)
         _state.update { st ->
-            if (!st.karaokeActive && !st.karaokeSeparating && st.karaokeError == null && st.karaokeReadyTrackId == null && st.karaokeVocalLevel == 1f) {
+            if (!st.karaokeSeparating && st.karaokeError == null && st.karaokeReadyTrackId == null) {
                 st
             } else {
                 st.copy(
-                    karaokeActive = false,
                     karaokeSeparating = false,
                     karaokeProgress = 0f,
                     karaokeError = null,
-                    karaokeVocalLevel = 1f,
                     karaokeReadyTrackId = null,
                 )
             }
@@ -6126,6 +6169,9 @@ class AppStore(
             incomingGainTrim = incomingGainTrim,
             gen = gen,
         )
+        if (gen == playbackGeneration && _state.value.karaokeActive) {
+            maybeApplyKaraokeToCurrentTrack()
+        }
     }
 
     private suspend fun resolveSyncOnlineStream(trackId: String): ResolvedSyncTrack? {

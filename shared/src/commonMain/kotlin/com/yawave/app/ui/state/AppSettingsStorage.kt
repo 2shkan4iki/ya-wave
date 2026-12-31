@@ -194,6 +194,7 @@ data class PersistedSettings(
     val fullscreenV2LyricsFullscreen: Boolean = false,
     val autoSyncLyrics: Boolean = false,
     val djAiAnalysisEnabled: Boolean = true,
+    val karaokeEnabled: Boolean = false,
     val karaokeDefaultVocalLevel: Float = 0.15f,
     val fullscreenV2AutoHideHud: Boolean = true,
     val fullscreenV2HideControlsBackdrop: Boolean = true,

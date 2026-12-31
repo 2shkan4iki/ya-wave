@@ -14,13 +14,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -245,14 +243,16 @@ internal fun PlayerAiFeaturesMenuContent(
     val syncModelState = syncActions?.modelStateFlow?.collectAsState()?.value
     val modelStates = aiActions?.aiModelStatesFlow?.collectAsState()?.value.orEmpty()
 
-    val showSyncRow = aiActions?.hasLyrics == true &&
-        !aiActions.hasSyncedLyrics &&
-        syncActions != null &&
+    val showSyncSection = syncActions != null &&
         PlatformTinyAsrEngine.isRuntimeSupported &&
         syncModelState != null &&
         syncModelState !is LyricsModelState.Unsupported
 
-    val showKaraokeRow = aiActions != null &&
+    val showManualSyncAction = showSyncSection &&
+        aiActions?.hasLyrics == true &&
+        !aiActions.hasSyncedLyrics
+
+    val showOnnxRows = aiActions != null &&
         PlatformOnnxRuntime.isRuntimeSupported
 
     val trackKey = aiActions?.currentTrackKey?.takeIf { it.isNotBlank() }
@@ -272,8 +272,18 @@ internal fun PlayerAiFeaturesMenuContent(
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // 1. Lyrics Sync row (unsynced lyrics + TinyASR supported)
-            if (showSyncRow) {
+            // 1. Auto-sync lyrics toggle + manual sync / progress row
+            if (showSyncSection) {
+                if (aiActions != null) {
+                    AiMenuToggleRow(
+                        title = strings.lyricsAutoSyncTitle,
+                        subtitle = null,
+                        checked = aiActions.autoSyncLyrics,
+                        isError = false,
+                        onToggle = { aiActions.onSetAutoSyncLyrics(!aiActions.autoSyncLyrics) },
+                    )
+                }
+
                 when {
                     syncModelState is LyricsModelState.Downloading -> {
                         val pct = (syncModelState.progress * 100f).toInt().coerceIn(0, 99)
@@ -292,7 +302,7 @@ internal fun PlayerAiFeaturesMenuContent(
                         )
                     }
 
-                    else -> {
+                    showManualSyncAction -> {
                         val isError = syncActions.error != null
                         val title = when {
                             isError -> strings.lyricsSyncFailed
@@ -310,9 +320,45 @@ internal fun PlayerAiFeaturesMenuContent(
                 }
             }
 
-            // 2. Karaoke toggle row + inline Vocal Level slider
-            if (showKaraokeRow) {
+            // 2. AI DJ Mix toggle + download progress
+            if (showOnnxRows) {
+                val djModelState = modelStates[AiModelId.DjMixAi]
+                AiMenuToggleRow(
+                    title = strings.aiDjEnableTitle,
+                    subtitle = trackKey?.let { strings.playerAiDjKeyLabel(it) },
+                    checked = aiActions.djAiAnalysisEnabled,
+                    isError = false,
+                    onToggle = { aiActions.onSetDjAiAnalysisEnabled(!aiActions.djAiAnalysisEnabled) },
+                )
+                if (djModelState is AiModelState.Downloading) {
+                    val pct = (djModelState.progress * 100f).toInt().coerceIn(0, 99)
+                    AiMenuDownloadRow(
+                        label = strings.aiModelDownloading(pct),
+                        cancelLabel = strings.aiModelCancel,
+                        progress = djModelState.progress,
+                        onCancel = { aiActions.onCancelModelDownload(AiModelId.DjMixAi) },
+                    )
+                }
+            }
+
+            // 3. Global persistent Karaoke toggle + download/separation progress + global Vocal Level slider
+            if (showOnnxRows) {
                 val karaokeModelState = modelStates[AiModelId.Karaoke]
+                val active = aiActions.karaokeActive
+                val isError = aiActions.karaokeError != null && !active
+                AiMenuToggleRow(
+                    title = strings.karaokeButton,
+                    subtitle = when {
+                        isError -> strings.karaokeFailed
+                        active && !aiActions.karaokeSeparating && karaokeModelState !is AiModelState.Downloading ->
+                            strings.karaokeActiveLabel
+                        else -> null
+                    },
+                    checked = active,
+                    isError = isError,
+                    onToggle = aiActions.onToggleKaraoke,
+                )
+
                 when {
                     karaokeModelState is AiModelState.Downloading -> {
                         val pct = (karaokeModelState.progress * 100f).toInt().coerceIn(0, 99)
@@ -330,22 +376,6 @@ internal fun PlayerAiFeaturesMenuContent(
                             label = strings.karaokeSeparating(pct),
                             cancelLabel = strings.aiModelCancel,
                             onCancel = aiActions.onCancelKaraokeSeparation,
-                        )
-                    }
-
-                    else -> {
-                        val active = aiActions.karaokeActive
-                        val isError = aiActions.karaokeError != null && !active
-                        AiMenuToggleRow(
-                            title = strings.karaokeButton,
-                            subtitle = when {
-                                isError -> strings.karaokeFailed
-                                active -> strings.karaokeActiveLabel
-                                else -> null
-                            },
-                            checked = active,
-                            isError = isError,
-                            onToggle = aiActions.onToggleKaraoke,
                         )
                     }
                 }
@@ -384,27 +414,11 @@ internal fun PlayerAiFeaturesMenuContent(
         if (aiActions != null) {
             YaDivider(color = colors.outlineColorPrimaryDisabled)
 
-            // Footer: optional DJ Key info on left + Open AI Settings link on right (matches YnisonDevicesContent)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
             ) {
-                if (trackKey != null) {
-                    Text(
-                        text = strings.playerAiDjKeyLabel(trackKey),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-
-                Spacer(Modifier.width(8.dp))
                 val settingsLinkInteraction = remember { MutableInteractionSource() }
                 val settingsLinkHovered by settingsLinkInteraction.collectIsHoveredAsState()
                 Text(
