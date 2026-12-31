@@ -75,6 +75,13 @@ data class LyricsAiActions(
     val onToggleKaraoke: () -> Unit,
     val onSetKaraokeVocalLevel: (Float) -> Unit,
     val onCancelKaraokeSeparation: () -> Unit,
+    val lyricsVisibleLines: Set<String> = emptySet(),
+    val translatingSingleLine: String? = null,
+    val hasLyrics: Boolean = false,
+    val hasSyncedLyrics: Boolean = false,
+    val currentTrackKey: String? = null,
+    val onToggleSingleLineTranslation: (String) -> Unit = {},
+    val onOpenAiSettings: () -> Unit = {},
 )
 
 val LocalLyricsAiActions = compositionLocalOf<LyricsAiActions?> { null }

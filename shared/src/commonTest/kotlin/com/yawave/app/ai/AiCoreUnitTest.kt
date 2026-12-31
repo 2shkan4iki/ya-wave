@@ -209,6 +209,72 @@ class AiCoreUnitTest {
         assertEquals(LyricsTranslationTarget.Auto, LyricsTranslationTarget.fromStorageKey(null))
     }
 
+    @Test
+    fun lyricsTranslatorSupportsMixedLanguageLyricsAndSingleLineDetection() {
+        val mixedLines = listOf(
+            "Ночь укрыла город тишиной",
+            "Мы идём по пустым улицам",
+            "Свет фонарей дрожит в воде",
+            "Сердце бьётся всё быстрее",
+            "Останься рядом до рассвета",
+            "Hold me close in the midnight rain",
+            "Never let me go tonight",
+        )
+
+        // Mixed RU-dominant track with EN lines still resolves EnToRu for RU users and Russian target
+        assertEquals(
+            TranslateDirection.EnToRu,
+            LyricsTranslator.detectDirectionFromLines(mixedLines, LyricsTranslationTarget.Auto, appLang = "ru"),
+        )
+        assertEquals(
+            TranslateDirection.EnToRu,
+            LyricsTranslator.detectDirectionFromLines(mixedLines, LyricsTranslationTarget.Russian, appLang = "ru"),
+        )
+        assertEquals(
+            TranslateDirection.RuToEn,
+            LyricsTranslator.detectDirectionFromLines(mixedLines, LyricsTranslationTarget.Auto, appLang = "en"),
+        )
+        assertEquals(
+            TranslateDirection.RuToEn,
+            LyricsTranslator.detectDirectionFromLines(mixedLines, LyricsTranslationTarget.English, appLang = "ru"),
+        )
+
+        // Per-line eligibility filters mixed tracks to source-language lines only
+        assertTrue(LyricsTranslator.isLineEligibleForDirection("Hold me close in the midnight rain", TranslateDirection.EnToRu))
+        assertFalse(LyricsTranslator.isLineEligibleForDirection("Ночь укрыла город тишиной", TranslateDirection.EnToRu))
+        assertTrue(LyricsTranslator.isLineEligibleForDirection("Ночь укрыла город тишиной", TranslateDirection.RuToEn))
+        assertFalse(LyricsTranslator.isLineEligibleForDirection("Hold me close in the midnight rain", TranslateDirection.RuToEn))
+        assertFalse(LyricsTranslator.isLineEligibleForDirection("♪", TranslateDirection.EnToRu))
+        assertFalse(LyricsTranslator.isLineEligibleForDirection("a", TranslateDirection.EnToRu))
+
+        // Single-line direction detection
+        assertEquals(
+            TranslateDirection.EnToRu,
+            LyricsTranslator.detectDirectionForSingleLine("Hold me close", LyricsTranslationTarget.Auto, appLang = "ru"),
+        )
+        assertEquals(
+            TranslateDirection.EnToRu,
+            LyricsTranslator.detectDirectionForSingleLine("Hold me close", LyricsTranslationTarget.Russian, appLang = "ru"),
+        )
+        assertNull(
+            LyricsTranslator.detectDirectionForSingleLine("Hold me close", LyricsTranslationTarget.English, appLang = "en"),
+        )
+        assertEquals(
+            TranslateDirection.RuToEn,
+            LyricsTranslator.detectDirectionForSingleLine("Обними меня", LyricsTranslationTarget.Auto, appLang = "ru"),
+        )
+        assertEquals(
+            TranslateDirection.RuToEn,
+            LyricsTranslator.detectDirectionForSingleLine("Обними меня", LyricsTranslationTarget.English, appLang = "en"),
+        )
+        assertNull(
+            LyricsTranslator.detectDirectionForSingleLine("Обними меня", LyricsTranslationTarget.Russian, appLang = "ru"),
+        )
+        assertNull(
+            LyricsTranslator.detectDirectionForSingleLine("123 !", LyricsTranslationTarget.Auto, appLang = "ru"),
+        )
+    }
+
     // ---------- CamelotWheel ----------
 
     @Test

@@ -1062,6 +1062,11 @@ interface AppStrings {
     val karaokeFailed: String
     fun karaokeVocalLevelLabel(percent: Int): String
     val djAiBadge: String
+    val playerAiMenuTitle: String
+    val playerAiOpenSettings: String
+    val playerAiLineTranslateHint: String
+    val lyricsTranslatingLine: String
+    fun playerAiDjKeyLabel(key: String): String
 }
 
 fun stringsForLang(lang: String): AppStrings =

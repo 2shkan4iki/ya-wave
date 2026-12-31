@@ -118,13 +118,17 @@ import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.MultiTrackCoverFlowStage
 import com.yawave.app.ui.shell.dampBeatCoverScale
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
+import com.yawave.app.ui.shell.PlayerAiButtonGlyph
+import com.yawave.app.ui.shell.PlayerAiDesktopPopup
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.YnisonDevicesPopup
 import com.yawave.app.ui.shell.coverTransitionAutoAnimationSpec
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
+import com.yawave.app.ui.shell.isPlayerAiSupported
 import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
 import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
+import com.yawave.app.ui.shell.rememberPlayerAiStatus
 import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.shouldShowDesktopFullscreenSyncButton
 import com.yawave.app.ui.state.ActiveMixVisual
@@ -928,6 +932,35 @@ internal fun FullscreenV2DesktopView(
                     isDarkStage = isDarkStage,
                     accentColor = accent,
                 )
+
+                if (isPlayerAiSupported()) {
+                    var showAiPopup by remember { mutableStateOf(false) }
+                    val aiStatus = rememberPlayerAiStatus()
+                    Box {
+                        V2GlassIconButton(
+                            onClick = { showAiPopup = !showAiPopup },
+                            size = 40.dp,
+                            active = showAiPopup || aiStatus.hasActiveAi || aiStatus.isBusy,
+                            isDarkStage = isDarkStage,
+                            accentColor = accent,
+                        ) {
+                            PlayerAiButtonGlyph(
+                                status = aiStatus,
+                                tint = inkPrimary.copy(alpha = 0.92f),
+                                accentColor = accent,
+                                iconSize = 18.dp,
+                                badgePadding = 7.dp,
+                            )
+                        }
+                        PlayerAiDesktopPopup(
+                            expanded = showAiPopup,
+                            onDismissRequest = { showAiPopup = false },
+                            isDarkSurface = isDarkStage,
+                            accentColor = accent,
+                            preferAbove = false,
+                        )
+                    }
+                }
 
                 if (showDesktopSyncButton) {
                     val devicesAccent = cloudSync.isRemoteControlling ||

@@ -23,10 +23,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
@@ -110,6 +112,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
@@ -2273,6 +2276,14 @@ private fun DesktopFullscreenContent(
                     }
                 }
             }
+            PlayerAiDesktopButton(
+                size = 48.dp,
+                iconSize = 22.dp,
+                isDarkSurface = !LocalLightMode.current,
+                accentColor = colors.controlsColorPrimaryDefaultEnabled,
+                inkColor = Color.White,
+                preferAbove = false,
+            )
             if (showDesktopSyncButton) {
                 Box {
                     val devicesAccent = cloudSync.isRemoteControlling ||
@@ -3503,6 +3514,7 @@ private fun FullscreenQueueRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SyncedLyricsPanel(
     lyrics: Lyrics?,
@@ -3604,9 +3616,9 @@ internal fun SyncedLyricsPanel(
             if (!hasSynced || userScrolled) return@LaunchedEffect
 
             val itemIndex = when (syncState.phase) {
-                LyricsPhase.Waiting, LyricsPhase.Countdown -> 1
-                LyricsPhase.Active -> (syncState.targetIndex + 2).coerceIn(1, synced.size + 1)
-                LyricsPhase.Finished -> synced.size + 1
+                LyricsPhase.Waiting, LyricsPhase.Countdown -> 0
+                LyricsPhase.Active -> (syncState.targetIndex + 1).coerceIn(0, synced.size)
+                LyricsPhase.Finished -> synced.size
             }
             val itemHeightPx = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == itemIndex }
@@ -3671,16 +3683,7 @@ internal fun SyncedLyricsPanel(
                             }
                         },
                 ) {
-                    // Item 0: AI action bar (Sync for plain, Translate & Karaoke for both)
-                    item(key = "lyrics_ai_bar", contentType = "lyrics_ai_bar") {
-                        LyricsAiActionBar(
-                            hasSynced = hasSynced,
-                            centered = true,
-                            inkColor = Color.White,
-                        )
-                    }
-
-                    // Item 1: intro loader / countdown before first lyric line
+                    // Item 0: intro loader / countdown before first lyric line
                     item(key = "intro", contentType = "lyrics_intro") {
                         when {
                             hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
@@ -3724,13 +3727,22 @@ internal fun SyncedLyricsPanel(
                                         activeScale = activeLineScale,
                                     )
                                 }
-                                val translated = if (aiActions?.translationVisible == true) {
-                                    aiActions.translations[line.trim()]
-                                } else {
-                                    null
-                                }
+                                val lineClickInteraction = remember { MutableInteractionSource() }
+                                val key = line.trim()
+                                val showLineTranslation = aiActions != null &&
+                                    (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
+                                val translated = if (showLineTranslation) aiActions.translations[key] else null
+                                val isTranslatingThisLine = aiActions?.translatingSingleLine == key
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            interactionSource = lineClickInteraction,
+                                            indication = null,
+                                            onClick = {},
+                                            onLongClick = { aiActions?.onToggleSingleLineTranslation?.invoke(line) },
+                                        )
+                                        .padding(vertical = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -3754,6 +3766,20 @@ internal fun SyncedLyricsPanel(
                                             lineHeight = (translatedSizeSp * 1.24f).sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color(0xFFF2F2F2).copy(alpha = 0.88f * 0.68f),
+                                            textAlign = TextAlign.Center,
+                                            style = lyricTextStyle,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    } else if (isTranslatingThisLine) {
+                                        val translatedSizeSp = (lineFontSizeSp * 0.52f).coerceIn(12f, 18f)
+                                        Text(
+                                            text = strings.lyricsTranslatingLine,
+                                            fontFamily = typo.headlineFontFamily,
+                                            fontSize = translatedSizeSp.sp,
+                                            lineHeight = (translatedSizeSp * 1.24f).sp,
+                                            fontWeight = FontWeight.Normal,
+                                            fontStyle = FontStyle.Italic,
+                                            color = Color(0xFFF2F2F2).copy(alpha = 0.48f),
                                             textAlign = TextAlign.Center,
                                             style = lyricTextStyle,
                                             modifier = Modifier.fillMaxWidth(),
@@ -3807,11 +3833,11 @@ internal fun SyncedLyricsPanel(
                             )
                         }
                         val lineClickInteraction = remember { MutableInteractionSource() }
-                        val translated = if (aiActions?.translationVisible == true) {
-                            aiActions.translations[line.text.trim()]
-                        } else {
-                            null
-                        }
+                        val key = line.text.trim()
+                        val showLineTranslation = aiActions != null &&
+                            (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
+                        val translated = if (showLineTranslation) aiActions.translations[key] else null
+                        val isTranslatingThisLine = aiActions?.translatingSingleLine == key
 
                         Column(
                             modifier = Modifier
@@ -3821,13 +3847,17 @@ internal fun SyncedLyricsPanel(
                                     scaleY = animatedScale
                                 }
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(
+                                .combinedClickable(
                                     interactionSource = lineClickInteraction,
                                     indication = null,
-                                ) {
-                                    userScrolled = false
-                                    onSeekSec(line.from + 0.01f)
-                                }
+                                    onClick = {
+                                        userScrolled = false
+                                        onSeekSec(line.from + 0.01f)
+                                    },
+                                    onLongClick = {
+                                        aiActions?.onToggleSingleLineTranslation?.invoke(line.text)
+                                    },
+                                )
                                 .padding(vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -3852,6 +3882,20 @@ internal fun SyncedLyricsPanel(
                                     lineHeight = (translatedSizeSp * 1.24f).sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha * 0.68f),
+                                    textAlign = TextAlign.Center,
+                                    style = lyricTextStyle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else if (isTranslatingThisLine) {
+                                val translatedSizeSp = (lineFontSizeSp * 0.52f).coerceIn(12f, 18f)
+                                Text(
+                                    text = strings.lyricsTranslatingLine,
+                                    fontFamily = typo.headlineFontFamily,
+                                    fontSize = translatedSizeSp.sp,
+                                    lineHeight = (translatedSizeSp * 1.24f).sp,
+                                    fontWeight = FontWeight.Normal,
+                                    fontStyle = FontStyle.Italic,
+                                    color = Color(0xFFF2F2F2).copy(alpha = (animatedAlpha * 0.58f).coerceAtLeast(0.32f)),
                                     textAlign = TextAlign.Center,
                                     style = lyricTextStyle,
                                     modifier = Modifier.fillMaxWidth(),

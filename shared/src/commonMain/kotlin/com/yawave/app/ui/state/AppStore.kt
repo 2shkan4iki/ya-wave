@@ -593,6 +593,7 @@ class AppStore(
     private var lyricsAlignTrackId: String? = null
     private var lyricsTranslateJob: Job? = null
     private var lyricsTranslateTrackId: String? = null
+    private var singleLineTranslateJob: Job? = null
     private var karaokeSeparateJob: Job? = null
     private var karaokeSeparateTrackId: String? = null
     val lyricsModelState: StateFlow<com.yawave.app.lyrics.LyricsModelState>
@@ -996,6 +997,8 @@ class AppStore(
         lyricsTranslateJob?.cancel()
         lyricsTranslateJob = null
         lyricsTranslateTrackId = null
+        singleLineTranslateJob?.cancel()
+        singleLineTranslateJob = null
         karaokeSeparateJob?.cancel()
         karaokeSeparateJob = null
         karaokeSeparateTrackId = null
@@ -2236,6 +2239,8 @@ class AppStore(
                 lyricsTranslateJob?.cancel()
                 lyricsTranslateJob = null
                 lyricsTranslateTrackId = null
+                singleLineTranslateJob?.cancel()
+                singleLineTranslateJob = null
                 val dir = if (id == AiModelId.TranslateEnRu) TranslateDirection.EnToRu else TranslateDirection.RuToEn
                 LyricsTranslator.releaseResources(dir)
                 scope.launch {
@@ -2306,6 +2311,92 @@ class AppStore(
                 )
             }
             refreshStorageBreakdown()
+        }
+    }
+
+    fun openAiSettings() {
+        setFullscreen(false)
+        navigate(AppRoute.SettingsDetail(SettingsSection.Ai))
+    }
+
+    fun toggleSingleLineTranslation(lineText: String) {
+        val key = lineText.trim()
+        if (key.isEmpty()) return
+        val st = _state.value
+        val trackId = st.player.currentTrack?.id ?: return
+
+        if (st.lyricsTranslationVisible) {
+            if (key in st.lyricsTranslations) {
+                _state.update { cur ->
+                    cur.copy(
+                        lyricsTranslations = cur.lyricsTranslations - key,
+                        lyricsVisibleLines = cur.lyricsVisibleLines - key,
+                    )
+                }
+                return
+            }
+        } else {
+            if (key in st.lyricsVisibleLines) {
+                _state.update { cur -> cur.copy(lyricsVisibleLines = cur.lyricsVisibleLines - key) }
+                return
+            }
+            if (key in st.lyricsTranslations) {
+                _state.update { cur -> cur.copy(lyricsVisibleLines = cur.lyricsVisibleLines + key) }
+                return
+            }
+        }
+
+        val dir = LyricsTranslator.detectDirectionForSingleLine(key, st.lyricsTranslationTarget, st.lang)
+            ?: LyricsTranslator.detectDirectionForSingleLine(key, LyricsTranslationTarget.Auto, st.lang)
+            ?: return
+
+        if (!AiModelManager.isModelReady(dir.modelId)) {
+            AiModelManager.startDownload(dir.modelId) { ok ->
+                if (ok) {
+                    scope.launch {
+                        toggleSingleLineTranslation(key)
+                    }
+                }
+            }
+            return
+        }
+
+        singleLineTranslateJob?.cancel()
+        _state.update { cur ->
+            if (cur.player.currentTrack?.id != trackId) cur
+            else cur.copy(translatingSingleLine = key)
+        }
+
+        singleLineTranslateJob = scope.launch {
+            try {
+                val translated = LyricsTranslator.translateSingleLine(key, dir)
+                if (_state.value.player.currentTrack?.id != trackId) return@launch
+                _state.update { cur ->
+                    if (cur.player.currentTrack?.id != trackId) {
+                        cur
+                    } else if (!translated.isNullOrBlank()) {
+                        cur.copy(
+                            lyricsTranslations = cur.lyricsTranslations + (key to translated),
+                            lyricsVisibleLines = cur.lyricsVisibleLines + key,
+                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
+                        )
+                    } else {
+                        cur.copy(
+                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (_state.value.player.currentTrack?.id == trackId) {
+                    _state.update { cur ->
+                        cur.copy(
+                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -5827,9 +5918,13 @@ class AppStore(
             lyricsTranslateJob?.cancel()
             lyricsTranslateJob = null
             lyricsTranslateTrackId = null
+            singleLineTranslateJob?.cancel()
+            singleLineTranslateJob = null
             _state.update { st ->
                 st.copy(
                     lyricsTranslations = emptyMap(),
+                    lyricsVisibleLines = emptySet(),
+                    translatingSingleLine = null,
                     lyricsTranslating = false,
                     lyricsTranslateProgress = 0f,
                     lyricsTranslateError = null,

@@ -77,33 +77,94 @@ object LyricsTranslator {
         return detectDirectionFromLines(lines, target, appLang)
     }
 
+    fun isLineEligibleForDirection(line: String, direction: TranslateDirection): Boolean {
+        var cyrillic = 0
+        var latin = 0
+        for (ch in line) {
+            when {
+                ch in '\u0400'..'\u04FF' -> cyrillic++
+                ch in 'A'..'Z' || ch in 'a'..'z' -> latin++
+            }
+        }
+        return when (direction) {
+            TranslateDirection.EnToRu -> latin >= 2 && latin >= cyrillic
+            TranslateDirection.RuToEn -> cyrillic >= 2 && cyrillic >= latin
+        }
+    }
+
     fun detectDirectionFromLines(
         lines: List<String>,
         target: LyricsTranslationTarget,
         appLang: String,
     ): TranslateDirection? {
-        var cyrillic = 0
-        var latin = 0
-        for (line in lines) {
-            for (ch in line) {
-                when {
-                    ch in '\u0400'..'\u04FF' -> cyrillic++
-                    ch in 'A'..'Z' || ch in 'a'..'z' -> latin++
+        val enToRuLines = lines.count { isLineEligibleForDirection(it, TranslateDirection.EnToRu) }
+        val ruToEnLines = lines.count { isLineEligibleForDirection(it, TranslateDirection.RuToEn) }
+
+        if (enToRuLines == 0 && ruToEnLines == 0) {
+            var cyrillic = 0
+            var latin = 0
+            for (line in lines) {
+                for (ch in line) {
+                    when {
+                        ch in '\u0400'..'\u04FF' -> cyrillic++
+                        ch in 'A'..'Z' || ch in 'a'..'z' -> latin++
+                    }
+                }
+            }
+            if (cyrillic + latin < 4) return null
+            val isMostlyCyrillic = cyrillic >= latin
+            return when (target) {
+                LyricsTranslationTarget.Russian -> if (!isMostlyCyrillic) TranslateDirection.EnToRu else null
+                LyricsTranslationTarget.English -> if (isMostlyCyrillic) TranslateDirection.RuToEn else null
+                LyricsTranslationTarget.Auto -> {
+                    if (appLang.equals("en", ignoreCase = true)) {
+                        if (isMostlyCyrillic) TranslateDirection.RuToEn else TranslateDirection.EnToRu
+                    } else {
+                        if (!isMostlyCyrillic) TranslateDirection.EnToRu else TranslateDirection.RuToEn
+                    }
                 }
             }
         }
-        if (cyrillic + latin < 4) return null
-        val isMostlyCyrillic = cyrillic >= latin
+
         return when (target) {
-            LyricsTranslationTarget.Russian -> if (!isMostlyCyrillic) TranslateDirection.EnToRu else null
-            LyricsTranslationTarget.English -> if (isMostlyCyrillic) TranslateDirection.RuToEn else null
+            LyricsTranslationTarget.Russian -> if (enToRuLines > 0) TranslateDirection.EnToRu else null
+            LyricsTranslationTarget.English -> if (ruToEnLines > 0) TranslateDirection.RuToEn else null
             LyricsTranslationTarget.Auto -> {
                 if (appLang.equals("en", ignoreCase = true)) {
-                    if (isMostlyCyrillic) TranslateDirection.RuToEn else TranslateDirection.EnToRu
+                    when {
+                        ruToEnLines > 0 -> TranslateDirection.RuToEn
+                        enToRuLines > 0 -> TranslateDirection.EnToRu
+                        else -> null
+                    }
                 } else {
-                    if (!isMostlyCyrillic) TranslateDirection.EnToRu else TranslateDirection.RuToEn
+                    when {
+                        enToRuLines > 0 -> TranslateDirection.EnToRu
+                        ruToEnLines > 0 -> TranslateDirection.RuToEn
+                        else -> null
+                    }
                 }
             }
+        }
+    }
+
+    fun detectDirectionForSingleLine(
+        line: String,
+        target: LyricsTranslationTarget,
+        appLang: String,
+    ): TranslateDirection? {
+        var cyrillic = 0
+        var latin = 0
+        for (ch in line) {
+            when {
+                ch in '\u0400'..'\u04FF' -> cyrillic++
+                ch in 'A'..'Z' || ch in 'a'..'z' -> latin++
+            }
+        }
+        if (cyrillic + latin < 2) return null
+        return if (latin > cyrillic) {
+            if (target == LyricsTranslationTarget.English) null else TranslateDirection.EnToRu
+        } else {
+            if (target == LyricsTranslationTarget.Russian) null else TranslateDirection.RuToEn
         }
     }
 
@@ -139,7 +200,7 @@ object LyricsTranslator {
         val uniqueLines = LinkedHashSet<String>()
         for (line in rawLines) {
             val trimmed = line.trim()
-            if (trimmed.isNotEmpty() && isMeaningfulLyricLine(trimmed)) {
+            if (trimmed.isNotEmpty() && isMeaningfulLyricLine(trimmed) && isLineEligibleForDirection(trimmed, direction)) {
                 uniqueLines.add(trimmed)
             }
         }

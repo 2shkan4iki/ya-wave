@@ -1184,7 +1184,7 @@ object EnStrings : AppStrings {
     override val notifTitleSummary: String = "More updates in YaWave"
     override fun notifMoreItemsBody(count: Int): String = "And $count more new updates"
 
-    override val settingsAi: String = "AI & models"
+    override val settingsAi: String = "AI features"
     override val settingsAiSummaryNone: String = "No models downloaded"
     override fun settingsAiSummaryReady(count: Int, sizeFormatted: String): String =
         if (count == 1) "1 model · $sizeFormatted" else "$count models · $sizeFormatted"
@@ -1232,4 +1232,9 @@ object EnStrings : AppStrings {
     override val karaokeFailed: String = "Couldn't start karaoke"
     override fun karaokeVocalLevelLabel(percent: Int): String = "Vocals: $percent%"
     override val djAiBadge: String = "AI"
+    override val playerAiMenuTitle: String = "AI features"
+    override val playerAiOpenSettings: String = "AI settings"
+    override val playerAiLineTranslateHint: String = "Long-press a line to translate"
+    override val lyricsTranslatingLine: String = "Translating line…"
+    override fun playerAiDjKeyLabel(key: String): String = "Key: $key"
 }

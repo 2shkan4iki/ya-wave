@@ -110,6 +110,8 @@ import com.yawave.app.ui.shell.CoverTransitionStyle
 import com.yawave.app.ui.shell.InteractiveTrackSwipeController
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.MultiTrackCoverFlowStage
+import com.yawave.app.ui.shell.PlayerAiButtonGlyph
+import com.yawave.app.ui.shell.PlayerAiMobileSheet
 import com.yawave.app.ui.shell.RemoteDeviceBannerStrip
 import com.yawave.app.ui.shell.TrackSwipeDirection
 import com.yawave.app.ui.shell.YnisonDevicesPopup
@@ -119,8 +121,10 @@ import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
 import com.yawave.app.ui.shell.hasAvailableLyricsContent
 import com.yawave.app.ui.shell.interactiveCoverSpin
 import com.yawave.app.ui.shell.interactiveTrackSwipe
+import com.yawave.app.ui.shell.isPlayerAiSupported
 import com.yawave.app.ui.shell.rememberInteractiveCoverSpinController
 import com.yawave.app.ui.shell.rememberMixSyncedTransitionProgress
+import com.yawave.app.ui.shell.rememberPlayerAiStatus
 import com.yawave.app.ui.shell.resolveMiniPlayerCoverSpinDirection
 import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.state.ActiveMixVisual
@@ -225,6 +229,7 @@ internal fun FullscreenV2MobileView(
     var showDevicesPopup by remember { mutableStateOf(false) }
     var showTrackMenu by remember(track?.id) { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
     var showGlassSheet by remember { mutableStateOf(false) }
     var activeSheetTab by remember { mutableStateOf(FullscreenV2SheetTab.Queue) }
     var coverFlowPreviewTrack by remember(track?.id, coverTransitionStyle) { mutableStateOf<Track?>(null) }
@@ -854,6 +859,7 @@ internal fun FullscreenV2MobileView(
                 lyricsEnabled = lyricsButtonEnabled,
                 isQueueSheetOpen = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Queue,
                 isInfoSheetOpen = showGlassSheet && activeSheetTab == FullscreenV2SheetTab.Info,
+                isAiSheetOpen = showAiSheet,
                 onSeek = onSeek,
                 onTogglePlay = onTogglePlay,
                 onPrev = handleProgrammaticPrev,
@@ -863,6 +869,7 @@ internal fun FullscreenV2MobileView(
                 onToggleLyrics = toggleLyrics,
                 onOpenQueueSheet = { openSheetOnTab(FullscreenV2SheetTab.Queue) },
                 onOpenInfoSheet = { openSheetOnTab(FullscreenV2SheetTab.Info) },
+                onOpenAiSheet = { showAiSheet = true },
                 onOpenEqualizer = onOpenSoundSettings,
                 onStartTrackWave = { track?.let(onStartTrackWave) },
             )
@@ -944,6 +951,14 @@ internal fun FullscreenV2MobileView(
                 onDismiss = { showSleepTimerSheet = false },
             )
         }
+
+        // 8. In-Player AI Features Sheet
+        PlayerAiMobileSheet(
+            visible = showAiSheet,
+            onDismiss = { showAiSheet = false },
+            isDarkSurface = isDarkStage,
+            accentColor = accentColor,
+        )
     }
 }
 
@@ -1620,6 +1635,7 @@ private fun V2MobileFloatingDock(
     lyricsEnabled: Boolean,
     isQueueSheetOpen: Boolean,
     isInfoSheetOpen: Boolean,
+    isAiSheetOpen: Boolean = false,
     onSeek: (Float) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -1629,6 +1645,7 @@ private fun V2MobileFloatingDock(
     onToggleLyrics: () -> Unit,
     onOpenQueueSheet: () -> Unit,
     onOpenInfoSheet: () -> Unit,
+    onOpenAiSheet: () -> Unit = {},
     onOpenEqualizer: () -> Unit,
     onStartTrackWave: () -> Unit,
 ) {
@@ -1849,6 +1866,26 @@ private fun V2MobileFloatingDock(
                     },
                     showBackground = false,
                 )
+
+                if (isPlayerAiSupported()) {
+                    val aiStatus = rememberPlayerAiStatus()
+                    V2GlassIconButton(
+                        onClick = onOpenAiSheet,
+                        size = actionBtnSize,
+                        active = isAiSheetOpen || aiStatus.hasActiveAi || aiStatus.isBusy,
+                        isDarkStage = isDarkStage,
+                        accentColor = accentColor,
+                        showBackground = false,
+                    ) {
+                        PlayerAiButtonGlyph(
+                            status = aiStatus,
+                            tint = inkPrimary.copy(alpha = 0.88f),
+                            accentColor = accentColor,
+                            iconSize = actionIconSize,
+                            badgePadding = 6.dp,
+                        )
+                    }
+                }
 
                 V2GlassIconButton(
                     onClick = onStartTrackWave,

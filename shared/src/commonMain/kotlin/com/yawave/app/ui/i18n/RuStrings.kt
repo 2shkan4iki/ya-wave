@@ -1201,7 +1201,7 @@ object RuStrings : AppStrings {
     override val notifTitleSummary: String = "Новые события в YaWave"
     override fun notifMoreItemsBody(count: Int): String = "И ещё $count новинок"
 
-    override val settingsAi: String = "ИИ и нейросети"
+    override val settingsAi: String = "ИИ-возможности"
     override val settingsAiSummaryNone: String = "Модели не загружены"
     override fun settingsAiSummaryReady(count: Int, sizeFormatted: String): String {
         val word = when {
@@ -1255,4 +1255,9 @@ object RuStrings : AppStrings {
     override val karaokeFailed: String = "Не удалось включить караоке"
     override fun karaokeVocalLevelLabel(percent: Int): String = "Вокал: $percent%"
     override val djAiBadge: String = "AI"
+    override val playerAiMenuTitle: String = "ИИ-возможности"
+    override val playerAiOpenSettings: String = "Настройки ИИ"
+    override val playerAiLineTranslateHint: String = "Удерживайте строку для перевода"
+    override val lyricsTranslatingLine: String = "Перевод строки…"
+    override fun playerAiDjKeyLabel(key: String): String = "Тональность: $key"
 }

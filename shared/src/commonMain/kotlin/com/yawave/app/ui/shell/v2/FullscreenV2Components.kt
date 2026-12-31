@@ -6,9 +6,11 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -78,6 +80,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
@@ -889,6 +892,7 @@ private fun DjTransitionStyle.toV2Label(): String = when (this) {
  * synced lyrics (for `Split` / `Sheet`). Built on [computeLyricsSyncState],
  * [hasAvailableLyricsContent], and [computeWordSafeLyricFontSizeSp].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun V2LyricsCanvas(
     lyrics: Lyrics?,
@@ -1007,9 +1011,9 @@ fun V2LyricsCanvas(
         LaunchedEffect(syncState.phase, syncState.targetIndex, userScrolled, trackId, synced.size, fallbackLinePx) {
             if (!hasSynced || userScrolled) return@LaunchedEffect
             val itemIndex = when (syncState.phase) {
-                LyricsPhase.Waiting, LyricsPhase.Countdown -> 1
-                LyricsPhase.Active -> (syncState.targetIndex + 2).coerceIn(1, synced.size + 1)
-                LyricsPhase.Finished -> synced.size + 1
+                LyricsPhase.Waiting, LyricsPhase.Countdown -> 0
+                LyricsPhase.Active -> (syncState.targetIndex + 1).coerceIn(0, synced.size)
+                LyricsPhase.Finished -> synced.size
             }
             val itemHeightPx = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == itemIndex }
@@ -1081,15 +1085,6 @@ fun V2LyricsCanvas(
                             }
                         },
                 ) {
-                    item(key = "v2_lyrics_ai_bar", contentType = "v2_lyrics_ai_bar") {
-                        com.yawave.app.ui.shell.LyricsAiActionBar(
-                            hasSynced = hasSynced,
-                            centered = centered,
-                            inkColor = inkPrimary,
-                            accentColor = accentColor,
-                        )
-                    }
-
                     item(key = "v2_lyrics_intro", contentType = "v2_lyrics_intro") {
                         when {
                             hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
@@ -1130,13 +1125,21 @@ fun V2LyricsCanvas(
                                         activeScale = 1.02f,
                                     )
                                 }
-                                val translated = if (aiActions?.translationVisible == true) {
-                                    aiActions.translations[line.trim()]
-                                } else {
-                                    null
-                                }
+                                val lineClickInteraction = remember { MutableInteractionSource() }
+                                val key = line.trim()
+                                val showLineTranslation = aiActions != null &&
+                                    (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
+                                val translated = if (showLineTranslation) aiActions.translations[key] else null
+                                val isTranslatingThisLine = aiActions?.translatingSingleLine == key
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            interactionSource = lineClickInteraction,
+                                            indication = null,
+                                            onClick = {},
+                                            onLongClick = { aiActions?.onToggleSingleLineTranslation?.invoke(line) },
+                                        ),
                                     horizontalAlignment = columnAlignment,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -1160,6 +1163,20 @@ fun V2LyricsCanvas(
                                             lineHeight = (translatedSizeSp * lineHeightMultiplier).sp,
                                             fontWeight = FontWeight.Medium,
                                             color = inkPrimary.copy(alpha = 0.88f * 0.68f),
+                                            textAlign = textAlign,
+                                            style = lyricTextStyle,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    } else if (isTranslatingThisLine) {
+                                        val translatedSizeSp = (lineSizeSp * 0.52f).coerceIn(12f, 18f)
+                                        Text(
+                                            text = strings.lyricsTranslatingLine,
+                                            fontFamily = typo.headlineFontFamily,
+                                            fontSize = translatedSizeSp.sp,
+                                            lineHeight = (translatedSizeSp * lineHeightMultiplier).sp,
+                                            fontWeight = FontWeight.Normal,
+                                            fontStyle = FontStyle.Italic,
+                                            color = inkPrimary.copy(alpha = 0.48f),
                                             textAlign = textAlign,
                                             style = lyricTextStyle,
                                             modifier = Modifier.fillMaxWidth(),
@@ -1221,11 +1238,11 @@ fun V2LyricsCanvas(
                                 lyricTextStyle
                             }
 
-                            val translated = if (aiActions?.translationVisible == true) {
-                                aiActions.translations[line.text.trim()]
-                            } else {
-                                null
-                            }
+                            val key = line.text.trim()
+                            val showLineTranslation = aiActions != null &&
+                                (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
+                            val translated = if (showLineTranslation) aiActions.translations[key] else null
+                            val isTranslatingThisLine = aiActions?.translatingSingleLine == key
 
                             Column(
                                 modifier = Modifier
@@ -1240,13 +1257,17 @@ fun V2LyricsCanvas(
                                         }
                                     }
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(
+                                    .combinedClickable(
                                         interactionSource = lineClickInteraction,
                                         indication = null,
-                                    ) {
-                                        userScrolled = false
-                                        onSeekSec(line.from + 0.01f)
-                                    }
+                                        onClick = {
+                                            userScrolled = false
+                                            onSeekSec(line.from + 0.01f)
+                                        },
+                                        onLongClick = {
+                                            aiActions?.onToggleSingleLineTranslation?.invoke(line.text)
+                                        },
+                                    )
                                     .padding(vertical = 2.dp),
                                 horizontalAlignment = columnAlignment,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1271,6 +1292,20 @@ fun V2LyricsCanvas(
                                         lineHeight = (translatedSizeSp * lineHeightMultiplier).sp,
                                         fontWeight = FontWeight.Medium,
                                         color = inkPrimary.copy(alpha = animatedAlpha * 0.68f),
+                                        textAlign = textAlign,
+                                        style = lyricTextStyle,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else if (isTranslatingThisLine) {
+                                    val translatedSizeSp = (lineSizeSp * 0.52f).coerceIn(12f, 18f)
+                                    Text(
+                                        text = strings.lyricsTranslatingLine,
+                                        fontFamily = typo.headlineFontFamily,
+                                        fontSize = translatedSizeSp.sp,
+                                        lineHeight = (translatedSizeSp * lineHeightMultiplier).sp,
+                                        fontWeight = FontWeight.Normal,
+                                        fontStyle = FontStyle.Italic,
+                                        color = inkPrimary.copy(alpha = (animatedAlpha * 0.58f).coerceAtLeast(0.32f)),
                                         textAlign = textAlign,
                                         style = lyricTextStyle,
                                         modifier = Modifier.fillMaxWidth(),

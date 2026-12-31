@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -1152,12 +1153,21 @@ fun AppShell(
                     onCancelModelDownload = store::cancelLyricsSyncModelDownload,
                 )
             }
+            val trackProfiles by store.trackProfiles.collectAsState()
+            val currentTrackKey = state.player.currentTrack?.id?.let { id ->
+                val profile = trackProfiles[id]
+                profile?.camelotKey ?: profile?.musicalKey
+            }
             val lyricsAiActions = remember(
                 state.lyricsTranslationVisible,
                 state.lyricsTranslations,
                 state.lyricsTranslating,
                 state.lyricsTranslateProgress,
                 state.lyricsTranslateError,
+                state.lyricsVisibleLines,
+                state.translatingSingleLine,
+                state.player.lyrics,
+                currentTrackKey,
                 state.karaokeActive,
                 state.karaokeVocalLevel,
                 state.karaokeSeparating,
@@ -1182,6 +1192,13 @@ fun AppShell(
                     onToggleKaraoke = store::toggleKaraoke,
                     onSetKaraokeVocalLevel = store::setKaraokeVocalLevel,
                     onCancelKaraokeSeparation = store::cancelKaraokeSeparation,
+                    lyricsVisibleLines = state.lyricsVisibleLines,
+                    translatingSingleLine = state.translatingSingleLine,
+                    hasLyrics = hasAvailableLyricsContent(state.player.lyrics),
+                    hasSyncedLyrics = state.player.lyrics?.synced?.isNotEmpty() == true,
+                    currentTrackKey = currentTrackKey,
+                    onToggleSingleLineTranslation = store::toggleSingleLineTranslation,
+                    onOpenAiSettings = store::openAiSettings,
                 )
             }
             CompositionLocalProvider(

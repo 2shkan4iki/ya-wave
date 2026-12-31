@@ -459,6 +459,8 @@ data class AppUiState(
     val lyricsTranslationTarget: LyricsTranslationTarget = LyricsTranslationTarget.Auto,
     val lyricsTranslationVisible: Boolean = false,
     val lyricsTranslations: Map<String, String> = emptyMap(),
+    val lyricsVisibleLines: Set<String> = emptySet(),
+    val translatingSingleLine: String? = null,
     val lyricsTranslating: Boolean = false,
     val lyricsTranslateProgress: Float = 0f,
     val lyricsTranslateError: String? = null,

@@ -370,6 +370,7 @@ internal fun MobileFullscreenPlayerView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
+    var aiSheetOpen by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
     var lyricsWasVisible by remember { mutableStateOf(false) }
     val rawLyricsHasContent = hasAvailableLyricsContent(player.lyrics)
@@ -1319,8 +1320,10 @@ internal fun MobileFullscreenPlayerView(
 
                         Spacer(Modifier.height(22.dp))
 
-                        // 5. Secondary pill buttons: Repeat | Lyrics | Shuffle
+                        // 5. Secondary pill buttons: Repeat | Lyrics | AI | Shuffle
                         val activePillTint = ensureReadableMobilePillActiveTint(colors.controlsColorPrimaryDefaultEnabled)
+                        val showAiPill = isPlayerAiSupported()
+                        val pillWidth = if (showAiPill) 68.dp else 76.dp
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1328,6 +1331,7 @@ internal fun MobileFullscreenPlayerView(
                         ) {
                             MobilePlayerPillButton(
                                 active = player.repeatMode != RepeatMode.Off,
+                                width = pillWidth,
                                 onClick = onCycleRepeat,
                             ) {
                                 YaIcon(
@@ -1341,6 +1345,7 @@ internal fun MobileFullscreenPlayerView(
                             MobilePlayerPillButton(
                                 active = player.sidePanel == PlayerSidePanel.Lyrics && lyricsButtonEnabled,
                                 enabled = lyricsButtonEnabled,
+                                width = pillWidth,
                                 onClick = { onSelectSidePanel(PlayerSidePanel.Lyrics) },
                             ) {
                                 YaIcon(
@@ -1353,9 +1358,31 @@ internal fun MobileFullscreenPlayerView(
                                     },
                                 )
                             }
+                            if (showAiPill) {
+                                val aiStatus = rememberPlayerAiStatus()
+                                MobilePlayerPillButton(
+                                    active = aiSheetOpen || aiStatus.hasActiveAi || aiStatus.isBusy,
+                                    width = pillWidth,
+                                    onClick = { aiSheetOpen = true },
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        PlayerAiButtonGlyph(
+                                            status = aiStatus,
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            accentColor = activePillTint,
+                                            iconSize = 20.dp,
+                                            badgePadding = 7.dp,
+                                        )
+                                    }
+                                }
+                            }
                             MobilePlayerPillButton(
                                 active = player.shuffle && !player.isWaveQueue,
                                 enabled = !player.isWaveQueue,
+                                width = pillWidth,
                                 onClick = onToggleShuffle,
                             ) {
                                 YaIcon(
@@ -2007,6 +2034,14 @@ internal fun MobileFullscreenPlayerView(
                 onDismiss = { sleepTimerSheetOpen = false },
             )
         }
+
+        // AI Features Bottom Sheet Overlay
+        PlayerAiMobileSheet(
+            visible = aiSheetOpen,
+            onDismiss = { aiSheetOpen = false },
+            isDarkSurface = true,
+            accentColor = colors.controlsColorPrimaryDefaultEnabled,
+        )
     }
 }
 
