@@ -16,6 +16,7 @@ import io.ktor.utils.io.readAvailable
 import kotlin.coroutines.coroutineContext
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.refTo
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
@@ -140,61 +141,85 @@ actual object PlatformStereoPcmDecoder {
                     assetReader.addOutput(output)
                     if (!assetReader.startReading()) return@withTimeoutOrNull null
 
-                    val leftChunks = ArrayList<FloatArray>(512)
-                    val rightChunks = ArrayList<FloatArray>(512)
+                    val leftShorts = ArrayList<ShortArray>(512)
+                    val rightShorts = ArrayList<ShortArray>(512)
                     var totalFrames = 0
                     var pcmBuf = ByteArray(BUFFER_CHUNK_SIZE)
 
                     while (totalFrames < maxFrames) {
                         coroutineContext.ensureActive()
-                        val sampleBuffer = output.copyNextSampleBuffer() ?: break
-                        try {
-                            val blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) ?: continue
-                            val dataLen = CMBlockBufferGetDataLength(blockBuffer)
-                            if (dataLen == 0uL || dataLen > 16uL * 1024uL * 1024uL) continue
-                            val lenInt = dataLen.toInt()
-                            if (lenInt > pcmBuf.size) pcmBuf = ByteArray(lenInt)
-                            val status = CMBlockBufferCopyDataBytes(
-                                theSourceBuffer = blockBuffer,
-                                offsetToData = 0uL,
-                                dataLength = dataLen,
-                                destination = pcmBuf.refTo(0),
-                            )
-                            if (status == kCMBlockBufferNoErr) {
-                                val frameCount = (lenInt / 4).coerceAtMost(maxFrames - totalFrames)
-                                if (frameCount > 0) {
-                                    val lChunk = FloatArray(frameCount)
-                                    val rChunk = FloatArray(frameCount)
-                                    for (i in 0 until frameCount) {
-                                        val base = i * 4
-                                        val lLo = pcmBuf[base].toInt() and 0xFF
-                                        val lHi = pcmBuf[base + 1].toInt()
-                                        val rLo = pcmBuf[base + 2].toInt() and 0xFF
-                                        val rHi = pcmBuf[base + 3].toInt()
-                                        lChunk[i] = ((lHi shl 8) or lLo).toShort().toFloat() / 32768.0f
-                                        rChunk[i] = ((rHi shl 8) or rLo).toShort().toFloat() / 32768.0f
+                        val hasMore = autoreleasepool {
+                            val sampleBuffer = output.copyNextSampleBuffer() ?: return@autoreleasepool false
+                            try {
+                                val blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) ?: return@autoreleasepool true
+                                val dataLen = CMBlockBufferGetDataLength(blockBuffer)
+                                if (dataLen == 0uL || dataLen > 16uL * 1024uL * 1024uL) return@autoreleasepool true
+                                val lenInt = dataLen.toInt()
+                                if (lenInt > pcmBuf.size) pcmBuf = ByteArray(lenInt)
+                                val status = CMBlockBufferCopyDataBytes(
+                                    theSourceBuffer = blockBuffer,
+                                    offsetToData = 0uL,
+                                    dataLength = dataLen,
+                                    destination = pcmBuf.refTo(0),
+                                )
+                                if (status == kCMBlockBufferNoErr) {
+                                    val frameCount = (lenInt / 4).coerceAtMost(maxFrames - totalFrames)
+                                    if (frameCount > 0) {
+                                        val lChunk = ShortArray(frameCount)
+                                        val rChunk = ShortArray(frameCount)
+                                        for (i in 0 until frameCount) {
+                                            val base = i * 4
+                                            val lLo = pcmBuf[base].toInt() and 0xFF
+                                            val lHi = pcmBuf[base + 1].toInt()
+                                            val rLo = pcmBuf[base + 2].toInt() and 0xFF
+                                            val rHi = pcmBuf[base + 3].toInt()
+                                            lChunk[i] = ((lHi shl 8) or lLo).toShort()
+                                            rChunk[i] = ((rHi shl 8) or rLo).toShort()
+                                        }
+                                        leftShorts.add(lChunk)
+                                        rightShorts.add(rChunk)
+                                        totalFrames += frameCount
                                     }
-                                    leftChunks.add(lChunk)
-                                    rightChunks.add(rChunk)
-                                    totalFrames += frameCount
                                 }
+                            } finally {
+                                CFRelease(sampleBuffer)
                             }
-                        } finally {
-                            CFRelease(sampleBuffer)
+                            true
                         }
+                        if (!hasMore) break
                     }
 
+                    reader?.let { r -> runCatching { r.cancelReading() } }
+                    reader = null
+                    pcmBuf = ByteArray(0)
+
                     if (totalFrames < SAMPLE_RATE * 2) return@withTimeoutOrNull null
+
+                    val emptyShort = ShortArray(0)
                     val left = FloatArray(totalFrames)
-                    val right = FloatArray(totalFrames)
                     var off = 0
-                    for (idx in leftChunks.indices) {
-                        val lc = leftChunks[idx]
-                        val rc = rightChunks[idx]
-                        lc.copyInto(left, destinationOffset = off)
-                        rc.copyInto(right, destinationOffset = off)
+                    for (idx in leftShorts.indices) {
+                        val lc = leftShorts[idx]
+                        leftShorts[idx] = emptyShort
+                        for (i in lc.indices) {
+                            left[off + i] = lc[i].toFloat() / 32768.0f
+                        }
                         off += lc.size
                     }
+                    leftShorts.clear()
+
+                    val right = FloatArray(totalFrames)
+                    off = 0
+                    for (idx in rightShorts.indices) {
+                        val rc = rightShorts[idx]
+                        rightShorts[idx] = emptyShort
+                        for (i in rc.indices) {
+                            right[off + i] = rc[i].toFloat() / 32768.0f
+                        }
+                        off += rc.size
+                    }
+                    rightShorts.clear()
+
                     left to right
                 } catch (e: CancellationException) {
                     throw e

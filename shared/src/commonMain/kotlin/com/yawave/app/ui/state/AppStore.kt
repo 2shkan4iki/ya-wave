@@ -824,6 +824,11 @@ class AppStore(
         CoverColorSampler.clearCache()
         OfflineCollectionsStore.invalidateCache()
         router.trimHistoryPayloads()
+        if (!com.yawave.app.ai.AiInferenceCoordinator.isBusy) {
+            scope.launch(ioDispatcher) {
+                com.yawave.app.ai.AiInferenceCoordinator.tryReleaseIdleSessions()
+            }
+        }
         _state.update { st ->
             val activeLandingId = when (val r = st.route) {
                 AppRoute.Trends -> "main"

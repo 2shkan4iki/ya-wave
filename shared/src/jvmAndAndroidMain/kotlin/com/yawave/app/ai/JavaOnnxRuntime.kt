@@ -9,13 +9,44 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 
 internal object JavaOnnxRuntime {
-    private data class CachedSession(
+    private class ManagedSession(
         val modelPath: String,
-        val session: OrtSession,
-    )
+        private val session: OrtSession,
+    ) {
+        private val stateLock = Any()
+        private var activeRuns: Int = 0
+        private var closed: Boolean = false
+
+        fun tryAcquire(): OrtSession? = synchronized(stateLock) {
+            if (closed) return null
+            activeRuns++
+            session
+        }
+
+        fun release() {
+            val shouldClose = synchronized(stateLock) {
+                activeRuns--
+                closed && activeRuns == 0
+            }
+            if (shouldClose) {
+                runCatching { session.close() }
+            }
+        }
+
+        fun markClosed() {
+            val shouldClose = synchronized(stateLock) {
+                if (closed) return
+                closed = true
+                activeRuns == 0
+            }
+            if (shouldClose) {
+                runCatching { session.close() }
+            }
+        }
+    }
 
     private val lock = Any()
-    private val sessions = HashMap<String, CachedSession>()
+    private val sessions = HashMap<String, ManagedSession>()
 
     val isRuntimeSupported: Boolean by lazy {
         runCatching {
@@ -30,14 +61,14 @@ internal object JavaOnnxRuntime {
     ): Boolean {
         val file = File(modelPath)
         if (!file.isFile) return false
-        synchronized(lock) {
+        var replaced: ManagedSession? = null
+        val loaded = synchronized(lock) {
             val existing = sessions[sessionId]
             if (existing != null && existing.modelPath == file.absolutePath) {
                 return true
             }
             if (existing != null) {
-                runCatching { existing.session.close() }
-                sessions.remove(sessionId)
+                replaced = sessions.remove(sessionId)
             }
             val env = OrtEnvironment.getEnvironment()
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, intraOpThreads.coerceAtLeast(1))
@@ -46,9 +77,9 @@ internal object JavaOnnxRuntime {
                 setInterOpNumThreads(1)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
-            return try {
+            try {
                 val created = env.createSession(file.absolutePath, opts)
-                sessions[sessionId] = CachedSession(file.absolutePath, created)
+                sessions[sessionId] = ManagedSession(file.absolutePath, created)
                 true
             } catch (_: Throwable) {
                 false
@@ -56,6 +87,8 @@ internal object JavaOnnxRuntime {
                 runCatching { opts.close() }
             }
         }
+        replaced?.markClosed()
+        return loaded
     }
 
     fun runSession(
@@ -63,7 +96,8 @@ internal object JavaOnnxRuntime {
         inputs: Map<String, OnnxTensorData>,
         outputNames: List<String>,
     ): Map<String, OnnxTensorData>? {
-        val session = synchronized(lock) { sessions[sessionId]?.session } ?: return null
+        val managed = synchronized(lock) { sessions[sessionId] } ?: return null
+        val session = managed.tryAcquire() ?: return null
         val env = OrtEnvironment.getEnvironment()
         val inputTensors = LinkedHashMap<String, OnnxTensor>(inputs.size)
         try {
@@ -88,23 +122,23 @@ internal object JavaOnnxRuntime {
             for (t in inputTensors.values) {
                 runCatching { t.close() }
             }
+            managed.release()
         }
     }
 
     fun releaseSession(sessionId: String) {
-        synchronized(lock) {
-            sessions.remove(sessionId)?.let { cached ->
-                runCatching { cached.session.close() }
-            }
-        }
+        val removed = synchronized(lock) { sessions.remove(sessionId) }
+        removed?.markClosed()
     }
 
     fun releaseAllSessions() {
-        synchronized(lock) {
-            for (cached in sessions.values) {
-                runCatching { cached.session.close() }
-            }
+        val removed = synchronized(lock) {
+            val list = sessions.values.toList()
             sessions.clear()
+            list
+        }
+        for (managed in removed) {
+            managed.markClosed()
         }
     }
 

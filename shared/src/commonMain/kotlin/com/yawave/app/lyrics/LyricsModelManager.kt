@@ -5,6 +5,8 @@ import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.isMeaningfulLyricLine
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ object LyricsModelManager {
     private val _state = MutableStateFlow<LyricsModelState>(LyricsModelState.NotDownloaded)
     val state: StateFlow<LyricsModelState> = _state.asStateFlow()
 
+    private val jobLock = SyncReLock()
     private var downloadJob: Job? = null
 
     fun modelFilePath(filename: String): String =
@@ -98,17 +101,31 @@ object LyricsModelManager {
             onComplete?.invoke(true)
             return
         }
-        if (downloadJob?.isActive == true) return
-
-        downloadJob = scope.launch {
-            val ok = downloadModelBlocking()
-            onComplete?.invoke(ok)
+        jobLock.withLock {
+            if (downloadJob?.isActive == true) return
+            downloadJob = scope.launch {
+                try {
+                    val ok = downloadModelBlocking()
+                    onComplete?.invoke(ok)
+                } finally {
+                    val self = coroutineContext[Job]
+                    jobLock.withLock {
+                        if (downloadJob === self) {
+                            downloadJob = null
+                        }
+                    }
+                }
+            }
         }
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
+        val job = jobLock.withLock {
+            val prev = downloadJob
+            downloadJob = null
+            prev
+        }
+        job?.cancel()
         refreshState()
     }
 
@@ -171,8 +188,12 @@ object LyricsModelManager {
     }
 
     suspend fun deleteModel(): Long = withContext(Dispatchers.IO) {
-        downloadJob?.cancel()
-        downloadJob = null
+        val job = jobLock.withLock {
+            val prev = downloadJob
+            downloadJob = null
+            prev
+        }
+        job?.cancel()
         PlatformTinyAsrEngine.releaseSessions()
         val before = PlatformLyricsStorage.directorySizeBytes(PlatformLyricsStorage.modelDirPath())
         PlatformLyricsStorage.deletePath(PlatformLyricsStorage.modelDirPath())

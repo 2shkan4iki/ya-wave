@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import com.yawave.app.lyrics.LyricsModelManager
 import com.yawave.app.lyrics.LyricsModelState
 import com.yawave.app.lyrics.PlatformTinyAsrEngine
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +108,7 @@ object AiModelManager {
     )
     val states: StateFlow<Map<AiModelId, AiModelState>> = _states.asStateFlow()
 
+    private val jobsLock = SyncReLock()
     private val downloadJobs = mutableMapOf<AiModelId, Job>()
 
     init {
@@ -222,11 +225,21 @@ object AiModelManager {
             onComplete?.invoke(true)
             return
         }
-        if (downloadJobs[id]?.isActive == true) return
-
-        downloadJobs[id] = scope.launch {
-            val ok = downloadBlocking(id)
-            onComplete?.invoke(ok)
+        jobsLock.withLock {
+            if (downloadJobs[id]?.isActive == true) return
+            downloadJobs[id] = scope.launch {
+                try {
+                    val ok = downloadBlocking(id)
+                    onComplete?.invoke(ok)
+                } finally {
+                    val self = coroutineContext[Job]
+                    jobsLock.withLock {
+                        if (downloadJobs[id] === self) {
+                            downloadJobs.remove(id)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -235,7 +248,8 @@ object AiModelManager {
             LyricsModelManager.cancelDownload()
             return
         }
-        downloadJobs.remove(id)?.cancel()
+        val job = jobsLock.withLock { downloadJobs.remove(id) }
+        job?.cancel()
         refreshState(id)
     }
 
@@ -303,7 +317,8 @@ object AiModelManager {
         if (id == AiModelId.LyricsSync) {
             return@withContext LyricsModelManager.deleteModel()
         }
-        downloadJobs.remove(id)?.cancel()
+        val job = jobsLock.withLock { downloadJobs.remove(id) }
+        job?.cancel()
         val spec = SPECS.getValue(id)
         for (sid in spec.sessionIds) {
             PlatformOnnxRuntime.releaseSession(sid)

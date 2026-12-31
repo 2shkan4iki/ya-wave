@@ -1,5 +1,6 @@
 package com.yawave.app.ai.karaoke
 
+import com.yawave.app.ai.AiInferenceCoordinator
 import com.yawave.app.ai.AiModelId
 import com.yawave.app.ai.AiModelManager
 import com.yawave.app.ai.OnnxTensorData
@@ -102,168 +103,213 @@ object KaraokeStemSeparator {
             return@withContext existing
         }
 
-        onProgress(0.02f)
-        val (inLeft, inRight) = PlatformStereoPcmDecoder.decodeStereo44k(
-            trackId = trackId,
-            urlOrPath = urlOrPath,
-            userAgent = userAgent,
-        ) ?: return@withContext null
+        AiInferenceCoordinator.withInferenceLock {
+            cachedStemPath(trackId)?.let { existing ->
+                onProgress(1f)
+                return@withInferenceLock existing
+            }
 
-        val numSamples = min(inLeft.size, inRight.size)
-        if (numSamples < SAMPLE_RATE) return@withContext null
-        coroutineContext.ensureActive()
-        onProgress(0.10f)
+            onProgress(0.02f)
+            var (inLeft, inRight) = PlatformStereoPcmDecoder.decodeStereo44k(
+                trackId = trackId,
+                urlOrPath = urlOrPath,
+                userAgent = userAgent,
+            )?.let { it.first as FloatArray? to it.second as FloatArray? }
+                ?: return@withInferenceLock null
 
-        val accPath = AiModelManager.modelFilePath(AiModelId.Karaoke, "accompaniment.fp16.onnx")
-        val vocPath = AiModelManager.modelFilePath(AiModelId.Karaoke, "vocals.fp16.onnx")
-        if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_KARAOKE_ACC, accPath)) {
-            return@withContext null
+            val numSamples = min(inLeft!!.size, inRight!!.size)
+            if (numSamples < SAMPLE_RATE) return@withInferenceLock null
+            coroutineContext.ensureActive()
+            onProgress(0.10f)
+
+            val totalFrames = ((numSamples + HOP - 1) / HOP) + 1
+            val numChunks = (totalFrames + CHUNK_FRAMES - 1) / CHUNK_FRAMES
+
+            var outLeft: FloatArray? = FloatArray(numSamples)
+            var outRight: FloatArray? = FloatArray(numSamples)
+
+            try {
+                val accPath = AiModelManager.modelFilePath(AiModelId.Karaoke, "accompaniment.fp16.onnx")
+                val vocPath = AiModelManager.modelFilePath(AiModelId.Karaoke, "vocals.fp16.onnx")
+                if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_KARAOKE_ACC, accPath)) {
+                    return@withInferenceLock null
+                }
+                if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_KARAOKE_VOC, vocPath)) {
+                    return@withInferenceLock null
+                }
+                coroutineContext.ensureActive()
+                onProgress(0.15f)
+
+                // Reusable per-chunk buffers (peak ~17 MB instead of whole-track STFT)
+                val chunkReL = FloatArray(CHUNK_FRAMES * SPEC_BINS)
+                val chunkImL = FloatArray(CHUNK_FRAMES * SPEC_BINS)
+                val chunkReR = FloatArray(CHUNK_FRAMES * SPEC_BINS)
+                val chunkImR = FloatArray(CHUNK_FRAMES * SPEC_BINS)
+                val tensorInput = FloatArray(2 * CHUNK_FRAMES * NUM_BINS)
+                val fftRe = FloatArray(N_FFT)
+                val fftIm = FloatArray(N_FFT)
+
+                val win = hannWindow
+                val inputShape = longArrayOf(2L, 1L, CHUNK_FRAMES.toLong(), NUM_BINS.toLong())
+                val chStride = CHUNK_FRAMES * NUM_BINS
+                val srcL = inLeft ?: return@withInferenceLock null
+                val srcR = inRight ?: return@withInferenceLock null
+                val dstL = outLeft ?: return@withInferenceLock null
+                val dstR = outRight ?: return@withInferenceLock null
+
+                for (chunkIdx in 0 until numChunks) {
+                    coroutineContext.ensureActive()
+
+                    val frameStart = chunkIdx * CHUNK_FRAMES
+                    val frameCount = min(CHUNK_FRAMES, totalFrames - frameStart)
+
+                    // Zero-pad tail frames in the ONNX input tensor if this is a partial final chunk.
+                    if (frameCount < CHUNK_FRAMES) {
+                        tensorInput.fill(0f)
+                    }
+
+                    // 1. Forward STFT for Left & Right channels in this chunk
+                    for (f in 0 until frameCount) {
+                        val globalFrame = frameStart + f
+                        val paddedStart = globalFrame * HOP
+                        val specOff = f * SPEC_BINS
+                        val magOffL = f * NUM_BINS
+                        val magOffR = chStride + f * NUM_BINS
+
+                        // Left channel
+                        for (n in 0 until N_FFT) {
+                            fftRe[n] = sampleReflected(srcL, numSamples, paddedStart + n - HALF_FFT) * win[n]
+                            fftIm[n] = 0f
+                        }
+                        fftInPlace(fftRe, fftIm, inverse = false)
+                        for (k in 0 until SPEC_BINS) {
+                            val re = fftRe[k]
+                            val im = fftIm[k]
+                            chunkReL[specOff + k] = re
+                            chunkImL[specOff + k] = im
+                            if (k < NUM_BINS) {
+                                tensorInput[magOffL + k] = sqrt(re * re + im * im)
+                            }
+                        }
+
+                        // Right channel
+                        for (n in 0 until N_FFT) {
+                            fftRe[n] = sampleReflected(srcR, numSamples, paddedStart + n - HALF_FFT) * win[n]
+                            fftIm[n] = 0f
+                        }
+                        fftInPlace(fftRe, fftIm, inverse = false)
+                        for (k in 0 until SPEC_BINS) {
+                            val re = fftRe[k]
+                            val im = fftIm[k]
+                            chunkReR[specOff + k] = re
+                            chunkImR[specOff + k] = im
+                            if (k < NUM_BINS) {
+                                tensorInput[magOffR + k] = sqrt(re * re + im * im)
+                            }
+                        }
+                    }
+
+                    coroutineContext.ensureActive()
+
+                    // 2. Run Spleeter accompaniment & vocals FP16 models
+                    val inputTensor = OnnxTensorData.Float32(tensorInput, inputShape)
+                    val accOut = PlatformOnnxRuntime.runSession(
+                        sessionId = AiModelManager.SESSION_KARAOKE_ACC,
+                        inputs = mapOf("x" to inputTensor),
+                        outputNames = listOf("y"),
+                    ) ?: return@withInferenceLock null
+                    val accMag = (accOut["y"] as? OnnxTensorData.Float32)?.data ?: return@withInferenceLock null
+
+                    coroutineContext.ensureActive()
+
+                    val vocOut = PlatformOnnxRuntime.runSession(
+                        sessionId = AiModelManager.SESSION_KARAOKE_VOC,
+                        inputs = mapOf("x" to inputTensor),
+                        outputNames = listOf("y"),
+                    ) ?: return@withInferenceLock null
+                    val vocMag = (vocOut["y"] as? OnnxTensorData.Float32)?.data ?: return@withInferenceLock null
+
+                    if (accMag.size < 2 * chStride || vocMag.size < 2 * chStride) {
+                        return@withInferenceLock null
+                    }
+
+                    // 3. Apply Wiener mask & overlap-add iSTFT into outLeft / outRight
+                    for (f in 0 until frameCount) {
+                        val globalFrame = frameStart + f
+                        val signalStart = globalFrame * HOP - HALF_FFT
+                        val specOff = f * SPEC_BINS
+                        val magOffL = f * NUM_BINS
+                        val magOffR = chStride + f * NUM_BINS
+
+                        // Left channel iSTFT
+                        reconstructFrame(
+                            specRe = chunkReL,
+                            specIm = chunkImL,
+                            specOff = specOff,
+                            accMag = accMag,
+                            vocMag = vocMag,
+                            magOff = magOffL,
+                            fftRe = fftRe,
+                            fftIm = fftIm,
+                        )
+                        overlapAdd(dstL, numSamples, signalStart, fftRe, win)
+
+                        // Right channel iSTFT
+                        reconstructFrame(
+                            specRe = chunkReR,
+                            specIm = chunkImR,
+                            specOff = specOff,
+                            accMag = accMag,
+                            vocMag = vocMag,
+                            magOff = magOffR,
+                            fftRe = fftRe,
+                            fftIm = fftIm,
+                        )
+                        overlapAdd(dstR, numSamples, signalStart, fftRe, win)
+                    }
+
+                    val chunkFrac = (chunkIdx + 1).toFloat() / numChunks.toFloat()
+                    onProgress(0.15f + chunkFrac * 0.78f)
+                }
+            } finally {
+                // Always free both Spleeter ONNX sessions & arenas before WAV encoding or on cancel/error
+                releaseSessions()
+            }
+
+            // Drop decoded input PCM references before WAV allocation to lower peak heap
+            inLeft = null
+            inRight = null
+
+            coroutineContext.ensureActive()
+
+            // 4–5. Exact Hann-squared window normalization and 44,100 Hz 16-bit stereo PCM WAV encoding
+            val wavBytes = normalizeAndEncodeWav(
+                outLeft = outLeft,
+                outRight = outRight,
+                numSamples = numSamples,
+                totalFrames = totalFrames,
+            )
+            outLeft = null
+            outRight = null
+            onProgress(0.95f)
+
+            val destPath = stemFilePath(trackId)
+            if (!PlatformAiStorage.writeBinaryFile(destPath, wavBytes)) {
+                return@withInferenceLock null
+            }
+
+            onProgress(1f)
+            destPath
         }
-        if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_KARAOKE_VOC, vocPath)) {
-            return@withContext null
-        }
-        coroutineContext.ensureActive()
-        onProgress(0.15f)
+    }
 
-        // Total STFT frames covering [0, numSamples) with HALF_FFT reflect-padding on both sides.
-        val totalFrames = ((numSamples + HOP - 1) / HOP) + 1
-        val numChunks = (totalFrames + CHUNK_FRAMES - 1) / CHUNK_FRAMES
-
-        val outLeft = FloatArray(numSamples)
-        val outRight = FloatArray(numSamples)
-
-        // Reusable per-chunk buffers (peak ~17 MB instead of whole-track STFT)
-        val chunkReL = FloatArray(CHUNK_FRAMES * SPEC_BINS)
-        val chunkImL = FloatArray(CHUNK_FRAMES * SPEC_BINS)
-        val chunkReR = FloatArray(CHUNK_FRAMES * SPEC_BINS)
-        val chunkImR = FloatArray(CHUNK_FRAMES * SPEC_BINS)
-        val tensorInput = FloatArray(2 * CHUNK_FRAMES * NUM_BINS)
-        val fftRe = FloatArray(N_FFT)
-        val fftIm = FloatArray(N_FFT)
-
-        val win = hannWindow
+    private fun normalizeAndEncodeWav(
+        outLeft: FloatArray,
+        outRight: FloatArray,
+        numSamples: Int,
+        totalFrames: Int,
+    ): ByteArray {
         val winSq = hannWindowSq
-        val inputShape = longArrayOf(2L, 1L, CHUNK_FRAMES.toLong(), NUM_BINS.toLong())
-        val chStride = CHUNK_FRAMES * NUM_BINS
-
-        for (chunkIdx in 0 until numChunks) {
-            coroutineContext.ensureActive()
-
-            val frameStart = chunkIdx * CHUNK_FRAMES
-            val frameCount = min(CHUNK_FRAMES, totalFrames - frameStart)
-
-            // Zero-pad tail frames in the ONNX input tensor if this is a partial final chunk.
-            if (frameCount < CHUNK_FRAMES) {
-                tensorInput.fill(0f)
-            }
-
-            // 1. Forward STFT for Left & Right channels in this chunk
-            for (f in 0 until frameCount) {
-                val globalFrame = frameStart + f
-                val paddedStart = globalFrame * HOP
-                val specOff = f * SPEC_BINS
-                val magOffL = f * NUM_BINS
-                val magOffR = chStride + f * NUM_BINS
-
-                // Left channel
-                for (n in 0 until N_FFT) {
-                    fftRe[n] = sampleReflected(inLeft, numSamples, paddedStart + n - HALF_FFT) * win[n]
-                    fftIm[n] = 0f
-                }
-                fftInPlace(fftRe, fftIm, inverse = false)
-                for (k in 0 until SPEC_BINS) {
-                    val re = fftRe[k]
-                    val im = fftIm[k]
-                    chunkReL[specOff + k] = re
-                    chunkImL[specOff + k] = im
-                    if (k < NUM_BINS) {
-                        tensorInput[magOffL + k] = sqrt(re * re + im * im)
-                    }
-                }
-
-                // Right channel
-                for (n in 0 until N_FFT) {
-                    fftRe[n] = sampleReflected(inRight, numSamples, paddedStart + n - HALF_FFT) * win[n]
-                    fftIm[n] = 0f
-                }
-                fftInPlace(fftRe, fftIm, inverse = false)
-                for (k in 0 until SPEC_BINS) {
-                    val re = fftRe[k]
-                    val im = fftIm[k]
-                    chunkReR[specOff + k] = re
-                    chunkImR[specOff + k] = im
-                    if (k < NUM_BINS) {
-                        tensorInput[magOffR + k] = sqrt(re * re + im * im)
-                    }
-                }
-            }
-
-            coroutineContext.ensureActive()
-
-            // 2. Run Spleeter accompaniment & vocals FP16 models
-            val inputTensor = OnnxTensorData.Float32(tensorInput, inputShape)
-            val accOut = PlatformOnnxRuntime.runSession(
-                sessionId = AiModelManager.SESSION_KARAOKE_ACC,
-                inputs = mapOf("x" to inputTensor),
-                outputNames = listOf("y"),
-            ) ?: return@withContext null
-            val accMag = (accOut["y"] as? OnnxTensorData.Float32)?.data ?: return@withContext null
-
-            coroutineContext.ensureActive()
-
-            val vocOut = PlatformOnnxRuntime.runSession(
-                sessionId = AiModelManager.SESSION_KARAOKE_VOC,
-                inputs = mapOf("x" to inputTensor),
-                outputNames = listOf("y"),
-            ) ?: return@withContext null
-            val vocMag = (vocOut["y"] as? OnnxTensorData.Float32)?.data ?: return@withContext null
-
-            if (accMag.size < 2 * chStride || vocMag.size < 2 * chStride) {
-                return@withContext null
-            }
-
-            // 3. Apply Wiener mask & overlap-add iSTFT into outLeft / outRight
-            for (f in 0 until frameCount) {
-                val globalFrame = frameStart + f
-                val signalStart = globalFrame * HOP - HALF_FFT
-                val specOff = f * SPEC_BINS
-                val magOffL = f * NUM_BINS
-                val magOffR = chStride + f * NUM_BINS
-
-                // Left channel iSTFT
-                reconstructFrame(
-                    specRe = chunkReL,
-                    specIm = chunkImL,
-                    specOff = specOff,
-                    accMag = accMag,
-                    vocMag = vocMag,
-                    magOff = magOffL,
-                    fftRe = fftRe,
-                    fftIm = fftIm,
-                )
-                overlapAdd(outLeft, numSamples, signalStart, fftRe, win)
-
-                // Right channel iSTFT
-                reconstructFrame(
-                    specRe = chunkReR,
-                    specIm = chunkImR,
-                    specOff = specOff,
-                    accMag = accMag,
-                    vocMag = vocMag,
-                    magOff = magOffR,
-                    fftRe = fftRe,
-                    fftIm = fftIm,
-                )
-                overlapAdd(outRight, numSamples, signalStart, fftRe, win)
-            }
-
-            val chunkFrac = (chunkIdx + 1).toFloat() / numChunks.toFloat()
-            onProgress(0.15f + chunkFrac * 0.78f)
-        }
-
-        coroutineContext.ensureActive()
-
-        // 4. Exact Hann-squared window normalization (zero extra buffer allocation)
         for (s in 0 until numSamples) {
             val p = s + HALF_FFT
             val fStart = max(0, (p - N_FFT + HOP) / HOP)
@@ -281,18 +327,7 @@ object KaraokeStemSeparator {
                 outRight[s] *= invNorm
             }
         }
-
-        onProgress(0.95f)
-
-        // 5. Encode standard 44,100 Hz 16-bit stereo PCM WAV and persist to cache
-        val wavBytes = encodeStereoPcm16Wav(outLeft, outRight, numSamples, SAMPLE_RATE)
-        val destPath = stemFilePath(trackId)
-        if (!PlatformAiStorage.writeBinaryFile(destPath, wavBytes)) {
-            return@withContext null
-        }
-
-        onProgress(1f)
-        destPath
+        return encodeStereoPcm16Wav(outLeft, outRight, numSamples, SAMPLE_RATE)
     }
 
     private fun stemFilePath(trackId: String): String {

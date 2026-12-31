@@ -1,18 +1,17 @@
 package com.yawave.app.ai
 
 import kotlin.concurrent.Volatile
+import platform.Foundation.NSData
 
 /**
  * Flat ObjC/Swift-friendly tensor container used across the Kotlin/Native ↔ Swift/ObjC++ boundary.
- * [typeCode]: 0 = Float32, 1 = Int64, 2 = Bool.
+ * [typeCode]: 0 = Float32, 1 = Int64, 2 = Bool (1 byte per element).
  */
 data class IosOnnxTensor(
     val name: String,
     val typeCode: Int,
     val shape: LongArray,
-    val floatData: FloatArray? = null,
-    val int64Data: LongArray? = null,
-    val boolData: BooleanArray? = null,
+    val rawData: NSData,
 )
 
 interface IosOnnxRuntimeHandler {

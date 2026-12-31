@@ -1,5 +1,6 @@
 package com.yawave.app.ai.dj
 
+import com.yawave.app.ai.AiInferenceCoordinator
 import com.yawave.app.ai.AiModelId
 import com.yawave.app.ai.AiModelManager
 import com.yawave.app.ai.OnnxTensorData
@@ -79,129 +80,150 @@ object AiDjTrackAnalyzer {
     ): AiDjAnalysisResult? = withContext(Dispatchers.IO) {
         if (pcm22k.size < SAMPLE_RATE * 3 || !isReady()) return@withContext null
 
-        val logmelPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "logmel.onnx")
-        val beatPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "beat_this_small0.onnx")
-        val skeyPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "skey.onnx")
+        AiInferenceCoordinator.withInferenceLock {
+            try {
+                val logmelPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "logmel.onnx")
+                val beatPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "beat_this_small0.onnx")
+                val skeyPath = AiModelManager.modelFilePath(AiModelId.DjMixAi, "skey.onnx")
 
-        if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_LOGMEL, logmelPath)) return@withContext null
-        if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_BEAT_THIS, beatPath)) return@withContext null
-        val skeyLoaded = PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_SKEY, skeyPath)
+                coroutineContext.ensureActive()
 
-        coroutineContext.ensureActive()
-
-        // 1. Extract 128-bin 50fps log-mel spectrogram via logmel.onnx
-        val melOutputs = PlatformOnnxRuntime.runSession(
-            sessionId = AiModelManager.SESSION_DJ_LOGMEL,
-            inputs = mapOf(
-                "audio" to OnnxTensorData.Float32(pcm22k, longArrayOf(1L, pcm22k.size.toLong())),
-            ),
-            outputNames = listOf("mel"),
-        ) ?: return@withContext null
-
-        val melTensor = melOutputs["mel"] as? OnnxTensorData.Float32 ?: return@withContext null
-        val totalFrames = when (melTensor.shape.size) {
-            2 -> melTensor.shape[0].toInt()
-            3 -> melTensor.shape[1].toInt()
-            else -> return@withContext null
-        }
-        val melBins = melTensor.shape.last().toInt()
-        if (totalFrames < 16 || melBins != 128) return@withContext null
-
-        // 2. Run Beat This! small0 in overlapping 1500-frame (30s) windows
-        val beatLogits = FloatArray(totalFrames) { -10f }
-        val downbeatLogits = FloatArray(totalFrames) { -10f }
-        val stepFrames = CHUNK_FRAMES - 2 * BORDER_FRAMES
-        var pos = 0
-        while (pos < totalFrames) {
-            coroutineContext.ensureActive()
-            val end = min(pos + CHUNK_FRAMES, totalFrames)
-            val len = end - pos
-            if (len < 16) break
-            val chunkData = FloatArray(len * melBins)
-            melTensor.data.copyInto(
-                destination = chunkData,
-                destinationOffset = 0,
-                startIndex = pos * melBins,
-                endIndex = end * melBins,
-            )
-            val btOut = PlatformOnnxRuntime.runSession(
-                sessionId = AiModelManager.SESSION_DJ_BEAT_THIS,
-                inputs = mapOf(
-                    "mel" to OnnxTensorData.Float32(chunkData, longArrayOf(1L, len.toLong(), melBins.toLong())),
-                ),
-                outputNames = listOf("beat_logits", "downbeat_logits"),
-            ) ?: return@withContext null
-
-            val bArr = (btOut["beat_logits"] as? OnnxTensorData.Float32)?.data ?: return@withContext null
-            val dbArr = (btOut["downbeat_logits"] as? OnnxTensorData.Float32)?.data ?: return@withContext null
-            val avail = min(len, min(bArr.size, dbArr.size))
-            val writeStart = if (pos == 0) 0 else BORDER_FRAMES
-            val writeEnd = if (end == totalFrames) avail else (avail - BORDER_FRAMES).coerceAtLeast(writeStart)
-            for (k in writeStart until writeEnd) {
-                beatLogits[pos + k] = bArr[k]
-                downbeatLogits[pos + k] = dbArr[k]
-            }
-            if (end == totalFrames) break
-            pos += stepFrames
-        }
-
-        val beats = pickPeaks(beatLogits, minDistFrames = 7, threshold = 0.0f)
-        val downbeats = pickPeaks(downbeatLogits, minDistFrames = 20, threshold = 0.0f)
-        val (bpm, bpmConf) = estimateBpmFromBeats(beats)
-
-        // 3. Run S-KEY on centered up to 90s peak-normalized mono audio
-        var keyInfo: MusicalKeyInfo? = null
-        var keyConf = 0f
-        if (skeyLoaded) {
-            coroutineContext.ensureActive()
-            val maxSamples = SAMPLE_RATE * SKEY_MAX_SECONDS
-            val segLen = min(pcm22k.size, maxSamples)
-            val segStart = max(0, (pcm22k.size - segLen) / 2)
-            val seg = FloatArray(segLen)
-            var peak = 1e-8f
-            for (i in 0 until segLen) {
-                val v = pcm22k[segStart + i]
-                seg[i] = v
-                val av = abs(v)
-                if (av > peak) peak = av
-            }
-            val invPeak = 1f / peak
-            for (i in 0 until segLen) {
-                seg[i] *= invPeak
-            }
-
-            val skeyOut = PlatformOnnxRuntime.runSession(
-                sessionId = AiModelManager.SESSION_DJ_SKEY,
-                inputs = mapOf(
-                    "audio" to OnnxTensorData.Float32(seg, longArrayOf(1L, segLen.toLong())),
-                ),
-                outputNames = listOf("probs"),
-            )
-            val probs = (skeyOut?.get("probs") as? OnnxTensorData.Float32)?.data
-            if (probs != null && probs.size >= 24) {
-                var bestIdx = 0
-                var bestProb = probs[0]
-                for (i in 1 until 24) {
-                    if (probs[i] > bestProb) {
-                        bestProb = probs[i]
-                        bestIdx = i
+                // 1. Extract 128-bin 50fps log-mel spectrogram via logmel.onnx (load -> run -> release)
+                var melTensor: OnnxTensorData.Float32? = try {
+                    if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_LOGMEL, logmelPath)) {
+                        return@withInferenceLock null
                     }
+                    val melOutputs = PlatformOnnxRuntime.runSession(
+                        sessionId = AiModelManager.SESSION_DJ_LOGMEL,
+                        inputs = mapOf(
+                            "audio" to OnnxTensorData.Float32(pcm22k, longArrayOf(1L, pcm22k.size.toLong())),
+                        ),
+                        outputNames = listOf("mel"),
+                    ) ?: return@withInferenceLock null
+                    melOutputs["mel"] as? OnnxTensorData.Float32 ?: return@withInferenceLock null
+                } finally {
+                    PlatformOnnxRuntime.releaseSession(AiModelManager.SESSION_DJ_LOGMEL)
                 }
-                keyInfo = CamelotWheel.fromIndex(bestIdx)
-                keyConf = bestProb.coerceIn(0f, 1f)
+
+                val totalFrames = when (melTensor!!.shape.size) {
+                    2 -> melTensor.shape[0].toInt()
+                    3 -> melTensor.shape[1].toInt()
+                    else -> return@withInferenceLock null
+                }
+                val melBins = melTensor.shape.last().toInt()
+                if (totalFrames < 16 || melBins != 128) return@withInferenceLock null
+
+                // 2. Run Beat This! small0 in overlapping 1500-frame (30s) windows (load -> run -> release)
+                val beatLogits = FloatArray(totalFrames) { -10f }
+                val downbeatLogits = FloatArray(totalFrames) { -10f }
+                try {
+                    if (!PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_BEAT_THIS, beatPath)) {
+                        return@withInferenceLock null
+                    }
+                    val stepFrames = CHUNK_FRAMES - 2 * BORDER_FRAMES
+                    var pos = 0
+                    while (pos < totalFrames) {
+                        coroutineContext.ensureActive()
+                        val end = min(pos + CHUNK_FRAMES, totalFrames)
+                        val len = end - pos
+                        if (len < 16) break
+                        val chunkData = FloatArray(len * melBins)
+                        melTensor.data.copyInto(
+                            destination = chunkData,
+                            destinationOffset = 0,
+                            startIndex = pos * melBins,
+                            endIndex = end * melBins,
+                        )
+                        val btOut = PlatformOnnxRuntime.runSession(
+                            sessionId = AiModelManager.SESSION_DJ_BEAT_THIS,
+                            inputs = mapOf(
+                                "mel" to OnnxTensorData.Float32(chunkData, longArrayOf(1L, len.toLong(), melBins.toLong())),
+                            ),
+                            outputNames = listOf("beat_logits", "downbeat_logits"),
+                        ) ?: return@withInferenceLock null
+
+                        val bArr = (btOut["beat_logits"] as? OnnxTensorData.Float32)?.data ?: return@withInferenceLock null
+                        val dbArr = (btOut["downbeat_logits"] as? OnnxTensorData.Float32)?.data ?: return@withInferenceLock null
+                        val avail = min(len, min(bArr.size, dbArr.size))
+                        val writeStart = if (pos == 0) 0 else BORDER_FRAMES
+                        val writeEnd = if (end == totalFrames) avail else (avail - BORDER_FRAMES).coerceAtLeast(writeStart)
+                        for (k in writeStart until writeEnd) {
+                            beatLogits[pos + k] = bArr[k]
+                            downbeatLogits[pos + k] = dbArr[k]
+                        }
+                        if (end == totalFrames) break
+                        pos += stepFrames
+                    }
+                } finally {
+                    PlatformOnnxRuntime.releaseSession(AiModelManager.SESSION_DJ_BEAT_THIS)
+                }
+                melTensor = null
+
+                val beats = pickPeaks(beatLogits, minDistFrames = 7, threshold = 0.0f)
+                val downbeats = pickPeaks(downbeatLogits, minDistFrames = 20, threshold = 0.0f)
+                val (bpm, bpmConf) = estimateBpmFromBeats(beats)
+
+                // 3. Run S-KEY on centered up to 90s peak-normalized mono audio (load -> run -> release)
+                var keyInfo: MusicalKeyInfo? = null
+                var keyConf = 0f
+                try {
+                    if (PlatformOnnxRuntime.loadSession(AiModelManager.SESSION_DJ_SKEY, skeyPath)) {
+                        coroutineContext.ensureActive()
+                        val maxSamples = SAMPLE_RATE * SKEY_MAX_SECONDS
+                        val segLen = min(pcm22k.size, maxSamples)
+                        val segStart = max(0, (pcm22k.size - segLen) / 2)
+                        val seg = FloatArray(segLen)
+                        var peak = 1e-8f
+                        for (i in 0 until segLen) {
+                            val v = pcm22k[segStart + i]
+                            seg[i] = v
+                            val av = abs(v)
+                            if (av > peak) peak = av
+                        }
+                        val invPeak = 1f / peak
+                        for (i in 0 until segLen) {
+                            seg[i] *= invPeak
+                        }
+
+                        val skeyOut = PlatformOnnxRuntime.runSession(
+                            sessionId = AiModelManager.SESSION_DJ_SKEY,
+                            inputs = mapOf(
+                                "audio" to OnnxTensorData.Float32(seg, longArrayOf(1L, segLen.toLong())),
+                            ),
+                            outputNames = listOf("probs"),
+                        )
+                        val probs = (skeyOut?.get("probs") as? OnnxTensorData.Float32)?.data
+                        if (probs != null && probs.size >= 24) {
+                            var bestIdx = 0
+                            var bestProb = probs[0]
+                            for (i in 1 until 24) {
+                                if (probs[i] > bestProb) {
+                                    bestProb = probs[i]
+                                    bestIdx = i
+                                }
+                            }
+                            keyInfo = CamelotWheel.fromIndex(bestIdx)
+                            keyConf = bestProb.coerceIn(0f, 1f)
+                        }
+                    }
+                } finally {
+                    PlatformOnnxRuntime.releaseSession(AiModelManager.SESSION_DJ_SKEY)
+                }
+
+                AiDjAnalysisResult(
+                    trackId = trackId,
+                    bpm = bpm,
+                    bpmConfidence = bpmConf,
+                    beatsSec = beats,
+                    downbeatsSec = downbeats,
+                    musicalKey = keyInfo?.name,
+                    camelotKey = keyInfo?.camelot,
+                    keyConfidence = keyConf,
+                )
+            } finally {
+                releaseSessions()
             }
         }
-
-        AiDjAnalysisResult(
-            trackId = trackId,
-            bpm = bpm,
-            bpmConfidence = bpmConf,
-            beatsSec = beats,
-            downbeatsSec = downbeats,
-            musicalKey = keyInfo?.name,
-            camelotKey = keyInfo?.camelot,
-            keyConfidence = keyConf,
-        )
     }
 
     internal fun pickPeaks(

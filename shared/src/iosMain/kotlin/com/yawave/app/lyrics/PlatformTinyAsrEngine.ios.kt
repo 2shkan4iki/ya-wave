@@ -14,6 +14,9 @@ actual object PlatformTinyAsrEngine {
         numFrames: Int,
         langId: Int,
     ): EncodedAudioChunk? {
+        if (numFrames <= 0 || features.size.toLong() < numFrames.toLong() * KaldiFbankExtractor.NUM_MEL_BINS.toLong()) {
+            return null
+        }
         val handler = IosTinyAsrBridge.currentHandler() ?: return null
         if (!handler.isRuntimeSupported) return null
         return withContext(Dispatchers.IO) {
@@ -38,6 +41,9 @@ actual object PlatformTinyAsrEngine {
         maxTokensPerStep: Int,
         blankBias: Float,
     ): List<TimedTokenId> {
+        if (totalFrames <= 0 || encDim <= 0 || encoderOutFlat.size.toLong() < totalFrames.toLong() * encDim.toLong()) {
+            return emptyList()
+        }
         val handler = IosTinyAsrBridge.currentHandler() ?: return emptyList()
         if (!handler.isRuntimeSupported) return emptyList()
         return withContext(Dispatchers.IO) {
