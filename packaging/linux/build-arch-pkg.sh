@@ -60,6 +60,9 @@ exec env \\
   "PULSE_PROP_application.name=\${PULSE_APP_NAME:-YaWave}" \\
   "PULSE_PROP_media.role=\${PULSE_MEDIA_ROLE:-music}" \\
   "PULSE_PROP_application.icon_name=\${PULSE_ICON_NAME:-ya-wave}" \\
+  "MALLOC_ARENA_MAX=\${MALLOC_ARENA_MAX:-2}" \\
+  "MALLOC_MMAP_THRESHOLD_=\${MALLOC_MMAP_THRESHOLD_:-131072}" \\
+  "MALLOC_TRIM_THRESHOLD_=\${MALLOC_TRIM_THRESHOLD_:-131072}" \\
   "/opt/ya-wave/bin/$APP_BIN" "\$@"
 EOF
 chmod +x "$PKG_ROOT/usr/bin/ya-wave"
@@ -124,7 +127,7 @@ OUT_FILE="$OUTPUT_DIR/ya-wave-${VERSION}-linux-x86_64.pkg.tar.zst"
 # Pack with GNU tar + zstd, placing .PKGINFO first as pacman expects
 (
   cd "$PKG_ROOT"
-  tar --owner=0 --group=0 -cf - .PKGINFO opt usr | zstd -19 -T0 -o "$OUT_FILE"
+  tar --owner=0 --group=0 -cf - .PKGINFO opt usr | zstd -19 -T0 -f -o "$OUT_FILE"
 )
 
 echo "Built Arch package: $OUT_FILE"

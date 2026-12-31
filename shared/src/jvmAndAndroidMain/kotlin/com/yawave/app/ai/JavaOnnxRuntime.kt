@@ -30,6 +30,7 @@ internal object JavaOnnxRuntime {
             }
             if (shouldClose) {
                 runCatching { session.close() }
+                trimPlatformNativeHeap()
             }
         }
 
@@ -41,6 +42,7 @@ internal object JavaOnnxRuntime {
             }
             if (shouldClose) {
                 runCatching { session.close() }
+                trimPlatformNativeHeap()
             }
         }
     }
@@ -71,10 +73,13 @@ internal object JavaOnnxRuntime {
                 replaced = sessions.remove(sessionId)
             }
             val env = OrtEnvironment.getEnvironment()
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, intraOpThreads.coerceAtLeast(1))
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, intraOpThreads.coerceIn(1, 2))
             val opts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(threads)
                 setInterOpNumThreads(1)
+                setCPUArenaAllocator(false)
+                setMemoryPatternOptimization(false)
+                runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
             try {

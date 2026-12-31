@@ -57,6 +57,9 @@ exec env \\
   "PULSE_PROP_application.name=\${PULSE_APP_NAME:-YaWave}" \\
   "PULSE_PROP_media.role=\${PULSE_MEDIA_ROLE:-music}" \\
   "PULSE_PROP_application.icon_name=\${PULSE_ICON_NAME:-$APP_ID}" \\
+  "MALLOC_ARENA_MAX=\${MALLOC_ARENA_MAX:-2}" \\
+  "MALLOC_MMAP_THRESHOLD_=\${MALLOC_MMAP_THRESHOLD_:-131072}" \\
+  "MALLOC_TRIM_THRESHOLD_=\${MALLOC_TRIM_THRESHOLD_:-131072}" \\
   "/app/lib/ya-wave/bin/$APP_BIN" "\$@"
 EOF
 chmod +x "$SRC_DIR/ya-wave-launcher.sh"

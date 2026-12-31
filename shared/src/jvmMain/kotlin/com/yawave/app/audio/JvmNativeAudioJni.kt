@@ -357,11 +357,17 @@ class JvmNativeAudioJni {
             val loadedPath: String?,
         )
 
-        private val loadState: LoadState by lazy { loadNativeLibraryOnce() }
+        private val loadStateLazy = lazy { loadNativeLibraryOnce() }
+        private val loadState: LoadState by loadStateLazy
 
         fun isAvailable(): Boolean = loadState.available
 
         fun loadedLibraryPath(): String? = loadState.loadedPath
+
+        fun trimNativeMemory() {
+            if (!loadStateLazy.isInitialized() || !loadState.available) return
+            runCatching { nativeMallocTrim() }
+        }
 
         fun createCancelToken(): Long {
             if (!isAvailable()) return 0L
@@ -401,6 +407,9 @@ class JvmNativeAudioJni {
             if (!isAvailable()) return -1
             return nativeAnalyzeTrackStereoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
         }
+
+        @JvmStatic
+        private external fun nativeMallocTrim()
 
         @JvmStatic
         private external fun nativeCreateCancelToken(): Long

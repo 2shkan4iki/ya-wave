@@ -3,6 +3,7 @@ package com.yawave.app.lyrics
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.yawave.app.ai.trimPlatformNativeHeap
 import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
@@ -54,6 +55,7 @@ internal object JavaTinyAsrEngine {
             runCatching { encoder.close() }
             runCatching { decoder.close() }
             runCatching { joiner.close() }
+            trimPlatformNativeHeap()
         }
     }
 
@@ -86,10 +88,13 @@ internal object JavaTinyAsrEngine {
                     null
                 } else {
                     val ortEnv = OrtEnvironment.getEnvironment()
-                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 2)
                     val opts = OrtSession.SessionOptions().apply {
                         setIntraOpNumThreads(threads)
                         setInterOpNumThreads(1)
+                        setCPUArenaAllocator(false)
+                        setMemoryPatternOptimization(false)
+                        runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
                         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                     }
                     var enc: OrtSession? = null

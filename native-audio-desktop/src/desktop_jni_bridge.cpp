@@ -1,5 +1,9 @@
 #include <jni.h>
 
+#if defined(__linux__) && defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -1111,6 +1115,16 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackStereoS16le(
     }
 
     return static_cast<jint>(rc);
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeMallocTrim(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+#if defined(__linux__) && defined(__GLIBC__)
+    malloc_trim(0);
+#endif
 }
 
 }  // extern "C"

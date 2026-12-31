@@ -53,16 +53,15 @@ internal class WaveClipVisibility(private val start: () -> AutoCloseable) : Auto
 internal fun resolveDesktopClipDecodeMaxPx(windowWidthPx: Int, windowHeightPx: Int): Int {
     val maxDim = maxOf(windowWidthPx, windowHeightPx)
     return when {
-        maxDim <= 0 -> 1920
+        maxDim <= 0 -> 1280
         maxDim <= 720 -> 720
         maxDim <= 1120 -> 1080
-        maxDim <= 1600 -> 1440
-        else -> 1920
+        else -> 1280
     }
 }
 
 private fun windowPhysicalDecodeMaxPx(window: Window?): Int {
-    if (window == null) return 1920
+    if (window == null) return 1280
     val transform = runCatching { window.graphicsConfiguration?.defaultTransform }.getOrNull()
     val scaleX = (transform?.scaleX ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
     val scaleY = (transform?.scaleY ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
