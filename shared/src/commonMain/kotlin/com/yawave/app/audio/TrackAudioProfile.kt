@@ -37,6 +37,12 @@ data class TrackAudioProfile(
     val phraseCuesSec: List<Float>,
     val outroStartSec: Float,
     val endOfAudioSec: Float,
+    val beatsSec: List<Float> = emptyList(),
+    val downbeatsSec: List<Float> = emptyList(),
+    val musicalKey: String? = null,
+    val camelotKey: String? = null,
+    val keyConfidence: Float = 0f,
+    val aiAnalyzed: Boolean = false,
 ) {
     /** Linearly samples a 0..1 curve at [timeSec], guarding empty/non-finite inputs. */
     fun sampleCurve(curve: List<Float>, timeSec: Float): Float {
@@ -97,12 +103,21 @@ data class TrackAudioProfile(
         return sqrt((sumSq / steps).coerceAtLeast(1e-10f))
     }
 
-    /** Snaps [timeSec] to the nearest 4-beat bar (or beat fallback) within `[minSec, maxSec]`. */
+    /** Snaps [timeSec] to the nearest neural downbeat (when available) or 4-beat bar within `[minSec, maxSec]`. */
     fun snapToBar(timeSec: Float, minSec: Float, maxSec: Float): Float {
         val safeDur = if (durationSec.isFinite() && durationSec > 0f) durationSec else 0f
         val lo = (if (minSec.isFinite()) minSec else 0f).coerceIn(0f, safeDur)
         val hi = (if (maxSec.isFinite()) maxSec else lo).coerceIn(lo, safeDur)
         val t = (if (timeSec.isFinite()) timeSec else lo).coerceIn(lo, hi)
+
+        if (downbeatsSec.isNotEmpty()) {
+            val neuralDownbeat = findNearestTimestamp(downbeatsSec, t, lo, hi)
+            if (neuralDownbeat != null) return neuralDownbeat
+        }
+        if (beatsSec.isNotEmpty()) {
+            val neuralBeat = findNearestTimestamp(beatsSec, t, lo, hi)
+            if (neuralBeat != null) return neuralBeat
+        }
 
         val beat = beatPeriodSec?.takeIf { it.isFinite() && it > 0.1f }
         if (beat == null || !bpmConfidence.isFinite() || bpmConfidence < 0.25f) {
@@ -113,6 +128,25 @@ data class TrackAudioProfile(
         val barCandidate = findNearestGridPoint(t, anchor, bar, lo, hi)
         if (barCandidate != null) return barCandidate
         return findNearestGridPoint(t, anchor, beat, lo, hi) ?: t
+    }
+
+    private fun findNearestTimestamp(
+        timestamps: List<Float>,
+        target: Float,
+        lo: Float,
+        hi: Float,
+    ): Float? {
+        var best: Float? = null
+        var bestDist = Float.POSITIVE_INFINITY
+        for (ts in timestamps) {
+            if (!ts.isFinite() || ts < lo || ts > hi) continue
+            val d = kotlin.math.abs(ts - target)
+            if (d < bestDist) {
+                bestDist = d
+                best = ts
+            }
+        }
+        return best
     }
 
     private fun findNearestGridPoint(

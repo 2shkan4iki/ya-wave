@@ -40,6 +40,10 @@ data class AutoDjTransitionPlan(
     val vocalClashScore: Float,
     val overallScore: Float,
     val fullTrackAnalyzed: Boolean,
+    val outgoingKey: String? = null,
+    val incomingKey: String? = null,
+    val harmonicScore: Float? = null,
+    val aiAnalyzed: Boolean = false,
 )
 
 data class ManualCuePoints(
@@ -219,8 +223,17 @@ object AutoDjPlanner {
             1f
         }
 
-        // 6. BPM delta (octave-normalized)
+        // 6. BPM delta (octave-normalized) + Camelot harmonic compatibility
         val bpmDeltaPct = computeOctaveNormalizedDeltaPct(outBpm, inBpm)
+        val harmonicScore = com.yawave.app.ai.dj.CamelotWheel.compatibilityScore(
+            currentProfile.camelotKey,
+            nextProfile.camelotKey,
+        )
+        val finalOverallScore = if (harmonicScore != null) {
+            (bestScore * 0.85f + harmonicScore * 0.15f).coerceIn(0f, 1f)
+        } else {
+            bestScore.coerceIn(0f, 1f)
+        }
 
         // 7. Synthesize complete resolved DjMixSettings
         val resolvedSettings = synthesizeSettings(
@@ -250,8 +263,12 @@ object AutoDjPlanner {
             mixOutKind = bestOut.kind,
             mixInKind = bestIn.kind,
             vocalClashScore = bestVocalClash.coerceIn(0f, 1f),
-            overallScore = bestScore.coerceIn(0f, 1f),
+            overallScore = finalOverallScore,
             fullTrackAnalyzed = currentProfile.isFullAnalysis && nextProfile.isFullAnalysis,
+            outgoingKey = currentProfile.camelotKey,
+            incomingKey = nextProfile.camelotKey,
+            harmonicScore = harmonicScore,
+            aiAnalyzed = currentProfile.aiAnalyzed || nextProfile.aiAnalyzed,
         )
     }
 
@@ -334,6 +351,13 @@ object AutoDjPlanner {
             vocalClashScore = vocalClash.coerceIn(0f, 1f),
             overallScore = 1f,
             fullTrackAnalyzed = currentProfile.isFullAnalysis && nextProfile.isFullAnalysis,
+            outgoingKey = currentProfile.camelotKey,
+            incomingKey = nextProfile.camelotKey,
+            harmonicScore = com.yawave.app.ai.dj.CamelotWheel.compatibilityScore(
+                currentProfile.camelotKey,
+                nextProfile.camelotKey,
+            ),
+            aiAnalyzed = currentProfile.aiAnalyzed || nextProfile.aiAnalyzed,
         )
     }
 
