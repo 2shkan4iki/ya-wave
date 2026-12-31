@@ -550,6 +550,62 @@ void test_seekable_preload_reuse(const std::string& track_a, const std::string& 
     std::printf("[PASS] test_seekable_preload_reuse (pos=%lld ms)\n", static_cast<long long>(pos_ms));
 }
 
+void test_karaoke_stem_blending(const std::string& active_track, const std::string& silent_stem) {
+    yw_engine_t* eng = yw_engine_create(nullptr);
+    yw_engine_set_output_format(eng, 48000, 2);
+
+    yw_engine_load(eng, active_track.c_str(), "", true, false, 0.0f, 0.0f, 60, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+
+    std::vector<float> buf(2048 * 2, 0.0f);
+    /* Settle fade-in and measure active track baseline RMS */
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    const float rms_full = block_rms(buf);
+    assert(rms_full > 0.05f);
+
+    /* Attach silent instrumental stem at vocal_level = 0.0 -> output should drop to near silence */
+    yw_engine_set_karaoke_stem(eng, silent_stem.c_str(), 0.0f);
+
+    /* Wait for karaoke stem deck to become ready (async open) */
+    float rms_karaoke_zero = rms_full;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+        rms_karaoke_zero = block_rms(buf);
+        if (rms_karaoke_zero < 0.005f) break;
+    }
+    assert(rms_karaoke_zero < 0.005f);
+
+    /* Set vocal_level = 0.5 -> output RMS should be ~50% of baseline */
+    yw_engine_set_karaoke_vocal_level(eng, 0.5f);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048); /* settle 10ms ramp */
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    const float rms_half = block_rms(buf);
+    assert(std::abs((rms_half / rms_full) - 0.5f) < 0.08f);
+
+    /* Seek while karaoke stem is attached -> still blended at 0.5 */
+    yw_engine_seek_to(eng, 0.5f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    const float rms_after_seek = block_rms(buf);
+    assert(std::abs((rms_after_seek / rms_full) - 0.5f) < 0.08f);
+
+    /* Detach karaoke stem -> output smoothly returns to full active track */
+    yw_engine_set_karaoke_stem(eng, nullptr, 1.0f);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    yw_engine_render_interleaved_f32(eng, buf.data(), 2048);
+    const float rms_restored = block_rms(buf);
+    assert(std::abs((rms_restored / rms_full) - 1.0f) < 0.08f);
+
+    yw_engine_destroy(eng);
+    std::printf(
+        "[PASS] test_karaoke_stem_blending (full=%.3f zero=%.4f half=%.3f restored=%.3f)\n",
+        rms_full, rms_karaoke_zero, rms_half, rms_restored
+    );
+}
+
 }  // namespace
 
 int main() {
@@ -562,12 +618,14 @@ int main() {
     const std::string loud_a = (tmp / "loud_a.wav").string();
     const std::string loud_b = (tmp / "loud_b.wav").string();
     const std::string loud_long = (tmp / "loud_long.wav").string();
+    const std::string silent_stem = (tmp / "silent_stem.wav").string();
     assert(run_ffmpeg("-f lavfi -i sine=frequency=220:sample_rate=48000:duration=3 -ac 2 " + track_a));
     assert(run_ffmpeg("-f lavfi -i sine=frequency=660:sample_rate=48000:duration=3 -ac 2 " + track_b));
     assert(run_ffmpeg("-f lavfi -i sine=frequency=330:sample_rate=48000:duration=6 -ac 2 " + track_long));
     assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.65*sin(2*PI*220*t)|0.65*sin(2*PI*220*t):s=48000:d=3\" " + loud_a));
     assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.65*sin(2*PI*220*t)|0.65*sin(2*PI*220*t):s=48000:d=3\" " + loud_b));
     assert(run_ffmpeg("-f lavfi -i \"aevalsrc=0.80*sin(2*PI*330*t)|0.80*sin(2*PI*330*t):s=48000:d=6\" " + loud_long));
+    assert(run_ffmpeg("-f lavfi -i anullsrc=r=48000:cl=stereo -t 6 " + silent_stem));
 
     test_preload_promotion_and_retire_fade(track_a, track_b);
     test_crossfade_dj_swap_and_pause_freeze(track_a, track_b);
@@ -578,6 +636,7 @@ int main() {
     test_retiring_overlap_headroom(loud_a, loud_b);
     test_preload_hit_nonblocking_close(track_long, track_b);
     test_seekable_preload_reuse(track_a, track_b);
+    test_karaoke_stem_blending(track_long, silent_stem);
 
     fs::remove_all(tmp);
     return 0;

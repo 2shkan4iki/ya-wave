@@ -90,6 +90,8 @@ internal interface NativeAudioJniBridge {
     fun clearDeckDspFrame(role: Int)
     fun setPairHeadroom(headroomLinear: Float)
     fun setBassTapEnabled(enabled: Boolean)
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float)
+    fun setKaraokeVocalLevel(vocalLevel: Float)
     fun getSnapshot(): JniSnapshotRaw
     fun exactPositionMs(): Long
     fun drainBassSamples(outTriples: FloatArray, maxCount: Int): Int
@@ -236,6 +238,12 @@ internal class JniNativeAudioBackend(
     override fun setPairHeadroom(headroomLinear: Float) = bridge.setPairHeadroom(headroomLinear)
 
     override fun setBassTapEnabled(enabled: Boolean) = bridge.setBassTapEnabled(enabled)
+
+    override fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) =
+        bridge.setKaraokeStem(instWavPath, vocalLevel)
+
+    override fun setKaraokeVocalLevel(vocalLevel: Float) =
+        bridge.setKaraokeVocalLevel(vocalLevel)
 
     override fun getSnapshot(): NativeEngineSnapshot {
         val raw = bridge.getSnapshot()

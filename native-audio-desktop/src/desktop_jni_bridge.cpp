@@ -790,6 +790,36 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeSetBassTapEnabled(
 }
 
 JNIEXPORT void JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeSetKaraokeStem(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jstring instWavPath,
+    jfloat vocalLevel
+) {
+    auto* eng = from_handle(handle);
+    if (!eng || !eng->core()) return;
+    const std::string path_str = jstring_to_utf8(env, instWavPath);
+    yw_engine_set_karaoke_stem(
+        eng->core(),
+        path_str.empty() ? nullptr : path_str.c_str(),
+        vocalLevel
+    );
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeSetKaraokeVocalLevel(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloat vocalLevel
+) {
+    auto* eng = from_handle(handle);
+    if (!eng || !eng->core()) return;
+    yw_engine_set_karaoke_vocal_level(eng->core(), vocalLevel);
+}
+
+JNIEXPORT void JNICALL
 Java_com_yawave_app_audio_JvmNativeAudioJni_nativeGetSnapshot(
     JNIEnv* env,
     jobject /*thiz*/,
@@ -1008,6 +1038,62 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackMono8k(
 
     char err_buf[256] = {};
     const int32_t rc = yw_analyze_audio_mono_s16le(
+        url_str.c_str(),
+        ua_str.c_str(),
+        static_cast<int32_t>(targetSampleRate),
+        &cb,
+        jni_analyze_pcm_callback,
+        &ctx,
+        token_ptr,
+        err_buf,
+        sizeof(err_buf)
+    );
+
+    if (ctx.reusable_buf != nullptr) {
+        env->DeleteLocalRef(ctx.reusable_buf);
+        ctx.reusable_buf = nullptr;
+    }
+
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackStereoS16le(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jstring url,
+    jstring userAgent,
+    jint targetSampleRate,
+    jobject callback,
+    jlong cancelToken
+) {
+    if (env == nullptr || url == nullptr || callback == nullptr || targetSampleRate <= 0 ||
+        g_pcm_on_chunk_mid == nullptr) {
+        return -1;
+    }
+
+    const std::string url_str = jstring_to_utf8(env, url);
+    if (url_str.empty()) {
+        return -1;
+    }
+    const std::string ua_str = jstring_to_utf8(env, userAgent);
+
+    yw_http_callbacks_t cb{};
+    cb.user_data = nullptr;
+    cb.read_range = jni_http_read_range;
+    cb.cancel_request = jni_http_cancel_request;
+
+    AnalyzePcmContext ctx{};
+    ctx.env = env;
+    ctx.callback = callback;
+    ctx.on_pcm_mid = g_pcm_on_chunk_mid;
+
+    auto* token_ptr = cancelToken != 0
+        ? reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(cancelToken))
+        : nullptr;
+
+    char err_buf[256] = {};
+    const int32_t rc = yw_analyze_audio_stereo_s16le(
         url_str.c_str(),
         ua_str.c_str(),
         static_cast<int32_t>(targetSampleRate),

@@ -33,15 +33,16 @@ struct MasterParams {
     bool playing_requested = false;
     int32_t sample_rate = 48000;
     float output_latency_ms = 0.0f;
+    float karaoke_vocal_level = 1.0f;
 };
 
 /**
- * Unified real-time audio engine with 4 pre-allocated Deck slots.
+ * Unified real-time audio engine with pre-allocated Deck slots.
  * All render_* methods are strictly lock-free, allocation-free, and syscall-free.
  */
 class AudioEngine {
 public:
-    static constexpr int kDeckSlotCount = 5;
+    static constexpr int kDeckSlotCount = 6;
     static constexpr int32_t kMaxBlockFrames = 4096;
 
     explicit AudioEngine(const yw_http_callbacks_t* http_callbacks);
@@ -102,6 +103,8 @@ public:
     void set_deck_dsp_frame(yw_deck_role_t role, const yw_deck_dsp_frame_t* frame);
     void set_pair_headroom(float headroom_linear);
     void set_bass_tap_enabled(bool enabled);
+    void set_karaoke_stem(const std::string& inst_wav_path, float vocal_level);
+    void set_karaoke_vocal_level(float vocal_level_0_to_1);
 
     /* Polling */
     void get_snapshot(yw_engine_snapshot_t* out_snapshot);
@@ -148,11 +151,12 @@ private:
     /* 4 pre-allocated deck slots */
     std::array<Deck, kDeckSlotCount> decks_;
 
-    /* Atomic role slot indices (-1 = none, 0..3 = slot index) */
+    /* Atomic role slot indices (-1 = none, 0..kDeckSlotCount-1 = slot index) */
     std::atomic<int> active_slot_{-1};
     std::atomic<int> outgoing_slot_{-1};
     std::atomic<int> preload_slot_{-1};
     std::atomic<int> retiring_slot_{-1};
+    std::atomic<int> karaoke_slot_{-1};
 
     /* RT activity guard so control thread never closes a slot while RT reads it */
     alignas(64) std::atomic<uint32_t> rt_in_render_{0};
@@ -201,11 +205,13 @@ private:
     LinearRamp transport_ramp_{0.0f};
     LinearRamp buffer_ramp_{1.0f};
     LinearRamp headroom_ramp_{1.0f};
+    LinearRamp karaoke_vocal_ramp_{1.0f};
 
     /* Pre-allocated RT scratch buffers (zero heap allocations during render) */
     std::vector<float> scratch_active_;
     std::vector<float> scratch_outgoing_;
     std::vector<float> scratch_retiring_;
+    std::vector<float> scratch_karaoke_;
     std::vector<float> mix_buf_;
     std::vector<float> transport_env_scratch_;
     std::vector<float> headroom_env_scratch_;

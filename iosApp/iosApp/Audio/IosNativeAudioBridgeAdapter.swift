@@ -167,6 +167,14 @@ final class IosNativeAudioBridgeAdapter: NSObject, IosNativeAudioHandler {
         engine.setBassTapEnabled(enabled)
     }
 
+    func setKaraokeStem(instWavPath: String?, vocalLevel: Float) {
+        engine.setKaraokeStem(path: instWavPath, vocalLevel: vocalLevel)
+    }
+
+    func setKaraokeVocalLevel(vocalLevel: Float) {
+        engine.setKaraokeVocalLevel(vocalLevel)
+    }
+
     func getSnapshot() -> IosNativeSnapshot {
         let s = engine.snapshot()
         return IosNativeSnapshot(

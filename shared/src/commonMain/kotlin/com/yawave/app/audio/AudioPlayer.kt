@@ -320,6 +320,12 @@ interface AudioPlayer {
 
     /** Estimated hardware audio output latency in milliseconds, if reported by the OS. */
     fun estimatedOutputLatencyMs(): Long = 0L
+
+    /** Attach or detach a local instrumental WAV stem for real-time Karaoke vocal mixing. */
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) {}
+
+    /** Adjust real-time Karaoke vocal level in `[0f..1f]` (`0f` = instrumental only, `1f` = full original). */
+    fun setKaraokeVocalLevel(vocalLevel: Float) {}
 }
 
 internal data class DetectedAudioFormat(

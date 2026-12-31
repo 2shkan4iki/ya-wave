@@ -75,4 +75,16 @@ int32_t analyze_audio_mono_s16le(
     size_t out_error_size
 );
 
+int32_t analyze_audio_stereo_s16le(
+    const std::string& url,
+    const std::string& user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    CancelToken* cancel_token,
+    char* out_error,
+    size_t out_error_size
+);
+
 }  // namespace yw

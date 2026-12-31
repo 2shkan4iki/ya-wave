@@ -83,12 +83,13 @@ void normalize_channel_layout(
     av_channel_layout_default(&dst, ch);
 }
 
-bool init_mono_s16_swr(
+bool init_s16_swr(
     SwrContext*& swr,
     int32_t in_sample_rate,
     AVSampleFormat in_sample_fmt,
     const AVChannelLayout& in_layout,
-    int32_t out_sample_rate
+    int32_t out_sample_rate,
+    int32_t out_channels
 ) {
     swr_free(&swr);
 
@@ -96,7 +97,9 @@ bool init_mono_s16_swr(
         return false;
     }
 
-    AVChannelLayout out_layout = AV_CHANNEL_LAYOUT_MONO;
+    AVChannelLayout out_layout = (out_channels == 2)
+        ? AVChannelLayout(AV_CHANNEL_LAYOUT_STEREO)
+        : AVChannelLayout(AV_CHANNEL_LAYOUT_MONO);
     const int ret = swr_alloc_set_opts2(
         &swr,
         &out_layout,
@@ -120,12 +123,11 @@ bool init_mono_s16_swr(
     return true;
 }
 
-}  // namespace
-
-int32_t analyze_audio_mono_s16le(
+int32_t analyze_audio_s16le(
     const std::string& url,
     const std::string& user_agent,
     int32_t target_sample_rate,
+    int32_t out_channels,
     const yw_http_callbacks_t* http_callbacks,
     yw_analyze_pcm_cb_t on_pcm,
     void* on_pcm_user_data,
@@ -145,6 +147,7 @@ int32_t analyze_audio_mono_s16le(
         return -2;
     }
 
+    const int32_t ch = (out_channels == 2) ? 2 : 1;
     const int32_t out_sr = (target_sample_rate <= 0)
         ? 8000
         : std::clamp(target_sample_rate, 4000, 48000);
@@ -311,7 +314,7 @@ int32_t analyze_audio_mono_s16le(
     if (codec_ctx->sample_fmt != AV_SAMPLE_FMT_NONE) {
         const int32_t init_sr = codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr;
         normalize_channel_layout(swr_in_ch_layout, &codec_ctx->ch_layout, nullptr);
-        if (!init_mono_s16_swr(swr_ctx, init_sr, codec_ctx->sample_fmt, swr_in_ch_layout, out_sr)) {
+        if (!init_s16_swr(swr_ctx, init_sr, codec_ctx->sample_fmt, swr_in_ch_layout, out_sr, ch)) {
             write_error(out_error, out_error_size, "Failed to initialize SwrContext");
             cleanup();
             return -15;
@@ -328,7 +331,7 @@ int32_t analyze_audio_mono_s16le(
         return -16;
     }
 
-    std::vector<int16_t> out_buf(4096);
+    std::vector<int16_t> out_buf(static_cast<size_t>(4096) * static_cast<size_t>(ch));
 
     auto ensure_swr_for_frame = [&](const AVFrame* f) -> bool {
         const int32_t f_sr = (f->sample_rate > 0)
@@ -349,7 +352,7 @@ int32_t analyze_audio_mono_s16le(
             return true;
         }
 
-        if (!init_mono_s16_swr(swr_ctx, f_sr, f_fmt, f_layout, out_sr)) {
+        if (!init_s16_swr(swr_ctx, f_sr, f_fmt, f_layout, out_sr, ch)) {
             av_channel_layout_uninit(&f_layout);
             write_error(out_error, out_error_size, "Failed to reinitialize SwrContext for frame format");
             return false;
@@ -370,15 +373,15 @@ int32_t analyze_audio_mono_s16le(
         const int64_t delay = swr_get_delay(swr_ctx, effective_sr);
         const int64_t max_out =
             av_rescale_rnd(delay + f->nb_samples, out_sr, effective_sr, AV_ROUND_UP) + 32;
-        if (max_out > 0 && static_cast<size_t>(max_out) > out_buf.size()) {
-            out_buf.resize(static_cast<size_t>(max_out));
+        if (max_out > 0 && static_cast<size_t>(max_out) * static_cast<size_t>(ch) > out_buf.size()) {
+            out_buf.resize(static_cast<size_t>(max_out) * static_cast<size_t>(ch));
         }
 
         uint8_t* dst_planes[1] = {reinterpret_cast<uint8_t*>(out_buf.data())};
         const int converted = swr_convert(
             swr_ctx,
             dst_planes,
-            static_cast<int>(out_buf.size()),
+            static_cast<int>(out_buf.size() / static_cast<size_t>(ch)),
             const_cast<const uint8_t* const*>(f->extended_data),
             f->nb_samples
         );
@@ -387,7 +390,7 @@ int32_t analyze_audio_mono_s16le(
             return -17;
         }
         if (converted > 0) {
-            if (!on_pcm(on_pcm_user_data, out_buf.data(), static_cast<int32_t>(converted))) {
+            if (!on_pcm(on_pcm_user_data, out_buf.data(), static_cast<int32_t>(converted) * ch)) {
                 stop_flag.store(true, std::memory_order_release);
                 stream->cancel();
                 return 1;
@@ -485,7 +488,7 @@ int32_t analyze_audio_mono_s16le(
         const int converted = swr_convert(
             swr_ctx,
             dst_planes,
-            static_cast<int>(out_buf.size()),
+            static_cast<int>(out_buf.size() / static_cast<size_t>(ch)),
             nullptr,
             0
         );
@@ -497,7 +500,7 @@ int32_t analyze_audio_mono_s16le(
         if (converted == 0) {
             break;
         }
-        if (!on_pcm(on_pcm_user_data, out_buf.data(), static_cast<int32_t>(converted))) {
+        if (!on_pcm(on_pcm_user_data, out_buf.data(), static_cast<int32_t>(converted) * ch)) {
             stop_flag.store(true, std::memory_order_release);
             stream->cancel();
             cleanup();
@@ -508,6 +511,58 @@ int32_t analyze_audio_mono_s16le(
     const bool cancelled = is_cancelled();
     cleanup();
     return cancelled ? 1 : 0;
+}
+
+}  // namespace
+
+int32_t analyze_audio_mono_s16le(
+    const std::string& url,
+    const std::string& user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    CancelToken* cancel_token,
+    char* out_error,
+    size_t out_error_size
+) {
+    return analyze_audio_s16le(
+        url,
+        user_agent,
+        target_sample_rate,
+        1,
+        http_callbacks,
+        on_pcm,
+        on_pcm_user_data,
+        cancel_token,
+        out_error,
+        out_error_size
+    );
+}
+
+int32_t analyze_audio_stereo_s16le(
+    const std::string& url,
+    const std::string& user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    CancelToken* cancel_token,
+    char* out_error,
+    size_t out_error_size
+) {
+    return analyze_audio_s16le(
+        url,
+        user_agent,
+        target_sample_rate,
+        2,
+        http_callbacks,
+        on_pcm,
+        on_pcm_user_data,
+        cancel_token,
+        out_error,
+        out_error_size
+    );
 }
 
 }  // namespace yw

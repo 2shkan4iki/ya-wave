@@ -187,6 +187,12 @@ class JvmNativeAudioJni {
     fun setBassTapEnabled(enabled: Boolean) =
         withHandle(Unit) { h -> nativeSetBassTapEnabled(h, enabled) }
 
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) =
+        withHandle(Unit) { h -> nativeSetKaraokeStem(h, instWavPath, vocalLevel) }
+
+    fun setKaraokeVocalLevel(vocalLevel: Float) =
+        withHandle(Unit) { h -> nativeSetKaraokeVocalLevel(h, vocalLevel) }
+
     fun getSnapshot(): JvmNativeSnapshotRaw = withHandle(EMPTY_SNAPSHOT) { h ->
         pollLock.withLock {
             try {
@@ -320,6 +326,12 @@ class JvmNativeAudioJni {
     private external fun nativeClearDeckDspFrame(handle: Long, role: Int)
     private external fun nativeSetPairHeadroom(handle: Long, headroomLinear: Float)
     private external fun nativeSetBassTapEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeSetKaraokeStem(
+        handle: Long,
+        instWavPath: String?,
+        vocalLevel: Float,
+    )
+    private external fun nativeSetKaraokeVocalLevel(handle: Long, vocalLevel: Float)
     private external fun nativeGetSnapshot(
         handle: Long,
         intFields: IntArray,
@@ -379,6 +391,17 @@ class JvmNativeAudioJni {
             return nativeAnalyzeTrackMono8k(url, userAgent, targetSampleRate, callback, cancelToken)
         }
 
+        fun analyzeTrackStereoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: JvmNativePcmCallback,
+            cancelToken: Long = 0L,
+        ): Int {
+            if (!isAvailable()) return -1
+            return nativeAnalyzeTrackStereoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
+        }
+
         @JvmStatic
         private external fun nativeCreateCancelToken(): Long
 
@@ -390,6 +413,15 @@ class JvmNativeAudioJni {
 
         @JvmStatic
         private external fun nativeAnalyzeTrackMono8k(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: JvmNativePcmCallback,
+            cancelToken: Long,
+        ): Int
+
+        @JvmStatic
+        private external fun nativeAnalyzeTrackStereoS16le(
             url: String,
             userAgent: String,
             targetSampleRate: Int,

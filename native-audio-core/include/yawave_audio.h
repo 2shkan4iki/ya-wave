@@ -194,6 +194,12 @@ void yw_engine_set_deck_dsp_frame(
 );
 void yw_engine_set_pair_headroom(yw_engine_t* engine, float headroom_linear);
 void yw_engine_set_bass_tap_enabled(yw_engine_t* engine, bool enabled);
+void yw_engine_set_karaoke_stem(
+    yw_engine_t* engine,
+    const char* inst_wav_path,
+    float vocal_level
+);
+void yw_engine_set_karaoke_vocal_level(yw_engine_t* engine, float vocal_level_0_to_1);
 
 /* Polling & telemetry */
 void yw_engine_get_snapshot(yw_engine_t* engine, yw_engine_snapshot_t* out_snapshot);
@@ -222,6 +228,21 @@ void yw_cancel_token_destroy(yw_cancel_token_t* token);
    cancel_token is optional (may be NULL) and allows immediate cancellation from another thread.
    Returns 0 on complete decode, 1 if cancelled, negative on open/decode error. */
 int32_t yw_analyze_audio_mono_s16le(
+    const char* url,
+    const char* user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    yw_cancel_token_t* cancel_token,
+    char* out_error,
+    size_t out_error_size
+);
+
+/* Decodes url (local file or HTTP via http_callbacks) to interleaved stereo S16LE at
+   target_sample_rate (e.g. 44100 Hz) and streams chunks (sample_count = frames * 2) to on_pcm.
+   Returns 0 on complete decode, 1 if cancelled, negative on open/decode error. */
+int32_t yw_analyze_audio_stereo_s16le(
     const char* url,
     const char* user_agent,
     int32_t target_sample_rate,

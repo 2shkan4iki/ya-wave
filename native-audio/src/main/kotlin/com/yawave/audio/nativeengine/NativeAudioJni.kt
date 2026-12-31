@@ -186,6 +186,12 @@ class NativeAudioJni {
     fun setBassTapEnabled(enabled: Boolean) =
         withHandle(Unit) { h -> nativeSetBassTapEnabled(h, enabled) }
 
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) =
+        withHandle(Unit) { h -> nativeSetKaraokeStem(h, instWavPath, vocalLevel) }
+
+    fun setKaraokeVocalLevel(vocalLevel: Float) =
+        withHandle(Unit) { h -> nativeSetKaraokeVocalLevel(h, vocalLevel) }
+
     fun getSnapshot(): NativeSnapshotRaw = withHandle(EMPTY_SNAPSHOT) { h ->
         pollLock.withLock {
             try {
@@ -319,6 +325,12 @@ class NativeAudioJni {
     private external fun nativeClearDeckDspFrame(handle: Long, role: Int)
     private external fun nativeSetPairHeadroom(handle: Long, headroomLinear: Float)
     private external fun nativeSetBassTapEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeSetKaraokeStem(
+        handle: Long,
+        instWavPath: String?,
+        vocalLevel: Float,
+    )
+    private external fun nativeSetKaraokeVocalLevel(handle: Long, vocalLevel: Float)
     private external fun nativeGetSnapshot(
         handle: Long,
         intFields: IntArray,
@@ -365,6 +377,14 @@ class NativeAudioJni {
             cancelToken: Long = 0L,
         ): Int = nativeAnalyzeAudioMonoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
 
+        fun analyzeAudioStereoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long = 0L,
+        ): Int = nativeAnalyzeAudioStereoS16le(url, userAgent, targetSampleRate, callback, cancelToken)
+
         @JvmStatic
         private external fun nativeCreateCancelToken(): Long
 
@@ -376,6 +396,15 @@ class NativeAudioJni {
 
         @JvmStatic
         private external fun nativeAnalyzeAudioMonoS16le(
+            url: String,
+            userAgent: String,
+            targetSampleRate: Int,
+            callback: NativePcmCallback,
+            cancelToken: Long,
+        ): Int
+
+        @JvmStatic
+        private external fun nativeAnalyzeAudioStereoS16le(
             url: String,
             userAgent: String,
             targetSampleRate: Int,

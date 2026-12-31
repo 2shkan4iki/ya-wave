@@ -123,6 +123,10 @@ interface IosNativeAudioHandler {
 
     fun setBassTapEnabled(enabled: Boolean)
 
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float)
+
+    fun setKaraokeVocalLevel(vocalLevel: Float)
+
     fun getSnapshot(): IosNativeSnapshot
 
     fun exactPositionMs(): Long
@@ -302,6 +306,12 @@ internal class IosNativeAudioBackend(
 
     override fun setBassTapEnabled(enabled: Boolean) =
         handler.setBassTapEnabled(enabled)
+
+    override fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) =
+        handler.setKaraokeStem(instWavPath = instWavPath, vocalLevel = vocalLevel)
+
+    override fun setKaraokeVocalLevel(vocalLevel: Float) =
+        handler.setKaraokeVocalLevel(vocalLevel = vocalLevel)
 
     override fun getSnapshot(): NativeEngineSnapshot {
         val s = handler.getSnapshot()

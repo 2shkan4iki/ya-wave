@@ -803,6 +803,24 @@ class NativeAudioPlayer(
         }
     }
 
+    override fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) {
+        val safeLevel = vocalLevel.finiteOr(1f).coerceIn(0f, 1f)
+        stateLock.withLock {
+            if (!released) {
+                backend.setKaraokeStem(instWavPath, safeLevel)
+            }
+        }
+    }
+
+    override fun setKaraokeVocalLevel(vocalLevel: Float) {
+        val safeLevel = vocalLevel.finiteOr(1f).coerceIn(0f, 1f)
+        stateLock.withLock {
+            if (!released) {
+                backend.setKaraokeVocalLevel(safeLevel)
+            }
+        }
+    }
+
     override fun exactPositionMs(): Long {
         if (released) return 0L
         val st = _state.value

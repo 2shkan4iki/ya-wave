@@ -209,6 +209,20 @@ void yw_engine_set_bass_tap_enabled(yw_engine_t* engine, bool enabled) {
     engine->impl.set_bass_tap_enabled(enabled);
 }
 
+void yw_engine_set_karaoke_stem(
+    yw_engine_t* engine,
+    const char* inst_wav_path,
+    float vocal_level
+) {
+    if (!engine) return;
+    engine->impl.set_karaoke_stem(safe_str(inst_wav_path), vocal_level);
+}
+
+void yw_engine_set_karaoke_vocal_level(yw_engine_t* engine, float vocal_level_0_to_1) {
+    if (!engine) return;
+    engine->impl.set_karaoke_vocal_level(vocal_level_0_to_1);
+}
+
 void yw_engine_get_snapshot(yw_engine_t* engine, yw_engine_snapshot_t* out_snapshot) {
     if (!engine || !out_snapshot) return;
     engine->impl.get_snapshot(out_snapshot);
@@ -253,6 +267,30 @@ int32_t yw_analyze_audio_mono_s16le(
     size_t out_error_size
 ) {
     return yw::analyze_audio_mono_s16le(
+        safe_str(url),
+        safe_str(user_agent),
+        target_sample_rate,
+        http_callbacks,
+        on_pcm,
+        on_pcm_user_data,
+        cancel_token ? &cancel_token->impl : nullptr,
+        out_error,
+        out_error_size
+    );
+}
+
+int32_t yw_analyze_audio_stereo_s16le(
+    const char* url,
+    const char* user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    yw_cancel_token_t* cancel_token,
+    char* out_error,
+    size_t out_error_size
+) {
+    return yw::analyze_audio_stereo_s16le(
         safe_str(url),
         safe_str(user_agent),
         target_sample_rate,

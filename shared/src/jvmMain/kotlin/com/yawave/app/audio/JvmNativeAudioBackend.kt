@@ -98,6 +98,10 @@ private class JvmNativeAudioJniBridge(
     override fun clearDeckDspFrame(role: Int) = jni.clearDeckDspFrame(role)
     override fun setPairHeadroom(headroomLinear: Float) = jni.setPairHeadroom(headroomLinear)
     override fun setBassTapEnabled(enabled: Boolean) = jni.setBassTapEnabled(enabled)
+    override fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) =
+        jni.setKaraokeStem(instWavPath, vocalLevel)
+    override fun setKaraokeVocalLevel(vocalLevel: Float) =
+        jni.setKaraokeVocalLevel(vocalLevel)
 
     override fun getSnapshot(): JniSnapshotRaw {
         val raw = jni.getSnapshot()

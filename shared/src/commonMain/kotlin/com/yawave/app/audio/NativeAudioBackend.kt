@@ -107,6 +107,10 @@ interface NativeAudioBackend {
 
     fun setBassTapEnabled(enabled: Boolean)
 
+    fun setKaraokeStem(instWavPath: String?, vocalLevel: Float) {}
+
+    fun setKaraokeVocalLevel(vocalLevel: Float) {}
+
     fun getSnapshot(): NativeEngineSnapshot
 
     fun exactPositionMs(): Long

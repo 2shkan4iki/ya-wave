@@ -127,6 +127,10 @@ retireFadeOutMs:(float)retireFadeOutMs
 
 - (void)setPairHeadroom:(float)headroomLinear;
 - (void)setBassTapEnabled:(BOOL)enabled;
+- (void)setKaraokeStemPath:(nullable NSString *)instWavPath
+                vocalLevel:(float)vocalLevel
+    NS_SWIFT_NAME(setKaraokeStem(path:vocalLevel:));
+- (void)setKaraokeVocalLevel:(float)vocalLevel;
 
 - (YWNativeSnapshot *)snapshot;
 - (int64_t)exactPositionMs;

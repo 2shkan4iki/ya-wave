@@ -12,6 +12,7 @@ AudioEngine::AudioEngine(const yw_http_callbacks_t* http_callbacks)
       scratch_active_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       scratch_outgoing_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       scratch_retiring_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
+      scratch_karaoke_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       mix_buf_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       transport_env_scratch_(static_cast<size_t>(kMaxBlockFrames), 0.0f),
       headroom_env_scratch_(static_cast<size_t>(kMaxBlockFrames), 1.0f) {
@@ -61,10 +62,12 @@ void AudioEngine::publish_master_params_locked() {
     const int o = outgoing_slot_.load(std::memory_order_acquire);
     const int p = preload_slot_.load(std::memory_order_acquire);
     const int r = retiring_slot_.load(std::memory_order_acquire);
+    const int k = karaoke_slot_.load(std::memory_order_acquire);
     if (a >= 0) decks_[a].set_consuming(playing);
     if (o >= 0) decks_[o].set_consuming(playing);
     if (p >= 0) decks_[p].set_consuming(false);
     if (r >= 0) decks_[r].set_consuming(true);
+    if (k >= 0) decks_[k].set_consuming(playing);
 }
 
 void AudioEngine::enqueue_slot_close_locked(int slot) {
@@ -132,10 +135,11 @@ int AudioEngine::allocate_free_slot_locked() {
     const int o = outgoing_slot_.load(std::memory_order_acquire);
     const int p = preload_slot_.load(std::memory_order_acquire);
     const int r = retiring_slot_.load(std::memory_order_acquire);
+    const int k = karaoke_slot_.load(std::memory_order_acquire);
 
     auto find_free_locked = [&]() -> int {
         for (int i = 0; i < kDeckSlotCount; ++i) {
-            if (i != a && i != o && i != p && i != r && !slot_closing_[static_cast<size_t>(i)]) {
+            if (i != a && i != o && i != p && i != r && i != k && !slot_closing_[static_cast<size_t>(i)]) {
                 return i;
             }
         }
@@ -262,6 +266,12 @@ void AudioEngine::load(
     float retire_fade_out_ms
 ) {
     std::lock_guard<std::mutex> lock(control_mutex_);
+
+    /* Detach any active karaoke stem deck */
+    const int old_k = karaoke_slot_.exchange(-1, std::memory_order_seq_cst);
+    if (old_k >= 0) {
+        enqueue_slot_close_locked(old_k);
+    }
 
     /* Cancel any active outgoing crossfade/sync deck (non-blocking close) */
     const int old_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
@@ -434,6 +444,12 @@ bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
         return false;
     }
 
+    /* Detach any active karaoke stem deck */
+    const int old_k = karaoke_slot_.exchange(-1, std::memory_order_seq_cst);
+    if (old_k >= 0) {
+        enqueue_slot_close_locked(old_k);
+    }
+
     /* Close any stale outgoing deck */
     const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (stale_out >= 0) {
@@ -474,6 +490,10 @@ void AudioEngine::play() {
         const int a = active_slot_.load(std::memory_order_acquire);
         if (a >= 0) {
             decks_[a].request_seek(0.0f);
+            const int k = karaoke_slot_.load(std::memory_order_acquire);
+            if (k >= 0) {
+                decks_[k].request_seek(0.0f);
+            }
             active_ended_.store(false, std::memory_order_release);
         }
     }
@@ -496,6 +516,7 @@ void AudioEngine::stop() {
     const int o = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     const int p = preload_slot_.exchange(-1, std::memory_order_seq_cst);
     const int r = retiring_slot_.exchange(-1, std::memory_order_seq_cst);
+    const int k = karaoke_slot_.exchange(-1, std::memory_order_seq_cst);
     preload_purpose_ = PreloadPurpose::None;
 
     wait_rt_idle();
@@ -504,6 +525,7 @@ void AudioEngine::stop() {
     if (o >= 0) decks_[o].close_and_join();
     if (p >= 0) decks_[p].close_and_join();
     if (r >= 0) decks_[r].close_and_join();
+    if (k >= 0) decks_[k].close_and_join();
     wait_all_reaped_locked();
 
     active_ended_.store(false, std::memory_order_release);
@@ -522,6 +544,10 @@ void AudioEngine::seek_to(float position_sec) {
         rt_buffering_.store(false, std::memory_order_release);
         /* fade_ramp_ reset happens safely inside Deck::flush_ring_and_reset_rt() under Dekker fence */
         decks_[a].request_seek(position_sec);
+        const int k = karaoke_slot_.load(std::memory_order_acquire);
+        if (k >= 0) {
+            decks_[k].request_seek(position_sec);
+        }
     }
 }
 
@@ -611,6 +637,45 @@ void AudioEngine::set_bass_tap_enabled(bool enabled) {
     publish_master_params_locked();
 }
 
+void AudioEngine::set_karaoke_stem(const std::string& inst_wav_path, float vocal_level) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.karaoke_vocal_level = std::isfinite(vocal_level)
+                                             ? std::clamp(vocal_level, 0.0f, 1.0f)
+                                             : 1.0f;
+
+    const int old_k = karaoke_slot_.exchange(-1, std::memory_order_seq_cst);
+    if (old_k >= 0) {
+        enqueue_slot_close_locked(old_k);
+    }
+
+    if (!inst_wav_path.empty()) {
+        const int a = active_slot_.load(std::memory_order_acquire);
+        if (a >= 0) {
+            const int slot = allocate_free_slot_locked();
+            DeckLoadSpec spec;
+            spec.url = inst_wav_path;
+            spec.user_agent = "";
+            spec.expect_flac = false;
+            spec.normalization_db = 0.0f;
+            spec.start_position_sec = static_cast<float>(decks_[a].position_ms()) * 0.001f;
+
+            decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
+            decks_[slot].set_consuming(master_params_.playing_requested);
+            karaoke_slot_.store(slot, std::memory_order_seq_cst);
+        }
+    }
+
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_karaoke_vocal_level(float vocal_level_0_to_1) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.karaoke_vocal_level = std::isfinite(vocal_level_0_to_1)
+                                             ? std::clamp(vocal_level_0_to_1, 0.0f, 1.0f)
+                                             : 1.0f;
+    publish_master_params_locked();
+}
+
 DjDspProcessor& AudioEngine::acquire_dj_dsp_rt(
     int deck_slot,
     uint64_t deck_gen,
@@ -692,6 +757,7 @@ void AudioEngine::render_block_rt(
     if (reset_master_dsp_pending_.exchange(false, std::memory_order_acq_rel)) {
         eq_processor_.reset();
         bass_tap_.reset();
+        karaoke_vocal_ramp_.reset(1.0f);
         if (dj_dsp_available) {
             dj_dsp_pool_[0].reset();
             dj_dsp_pool_[1].reset();
@@ -826,6 +892,52 @@ void AudioEngine::render_block_rt(
                 if (r.frames_produced > 0) {
                     deck.advance_played_source_frames(r.source_frames_consumed);
                     block_audible = true;
+
+                    /* Blend Karaoke instrumental stem (post-Rate, pre-BassTap, pre-DjDsp) */
+                    const int karaoke_idx = karaoke_slot_.load(std::memory_order_seq_cst);
+                    bool karaoke_blended = false;
+                    if (karaoke_idx >= 0 && karaoke_idx != active_idx &&
+                        decks_[karaoke_idx].state() == DeckState::Ready &&
+                        decks_[karaoke_idx].try_begin_rt_read()) {
+                        Deck& kdeck = decks_[karaoke_idx];
+                        RateProcessor* krp = kdeck.rate_processor_ptr();
+                        const bool keof = kdeck.eof_reached();
+                        const RateRenderResult kr = krp ? krp->render(
+                            kdeck.ring(),
+                            scratch_karaoke_.data(),
+                            r.frames_produced,
+                            eff_rate,
+                            eff_preserve,
+                            keof
+                        ) : RateRenderResult{};
+                        if (kr.frames_produced > 0) {
+                            kdeck.advance_played_source_frames(kr.source_frames_consumed);
+                        }
+                        if (kr.frames_produced < r.frames_produced) {
+                            std::memset(
+                                scratch_karaoke_.data() + static_cast<size_t>(kr.frames_produced) * 2,
+                                0,
+                                static_cast<size_t>(r.frames_produced - kr.frames_produced) * 2 * sizeof(float)
+                            );
+                        }
+                        kdeck.end_rt_read();
+
+                        karaoke_vocal_ramp_.set_target(mp.karaoke_vocal_level, ramp_10ms);
+                        for (int32_t i = 0; i < r.frames_produced; ++i) {
+                            const float v = karaoke_vocal_ramp_.next();
+                            const float iv = 1.0f - v;
+                            const size_t idx = static_cast<size_t>(i) * 2;
+                            scratch_active_[idx] = scratch_active_[idx] * v + scratch_karaoke_[idx] * iv;
+                            scratch_active_[idx + 1] = scratch_active_[idx + 1] * v + scratch_karaoke_[idx + 1] * iv;
+                        }
+                        karaoke_blended = true;
+                    }
+                    if (!karaoke_blended) {
+                        karaoke_vocal_ramp_.set_target(1.0f, ramp_10ms);
+                        for (int32_t i = 0; i < r.frames_produced; ++i) {
+                            (void)karaoke_vocal_ramp_.next();
+                        }
+                    }
 
                     /* Feed BassTap from Active deck DRY signal (post-Rate, pre-DjDsp, pre-Master) */
                     if (mp.bass_tap_enabled) {

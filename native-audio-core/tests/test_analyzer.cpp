@@ -294,6 +294,65 @@ void verify_external_cancel_stalled_http() {
                 static_cast<long long>(elapsed_ms));
 }
 
+void verify_analyze_stereo_fixture(
+    const std::string& path,
+    double expected_dur_sec,
+    double expected_left_hz,
+    double expected_right_hz
+) {
+    CaptureState st;
+    char err[256]{};
+    const int32_t rc = yw_analyze_audio_stereo_s16le(
+        path.c_str(),
+        nullptr,
+        44100,
+        nullptr,
+        &capture_cb,
+        &st,
+        nullptr,
+        err,
+        sizeof(err)
+    );
+    if (rc != 0) {
+        std::fprintf(stderr, "Stereo analyzer failed for %s: rc=%d err=%s\n", path.c_str(), rc, err);
+    }
+    assert(rc == 0);
+    assert(err[0] == '\0');
+    assert(st.samples.size() % 2 == 0);
+
+    const size_t total_frames = st.samples.size() / 2;
+    const double expected_frames = expected_dur_sec * 44100.0;
+    assert(std::abs(static_cast<double>(total_frames) - expected_frames) < 4410.0);
+
+    std::vector<int16_t> left(total_frames), right(total_frames);
+    for (size_t i = 0; i < total_frames; ++i) {
+        left[i] = st.samples[i * 2];
+        right[i] = st.samples[i * 2 + 1];
+    }
+
+    const size_t start = 4410;
+    const size_t end = total_frames - 4410;
+    const double rms_l = compute_rms(left, start, end);
+    const double rms_r = compute_rms(right, start, end);
+    const double hz_l = estimate_freq_hz(left, start, end, 44100.0);
+    const double hz_r = estimate_freq_hz(right, start, end, 44100.0);
+
+    assert(rms_l > 0.10 && rms_l < 0.60);
+    assert(rms_r > 0.10 && rms_r < 0.60);
+    assert(std::abs(hz_l - expected_left_hz) < 15.0);
+    assert(std::abs(hz_r - expected_right_hz) < 15.0);
+
+    std::printf(
+        "[PASS] analyze stereo %-16s frames=%zu rmsL=%.3f rmsR=%.3f hzL=%.1f hzR=%.1f\n",
+        fs::path(path).filename().string().c_str(),
+        total_frames,
+        rms_l,
+        rms_r,
+        hz_l,
+        hz_r
+    );
+}
+
 }  // namespace
 
 int main() {
@@ -309,17 +368,22 @@ int main() {
     const std::string flac = (tmp / "tone.flac").string();
     const std::string mp3 = (tmp / "tone.mp3").string();
     const std::string m4a = (tmp / "tone.m4a").string();
+    const std::string stereo_wav = (tmp / "stereo_lr.wav").string();
 
     assert(run_ffmpeg("-f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -ac 2 " + wav));
     assert(run_ffmpeg("-i " + wav + " -c:a flac " + flac));
     assert(run_ffmpeg("-i " + wav + " -c:a libmp3lame -b:a 192k " + mp3));
     assert(run_ffmpeg("-i " + wav + " -c:a aac -b:a 192k -movflags +faststart " + m4a));
+    assert(run_ffmpeg(
+        "-f lavfi -i \"aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*880*t):s=48000:d=1.5\" " + stereo_wav
+    ));
 
     verify_analyze_fixture(wav, 2.0, 440.0);
     verify_analyze_fixture(flac, 2.0, 440.0);
     verify_analyze_fixture(mp3, 2.0, 440.0);
     verify_analyze_fixture(m4a, 2.0, 440.0);
     verify_early_cancel(flac);
+    verify_analyze_stereo_fixture(stereo_wav, 1.5, 440.0, 880.0);
 
     fs::remove_all(tmp);
     return 0;

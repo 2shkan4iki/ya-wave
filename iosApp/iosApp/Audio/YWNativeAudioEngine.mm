@@ -1161,6 +1161,26 @@ retireFadeOutMs:(float)retireFadeOutMs {
     yw_engine_set_bass_tap_enabled(eng, enabled ? true : false);
 }
 
+- (void)setKaraokeStemPath:(nullable NSString *)instWavPath
+                vocalLevel:(float)vocalLevel {
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
+    const char *pathC = (instWavPath != nil && instWavPath.length > 0) ? instWavPath.UTF8String : nullptr;
+    yw_engine_set_karaoke_stem(eng, pathC, vocalLevel);
+}
+
+- (void)setKaraokeVocalLevel:(float)vocalLevel {
+    std::shared_lock<std::shared_mutex> lock(_lifecycleMutex, std::defer_lock);
+    yw_engine_t *eng = [self acquireNativeEngineWithSharedLock:lock];
+    if (!eng) {
+        return;
+    }
+    yw_engine_set_karaoke_vocal_level(eng, vocalLevel);
+}
+
 #pragma mark - Telemetry & Polling
 
 - (YWNativeSnapshot *)snapshot {
