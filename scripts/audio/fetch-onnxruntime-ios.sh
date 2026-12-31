@@ -28,29 +28,40 @@ echo "Extracting iOS XCFramework and headers..."
 unzip -q "${TMP_DIR}/ort.nupkg" "runtimes/ios/*" "build/native/include/*" "buildTransitive/*" -d "${TMP_DIR}/extract" 2>/dev/null || \
     unzip -q "${TMP_DIR}/ort.nupkg" -d "${TMP_DIR}/extract"
 
+XCFW_ZIP="$(find "${TMP_DIR}/extract" -maxdepth 6 -type f -name "onnxruntime.xcframework.zip" | head -n1)"
+if [[ -n "${XCFW_ZIP}" ]]; then
+    unzip -q "${XCFW_ZIP}" -d "${TMP_DIR}/extract/xcfw"
+fi
+
 XCFW="$(find "${TMP_DIR}/extract" -maxdepth 6 -type d -name "onnxruntime.xcframework" | head -n1)"
 if [[ -z "${XCFW}" ]]; then
     echo "Error: onnxruntime.xcframework not found inside Microsoft.ML.OnnxRuntime ${ORT_VERSION} nupkg" >&2
     exit 1
 fi
 
-HEADER_FILE="$(find "${TMP_DIR}/extract" -name "onnxruntime_c_api.h" | head -n1)"
-if [[ -z "${HEADER_FILE}" ]]; then
-    echo "Error: onnxruntime_c_api.h not found inside Microsoft.ML.OnnxRuntime ${ORT_VERSION} nupkg" >&2
-    exit 1
+if [[ -f "${TMP_DIR}/extract/build/native/include/onnxruntime_c_api.h" ]]; then
+    HEADER_DIR="${TMP_DIR}/extract/build/native/include"
+else
+    HEADER_FILE="$(find "${TMP_DIR}/extract" -name "onnxruntime_c_api.h" | head -n1)"
+    if [[ -z "${HEADER_FILE}" ]]; then
+        echo "Error: onnxruntime_c_api.h not found inside Microsoft.ML.OnnxRuntime ${ORT_VERSION} nupkg" >&2
+        exit 1
+    fi
+    HEADER_DIR="$(dirname "${HEADER_FILE}")"
 fi
-HEADER_DIR="$(dirname "${HEADER_FILE}")"
 
 rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}/include" "${OUT_DIR}/iphoneos-arm64" "${OUT_DIR}/iphonesimulator-arm64"
 cp -R "${XCFW}" "${OUT_DIR}/onnxruntime.xcframework"
 cp -R "${HEADER_DIR}/." "${OUT_DIR}/include/"
 
-IOS_DEV_FW="$(find "${OUT_DIR}/onnxruntime.xcframework" -maxdepth 2 -type d -name "onnxruntime.framework" -path "*ios-arm64/*" ! -path "*simulator*" | head -n1)"
+IOS_DEV_FW="$(find "${OUT_DIR}/onnxruntime.xcframework" -maxdepth 2 -type d -name "onnxruntime.framework" -path "*ios-arm64/*" ! -path "*simulator*" ! -path "*maccatalyst*" | head -n1)"
 IOS_SIM_FW="$(find "${OUT_DIR}/onnxruntime.xcframework" -maxdepth 2 -type d -name "onnxruntime.framework" -path "*simulator*" | head -n1)"
-if [[ -n "${IOS_DEV_FW}" ]]; then
-    cp -R "${IOS_DEV_FW}" "${OUT_DIR}/iphoneos-arm64/onnxruntime.framework"
+if [[ -z "${IOS_DEV_FW}" ]]; then
+    echo "Error: ios-arm64 onnxruntime.framework not found inside onnxruntime.xcframework" >&2
+    exit 1
 fi
+cp -R "${IOS_DEV_FW}" "${OUT_DIR}/iphoneos-arm64/onnxruntime.framework"
 if [[ -n "${IOS_SIM_FW}" ]]; then
     cp -R "${IOS_SIM_FW}" "${OUT_DIR}/iphonesimulator-arm64/onnxruntime.framework"
 fi
