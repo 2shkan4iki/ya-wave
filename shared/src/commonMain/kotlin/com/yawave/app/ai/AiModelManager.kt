@@ -19,8 +19,6 @@ import kotlinx.coroutines.withContext
 
 enum class AiModelId(val dirName: String) {
     LyricsSync("tinyasr-en-ru-uk"),
-    TranslateEnRu("translate-en-ru"),
-    TranslateRuEn("translate-ru-en"),
     DjMixAi("dj-mix-ai"),
     Karaoke("karaoke-spleeter-2stems"),
 }
@@ -56,22 +54,15 @@ internal data class AiModelSpec(
 /**
  * Unified on-demand model manager for every on-device ONNX Runtime 1.32.0 model in YaWave:
  * - [AiModelId.LyricsSync] (TinyASR `en-ru-uk` INT8, ~71 MB)
- * - [AiModelId.TranslateEnRu] (Firefox Translations `en->ru` INT8, ~56 MB)
- * - [AiModelId.TranslateRuEn] (Firefox Translations `ru->en` INT8, ~56 MB)
  * - [AiModelId.DjMixAi] (Beat This! small0 + logmel + S-KEY, ~15 MB)
  * - [AiModelId.Karaoke] (Spleeter 2-stems FP16, ~38 MB)
  */
 object AiModelManager {
     private const val HF_TINYASR = "https://huggingface.co/istupakov/tinyasr-onnx/resolve/main/en-ru-uk"
-    private const val HF_TRANSLATE_BASE = "https://huggingface.co/marcosremar2/firefox-translations-ucast-onnx/resolve/main"
     private const val HF_BEAT_THIS = "https://huggingface.co/nilsbc/beat-this-onnx/resolve/main"
     private const val HF_SKEY = "https://huggingface.co/musetric/skey-onnx/resolve/main"
     private const val HF_SPLEETER = "https://huggingface.co/ADI98211/spleeter-2stems-onnx-fp16/resolve/main"
 
-    const val SESSION_TRANSLATE_EN_RU_ENC = "translate_en_ru_enc"
-    const val SESSION_TRANSLATE_EN_RU_DEC = "translate_en_ru_dec"
-    const val SESSION_TRANSLATE_RU_EN_ENC = "translate_ru_en_enc"
-    const val SESSION_TRANSLATE_RU_EN_DEC = "translate_ru_en_dec"
     const val SESSION_DJ_LOGMEL = "dj_beatthis_logmel"
     const val SESSION_DJ_BEAT_THIS = "dj_beatthis_small0"
     const val SESSION_DJ_SKEY = "dj_skey"
@@ -89,28 +80,6 @@ object AiModelManager {
                 AiModelFileSpec("encoder.int8.onnx", "$HF_TINYASR/encoder.int8.onnx", 68_510_000L, 30_000_000L),
             ),
             sessionIds = emptyList(),
-        ),
-        AiModelId.TranslateEnRu to AiModelSpec(
-            id = AiModelId.TranslateEnRu,
-            files = listOf(
-                AiModelFileSpec("vocab.json", "$HF_TRANSLATE_BASE/en-ru/vocab.json", 720_000L, 100_000L),
-                AiModelFileSpec("target_vocab.json", "$HF_TRANSLATE_BASE/en-ru/target_vocab.json", 720_000L, 100_000L),
-                AiModelFileSpec("source.tsv", "$HF_TRANSLATE_BASE/en-ru/source.tsv", 1_040_000L, 100_000L),
-                AiModelFileSpec("encoder_model.int8.onnx", "$HF_TRANSLATE_BASE/en-ru/encoder_model.int8.onnx", 23_130_000L, 10_000_000L),
-                AiModelFileSpec("decoder_model_merged.int8.onnx", "$HF_TRANSLATE_BASE/en-ru/decoder_model_merged.int8.onnx", 33_150_000L, 15_000_000L),
-            ),
-            sessionIds = listOf(SESSION_TRANSLATE_EN_RU_ENC, SESSION_TRANSLATE_EN_RU_DEC),
-        ),
-        AiModelId.TranslateRuEn to AiModelSpec(
-            id = AiModelId.TranslateRuEn,
-            files = listOf(
-                AiModelFileSpec("vocab.json", "$HF_TRANSLATE_BASE/ru-en/vocab.json", 760_000L, 100_000L),
-                AiModelFileSpec("target_vocab.json", "$HF_TRANSLATE_BASE/ru-en/target_vocab.json", 760_000L, 100_000L),
-                AiModelFileSpec("source.tsv", "$HF_TRANSLATE_BASE/ru-en/source.tsv", 1_080_000L, 100_000L),
-                AiModelFileSpec("encoder_model.int8.onnx", "$HF_TRANSLATE_BASE/ru-en/encoder_model.int8.onnx", 23_130_000L, 10_000_000L),
-                AiModelFileSpec("decoder_model_merged.int8.onnx", "$HF_TRANSLATE_BASE/ru-en/decoder_model_merged.int8.onnx", 33_150_000L, 15_000_000L),
-            ),
-            sessionIds = listOf(SESSION_TRANSLATE_RU_EN_ENC, SESSION_TRANSLATE_RU_EN_DEC),
         ),
         AiModelId.DjMixAi to AiModelSpec(
             id = AiModelId.DjMixAi,

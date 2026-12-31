@@ -5,9 +5,6 @@ import com.yawave.app.ai.AiModelManager
 import com.yawave.app.ai.AiModelState
 import com.yawave.app.ai.dj.AiDjTrackAnalyzer
 import com.yawave.app.ai.karaoke.KaraokeStemSeparator
-import com.yawave.app.ai.translate.LyricsTranslationTarget
-import com.yawave.app.ai.translate.LyricsTranslator
-import com.yawave.app.ai.translate.TranslateDirection
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.AutoDjPlanner
@@ -356,9 +353,6 @@ class AppStore(
             maxParallelDownloads = initialSettings.maxParallelDownloads,
             autoDownloadListened = initialSettings.autoDownloadListened,
             autoSyncLyrics = initialSettings.autoSyncLyrics,
-            lyricsTranslationEnabled = initialSettings.lyricsTranslationEnabled,
-            lyricsTranslationTarget = initialSettings.parsedLyricsTranslationTarget(),
-            lyricsTranslationVisible = initialSettings.lyricsTranslationEnabled,
             djAiAnalysisEnabled = initialSettings.djAiAnalysisEnabled,
             karaokeDefaultVocalLevel = initialSettings.karaokeDefaultVocalLevel,
             offlineMode = initialSettings.offlineMode,
@@ -591,9 +585,6 @@ class AppStore(
     private var currentAnalysisTrackId: String? = null
     private var lyricsAlignJob: Job? = null
     private var lyricsAlignTrackId: String? = null
-    private var lyricsTranslateJob: Job? = null
-    private var lyricsTranslateTrackId: String? = null
-    private var singleLineTranslateJob: Job? = null
     private var karaokeSeparateJob: Job? = null
     private var karaokeSeparateTrackId: String? = null
     val lyricsModelState: StateFlow<com.yawave.app.lyrics.LyricsModelState>
@@ -994,11 +985,6 @@ class AppStore(
         lyricsAlignJob?.cancel()
         lyricsAlignJob = null
         lyricsAlignTrackId = null
-        lyricsTranslateJob?.cancel()
-        lyricsTranslateJob = null
-        lyricsTranslateTrackId = null
-        singleLineTranslateJob?.cancel()
-        singleLineTranslateJob = null
         karaokeSeparateJob?.cancel()
         karaokeSeparateJob = null
         karaokeSeparateTrackId = null
@@ -1117,8 +1103,6 @@ class AppStore(
             maxParallelDownloads = st.maxParallelDownloads,
             autoDownloadListened = st.autoDownloadListened,
             autoSyncLyrics = st.autoSyncLyrics,
-            lyricsTranslationEnabled = st.lyricsTranslationEnabled,
-            lyricsTranslationTarget = st.lyricsTranslationTarget.storageKey,
             djAiAnalysisEnabled = st.djAiAnalysisEnabled,
             karaokeDefaultVocalLevel = st.karaokeDefaultVocalLevel,
             offlineMode = st.manualOfflineMode,
@@ -2192,8 +2176,6 @@ class AppStore(
     fun setFullscreenV2LyricsFullscreen(enabled: Boolean) = settingsController.setFullscreenV2LyricsFullscreen(enabled)
     fun setFullscreenV2AutoHideHud(enabled: Boolean) = settingsController.setFullscreenV2AutoHideHud(enabled)
     fun setAutoSyncLyrics(enabled: Boolean) = settingsController.setAutoSyncLyrics(enabled)
-    fun setLyricsTranslationEnabled(enabled: Boolean) = settingsController.setLyricsTranslationEnabled(enabled)
-    fun setLyricsTranslationTarget(target: LyricsTranslationTarget) = settingsController.setLyricsTranslationTarget(target)
     fun setDjAiAnalysisEnabled(enabled: Boolean) = settingsController.setDjAiAnalysisEnabled(enabled)
     fun setKaraokeDefaultVocalLevel(level: Float) = settingsController.setKaraokeDefaultVocalLevel(level)
 
@@ -2232,26 +2214,6 @@ class AppStore(
                         )
                     }
                     persistSettingsNow()
-                    refreshStorageBreakdown()
-                }
-            }
-            AiModelId.TranslateEnRu, AiModelId.TranslateRuEn -> {
-                lyricsTranslateJob?.cancel()
-                lyricsTranslateJob = null
-                lyricsTranslateTrackId = null
-                singleLineTranslateJob?.cancel()
-                singleLineTranslateJob = null
-                val dir = if (id == AiModelId.TranslateEnRu) TranslateDirection.EnToRu else TranslateDirection.RuToEn
-                LyricsTranslator.releaseResources(dir)
-                scope.launch {
-                    AiModelManager.deleteModel(id)
-                    _state.update { st ->
-                        st.copy(
-                            lyricsTranslating = false,
-                            lyricsTranslateProgress = 0f,
-                            lyricsTranslateError = null,
-                        )
-                    }
                     refreshStorageBreakdown()
                 }
             }
@@ -2317,193 +2279,6 @@ class AppStore(
     fun openAiSettings() {
         setFullscreen(false)
         navigate(AppRoute.SettingsDetail(SettingsSection.Ai))
-    }
-
-    fun toggleSingleLineTranslation(lineText: String) {
-        val key = lineText.trim()
-        if (key.isEmpty()) return
-        val st = _state.value
-        val trackId = st.player.currentTrack?.id ?: return
-
-        if (st.lyricsTranslationVisible) {
-            if (key in st.lyricsTranslations) {
-                _state.update { cur ->
-                    cur.copy(
-                        lyricsTranslations = cur.lyricsTranslations - key,
-                        lyricsVisibleLines = cur.lyricsVisibleLines - key,
-                    )
-                }
-                return
-            }
-        } else {
-            if (key in st.lyricsVisibleLines) {
-                _state.update { cur -> cur.copy(lyricsVisibleLines = cur.lyricsVisibleLines - key) }
-                return
-            }
-            if (key in st.lyricsTranslations) {
-                _state.update { cur -> cur.copy(lyricsVisibleLines = cur.lyricsVisibleLines + key) }
-                return
-            }
-        }
-
-        val dir = LyricsTranslator.detectDirectionForSingleLine(key, st.lyricsTranslationTarget, st.lang)
-            ?: LyricsTranslator.detectDirectionForSingleLine(key, LyricsTranslationTarget.Auto, st.lang)
-            ?: return
-
-        if (!AiModelManager.isModelReady(dir.modelId)) {
-            AiModelManager.startDownload(dir.modelId) { ok ->
-                if (ok) {
-                    scope.launch {
-                        toggleSingleLineTranslation(key)
-                    }
-                }
-            }
-            return
-        }
-
-        singleLineTranslateJob?.cancel()
-        _state.update { cur ->
-            if (cur.player.currentTrack?.id != trackId) cur
-            else cur.copy(translatingSingleLine = key)
-        }
-
-        singleLineTranslateJob = scope.launch {
-            try {
-                val translated = LyricsTranslator.translateSingleLine(key, dir)
-                if (_state.value.player.currentTrack?.id != trackId) return@launch
-                _state.update { cur ->
-                    if (cur.player.currentTrack?.id != trackId) {
-                        cur
-                    } else if (!translated.isNullOrBlank()) {
-                        cur.copy(
-                            lyricsTranslations = cur.lyricsTranslations + (key to translated),
-                            lyricsVisibleLines = cur.lyricsVisibleLines + key,
-                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
-                        )
-                    } else {
-                        cur.copy(
-                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                if (_state.value.player.currentTrack?.id == trackId) {
-                    _state.update { cur ->
-                        cur.copy(
-                            translatingSingleLine = if (cur.translatingSingleLine == key) null else cur.translatingSingleLine,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun toggleLyricsTranslation() {
-        val st = _state.value
-        if (st.lyricsTranslationVisible && st.lyricsTranslations.isNotEmpty()) {
-            _state.update { it.copy(lyricsTranslationVisible = false) }
-            return
-        }
-        if (st.lyricsTranslations.isNotEmpty()) {
-            _state.update { it.copy(lyricsTranslationVisible = true) }
-            return
-        }
-        translateCurrentTrackLyrics(allowDownload = true)
-    }
-
-    fun translateCurrentTrackLyrics(allowDownload: Boolean = true) {
-        val st = _state.value
-        val track = st.player.currentTrack ?: return
-        val lyrics = st.player.lyrics ?: return
-        if (!lyrics.hasMeaningfulContent()) return
-
-        val direction = LyricsTranslator.detectDirection(lyrics, st.lyricsTranslationTarget, st.lang) ?: return
-        if (!AiModelManager.isModelReady(direction.modelId)) {
-            if (allowDownload) {
-                AiModelManager.startDownload(direction.modelId) { ok ->
-                    if (ok) {
-                        scope.launch {
-                            translateCurrentTrackLyrics(allowDownload = false)
-                        }
-                    }
-                }
-            }
-            return
-        }
-
-        if (lyricsTranslateJob?.isActive == true && lyricsTranslateTrackId == track.id) return
-        lyricsTranslateJob?.cancel()
-        lyricsTranslateTrackId = track.id
-        _state.update { cur ->
-            if (cur.player.currentTrack?.id != track.id) cur
-            else cur.copy(
-                lyricsTranslating = true,
-                lyricsTranslateProgress = 0.02f,
-                lyricsTranslateError = null,
-            )
-        }
-
-        lyricsTranslateJob = scope.launch {
-            try {
-                val result = LyricsTranslator.translateLyrics(
-                    trackId = track.id,
-                    lyrics = lyrics,
-                    direction = direction,
-                    onProgress = { p ->
-                        _state.update { cur ->
-                            if (cur.player.currentTrack?.id != track.id) cur
-                            else cur.copy(lyricsTranslateProgress = p)
-                        }
-                    },
-                )
-                if (_state.value.player.currentTrack?.id != track.id) return@launch
-                if (result != null && result.lineTranslations.isNotEmpty()) {
-                    _state.update { cur ->
-                        if (cur.player.currentTrack?.id != track.id) cur
-                        else cur.copy(
-                            lyricsTranslations = result.lineTranslations,
-                            lyricsTranslationVisible = true,
-                            lyricsTranslating = false,
-                            lyricsTranslateProgress = 1f,
-                            lyricsTranslateError = null,
-                        )
-                    }
-                } else {
-                    _state.update { cur ->
-                        if (cur.player.currentTrack?.id != track.id) cur
-                        else cur.copy(
-                            lyricsTranslating = false,
-                            lyricsTranslateProgress = 0f,
-                            lyricsTranslateError = "failed",
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { cur ->
-                        cur.copy(
-                            lyricsTranslating = false,
-                            lyricsTranslateProgress = 0f,
-                            lyricsTranslateError = "failed",
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    internal fun maybeAutoTranslateCurrentTrackLyrics() {
-        val st = _state.value
-        if (!st.lyricsTranslationEnabled) return
-        val lyrics = st.player.lyrics ?: return
-        if (!lyrics.hasMeaningfulContent()) return
-        val direction = LyricsTranslator.detectDirection(lyrics, st.lyricsTranslationTarget, st.lang) ?: return
-        if (!AiModelManager.isModelReady(direction.modelId)) return
-        translateCurrentTrackLyrics(allowDownload = false)
     }
 
     fun toggleKaraoke() {
@@ -4565,7 +4340,6 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
                     maybeAutoSyncCurrentTrackLyrics()
-                    maybeAutoTranslateCurrentTrackLyrics()
                 }
             }
         }
@@ -5911,24 +5685,6 @@ class AppStore(
                         lyricsAlignProgress = 0f,
                         lyricsAlignError = null,
                     ),
-                )
-            }
-        }
-        if (lyricsTranslateTrackId != track.id) {
-            lyricsTranslateJob?.cancel()
-            lyricsTranslateJob = null
-            lyricsTranslateTrackId = null
-            singleLineTranslateJob?.cancel()
-            singleLineTranslateJob = null
-            _state.update { st ->
-                st.copy(
-                    lyricsTranslations = emptyMap(),
-                    lyricsVisibleLines = emptySet(),
-                    translatingSingleLine = null,
-                    lyricsTranslating = false,
-                    lyricsTranslateProgress = 0f,
-                    lyricsTranslateError = null,
-                    lyricsTranslationVisible = st.lyricsTranslationEnabled,
                 )
             }
         }
@@ -7865,7 +7621,6 @@ class AppStore(
                         st.copy(player = st.player.copy(lyrics = lyrics, lyricsLoading = false))
                     }
                     maybeAutoSyncCurrentTrackLyrics()
-                    maybeAutoTranslateCurrentTrackLyrics()
                 }
             }
             if (fetchOnlineMetadata) {

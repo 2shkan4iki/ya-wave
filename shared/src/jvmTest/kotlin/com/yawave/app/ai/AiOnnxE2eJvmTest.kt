@@ -2,7 +2,6 @@ package com.yawave.app.ai
 
 import com.yawave.app.ai.dj.AiDjTrackAnalyzer
 import com.yawave.app.ai.dj.CamelotWheel
-import com.yawave.app.ai.translate.SentencePieceUnigramTokenizer
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
@@ -18,7 +17,6 @@ class AiOnnxE2eJvmTest {
     private companion object {
         const val DEFAULT_BENCH_MODELS_DIR =
             "/home/kajitsy/.gemini/antigravity/brain/6d999228-52d2-457a-a5bc-cb9766c63689/scratch/bench_models"
-        const val DECODER_HIDDEN_DIM = 384L
     }
 
     private fun benchDir(): File {
@@ -32,118 +30,6 @@ class AiOnnxE2eJvmTest {
         val managerCandidate = File(AiModelManager.modelFilePath(modelId, managerFilename))
         if (managerCandidate.isFile) return managerCandidate
         return null
-    }
-
-    @Test
-    fun translateEnToRuProducesCyrillicOutput() {
-        if (!PlatformOnnxRuntime.isRuntimeSupported) return
-
-        val encFile = resolveModelFile("en_ru_enc.onnx", AiModelId.TranslateEnRu, "encoder_model.int8.onnx") ?: return
-        val decFile = resolveModelFile("en_ru_dec.onnx", AiModelId.TranslateEnRu, "decoder_model_merged.int8.onnx") ?: return
-        val vocabFile = resolveModelFile("en_ru_vocab.json", AiModelId.TranslateEnRu, "vocab.json") ?: return
-        val targetVocabFile = resolveModelFile("en_ru_target_vocab.json", AiModelId.TranslateEnRu, "target_vocab.json") ?: return
-        val sourceTsvFile = resolveModelFile("en_ru_source.tsv", AiModelId.TranslateEnRu, "source.tsv") ?: return
-
-        val tokenizer = SentencePieceUnigramTokenizer.parse(
-            vocabJson = vocabFile.readText(),
-            targetVocabJson = targetVocabFile.readText(),
-            sourceTsv = sourceTsvFile.readText(),
-        )
-        assertNotNull(tokenizer, "Failed to parse EN->RU SentencePiece tokenizer files")
-
-        val encSessionId = "test_e2e_en_ru_enc"
-        val decSessionId = "test_e2e_en_ru_dec"
-        try {
-            assertTrue(PlatformOnnxRuntime.loadSession(encSessionId, encFile.absolutePath), "Failed to load encoder")
-            assertTrue(PlatformOnnxRuntime.loadSession(decSessionId, decFile.absolutePath), "Failed to load decoder")
-
-            val inputText = "I'm falling in love with the midnight sky"
-            val srcIds = tokenizer.encode(inputText)
-            assertTrue(srcIds.size >= 2, "Expected non-empty token sequence")
-            val srcLen = srcIds.size.toLong()
-            val attnMask = LongArray(srcIds.size) { 1L }
-
-            val encOutputs = PlatformOnnxRuntime.runSession(
-                sessionId = encSessionId,
-                inputs = mapOf(
-                    "input_ids" to OnnxTensorData.Int64(srcIds, longArrayOf(1L, srcLen)),
-                    "attention_mask" to OnnxTensorData.Int64(attnMask, longArrayOf(1L, srcLen)),
-                ),
-                outputNames = listOf("last_hidden_state"),
-            )
-            assertNotNull(encOutputs, "Encoder run failed")
-            val encHidden = encOutputs["last_hidden_state"] as? OnnxTensorData.Float32
-            assertNotNull(encHidden, "Missing last_hidden_state tensor")
-
-            val encoderMaskTensor = OnnxTensorData.Int64(attnMask, longArrayOf(1L, srcLen))
-            var p0: OnnxTensorData = OnnxTensorData.Float32(FloatArray(0), longArrayOf(1L, 1L, 0L, DECODER_HIDDEN_DIM))
-            var p1: OnnxTensorData = OnnxTensorData.Float32(FloatArray(0), longArrayOf(1L, 1L, 0L, DECODER_HIDDEN_DIM))
-            var p2: OnnxTensorData = OnnxTensorData.Float32(FloatArray(0), longArrayOf(1L, 1L, 0L, DECODER_HIDDEN_DIM))
-            var p3: OnnxTensorData = OnnxTensorData.Float32(FloatArray(0), longArrayOf(1L, 1L, 0L, DECODER_HIDDEN_DIM))
-            var p4: OnnxTensorData = OnnxTensorData.Float32(FloatArray(0), longArrayOf(1L, 1L, 0L, 1L))
-
-            val decOutNames = listOf(
-                "logits",
-                "present.0.decoder.key",
-                "present.1.decoder.key",
-                "present.2.decoder.key",
-                "present.3.decoder.key",
-                "present.4.decoder.key",
-            )
-            val generated = ArrayList<Int>(32)
-            var curTokenId = SentencePieceUnigramTokenizer.EOS_ID.toLong()
-            val maxSteps = (srcIds.size * 2 + 12).coerceIn(24, 96)
-
-            for (step in 0 until maxSteps) {
-                val decOutputs = PlatformOnnxRuntime.runSession(
-                    sessionId = decSessionId,
-                    inputs = mapOf(
-                        "input_ids" to OnnxTensorData.Int64(longArrayOf(curTokenId), longArrayOf(1L, 1L)),
-                        "encoder_attention_mask" to encoderMaskTensor,
-                        "encoder_hidden_states" to encHidden,
-                        "past_key_values.0.decoder.key" to p0,
-                        "past_key_values.1.decoder.key" to p1,
-                        "past_key_values.2.decoder.key" to p2,
-                        "past_key_values.3.decoder.key" to p3,
-                        "past_key_values.4.decoder.key" to p4,
-                        "use_cache_branch" to OnnxTensorData.Bool(booleanArrayOf(step > 0), longArrayOf(1L)),
-                    ),
-                    outputNames = decOutNames,
-                )
-                assertNotNull(decOutputs, "Decoder step $step failed")
-                val logits = (decOutputs["logits"] as? OnnxTensorData.Float32)?.data
-                assertNotNull(logits, "Missing logits at step $step")
-
-                var bestIdx = 0
-                var bestVal = logits[0]
-                for (i in 1 until logits.size) {
-                    if (logits[i] > bestVal) {
-                        bestVal = logits[i]
-                        bestIdx = i
-                    }
-                }
-                if (bestIdx == SentencePieceUnigramTokenizer.EOS_ID) break
-                generated.add(bestIdx)
-
-                p0 = assertNotNull(decOutputs["present.0.decoder.key"])
-                p1 = assertNotNull(decOutputs["present.1.decoder.key"])
-                p2 = assertNotNull(decOutputs["present.2.decoder.key"])
-                p3 = assertNotNull(decOutputs["present.3.decoder.key"])
-                p4 = assertNotNull(decOutputs["present.4.decoder.key"])
-                curTokenId = bestIdx.toLong()
-            }
-
-            val translated = tokenizer.decode(generated)
-            println("E2E EN->RU: '$inputText' -> '$translated'")
-            assertTrue(translated.isNotBlank(), "Translation output must be non-blank")
-            assertTrue(
-                translated.any { it in '\u0400'..'\u04FF' },
-                "Expected Cyrillic Russian characters in translation, got: '$translated'",
-            )
-        } finally {
-            PlatformOnnxRuntime.releaseSession(encSessionId)
-            PlatformOnnxRuntime.releaseSession(decSessionId)
-        }
     }
 
     @Test

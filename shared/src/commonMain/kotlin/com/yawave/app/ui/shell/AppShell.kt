@@ -1159,13 +1159,6 @@ fun AppShell(
                 profile?.camelotKey ?: profile?.musicalKey
             }
             val lyricsAiActions = remember(
-                state.lyricsTranslationVisible,
-                state.lyricsTranslations,
-                state.lyricsTranslating,
-                state.lyricsTranslateProgress,
-                state.lyricsTranslateError,
-                state.lyricsVisibleLines,
-                state.translatingSingleLine,
                 state.player.lyrics,
                 currentTrackKey,
                 state.karaokeActive,
@@ -1176,28 +1169,19 @@ fun AppShell(
                 store,
             ) {
                 LyricsAiActions(
-                    translationVisible = state.lyricsTranslationVisible,
-                    translations = state.lyricsTranslations,
-                    translating = state.lyricsTranslating,
-                    translateProgress = state.lyricsTranslateProgress,
-                    translateError = state.lyricsTranslateError,
                     karaokeActive = state.karaokeActive,
                     karaokeVocalLevel = state.karaokeVocalLevel,
                     karaokeSeparating = state.karaokeSeparating,
                     karaokeProgress = state.karaokeProgress,
                     karaokeError = state.karaokeError,
                     aiModelStatesFlow = store.aiModelStates,
-                    onToggleTranslation = store::toggleLyricsTranslation,
                     onCancelModelDownload = store::cancelAiModelDownload,
                     onToggleKaraoke = store::toggleKaraoke,
                     onSetKaraokeVocalLevel = store::setKaraokeVocalLevel,
                     onCancelKaraokeSeparation = store::cancelKaraokeSeparation,
-                    lyricsVisibleLines = state.lyricsVisibleLines,
-                    translatingSingleLine = state.translatingSingleLine,
                     hasLyrics = hasAvailableLyricsContent(state.player.lyrics),
                     hasSyncedLyrics = state.player.lyrics?.synced?.isNotEmpty() == true,
                     currentTrackKey = currentTrackKey,
-                    onToggleSingleLineTranslation = store::toggleSingleLineTranslation,
                     onOpenAiSettings = store::openAiSettings,
                 )
             }

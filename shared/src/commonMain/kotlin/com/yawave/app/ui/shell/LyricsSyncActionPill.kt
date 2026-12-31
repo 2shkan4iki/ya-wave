@@ -59,28 +59,19 @@ data class LyricsSyncActions(
 val LocalLyricsSyncActions = compositionLocalOf<LyricsSyncActions?> { null }
 
 data class LyricsAiActions(
-    val translationVisible: Boolean,
-    val translations: Map<String, String>,
-    val translating: Boolean,
-    val translateProgress: Float,
-    val translateError: String?,
     val karaokeActive: Boolean,
     val karaokeVocalLevel: Float,
     val karaokeSeparating: Boolean,
     val karaokeProgress: Float,
     val karaokeError: String?,
     val aiModelStatesFlow: StateFlow<Map<AiModelId, AiModelState>>,
-    val onToggleTranslation: () -> Unit,
     val onCancelModelDownload: (AiModelId) -> Unit,
     val onToggleKaraoke: () -> Unit,
     val onSetKaraokeVocalLevel: (Float) -> Unit,
     val onCancelKaraokeSeparation: () -> Unit,
-    val lyricsVisibleLines: Set<String> = emptySet(),
-    val translatingSingleLine: String? = null,
     val hasLyrics: Boolean = false,
     val hasSyncedLyrics: Boolean = false,
     val currentTrackKey: String? = null,
-    val onToggleSingleLineTranslation: (String) -> Unit = {},
     val onOpenAiSettings: () -> Unit = {},
 )
 
@@ -122,7 +113,6 @@ internal fun LyricsSyncActionPill(
 /**
  * Unified frosted-glass AI action bar shown at the top of both synced and plain lyrics:
  * - AI Sync pill (for plain lyrics when TinyASR runtime is supported)
- * - Translate pill (on-device EN<->RU translation)
  * - Karaoke pill + inline Vocal Level slider when active
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -177,70 +167,6 @@ internal fun LyricsAiActionBar(
             }
 
             if (showAiPills) {
-                // Translate pill
-                val downloadingTranslateId = listOf(
-                    AiModelId.TranslateEnRu,
-                    AiModelId.TranslateRuEn,
-                ).firstOrNull { modelStates[it] is AiModelState.Downloading }
-
-                when {
-                    downloadingTranslateId != null -> {
-                        val dl = modelStates[downloadingTranslateId] as AiModelState.Downloading
-                        val pct = (dl.progress * 100f).toInt().coerceIn(0, 99)
-                        FrostedDownloadCard(
-                            label = strings.aiModelDownloading(pct),
-                            cancelLabel = strings.aiModelCancel,
-                            progress = dl.progress,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                            onCancel = { aiActions.onCancelModelDownload(downloadingTranslateId) },
-                        )
-                    }
-
-                    aiActions.translating -> {
-                        val pct = (aiActions.translateProgress * 100f).toInt().coerceIn(0, 99)
-                        Row(
-                            modifier = Modifier
-                                .clip(pillShape)
-                                .background(bg)
-                                .border(1.dp, borderColor, pillShape)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            YaSpinner(
-                                size = 14.dp,
-                                strokeWidth = 2.dp,
-                                color = accentColor,
-                                trackColor = inkColor.copy(alpha = 0.14f),
-                            )
-                            Text(
-                                text = strings.lyricsTranslating(pct),
-                                color = inkColor.copy(alpha = 0.90f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    else -> {
-                        val active = aiActions.translationVisible
-                        val label = when {
-                            active -> strings.lyricsTranslateHide
-                            aiActions.translateError != null -> strings.lyricsTranslateFailed
-                            else -> strings.lyricsTranslateButton
-                        }
-                        FrostedActionPill(
-                            text = label,
-                            active = active,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                            onClick = aiActions.onToggleTranslation,
-                        )
-                    }
-                }
-
                 // Karaoke pill
                 val karaokeModelState = modelStates[AiModelId.Karaoke]
                 when {

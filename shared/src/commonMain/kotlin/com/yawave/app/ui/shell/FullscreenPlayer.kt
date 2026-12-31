@@ -23,12 +23,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
@@ -112,7 +110,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
@@ -3514,7 +3511,6 @@ private fun FullscreenQueueRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SyncedLyricsPanel(
     lyrics: Lyrics?,
@@ -3533,7 +3529,6 @@ internal fun SyncedLyricsPanel(
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
-    val aiActions = LocalLyricsAiActions.current
     val synced = lyrics?.synced.orEmpty()
     val plain = lyrics?.text.orEmpty()
     val hasSynced = hasSyncedLyrics(lyrics)
@@ -3727,65 +3722,19 @@ internal fun SyncedLyricsPanel(
                                         activeScale = activeLineScale,
                                     )
                                 }
-                                val lineClickInteraction = remember { MutableInteractionSource() }
-                                val key = line.trim()
-                                val showLineTranslation = aiActions != null &&
-                                    (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
-                                val translated = if (showLineTranslation) aiActions.translations[key] else null
-                                val isTranslatingThisLine = aiActions?.translatingSingleLine == key
-                                Column(
+                                Text(
+                                    text = line,
+                                    fontFamily = typo.headlineFontFamily,
+                                    fontSize = lineFontSizeSp.sp,
+                                    lineHeight = (lineFontSizeSp * 1.24f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
+                                    textAlign = TextAlign.Center,
+                                    style = lyricTextStyle,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .combinedClickable(
-                                            interactionSource = lineClickInteraction,
-                                            indication = null,
-                                            onClick = {},
-                                            onLongClick = { aiActions?.onToggleSingleLineTranslation?.invoke(line) },
-                                        )
                                         .padding(vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = line,
-                                        fontFamily = typo.headlineFontFamily,
-                                        fontSize = lineFontSizeSp.sp,
-                                        lineHeight = (lineFontSizeSp * 1.24f).sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
-                                        textAlign = TextAlign.Center,
-                                        style = lyricTextStyle,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    if (!translated.isNullOrBlank()) {
-                                        val translatedSizeSp = (lineFontSizeSp * 0.56f).coerceIn(13f, 20f)
-                                        Text(
-                                            text = translated,
-                                            fontFamily = typo.headlineFontFamily,
-                                            fontSize = translatedSizeSp.sp,
-                                            lineHeight = (translatedSizeSp * 1.24f).sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFFF2F2F2).copy(alpha = 0.88f * 0.68f),
-                                            textAlign = TextAlign.Center,
-                                            style = lyricTextStyle,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    } else if (isTranslatingThisLine) {
-                                        val translatedSizeSp = (lineFontSizeSp * 0.52f).coerceIn(12f, 18f)
-                                        Text(
-                                            text = strings.lyricsTranslatingLine,
-                                            fontFamily = typo.headlineFontFamily,
-                                            fontSize = translatedSizeSp.sp,
-                                            lineHeight = (translatedSizeSp * 1.24f).sp,
-                                            fontWeight = FontWeight.Normal,
-                                            fontStyle = FontStyle.Italic,
-                                            color = Color(0xFFF2F2F2).copy(alpha = 0.48f),
-                                            textAlign = TextAlign.Center,
-                                            style = lyricTextStyle,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
+                                )
                             }
                         }
                     }
@@ -3833,13 +3782,16 @@ internal fun SyncedLyricsPanel(
                             )
                         }
                         val lineClickInteraction = remember { MutableInteractionSource() }
-                        val key = line.text.trim()
-                        val showLineTranslation = aiActions != null &&
-                            (aiActions.translationVisible || key in aiActions.lyricsVisibleLines)
-                        val translated = if (showLineTranslation) aiActions.translations[key] else null
-                        val isTranslatingThisLine = aiActions?.translatingSingleLine == key
 
-                        Column(
+                        Text(
+                            text = line.text,
+                            fontFamily = typo.headlineFontFamily,
+                            fontSize = lineFontSizeSp.sp,
+                            lineHeight = (lineFontSizeSp * 1.24f).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha),
+                            textAlign = TextAlign.Center,
+                            style = lyricTextStyle,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
@@ -3847,61 +3799,15 @@ internal fun SyncedLyricsPanel(
                                     scaleY = animatedScale
                                 }
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .combinedClickable(
+                                .clickable(
                                     interactionSource = lineClickInteraction,
                                     indication = null,
-                                    onClick = {
-                                        userScrolled = false
-                                        onSeekSec(line.from + 0.01f)
-                                    },
-                                    onLongClick = {
-                                        aiActions?.onToggleSingleLineTranslation?.invoke(line.text)
-                                    },
-                                )
+                                ) {
+                                    userScrolled = false
+                                    onSeekSec(line.from + 0.01f)
+                                }
                                 .padding(vertical = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = line.text,
-                                fontFamily = typo.headlineFontFamily,
-                                fontSize = lineFontSizeSp.sp,
-                                lineHeight = (lineFontSizeSp * 1.24f).sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha),
-                                textAlign = TextAlign.Center,
-                                style = lyricTextStyle,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (!translated.isNullOrBlank()) {
-                                val translatedSizeSp = (lineFontSizeSp * 0.56f).coerceIn(13f, 20f)
-                                Text(
-                                    text = translated,
-                                    fontFamily = typo.headlineFontFamily,
-                                    fontSize = translatedSizeSp.sp,
-                                    lineHeight = (translatedSizeSp * 1.24f).sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFFF2F2F2).copy(alpha = animatedAlpha * 0.68f),
-                                    textAlign = TextAlign.Center,
-                                    style = lyricTextStyle,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            } else if (isTranslatingThisLine) {
-                                val translatedSizeSp = (lineFontSizeSp * 0.52f).coerceIn(12f, 18f)
-                                Text(
-                                    text = strings.lyricsTranslatingLine,
-                                    fontFamily = typo.headlineFontFamily,
-                                    fontSize = translatedSizeSp.sp,
-                                    lineHeight = (translatedSizeSp * 1.24f).sp,
-                                    fontWeight = FontWeight.Normal,
-                                    fontStyle = FontStyle.Italic,
-                                    color = Color(0xFFF2F2F2).copy(alpha = (animatedAlpha * 0.58f).coerceAtLeast(0.32f)),
-                                    textAlign = TextAlign.Center,
-                                    style = lyricTextStyle,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
+                        )
                     }
 
                     // Footer: writers & source

@@ -78,14 +78,8 @@ internal fun rememberPlayerAiStatus(): PlayerAiStatus {
 
     val anyAiModelDownloading = syncModelState is LyricsModelState.Downloading ||
         modelStates.values.any { it is AiModelState.Downloading }
-    val hasActiveAi = aiActions != null && (
-        aiActions.karaokeActive ||
-            aiActions.translationVisible ||
-            aiActions.lyricsVisibleLines.isNotEmpty()
-        )
+    val hasActiveAi = aiActions?.karaokeActive == true
     val isBusy = (syncActions?.aligning == true) ||
-        (aiActions?.translating == true) ||
-        (aiActions?.translatingSingleLine != null) ||
         (aiActions?.karaokeSeparating == true) ||
         anyAiModelDownloading
 
@@ -227,7 +221,7 @@ internal fun PlayerAiTriggerButton(
 
 /**
  * Unified frosted-glass AI features menu content shared across Desktop popup and Mobile bottom sheet.
- * Consolidates Lyrics Sync, Lyrics Translation, Karaoke + Vocal Level slider, AI DJ Key badge,
+ * Consolidates Lyrics Sync, Karaoke + Vocal Level slider, AI DJ Key badge,
  * and a direct link to AI Settings.
  */
 @Composable
@@ -244,7 +238,6 @@ internal fun PlayerAiFeaturesMenuContent(
     val modelStates = aiActions?.aiModelStatesFlow?.collectAsState()?.value.orEmpty()
 
     val inkColor = if (isDarkSurface) Color.White else Color(0xFF141416)
-    val mutedInk = inkColor.copy(alpha = 0.62f)
     val dividerColor = inkColor.copy(alpha = 0.09f)
 
     val showSyncRow = aiActions?.hasLyrics == true &&
@@ -253,10 +246,6 @@ internal fun PlayerAiFeaturesMenuContent(
         PlatformTinyAsrEngine.isRuntimeSupported &&
         syncModelState != null &&
         syncModelState !is LyricsModelState.Unsupported
-
-    val showTranslateRow = aiActions != null &&
-        aiActions.hasLyrics &&
-        PlatformOnnxRuntime.isRuntimeSupported
 
     val showKaraokeRow = aiActions != null &&
         PlatformOnnxRuntime.isRuntimeSupported
@@ -361,66 +350,7 @@ internal fun PlayerAiFeaturesMenuContent(
             }
         }
 
-        // 2. Lyrics Translation row
-        if (showTranslateRow) {
-            val downloadingTranslateId = listOf(
-                AiModelId.TranslateEnRu,
-                AiModelId.TranslateRuEn,
-            ).firstOrNull { modelStates[it] is AiModelState.Downloading }
-
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                when {
-                    downloadingTranslateId != null -> {
-                        val dl = modelStates[downloadingTranslateId] as AiModelState.Downloading
-                        val pct = (dl.progress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuDownloadRow(
-                            label = strings.aiModelDownloading(pct),
-                            cancelLabel = strings.aiModelCancel,
-                            progress = dl.progress,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                            onCancel = { aiActions.onCancelModelDownload(downloadingTranslateId) },
-                        )
-                    }
-
-                    aiActions.translating -> {
-                        val pct = (aiActions.translateProgress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuBusyRow(
-                            label = strings.lyricsTranslating(pct),
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                        )
-                    }
-
-                    else -> {
-                        val active = aiActions.translationVisible
-                        val isError = aiActions.translateError != null && !active
-                        val label = when {
-                            active -> strings.lyricsTranslateHide
-                            isError -> strings.lyricsTranslateFailed
-                            else -> strings.lyricsTranslateButton
-                        }
-                        AiMenuActionRow(
-                            title = label,
-                            active = active,
-                            isError = isError,
-                            inkColor = inkColor,
-                            accentColor = accentColor,
-                            onClick = aiActions.onToggleTranslation,
-                        )
-                    }
-                }
-                Text(
-                    text = strings.playerAiLineTranslateHint,
-                    color = mutedInk,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-        }
-
-        // 3. Karaoke row + inline Vocal Level slider
+        // 2. Karaoke row + inline Vocal Level slider
         if (showKaraokeRow) {
             val karaokeModelState = modelStates[AiModelId.Karaoke]
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

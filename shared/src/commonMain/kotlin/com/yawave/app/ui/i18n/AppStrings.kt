@@ -1021,18 +1021,9 @@ interface AppStrings {
     val aiRuntimeHeaderTitle: String
     val aiRuntimeHeaderDesc: String
     val aiSectionLyricsSync: String
-    val aiSectionTranslation: String
     val aiSectionDjMix: String
     val aiSectionKaraoke: String
     val aiSectionStorage: String
-    val aiTranslateAutoTitle: String
-    val aiTranslateAutoDesc: String
-    val aiTranslateTargetTitle: String
-    val aiTranslateTargetAuto: String
-    val aiTranslateTargetRu: String
-    val aiTranslateTargetEn: String
-    val aiTranslateModelEnRuTitle: String
-    val aiTranslateModelRuEnTitle: String
     val aiDjEnableTitle: String
     val aiDjEnableDesc: String
     val aiDjModelTitle: String
@@ -1052,10 +1043,6 @@ interface AppStrings {
     val aiClearCacheTitle: String
     fun aiClearCacheDesc(sizeFormatted: String): String
     val aiClearCacheAction: String
-    val lyricsTranslateButton: String
-    val lyricsTranslateHide: String
-    fun lyricsTranslating(percent: Int): String
-    val lyricsTranslateFailed: String
     val karaokeButton: String
     val karaokeActiveLabel: String
     fun karaokeSeparating(percent: Int): String
@@ -1064,8 +1051,6 @@ interface AppStrings {
     val djAiBadge: String
     val playerAiMenuTitle: String
     val playerAiOpenSettings: String
-    val playerAiLineTranslateHint: String
-    val lyricsTranslatingLine: String
     fun playerAiDjKeyLabel(key: String): String
 }
 

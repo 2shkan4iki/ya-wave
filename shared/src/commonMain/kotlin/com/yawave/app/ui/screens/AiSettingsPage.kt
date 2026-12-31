@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,7 +31,6 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.ai.AiModelId
 import com.yawave.app.ai.AiModelManager
 import com.yawave.app.ai.AiModelState
-import com.yawave.app.ai.translate.LyricsTranslationTarget
 import com.yawave.app.ui.components.SettingsSliderTrack
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
@@ -43,7 +40,6 @@ import com.yawave.app.ui.state.formatStorageSizeBytes
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AiSettingsContent(
     state: AppUiState,
@@ -107,67 +103,6 @@ internal fun AiSettingsContent(
             onDownload = { store.downloadAiModel(AiModelId.LyricsSync) },
             onCancel = { store.cancelAiModelDownload(AiModelId.LyricsSync) },
             onDelete = { store.deleteAiModel(AiModelId.LyricsSync) },
-        )
-    }
-
-    SettingSectionGroup(title = strings.aiSectionTranslation) {
-        SettingItemRow(
-            title = strings.aiTranslateAutoTitle,
-            description = strings.aiTranslateAutoDesc,
-            toggle = true,
-            checked = state.lyricsTranslationEnabled,
-            enabled = AiModelManager.isModelSupported(AiModelId.TranslateEnRu),
-            onClick = { store.setLyricsTranslationEnabled(!state.lyricsTranslationEnabled) },
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = strings.aiTranslateTargetTitle,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            val targets = listOf(
-                LyricsTranslationTarget.Auto to strings.aiTranslateTargetAuto,
-                LyricsTranslationTarget.Russian to strings.aiTranslateTargetRu,
-                LyricsTranslationTarget.English to strings.aiTranslateTargetEn,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for ((target, label) in targets) {
-                    YaPillButton(
-                        text = label,
-                        onClick = { store.setLyricsTranslationTarget(target) },
-                        primary = state.lyricsTranslationTarget == target,
-                        height = 34.dp,
-                        horizontalPadding = 14.dp,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        }
-
-        AiModelRow(
-            id = AiModelId.TranslateEnRu,
-            title = strings.aiTranslateModelEnRuTitle,
-            subtitle = null,
-            modelState = modelStates[AiModelId.TranslateEnRu] ?: AiModelState.NotDownloaded,
-            onDownload = { store.downloadAiModel(AiModelId.TranslateEnRu) },
-            onCancel = { store.cancelAiModelDownload(AiModelId.TranslateEnRu) },
-            onDelete = { store.deleteAiModel(AiModelId.TranslateEnRu) },
-        )
-
-        AiModelRow(
-            id = AiModelId.TranslateRuEn,
-            title = strings.aiTranslateModelRuEnTitle,
-            subtitle = null,
-            modelState = modelStates[AiModelId.TranslateRuEn] ?: AiModelState.NotDownloaded,
-            onDownload = { store.downloadAiModel(AiModelId.TranslateRuEn) },
-            onCancel = { store.cancelAiModelDownload(AiModelId.TranslateRuEn) },
-            onDelete = { store.deleteAiModel(AiModelId.TranslateRuEn) },
         )
     }
 

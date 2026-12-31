@@ -1869,7 +1869,6 @@ class SettingsPageRenderTest {
                                     darkTheme = dark,
                                     lang = lang,
                                     autoSyncLyrics = true,
-                                    lyricsTranslationEnabled = true,
                                     djAiAnalysisEnabled = true,
                                     karaokeDefaultVocalLevel = 0.25f,
                                 ),
@@ -1886,7 +1885,6 @@ class SettingsPageRenderTest {
                     val texts = collectSemanticsTexts(scene)
                     assertTrue(strings.settingsAi in texts, "AI settings title missing ($lang)")
                     assertTrue(strings.aiSectionLyricsSync in texts, "AI lyrics sync section missing ($lang)")
-                    assertTrue(strings.aiSectionTranslation in texts, "AI translation section missing ($lang)")
                     assertTrue(strings.aiSectionDjMix in texts, "AI DJ Mix section missing ($lang)")
                     assertTrue(strings.aiSectionKaraoke in texts, "AI karaoke section missing ($lang)")
                     assertTrue(strings.aiSectionStorage in texts, "AI storage section missing ($lang)")
