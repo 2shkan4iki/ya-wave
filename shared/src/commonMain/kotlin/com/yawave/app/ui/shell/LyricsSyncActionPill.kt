@@ -71,6 +71,7 @@ data class LyricsAiActions(
     val onCancelKaraokeSeparation: () -> Unit,
     val autoSyncLyrics: Boolean = false,
     val djAiAnalysisEnabled: Boolean = true,
+    val aiDisabledByLightMode: Boolean = false,
     val onSetAutoSyncLyrics: (Boolean) -> Unit = {},
     val onSetDjAiAnalysisEnabled: (Boolean) -> Unit = {},
     val hasLyrics: Boolean = false,

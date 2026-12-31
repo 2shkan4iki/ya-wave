@@ -555,6 +555,9 @@ interface AppStrings {
     val settingsLightModeActiveByGameMode: String
     val settingsAutoLightModeGameMode: String
     val settingsAutoLightModeGameModeDesc: String
+    val settingsDisableAiInLightMode: String
+    val settingsDisableAiInLightModeDesc: String
+    val aiPausedByLightModeNotice: String
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val settingsStorage: String

@@ -673,6 +673,7 @@ fun trimAndroidRuntimeMemoryCaches() {
 fun App(
     onStoreChanged: (AppStore?) -> Unit = {},
     windowControls: (@Composable (hasSidebar: Boolean, darkBackground: Boolean) -> Unit)? = null,
+    isWindowVisible: Boolean = true,
 ) {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
@@ -1049,14 +1050,22 @@ fun App(
                                 authController::logout
                             }
                             val lifecycleOwner = LocalLifecycleOwner.current
+                            LaunchedEffect(appStore, isWindowVisible) {
+                                BassMeterBus.uiVisible = isWindowVisible
+                                appStore.onAppVisibilityChanged(isWindowVisible)
+                            }
                             DisposableEffect(appStore, lifecycleOwner) {
-                                BassMeterBus.uiVisible = true
+                                BassMeterBus.uiVisible = isWindowVisible
+                                appStore.onAppVisibilityChanged(isWindowVisible)
                                 val observer = LifecycleEventObserver { _, event ->
                                     when (event) {
                                         Lifecycle.Event.ON_START -> {
-                                            BassMeterBus.uiVisible = true
+                                            BassMeterBus.uiVisible = isWindowVisible
+                                            appStore.onAppVisibilityChanged(isWindowVisible)
                                         }
                                         Lifecycle.Event.ON_RESUME -> {
+                                            BassMeterBus.uiVisible = isWindowVisible
+                                            appStore.onAppVisibilityChanged(isWindowVisible)
                                             appStore.refreshSeasonalTheme()
                                             appStore.refreshOfflineDownloads()
                                             appStore.refreshAccountStatusIfStale()
@@ -1070,6 +1079,7 @@ fun App(
                                         }
                                         Lifecycle.Event.ON_STOP -> {
                                             BassMeterBus.uiVisible = false
+                                            appStore.onAppVisibilityChanged(false)
                                             appStore.cloudSyncController.setAppForeground(false)
                                         }
                                         else -> Unit
@@ -1079,6 +1089,7 @@ fun App(
                                 onDispose {
                                     lifecycleOwner.lifecycle.removeObserver(observer)
                                     BassMeterBus.uiVisible = false
+                                    appStore.onAppVisibilityChanged(false)
                                     appStore.syncRoomController.setAppForeground(false)
                                     appStore.cloudSyncController.setAppForeground(false)
                                 }

@@ -77,12 +77,15 @@ internal fun rememberPlayerAiStatus(): PlayerAiStatus {
     val syncModelState = syncActions?.modelStateFlow?.collectAsState()?.value
     val modelStates = aiActions?.aiModelStatesFlow?.collectAsState()?.value.orEmpty()
 
+    val pausedByLightMode = aiActions?.aiDisabledByLightMode == true
     val anyAiModelDownloading = syncModelState is LyricsModelState.Downloading ||
         modelStates.values.any { it is AiModelState.Downloading }
-    val hasActiveAi = aiActions?.karaokeActive == true
-    val isBusy = (syncActions?.aligning == true) ||
-        (aiActions?.karaokeSeparating == true) ||
-        anyAiModelDownloading
+    val hasActiveAi = !pausedByLightMode && aiActions?.karaokeActive == true
+    val isBusy = !pausedByLightMode && (
+        (syncActions?.aligning == true) ||
+            (aiActions?.karaokeSeparating == true) ||
+            anyAiModelDownloading
+        )
 
     return PlayerAiStatus(hasActiveAi = hasActiveAi, isBusy = isBusy)
 }
@@ -255,6 +258,7 @@ internal fun PlayerAiFeaturesMenuContent(
     val showOnnxRows = aiActions != null &&
         PlatformOnnxRuntime.isRuntimeSupported
 
+    val pausedByLightMode = aiActions?.aiDisabledByLightMode == true
     val trackKey = aiActions?.currentTrackKey?.takeIf { it.isNotBlank() }
 
     Column(
@@ -271,6 +275,23 @@ internal fun PlayerAiFeaturesMenuContent(
             overflow = TextOverflow.Ellipsis,
         )
 
+        if (pausedByLightMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = strings.aiPausedByLightModeNotice,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // 1. Auto-sync lyrics toggle + manual sync / progress row
             if (showSyncSection) {
@@ -279,43 +300,46 @@ internal fun PlayerAiFeaturesMenuContent(
                         title = strings.lyricsAutoSyncTitle,
                         subtitle = null,
                         checked = aiActions.autoSyncLyrics,
+                        enabled = !pausedByLightMode,
                         isError = false,
                         onToggle = { aiActions.onSetAutoSyncLyrics(!aiActions.autoSyncLyrics) },
                     )
                 }
 
-                when {
-                    syncModelState is LyricsModelState.Downloading -> {
-                        val pct = (syncModelState.progress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuDownloadRow(
-                            label = strings.lyricsSyncDownloading(pct),
-                            cancelLabel = strings.lyricsSyncModelCancel,
-                            progress = syncModelState.progress,
-                            onCancel = syncActions.onCancelModelDownload,
-                        )
-                    }
-
-                    syncActions.aligning -> {
-                        val pct = (syncActions.progress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuBusyRow(
-                            label = strings.lyricsSyncInProgress(pct),
-                        )
-                    }
-
-                    showManualSyncAction -> {
-                        val isError = syncActions.error != null
-                        val title = when {
-                            isError -> strings.lyricsSyncFailed
-                            syncModelState is LyricsModelState.Ready -> strings.lyricsSyncButton
-                            else -> strings.lyricsSyncButtonWithSize
+                if (!pausedByLightMode) {
+                    when {
+                        syncModelState is LyricsModelState.Downloading -> {
+                            val pct = (syncModelState.progress * 100f).toInt().coerceIn(0, 99)
+                            AiMenuDownloadRow(
+                                label = strings.lyricsSyncDownloading(pct),
+                                cancelLabel = strings.lyricsSyncModelCancel,
+                                progress = syncModelState.progress,
+                                onCancel = syncActions.onCancelModelDownload,
+                            )
                         }
-                        val subtitle = if (isError) strings.lyricsSyncRetry else null
-                        AiMenuActionRow(
-                            title = title,
-                            subtitle = subtitle,
-                            isError = isError,
-                            onClick = syncActions.onSyncTrack,
-                        )
+
+                        syncActions.aligning -> {
+                            val pct = (syncActions.progress * 100f).toInt().coerceIn(0, 99)
+                            AiMenuBusyRow(
+                                label = strings.lyricsSyncInProgress(pct),
+                            )
+                        }
+
+                        showManualSyncAction -> {
+                            val isError = syncActions.error != null
+                            val title = when {
+                                isError -> strings.lyricsSyncFailed
+                                syncModelState is LyricsModelState.Ready -> strings.lyricsSyncButton
+                                else -> strings.lyricsSyncButtonWithSize
+                            }
+                            val subtitle = if (isError) strings.lyricsSyncRetry else null
+                            AiMenuActionRow(
+                                title = title,
+                                subtitle = subtitle,
+                                isError = isError,
+                                onClick = syncActions.onSyncTrack,
+                            )
+                        }
                     }
                 }
             }
@@ -327,10 +351,11 @@ internal fun PlayerAiFeaturesMenuContent(
                     title = strings.aiDjEnableTitle,
                     subtitle = trackKey?.let { strings.playerAiDjKeyLabel(it) },
                     checked = aiActions.djAiAnalysisEnabled,
+                    enabled = !pausedByLightMode,
                     isError = false,
                     onToggle = { aiActions.onSetDjAiAnalysisEnabled(!aiActions.djAiAnalysisEnabled) },
                 )
-                if (djModelState is AiModelState.Downloading) {
+                if (!pausedByLightMode && djModelState is AiModelState.Downloading) {
                     val pct = (djModelState.progress * 100f).toInt().coerceIn(0, 99)
                     AiMenuDownloadRow(
                         label = strings.aiModelDownloading(pct),
@@ -349,63 +374,67 @@ internal fun PlayerAiFeaturesMenuContent(
                 AiMenuToggleRow(
                     title = strings.karaokeButton,
                     subtitle = when {
+                        pausedByLightMode -> null
                         isError -> strings.karaokeFailed
                         active && !aiActions.karaokeSeparating && karaokeModelState !is AiModelState.Downloading ->
                             strings.karaokeActiveLabel
                         else -> null
                     },
                     checked = active,
-                    isError = isError,
+                    enabled = !pausedByLightMode,
+                    isError = isError && !pausedByLightMode,
                     onToggle = aiActions.onToggleKaraoke,
                 )
 
-                when {
-                    karaokeModelState is AiModelState.Downloading -> {
-                        val pct = (karaokeModelState.progress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuDownloadRow(
-                            label = strings.aiModelDownloading(pct),
-                            cancelLabel = strings.aiModelCancel,
-                            progress = karaokeModelState.progress,
-                            onCancel = { aiActions.onCancelModelDownload(AiModelId.Karaoke) },
-                        )
+                if (!pausedByLightMode) {
+                    when {
+                        karaokeModelState is AiModelState.Downloading -> {
+                            val pct = (karaokeModelState.progress * 100f).toInt().coerceIn(0, 99)
+                            AiMenuDownloadRow(
+                                label = strings.aiModelDownloading(pct),
+                                cancelLabel = strings.aiModelCancel,
+                                progress = karaokeModelState.progress,
+                                onCancel = { aiActions.onCancelModelDownload(AiModelId.Karaoke) },
+                            )
+                        }
+
+                        aiActions.karaokeSeparating -> {
+                            val pct = (aiActions.karaokeProgress * 100f).toInt().coerceIn(0, 99)
+                            AiMenuBusyRow(
+                                label = strings.karaokeSeparating(pct),
+                                cancelLabel = strings.aiModelCancel,
+                                onCancel = aiActions.onCancelKaraokeSeparation,
+                            )
+                        }
                     }
 
-                    aiActions.karaokeSeparating -> {
-                        val pct = (aiActions.karaokeProgress * 100f).toInt().coerceIn(0, 99)
-                        AiMenuBusyRow(
-                            label = strings.karaokeSeparating(pct),
-                            cancelLabel = strings.aiModelCancel,
-                            onCancel = aiActions.onCancelKaraokeSeparation,
-                        )
-                    }
-                }
-
-                if (aiActions.karaokeActive) {
-                    val vocalLevel = aiActions.karaokeVocalLevel.coerceIn(0f, 1f)
-                    val pct = (vocalLevel * 100f).roundToInt()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = strings.karaokeVocalLevelLabel(pct),
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        SettingsSliderTrack(
-                            fraction = vocalLevel,
-                            onFractionChange = aiActions.onSetKaraokeVocalLevel,
-                            modifier = Modifier.fillMaxWidth(),
-                            pointerInputKey = "player_ai_menu_karaoke_vocal_level",
-                            fillThumb = false,
-                        )
+                    if (aiActions.karaokeActive) {
+                        val vocalLevel = aiActions.karaokeVocalLevel.coerceIn(0f, 1f)
+                        val pct = (vocalLevel * 100f).roundToInt()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.5f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = strings.karaokeVocalLevelLabel(pct),
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            SettingsSliderTrack(
+                                fraction = vocalLevel,
+                                onFractionChange = aiActions.onSetKaraokeVocalLevel,
+                                modifier = Modifier.fillMaxWidth(),
+                                pointerInputKey = "player_ai_menu_karaoke_vocal_level",
+                                fillThumb = false,
+                            )
+                        }
                     }
                 }
             }
@@ -518,6 +547,7 @@ private fun AiMenuToggleRow(
     title: String,
     subtitle: String?,
     checked: Boolean,
+    enabled: Boolean = true,
     isError: Boolean,
     onToggle: () -> Unit,
 ) {
@@ -525,7 +555,7 @@ private fun AiMenuToggleRow(
     val shape = RoundedCornerShape(12.dp)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val bgColor = if (hovered) {
+    val bgColor = if (hovered && enabled) {
         colors.controlsColorSecondaryDefaultHovered
     } else {
         colors.controlsColorSecondaryDefaultEnabled
@@ -535,11 +565,12 @@ private fun AiMenuToggleRow(
             .fillMaxWidth()
             .clip(shape)
             .background(bgColor, shape)
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
+            .hoverable(interaction, enabled = enabled)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
                 onClick = onToggle,
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -552,10 +583,10 @@ private fun AiMenuToggleRow(
         ) {
             Text(
                 text = title,
-                color = if (checked) {
-                    colors.controlsColorPrimaryDefaultEnabled
-                } else {
-                    colors.controlsColorPrimaryTextEnabledVariant
+                color = when {
+                    !enabled -> colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.55f)
+                    checked -> colors.controlsColorPrimaryDefaultEnabled
+                    else -> colors.controlsColorPrimaryTextEnabledVariant
                 },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -568,7 +599,7 @@ private fun AiMenuToggleRow(
                     color = if (isError) {
                         colors.messageColorErrorTextEnabled
                     } else {
-                        colors.controlsColorPrimaryTextEnabled
+                        colors.controlsColorPrimaryTextEnabled.copy(alpha = if (enabled) 1f else 0.55f)
                     },
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -578,7 +609,8 @@ private fun AiMenuToggleRow(
         }
         YaSwitch(
             checked = checked,
-            onCheckedChange = { onToggle() },
+            enabled = enabled,
+            onCheckedChange = { if (enabled) onToggle() },
         )
     }
 }

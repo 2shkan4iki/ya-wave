@@ -314,6 +314,7 @@ fun main(args: Array<String>) {
                 content = {
                     App(
                         onStoreChanged = controller::bind,
+                        isWindowVisible = controller.visible && !windowState.isMinimized,
                         windowControls = if (integrated) {
                             { hasSidebar, darkBackground ->
                                 WindowsTitleBar(

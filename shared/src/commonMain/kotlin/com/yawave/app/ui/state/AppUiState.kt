@@ -382,6 +382,7 @@ data class AppUiState(
     val runInBackground: Boolean = true,
     val lightMode: Boolean = false,
     val autoLightModeInGameMode: Boolean = true,
+    val disableAiInLightMode: Boolean = true,
     val gameModeActive: Boolean = false,
     val djMix: Boolean = false,
     val djSettings: DjMixSettings = DjMixSettings(),
@@ -539,6 +540,9 @@ data class AppUiState(
             autoLightModeInGameMode = autoLightModeInGameMode,
             gameModeActive = gameModeActive,
         )
+
+    val aiDisabledByLightMode: Boolean
+        get() = effectiveLightMode && disableAiInLightMode
 
     val effectiveAppIcon: AppIconVariant
         get() = resolveEffectiveAppIcon(

@@ -253,6 +253,7 @@ internal class SettingsController(
     fun setLightMode(enabled: Boolean) {
         store._state.update { it.copy(lightMode = enabled) }
         syncBeatCaptureEnabled()
+        store.onAiLightModePolicyChanged()
         store.persistSettingsNow()
     }
 
@@ -265,6 +266,13 @@ internal class SettingsController(
             )
         }
         syncBeatCaptureEnabled()
+        store.onAiLightModePolicyChanged()
+        store.persistSettingsNow()
+    }
+
+    fun setDisableAiInLightMode(enabled: Boolean) {
+        store._state.update { it.copy(disableAiInLightMode = enabled) }
+        store.onAiLightModePolicyChanged()
         store.persistSettingsNow()
     }
 
@@ -273,6 +281,7 @@ internal class SettingsController(
         if (store._state.value.gameModeActive == active) return
         store._state.update { it.copy(gameModeActive = active) }
         syncBeatCaptureEnabled()
+        store.onAiLightModePolicyChanged()
     }
 
     fun setDjMix(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->

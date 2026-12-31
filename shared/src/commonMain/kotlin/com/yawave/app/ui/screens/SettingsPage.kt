@@ -669,6 +669,16 @@ internal fun SystemSettingsContent(
                 onClick = { store.setAutoLightModeInGameMode(!state.autoLightModeInGameMode) },
             )
         }
+
+        if (com.yawave.app.ai.AiModelManager.isRuntimeSupported) {
+            SettingItemRow(
+                title = strings.settingsDisableAiInLightMode,
+                description = strings.settingsDisableAiInLightModeDesc,
+                toggle = true,
+                checked = state.disableAiInLightMode,
+                onClick = { store.setDisableAiInLightMode(!state.disableAiInLightMode) },
+            )
+        }
     }
 
     if (showDesktopSettings) {

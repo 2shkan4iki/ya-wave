@@ -251,4 +251,26 @@ class AiCoreUnitTest {
             }
         }
     }
+
+    @Test
+    fun aiDisabledByLightModeFollowsEffectiveLightModeAndSubSetting() {
+        assertFalse(
+            com.yawave.app.ui.state.AppUiState(
+                lightMode = false,
+                disableAiInLightMode = true,
+            ).aiDisabledByLightMode,
+        )
+        assertTrue(
+            com.yawave.app.ui.state.AppUiState(
+                lightMode = true,
+                disableAiInLightMode = true,
+            ).aiDisabledByLightMode,
+        )
+        assertFalse(
+            com.yawave.app.ui.state.AppUiState(
+                lightMode = true,
+                disableAiInLightMode = false,
+            ).aiDisabledByLightMode,
+        )
+    }
 }

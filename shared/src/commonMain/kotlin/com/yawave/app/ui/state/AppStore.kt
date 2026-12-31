@@ -311,6 +311,7 @@ class AppStore(
             runInBackground = initialSettings.runInBackground,
             lightMode = initialSettings.lightMode,
             autoLightModeInGameMode = if (getPlatform().isDesktop) initialSettings.autoLightModeInGameMode else false,
+            disableAiInLightMode = initialSettings.disableAiInLightMode,
             djMix = initialSettings.djMix,
             djSettings = initialSettings.djSettings.sanitized(),
             trackColorAccent = initialSettings.trackColorAccent,
@@ -1071,6 +1072,7 @@ class AppStore(
             runInBackground = st.runInBackground,
             lightMode = st.lightMode,
             autoLightModeInGameMode = if (getPlatform().isDesktop) st.autoLightModeInGameMode else false,
+            disableAiInLightMode = st.disableAiInLightMode,
             djMix = persistedDj?.djMix ?: st.djMix,
             djSettings = (persistedDj?.djSettings ?: st.djSettings).sanitized(),
             trackColorAccent = st.trackColorAccent,
@@ -2140,6 +2142,7 @@ class AppStore(
     fun setRunInBackground(enabled: Boolean) = settingsController.setRunInBackground(enabled)
     fun setLightMode(enabled: Boolean) = settingsController.setLightMode(enabled)
     fun setAutoLightModeInGameMode(enabled: Boolean) = settingsController.setAutoLightModeInGameMode(enabled)
+    fun setDisableAiInLightMode(enabled: Boolean) = settingsController.setDisableAiInLightMode(enabled)
     fun setGameModeActive(active: Boolean) = settingsController.setGameModeActive(active)
     fun setAutoDownloadListened(enabled: Boolean) = settingsController.setAutoDownloadListened(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
@@ -2334,7 +2337,7 @@ class AppStore(
 
     private fun maybeApplyKaraokeToCurrentTrack() {
         val st = _state.value
-        if (!st.karaokeActive) return
+        if (!st.karaokeActive || st.aiDisabledByLightMode) return
         val track = st.player.currentTrack ?: return
         if (!KaraokeStemSeparator.isReady()) {
             AiModelManager.startDownload(AiModelId.Karaoke) { ok ->
@@ -2367,7 +2370,7 @@ class AppStore(
 
     fun separateCurrentTrackKaraoke() {
         val st = _state.value
-        if (!st.karaokeActive) return
+        if (!st.karaokeActive || st.aiDisabledByLightMode) return
         val track = st.player.currentTrack ?: return
         if (!KaraokeStemSeparator.isReady()) return
         val cachedPath = KaraokeStemSeparator.cachedStemPath(track.id)
@@ -2430,7 +2433,7 @@ class AppStore(
                     },
                 )
                 val latest = _state.value
-                if (!latest.karaokeActive || latest.player.currentTrack?.id != track.id) return@launch
+                if (!latest.karaokeActive || latest.aiDisabledByLightMode || latest.player.currentTrack?.id != track.id) return@launch
                 if (!stemPath.isNullOrBlank()) {
                     val level = latest.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
                     audioPlayer?.setKaraokeStem(stemPath, level)
@@ -2526,6 +2529,7 @@ class AppStore(
 
     fun syncCurrentTrackLyrics(autoDownloadIfMissing: Boolean = true) {
         val st = _state.value
+        if (st.aiDisabledByLightMode) return
         val track = st.player.currentTrack ?: return
         val lyrics = st.player.lyrics ?: return
         if (lyrics.hasMeaningfulSyncedLyrics()) return
@@ -2639,9 +2643,81 @@ class AppStore(
         }
     }
 
+    @kotlin.concurrent.Volatile
+    private var appUiVisible: Boolean = true
+
+    fun onAppVisibilityChanged(visible: Boolean) {
+        val wasVisible = appUiVisible
+        appUiVisible = visible
+        if (!visible) {
+            if (lyricsAlignJob?.isActive == true) {
+                lyricsAlignJob?.cancel()
+                lyricsAlignJob = null
+                lyricsAlignTrackId = null
+                _state.update { st ->
+                    if (!st.player.lyricsAligning && st.player.lyricsAlignError == null) st
+                    else st.copy(
+                        player = st.player.copy(
+                            lyricsAligning = false,
+                            lyricsAlignProgress = 0f,
+                            lyricsAlignError = null,
+                        ),
+                    )
+                }
+            }
+        } else if (!wasVisible) {
+            maybeAutoSyncCurrentTrackLyrics()
+        }
+    }
+
+    internal fun onAiLightModePolicyChanged() {
+        val st = _state.value
+        if (st.aiDisabledByLightMode) {
+            if (lyricsAlignJob?.isActive == true) {
+                lyricsAlignJob?.cancel()
+                lyricsAlignJob = null
+                lyricsAlignTrackId = null
+                _state.update { cur ->
+                    cur.copy(
+                        player = cur.player.copy(
+                            lyricsAligning = false,
+                            lyricsAlignProgress = 0f,
+                            lyricsAlignError = null,
+                        ),
+                    )
+                }
+            }
+            karaokeSeparateJob?.cancel()
+            karaokeSeparateJob = null
+            karaokeSeparateTrackId = null
+            audioPlayer?.setKaraokeStem(null, 1f)
+            _state.update { cur ->
+                if (!cur.karaokeSeparating && cur.karaokeError == null && cur.karaokeReadyTrackId == null) {
+                    cur
+                } else {
+                    cur.copy(
+                        karaokeSeparating = false,
+                        karaokeProgress = 0f,
+                        karaokeError = null,
+                        karaokeReadyTrackId = null,
+                    )
+                }
+            }
+        } else {
+            if (st.karaokeActive) {
+                maybeApplyKaraokeToCurrentTrack()
+            }
+            if (st.autoSyncLyrics) {
+                maybeAutoSyncCurrentTrackLyrics()
+            }
+        }
+    }
+
     internal fun maybeAutoSyncCurrentTrackLyrics() {
         val st = _state.value
         if (!st.autoSyncLyrics) return
+        if (st.aiDisabledByLightMode) return
+        if (!appUiVisible || !com.yawave.app.audio.BassMeterBus.uiVisible) return
         if (!com.yawave.app.lyrics.LyricsModelManager.isModelReady()) return
         val lyrics = st.player.lyrics ?: return
         if (lyrics.hasMeaningfulSyncedLyrics()) return
@@ -5304,7 +5380,7 @@ class AppStore(
                     durationHintSec = durSec,
                 )
                 if (baseProfile != null) {
-                    val finalProfile = if (_state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
+                    val finalProfile = if (!_state.value.aiDisabledByLightMode && _state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
                         try {
                             val aiResult = AiDjTrackAnalyzer.loadCached(current.id)
                                 ?: AiDjTrackAnalyzer.analyzeTrack(
@@ -5392,7 +5468,7 @@ class AppStore(
                     durationHintSec = durSec,
                 )
                 if (baseProfile != null) {
-                    val finalProfile = if (_state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
+                    val finalProfile = if (!_state.value.aiDisabledByLightMode && _state.value.djAiAnalysisEnabled && AiDjTrackAnalyzer.isReady()) {
                         try {
                             val aiResult = AiDjTrackAnalyzer.loadCached(nextTrack.id)
                                 ?: AiDjTrackAnalyzer.analyzeTrack(

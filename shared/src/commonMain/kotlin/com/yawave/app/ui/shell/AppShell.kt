@@ -1163,6 +1163,7 @@ fun AppShell(
                 currentTrackKey,
                 state.autoSyncLyrics,
                 state.djAiAnalysisEnabled,
+                state.aiDisabledByLightMode,
                 state.karaokeActive,
                 state.karaokeVocalLevel,
                 state.karaokeDefaultVocalLevel,
@@ -1184,6 +1185,7 @@ fun AppShell(
                     onCancelKaraokeSeparation = store::cancelKaraokeSeparation,
                     autoSyncLyrics = state.autoSyncLyrics,
                     djAiAnalysisEnabled = state.djAiAnalysisEnabled,
+                    aiDisabledByLightMode = state.aiDisabledByLightMode,
                     onSetAutoSyncLyrics = { next ->
                         store.setAutoSyncLyrics(next)
                         if (next && !com.yawave.app.lyrics.LyricsModelManager.isModelReady()) {
