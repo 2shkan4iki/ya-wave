@@ -39,6 +39,11 @@
     public <init>();
 }
 
+# Keep ONNX Runtime classes and members accessed via JNI from libonnxruntime4j_jni.so
+# (onnxruntime-android's bundled proguard.txt only keeps telemetry classes).
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.platform.Fp16Conversions
+
 # Strip verbose, debug, and info logging from release builds
 -assumenosideeffects class android.util.Log {
     public static int v(...);
