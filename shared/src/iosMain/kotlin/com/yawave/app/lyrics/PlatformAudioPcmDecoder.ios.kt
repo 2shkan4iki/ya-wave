@@ -87,9 +87,23 @@ actual object PlatformAudioPcmDecoder {
         urlOrPath: String,
         userAgent: String,
         maxDurationSec: Float,
+    ): FloatArray? = decodeMono(
+        trackId = trackId,
+        urlOrPath = urlOrPath,
+        userAgent = userAgent,
+        sampleRate = KaldiFbankExtractor.SAMPLE_RATE,
+        maxDurationSec = maxDurationSec,
+    )
+
+    actual suspend fun decodeMono(
+        trackId: String,
+        urlOrPath: String,
+        userAgent: String,
+        sampleRate: Int,
+        maxDurationSec: Float,
     ): FloatArray? {
-        if (urlOrPath.isBlank()) return null
-        val maxSamples = (maxDurationSec.coerceIn(10f, 1800f) * KaldiFbankExtractor.SAMPLE_RATE).toInt()
+        if (urlOrPath.isBlank() || sampleRate <= 0) return null
+        val maxSamples = (maxDurationSec.coerceIn(10f, 1800f) * sampleRate).toInt()
 
         return withContext(Dispatchers.IO) {
             withTimeoutOrNull(DECODE_TIMEOUT_MS) {
@@ -122,7 +136,7 @@ actual object PlatformAudioPcmDecoder {
 
                     val outputSettings: Map<Any?, Any?> = buildMap {
                         AVFormatIDKey?.let { put(it, kAudioFormatLinearPCM.toInt()) }
-                        AVSampleRateKey?.let { put(it, KaldiFbankExtractor.SAMPLE_RATE.toDouble()) }
+                        AVSampleRateKey?.let { put(it, sampleRate.toDouble()) }
                         AVNumberOfChannelsKey?.let { put(it, 1) }
                         AVLinearPCMBitDepthKey?.let { put(it, 16) }
                         AVLinearPCMIsFloatKey?.let { put(it, false) }
@@ -177,7 +191,7 @@ actual object PlatformAudioPcmDecoder {
                         }
                     }
 
-                    if (totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 2) return@withTimeoutOrNull null
+                    if (totalSamples < sampleRate * 2) return@withTimeoutOrNull null
                     val out = FloatArray(totalSamples)
                     var off = 0
                     for (c in chunks) {

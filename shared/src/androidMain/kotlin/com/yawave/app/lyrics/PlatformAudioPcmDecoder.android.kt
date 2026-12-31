@@ -20,9 +20,23 @@ actual object PlatformAudioPcmDecoder {
         urlOrPath: String,
         userAgent: String,
         maxDurationSec: Float,
+    ): FloatArray? = decodeMono(
+        trackId = trackId,
+        urlOrPath = urlOrPath,
+        userAgent = userAgent,
+        sampleRate = KaldiFbankExtractor.SAMPLE_RATE,
+        maxDurationSec = maxDurationSec,
+    )
+
+    actual suspend fun decodeMono(
+        trackId: String,
+        urlOrPath: String,
+        userAgent: String,
+        sampleRate: Int,
+        maxDurationSec: Float,
     ): FloatArray? {
-        if (urlOrPath.isBlank()) return null
-        val maxSamples = (maxDurationSec.coerceIn(10f, 1800f) * KaldiFbankExtractor.SAMPLE_RATE).toInt()
+        if (urlOrPath.isBlank() || sampleRate <= 0) return null
+        val maxSamples = (maxDurationSec.coerceIn(10f, 1800f) * sampleRate).toInt()
 
         return withContext(Dispatchers.IO) {
             withTimeoutOrNull(DECODE_TIMEOUT_MS) {
@@ -47,7 +61,7 @@ actual object PlatformAudioPcmDecoder {
                     val rc = NativeAudioJni.analyzeAudioMonoS16le(
                         url = urlOrPath,
                         userAgent = userAgent,
-                        targetSampleRate = KaldiFbankExtractor.SAMPLE_RATE,
+                        targetSampleRate = sampleRate,
                         callback = NativePcmCallback { samples, count ->
                             if (!coroutineContext.isActive || System.nanoTime() > deadlineNanos) {
                                 false
@@ -63,8 +77,8 @@ actual object PlatformAudioPcmDecoder {
                         cancelToken = activeToken,
                     )
                     coroutineContext.ensureActive()
-                    if ((rc == 1 && totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 5) ||
-                        totalSamples < KaldiFbankExtractor.SAMPLE_RATE * 2
+                    if ((rc == 1 && totalSamples < sampleRate * 5) ||
+                        totalSamples < sampleRate * 2
                     ) {
                         runCatching {
                             com.yawave.app.network.ErrorLogStorage.appendError(
