@@ -5,6 +5,12 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.4.1]
+
+### Bug Fixes
+
+- **Android ONNX Runtime Release Crash**: Kept `ai.onnxruntime.**` classes and members in Android R8/ProGuard rules (`androidApp/proguard-rules.pro`), fixing a `SIGABRT` JNI crash (`java_class == null` in `GetMethodID` / `convertToTensorInfo`) when running on-device AI models in minified release builds.
+
 ## [1.0.0-beta.4]
 
 ### On-Device AI, Karaoke & Lyrics Sync
