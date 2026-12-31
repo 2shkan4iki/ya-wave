@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.4]
 
+### On-Device AI, Karaoke & Lyrics Sync
+
+- **Unified ONNX Runtime Engine & Model Manager**: Added a cross-platform on-device ONNX Runtime (`1.32.0`) session engine and AI model manager with ProGuard rules for Desktop, `sqlite3` / `CoreML` linking and nested `onnxruntime.xcframework` extraction on iOS, and a dedicated **AI** settings section.
+- **Real-Time Karaoke (Spleeter ONNX)**: Added on-device Spleeter vocal separation and real-time Karaoke stem mixing inside the native audio engine across Android, Desktop, and iOS, with a global, persistent Karaoke toggle.
+- **AI DJ Analysis (Beat This! + S-KEY)**: Added on-device Beat This! and S-KEY ONNX track analysis with Camelot Wheel support integrated into `AutoDjPlanner` and `TrackAudioProfile`.
+- **On-Device AI Lyrics Sync (TinyASR)**: Added cross-platform TinyASR lyrics alignment with continuous TDT decode, adaptive `blankBias` multi-pass decode for loud mixes, continuous LRC line-span matching (eliminating inter-line pauses), and foreground-only auto-sync.
+- **Player AI Menu, Light Mode & Storage**: Consolidated player AI controls into a single `PlayerAiMenu` button styled with the native popover theme (no button backdrop) mirroring all AI toggles including per-line translation; added a Light mode toggle to disable AI features; added **AI models** as a separate category in Storage settings. (Offline ONNX lyrics translation was prototyped during beta.4 and removed.)
+- **AI Memory & Stability**: Prevented iOS Jetsam OOM, ONNX/TinyASR crashes, and thread races via `AiInferenceCoordinator`; prevented 1–3 GB Linux native RSS spikes by disabling the ONNX memory arena, tuning glibc malloc, and calling `malloc_trim` across native and Linux packaging scripts; avoided premature Coil `SingletonImageLoader.get` calls on Android/iOS memory warnings.
+
+### Rooms & Remote SyncRelay
+
+- **Remote SyncRelay**: Added a remote `SyncRelay` client with WebSocket transports, a built-in API key, and DevTools override support.
+- **Rooms Naming & Lyrics Sync**: Renamed "Offline room" to **Rooms** across localized strings; fixed track lyrics reloading across `SyncRoom` and `CloudSync`, and paused Ynison while hosting a room.
+
 ### Fullscreen Player V2 & Cover Transitions
 
 - **Modular Fullscreen Player V2**: Added a new modular Fullscreen Player V2 across Desktop and Mobile (with a V1/V2 menu switcher, a V1 try-new-player promo, and V2 controls integrated into regular Settings):
@@ -14,14 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Unified Bottom Dock & Customization**: Added a scalable desktop bottom dock (default `125%` scale with configurable player size slider and `880dp` max width), bottom-dock progressive blur toggle, button backdrop hide toggle, HUD auto-hide toggle, overlay queue drawer, mobile `SoundSettings` sheet, and persistent lyrics visibility across drawer and track changes.
   - **V2 Cover Transition Styles**: Added selectable cover transitions across Desktop and Mobile — **DepthDissolve** (luminance-shader depth dissolve), **CinemaWipe**, **CoverFlow** (with multi-track scrubbing, mouse wheel scroll, side-cover switching, world-slot keys, and Coil prefetch), and **3D Spin** (gated behind DevTools; forced single-turn 3D spin on mini-players and classic V1).
   - **Interactive 3D Drag & Track Swiping**: Added interactive 3D cover drag-to-spin track switching across PlayerBar, V1, and V2 with damped vsync tracking, velocity-preserving springs, live mix synchronization, fast independent track title/artist transitions, and mobile lyrics title-row track swiping.
-- **Player V1 & Lyrics Polish**: Added desktop fullscreen volume control with a top-left hover popup, V1 cinematic blur and swipe transitions, LRCLIB fallback for placeholder lyrics, disabled empty lyrics button, auto-hiding empty lyrics, full-width word-safe lyrics, and fixed post-transition cover flashes and active lyrics glow halo clipping.
+- **Player V1 & Lyrics Polish**: Added desktop fullscreen volume control with a top-left hover popup, V1 cinematic blur and swipe transitions, LRCLIB fallback for placeholder lyrics, disabled empty lyrics button, auto-hiding empty lyrics, full-width word-safe lyrics, fixed cover switching and transitions in V2 Cinematic split-lyrics mode, and fixed post-transition cover flashes and active lyrics glow halo clipping.
 
 ### Progressive Edge Blur, Wave & UI Redesign
 
 - **Progressive Edge Blur & Edge-to-Edge Layout**: Added progressive edge blur bars and sheets, floating screen-centered headers, top-overscroll clamping, and edge-to-edge scrolling across Desktop and Mobile screens; applied progressive edge blur to mobile swipe-back previews and eliminated swipe-back blur/icon redraw flicker.
 - **Redesigned Mobile MiniPlayer**: Reworked `MiniPlayer` into an elevated frosted glass dock with an integrated remote-device banner, inset progress pill, and lively 3D cover spin on track switches.
 - **My Wave Redesign & Swipe Engine**: Redesigned the mobile Wave wheel orb backdrop, dome styling, and card layout to match the official app; added full-color artist cutouts (up to 3 silhouettes), full-interface track swiping with smooth pause damping, smooth clip-to-cover transitions, and beat pulse support with media.
-- **General UI & Queue Fixes**: Added compact gray track version prefixes on narrow widths, mirrored left-aligned submenu popup animations, hid Superb quality for non-Plus accounts, blocked fullscreen pointer pass-through to navigation bars, and restored full playlist queue expansion after app restart.
+- **UI Unification & General Fixes**: Unified Ynison sheets, modals, progress bars, tabs, filters, buttons, and theme tokens; aligned Cloud Sync, Rooms, and DJ settings with app design; grouped root and section Settings layouts logically; refined copy, typography, spacing, AI settings, `PlayerAiMenu`, lyrics sync pills, and Search spacing; eliminated main-thread hangs when opening Search from Wave; added compact gray track version prefixes on narrow widths, mirrored left-aligned submenu popup animations, hid Superb quality for non-Plus accounts, blocked fullscreen pointer pass-through to navigation bars, and restored full playlist queue expansion after app restart.
 
 ### Video Clips & Artwork Quality
 
@@ -46,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Platform Integration, Build & CI
 
 - **Android, iOS & Desktop Platform Fixes**: Removed duplicate Android `MediaSession`, implemented native audio replacement file pickers on Android and iOS, fixed an iOS keyboard crash, synced keyboard appearance with the app theme, restored winter clear/tinted icons and monochrome Android icon, hardened iOS `BGTask` and audio mutexes, and deduplicated JVM/Android/Skiko helpers while tightening ProGuard rules.
-- **CI & iOS Build Pipeline**: Fixed iOS `AssetCache` (`timeIntervalSince1970`) and reverted Coil to `3.6.3` for Kotlin 2.4 KLIB ABI compatibility (excluded from the Skiko compatibility check); skipped Android NDK/CMake setup on desktop/iOS CI jobs by reusing the preinstalled NDK; increased the `build-ios` timeout to 90 min (75 min build step) with Kotlin/Native (`~/.konan`) caching and release binary cache flags.
+- **CI & iOS Build Pipeline**: Fixed iOS `AssetCache` (`timeIntervalSince1970`) and reverted Coil to `3.6.3` for Kotlin 2.4 KLIB ABI compatibility (excluded from the Skiko compatibility check); skipped Android NDK/CMake setup on desktop/iOS CI jobs and shared the resolved NDK version with `androidApp` so native `.so` stripping uses the preinstalled NDK; cleaned up compiler, Gradle, Xcode, and GitHub Actions warnings; increased the `build-ios` timeout to 90 min (75 min build step) with Kotlin/Native (`~/.konan`) caching and release binary cache flags.
 
 ## [1.0.0-beta.3]
 

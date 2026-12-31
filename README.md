@@ -10,12 +10,16 @@ An unofficial cross-platform Yandex Music client built with Kotlin Multiplatform
 
 ## Features
 
-- Sign-in, home, search, charts, collection, history, "My Wave"
+- Sign-in, home, search, charts, collection, history, "My Wave" with video clips
 - Artist, album and playlist pages, "My Artists", dislikes
-- Player with equalizer, DJ crossover and bass visualizer
+- Fullscreen Player V2 (FluidGlass stage, adaptive lyrics, selectable cover transitions, 3D drag-to-spin switching) and classic V1
+- Cross-platform native C++20 dual-deck audio engine (Oboe / AVAudioEngine / miniaudio + FFmpeg) with EBU R128 loudness normalization, equalizer, DJ crossover, and bass visualizer
+- On-device AI (ONNX Runtime): real-time Karaoke vocal separation (Spleeter), DJ beat/key analysis (Beat This! + S-KEY), and lyrics sync (TinyASR), with a Light mode toggle and dedicated AI models storage category
+- Cloud Sync (Ynison v2) with multi-device playback handover and remote control
+- Rooms: LAN/offline synchronized listening rooms and remote SyncRelay
 - Offline mode: download tracks and play without a network
-- Localized UI, onboarding
-- Built-in update check and download
+- Progressive edge blur, seasonal themes, app icon variants, Android home screen widgets, and local notifications
+- Localized UI (EN/RU), onboarding, built-in update check and download
 
 ### Desktop window and system tray
 
@@ -30,7 +34,9 @@ On Linux with Hyprland and Waybar, add `"tray"` to Waybar’s `modules-right` li
 ## Tech stack
 
 - Kotlin 2.4, Compose Multiplatform 1.13
-- Ktor (HTTP and WebSocket), kotlinx.serialization, kotlinx.coroutines
+- Ktor (HTTP, WebSocket, and CIO server), kotlinx.serialization, kotlinx.coroutines
+- C++20 native dual-deck audio engine (`native-audio-core`) with FFmpeg 7.1.1, Oboe (Android), AVAudioEngine (iOS), and miniaudio (Desktop)
+- ONNX Runtime 1.32 for on-device AI (Karaoke, DJ analysis, lyrics sync)
 - Coil 3 for images
 - Gradle (Kotlin DSL), AGP 9
 
@@ -38,13 +44,16 @@ On Linux with Hyprland and Waybar, add `"tray"` to Waybar’s `modules-right` li
 
 | Path | Purpose |
 | --- | --- |
-| `shared/` | Shared code: network, audio, auth, UI, updates |
-| `androidApp/` | Android app (minSdk 26) |
-| `iosApp/` | iOS app (Xcode) and downloads widget |
+| `shared/` | Shared code: network, audio, AI, sync, auth, UI, updates |
+| `native-audio-core/` | Shared C++20 FFmpeg dual-deck audio engine and analyzer |
+| `native-audio/` | Android JNI/Oboe bridge |
+| `native-audio-desktop/` | Desktop JNI/miniaudio bridge |
+| `androidApp/` | Android app (minSdk 26) and home screen widgets |
+| `iosApp/` | iOS app (Xcode) and native audio/ONNX bridges |
 | `desktopApp/` | Desktop app (JVM) |
-| `packaging/` | AppImage, Arch package and Windows installer (Inno Setup) builds |
+| `packaging/` | AppImage, Arch package, Flatpak, and Windows installer (Inno Setup) builds |
 | `assets/branding/` | Logos and banners |
-| `tools/` | Theme and palette generation scripts |
+| `tools/` | Theme, icon, and palette generation scripts |
 
 ## Build and run
 
@@ -70,12 +79,13 @@ iOS: open `iosApp/iosApp.xcodeproj` in Xcode and run.
 ./gradlew :desktopApp:packageReleaseRpm  # Fedora/openSUSE
 ./gradlew :desktopApp:packageReleaseDmg  # macOS
 
-# Linux AppImage and Arch Linux packages
+# Linux AppImage, Arch Linux, and Flatpak packages
 ./gradlew :desktopApp:createReleaseDistributable
 DIST_DIR="desktopApp/build/compose/binaries/main-release/app/YaWave"
 VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 ./packaging/linux/build-appimage.sh "$DIST_DIR" "$VERSION" dist/linux
 ./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "$VERSION" dist/linux
+./packaging/linux/build-flatpak.sh "$DIST_DIR" "$VERSION" dist/linux
 ```
 
 Release packages remove unused JVM code. On Linux, install `binutils` to also strip unused native symbols. Outputs are under `desktopApp/build/compose/binaries/main-release/`.
