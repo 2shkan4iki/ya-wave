@@ -1021,8 +1021,6 @@ interface AppStrings {
     val settingsAi: String
     val settingsAiSummaryNone: String
     fun settingsAiSummaryReady(count: Int, sizeFormatted: String): String
-    val aiRuntimeHeaderTitle: String
-    val aiRuntimeHeaderDesc: String
     val aiSectionLyricsSync: String
     val aiSectionDjMix: String
     val aiSectionKaraoke: String
@@ -1030,13 +1028,11 @@ interface AppStrings {
     val aiDjEnableTitle: String
     val aiDjEnableDesc: String
     val aiDjModelTitle: String
-    val aiDjModelDesc: String
     val aiKaraokeDefaultVocalTitle: String
-    val aiKaraokeDefaultVocalDesc: String
     val aiKaraokeModelTitle: String
     val aiKaraokeModelDesc: String
-    fun aiModelReady(sizeFormatted: String): String
-    fun aiModelNotDownloaded(sizeFormatted: String): String
+    val aiModelInstalled: String
+    val aiModelNotDownloaded: String
     fun aiModelDownloading(percent: Int): String
     val aiModelDownload: String
     val aiModelCancel: String

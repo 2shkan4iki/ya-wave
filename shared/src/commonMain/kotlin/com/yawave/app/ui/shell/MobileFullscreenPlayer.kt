@@ -92,6 +92,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1364,6 +1366,7 @@ internal fun MobileFullscreenPlayerView(
                                     modifier = Modifier
                                         .size(width = pillWidth, height = 42.dp)
                                         .clip(RoundedCornerShape(21.dp))
+                                        .semantics { contentDescription = strings.playerAiMenuTitle }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -1377,7 +1380,7 @@ internal fun MobileFullscreenPlayerView(
                                         accentColor = activePillTint,
                                         expanded = aiSheetOpen,
                                         iconSize = 20.dp,
-                                        badgePadding = 7.dp,
+                                        badgePadding = 6.dp,
                                     )
                                 }
                             }

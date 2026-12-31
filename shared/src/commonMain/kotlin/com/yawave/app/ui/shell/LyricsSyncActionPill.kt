@@ -103,7 +103,7 @@ internal fun LyricsSyncActionPill(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 14.dp),
+            .padding(bottom = 16.dp),
         contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
     ) {
         LyricsSyncPillContent(
@@ -151,7 +151,7 @@ internal fun LyricsAiActionBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 14.dp),
+            .padding(bottom = 16.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -220,7 +220,7 @@ internal fun LyricsAiActionBar(
                                     .clip(CircleShape)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable(onClick = aiActions.onCancelKaraokeSeparation)
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -247,7 +247,7 @@ internal fun LyricsAiActionBar(
         if (showAiPills && aiActions.karaokeActive) {
             val vocalLevel = aiActions.karaokeVocalLevel.coerceIn(0f, 1f)
             val pct = (vocalLevel * 100f).roundToInt()
-            val sliderShape = RoundedCornerShape(14.dp)
+            val sliderShape = RoundedCornerShape(16.dp)
             Column(
                 modifier = Modifier
                     .widthIn(min = 220.dp, max = 300.dp)

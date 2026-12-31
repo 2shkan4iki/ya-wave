@@ -951,7 +951,7 @@ internal fun FullscreenV2DesktopView(
                                 accentColor = accent,
                                 expanded = showAiPopup,
                                 iconSize = 18.dp,
-                                badgePadding = 7.dp,
+                                badgePadding = 6.dp,
                             )
                         }
                         PlayerAiDesktopPopup(

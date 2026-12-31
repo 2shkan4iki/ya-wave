@@ -34,10 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,10 +94,10 @@ internal fun rememberPlayerAiStatus(): PlayerAiStatus {
 }
 
 /**
- * Crisp 4-point sparkle + small accent star vector icon drawn directly with Compose Canvas.
+ * Crisp 3-bar audio fader/sliders glyph drawn directly with Compose Canvas.
  */
 @Composable
-fun PlayerAiSparkleIcon(
+fun PlayerAiAudioIcon(
     tint: Color,
     size: Dp = 18.dp,
     modifier: Modifier = Modifier,
@@ -102,36 +105,32 @@ fun PlayerAiSparkleIcon(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        val stroke = w * 0.095f
+        val knobRadius = w * 0.125f
+        val topY = h * 0.16f
+        val bottomY = h * 0.84f
 
-        val cx = w * 0.44f
-        val cy = h * 0.54f
-        val r = w * 0.38f
-        val inner = r * 0.24f
-
-        val mainStar = Path().apply {
-            moveTo(cx, cy - r)
-            quadraticTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + r, cy)
-            quadraticTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + r)
-            quadraticTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - r, cy)
-            quadraticTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - r)
-            close()
+        val columns = listOf(
+            0.22f to 0.30f,
+            0.50f to 0.72f,
+            0.78f to 0.48f,
+        )
+        for ((xFrac, knobFrac) in columns) {
+            val x = w * xFrac
+            val knobY = h * knobFrac
+            drawLine(
+                color = tint,
+                start = Offset(x, topY),
+                end = Offset(x, bottomY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = tint,
+                radius = knobRadius,
+                center = Offset(x, knobY),
+            )
         }
-        drawPath(path = mainStar, color = tint)
-
-        val sx = w * 0.78f
-        val sy = h * 0.22f
-        val sr = w * 0.16f
-        val sInner = sr * 0.26f
-
-        val accentStar = Path().apply {
-            moveTo(sx, sy - sr)
-            quadraticTo(sx + sInner * 0.35f, sy - sInner * 0.35f, sx + sr, sy)
-            quadraticTo(sx + sInner * 0.35f, sy + sInner * 0.35f, sx, sy + sr)
-            quadraticTo(sx - sInner * 0.35f, sy + sInner * 0.35f, sx - sr, sy)
-            quadraticTo(sx - sInner * 0.35f, sy - sInner * 0.35f, sx, sy - sr)
-            close()
-        }
-        drawPath(path = accentStar, color = tint.copy(alpha = tint.alpha * 0.85f))
     }
 }
 
@@ -145,7 +144,7 @@ internal fun BoxScope.PlayerAiButtonGlyph(
     accentColor: Color,
     expanded: Boolean = false,
     iconSize: Dp = 18.dp,
-    badgePadding: Dp = 7.dp,
+    badgePadding: Dp = 6.dp,
 ) {
     if (status.isBusy) {
         YaSpinner(
@@ -155,7 +154,7 @@ internal fun BoxScope.PlayerAiButtonGlyph(
             trackColor = tint.copy(alpha = 0.22f),
         )
     } else {
-        PlayerAiSparkleIcon(
+        PlayerAiAudioIcon(
             tint = if (expanded || status.hasActiveAi) accentColor else tint,
             size = iconSize,
         )
@@ -185,6 +184,7 @@ internal fun PlayerAiTriggerButton(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     inkColor: Color = Color.White,
 ) {
+    val strings = LocalStrings.current
     val status = rememberPlayerAiStatus()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -202,6 +202,7 @@ internal fun PlayerAiTriggerButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
+            .semantics { contentDescription = strings.playerAiMenuTitle }
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -217,7 +218,7 @@ internal fun PlayerAiTriggerButton(
             accentColor = accentColor,
             expanded = expanded,
             iconSize = iconSize,
-            badgePadding = 9.dp,
+            badgePadding = 8.dp,
         )
     }
 }
@@ -226,6 +227,7 @@ internal fun PlayerAiTriggerButton(
  * Native YaWave-styled AI features menu content shared across Desktop popup and Mobile bottom sheet,
  * matching [YnisonDevicesContent] surface tokens, typography, row styling, switches, and footer link.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun PlayerAiFeaturesMenuContent(
     onDismiss: () -> Unit,
@@ -233,11 +235,6 @@ internal fun PlayerAiFeaturesMenuContent(
     accentColor: Color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled,
     modifier: Modifier = Modifier,
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedDarkFlag = isDarkSurface
-    @Suppress("UNUSED_VARIABLE")
-    val unusedAccentFlag = accentColor
-
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val accent = colors.controlsColorPrimaryDefaultEnabled
@@ -373,13 +370,7 @@ internal fun PlayerAiFeaturesMenuContent(
                 val isError = aiActions.karaokeError != null && !active
                 AiMenuToggleRow(
                     title = strings.karaokeButton,
-                    subtitle = when {
-                        pausedByLightMode -> null
-                        isError -> strings.karaokeFailed
-                        active && !aiActions.karaokeSeparating && karaokeModelState !is AiModelState.Downloading ->
-                            strings.karaokeActiveLabel
-                        else -> null
-                    },
+                    subtitle = if (!pausedByLightMode && isError) strings.karaokeFailed else null,
                     checked = active,
                     enabled = !pausedByLightMode,
                     isError = isError && !pausedByLightMode,
@@ -511,7 +502,7 @@ private fun AiMenuActionRow(
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier.weight(1f),
@@ -575,7 +566,7 @@ private fun AiMenuToggleRow(
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier.weight(1f),
@@ -659,7 +650,7 @@ private fun AiMenuBusyRow(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .padding(start = 10.dp)
+                    .padding(start = 12.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onCancel)
@@ -706,7 +697,7 @@ private fun AiMenuDownloadRow(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .padding(start = 10.dp)
+                    .padding(start = 12.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onCancel)

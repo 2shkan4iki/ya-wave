@@ -223,7 +223,7 @@ fun SearchPage(
                                 item {
                                     Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                         BlockHeader(title = strings.tracks)
-                                        Spacer(Modifier.height(10.dp))
+                                        Spacer(Modifier.height(12.dp))
                                         histTracks.forEachIndexed { idx, track ->
                                             TrackRow(
                                                 track = track,
@@ -526,7 +526,7 @@ fun SearchPage(
                                         title = strings.tracks,
                                         modifier = Modifier.padding(horizontal = 16.dp),
                                     )
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(12.dp))
                                     MobileTrackColumnsGrid(
                                         tracks = visibleTracks,
                                         rowsPerColumn = 4,
@@ -570,7 +570,7 @@ fun SearchPage(
                             } else {
                                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                     BlockHeader(title = strings.tracks)
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(12.dp))
                                     val preview = visibleTracks.take(8)
                                     if (preview.size <= 4) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1004,7 +1004,7 @@ private fun SearchSuggestionsBar(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

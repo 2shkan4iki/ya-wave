@@ -1,7 +1,6 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,32 +52,6 @@ internal fun AiSettingsContent(
         AiModelManager.refreshAll()
     }
 
-    val headerShape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(headerShape)
-            .background(colors.backgroundColorPrimaryEnabledPopover)
-            .border(1.dp, colors.outlineColorPrimaryDisabled, headerShape)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = strings.aiRuntimeHeaderTitle,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = strings.aiRuntimeHeaderDesc,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-
     SettingSectionGroup(title = strings.aiSectionLyricsSync) {
         SettingItemRow(
             title = strings.lyricsAutoSyncTitle,
@@ -98,7 +70,6 @@ internal fun AiSettingsContent(
         AiModelRow(
             id = AiModelId.LyricsSync,
             title = strings.lyricsSyncModelTitle,
-            subtitle = null,
             modelState = modelStates[AiModelId.LyricsSync] ?: AiModelState.NotDownloaded,
             onDownload = { store.downloadAiModel(AiModelId.LyricsSync) },
             onCancel = { store.cancelAiModelDownload(AiModelId.LyricsSync) },
@@ -119,7 +90,6 @@ internal fun AiSettingsContent(
         AiModelRow(
             id = AiModelId.DjMixAi,
             title = strings.aiDjModelTitle,
-            subtitle = strings.aiDjModelDesc,
             modelState = modelStates[AiModelId.DjMixAi] ?: AiModelState.NotDownloaded,
             onDownload = { store.downloadAiModel(AiModelId.DjMixAi) },
             onCancel = { store.cancelAiModelDownload(AiModelId.DjMixAi) },
@@ -138,22 +108,13 @@ internal fun AiSettingsContent(
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = strings.aiKaraokeDefaultVocalTitle,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 16.sp,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = strings.aiKaraokeDefaultVocalDesc,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+            Text(
+                text = strings.aiKaraokeDefaultVocalTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
+            )
             val vocalLevel = state.karaokeDefaultVocalLevel.coerceIn(0f, 1f)
             Row(
                 modifier = Modifier
@@ -182,7 +143,6 @@ internal fun AiSettingsContent(
         AiModelRow(
             id = AiModelId.Karaoke,
             title = strings.aiKaraokeModelTitle,
-            subtitle = strings.aiKaraokeModelDesc,
             modelState = modelStates[AiModelId.Karaoke] ?: AiModelState.NotDownloaded,
             onDownload = { store.downloadAiModel(AiModelId.Karaoke) },
             onCancel = { store.cancelAiModelDownload(AiModelId.Karaoke) },
@@ -237,7 +197,6 @@ internal fun AiSettingsContent(
 private fun AiModelRow(
     id: AiModelId,
     title: String,
-    subtitle: String?,
     modelState: AiModelState,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
@@ -245,15 +204,6 @@ private fun AiModelRow(
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
-    val statusText = when (modelState) {
-        is AiModelState.Ready -> strings.aiModelReady(formatStorageSizeBytes(modelState.sizeBytes))
-        is AiModelState.Downloading -> strings.aiModelDownloading((modelState.progress * 100f).toInt().coerceIn(0, 99))
-        AiModelState.Unsupported -> strings.aiModelUnsupported
-        is AiModelState.Error -> strings.aiModelError(modelState.message)
-        AiModelState.NotDownloaded -> strings.aiModelNotDownloaded(
-            formatStorageSizeBytes(AiModelManager.estimatedTotalBytes(id)),
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -277,25 +227,71 @@ private fun AiModelRow(
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
                 )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                    )
+                when (modelState) {
+                    is AiModelState.Ready -> {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.aiModelInstalled,
+                                color = colors.controlsColorPrimaryDefaultEnabled,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = formatStorageSizeBytes(modelState.sizeBytes),
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    AiModelState.NotDownloaded -> {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.aiModelNotDownloaded,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                            Text(
+                                text = "~${formatStorageSizeBytes(AiModelManager.estimatedTotalBytes(id))}",
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    is AiModelState.Downloading -> {
+                        Text(
+                            text = strings.aiModelDownloading((modelState.progress * 100f).toInt().coerceIn(0, 99)),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    AiModelState.Unsupported -> {
+                        Text(
+                            text = strings.aiModelUnsupported,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    is AiModelState.Error -> {
+                        Text(
+                            text = strings.aiModelError(modelState.message),
+                            color = colors.messageColorErrorTextEnabled,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
                 }
-                Text(
-                    text = statusText,
-                    color = when (modelState) {
-                        is AiModelState.Error -> colors.messageColorErrorTextEnabled
-                        is AiModelState.Ready -> colors.controlsColorPrimaryDefaultEnabled
-                        else -> colors.controlsColorPrimaryTextEnabled
-                    },
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = if (modelState is AiModelState.Ready) FontWeight.Medium else FontWeight.Normal,
-                )
             }
 
             when (modelState) {
