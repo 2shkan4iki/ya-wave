@@ -45,6 +45,7 @@ import com.yawave.app.network.searchSuggest
 import com.yawave.app.network.sendSearchFeedback
 import com.yawave.app.network.tracks
 import com.yawave.app.ui.components.isLikesTarget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 3): Map<K, V> {
     if (size <= maxEntries && entries.lastOrNull()?.let { it.key == key && it.value == value } == true) {
@@ -110,7 +112,7 @@ internal class PagesController(
         }
         store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
         searchLandingJob = store.scope.launch {
-            store.api.searchLanding().onSuccess { landing ->
+            withContext(Dispatchers.Default) { store.api.searchLanding() }.onSuccess { landing ->
                 store._state.update { it.copy(search = it.search.copy(landing = landing, loading = false)) }
             }.onFailure { err ->
                 store._state.update { it.copy(search = it.search.copy(loading = false, error = err.message)) }
@@ -136,7 +138,7 @@ internal class PagesController(
         store._state.update { it.copy(search = it.search.copy(historyLoading = true)) }
         searchHistoryJob = store.scope.launch {
             lastSearchFeedbackJob?.join()
-            store.api.searchHistory(uid).onSuccess { (tracks, cards) ->
+            withContext(Dispatchers.Default) { store.api.searchHistory(uid) }.onSuccess { (tracks, cards) ->
                 store._state.update {
                     it.copy(
                         search = it.search.copy(

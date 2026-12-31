@@ -93,8 +93,11 @@ private class ProgressiveEdgeBlurCache(
         val qBottomHeight = effBottomHeight.roundToInt()
         val qTopRadiusHalf = (effTopRadius * 2f).roundToInt()
         val qBottomRadiusHalf = (effBottomRadius * 2f).roundToInt()
-        val qTopStrengthStep = (topStrength * 32f).roundToInt().coerceIn(0, 32)
-        val qBottomStrengthStep = (bottomStrength * 32f).roundToInt().coerceIn(0, 32)
+        val qTopStrengthStep = (topStrength * 8f).roundToInt().coerceIn(0, 8)
+        val qBottomStrengthStep = (bottomStrength * 8f).roundToInt().coerceIn(0, 8)
+        if (qTopStrengthStep == 0 && qBottomStrengthStep == 0) {
+            return null
+        }
         val maxRadiusHalfPx = max(qTopRadiusHalf, qBottomRadiusHalf).coerceAtLeast(2)
 
         if (
@@ -130,8 +133,8 @@ private class ProgressiveEdgeBlurCache(
             builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
             builder.uniform("topHeight", qTopHeight.toFloat())
             builder.uniform("bottomHeight", qBottomHeight.toFloat())
-            builder.uniform("topStrength", qTopStrengthStep / 32f)
-            builder.uniform("bottomStrength", qBottomStrengthStep / 32f)
+            builder.uniform("topStrength", qTopStrengthStep / 8f)
+            builder.uniform("bottomStrength", qBottomStrengthStep / 8f)
 
             ImageFilter
                 .makeRuntimeShader(

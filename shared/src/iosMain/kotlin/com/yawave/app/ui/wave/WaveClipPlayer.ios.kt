@@ -56,7 +56,11 @@ import platform.UIKit.UIView
 import platform.UIKit.UIViewContentMode
 import platform.UIKit.UIVisualEffectView
 import platform.darwin.NSObjectProtocol
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_queue_create
 import kotlin.math.roundToInt
+
+private val waveClipTeardownQueue = dispatch_queue_create("com.yawave.waveclip.teardown", null)
 
 @Composable
 actual fun rememberWaveClipFrame(
@@ -311,10 +315,18 @@ private class IosWaveClipController(
         currentUrl = null
         desiredPlaying = false
         hasFailed = false
-        clearItems()
         attachedView?.setReadyForDisplay(false)
         attachedView?.playerLayer?.player = null
         attachedView = null
+        reportReady(false)
+        val looperToStop = looper
+        looper = null
+        val playerToStop = player
+        dispatch_async(waveClipTeardownQueue) {
+            looperToStop?.disableLooping()
+            playerToStop.pause()
+            playerToStop.removeAllItems()
+        }
     }
 
     private fun registerObservers() {

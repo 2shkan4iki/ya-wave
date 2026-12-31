@@ -166,8 +166,10 @@ import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.shell.LocalIsSwipeBackUnderlay
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.LocalRouteScrollReadOnly
 import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.shell.MiniPlayerCoverSpinDirection
@@ -3736,11 +3738,14 @@ private fun WaveBackgroundLayers(
         val hasMobileEdgeBlur = topFadeFraction > 0f || bottomFadeFraction > 0f
 
         val lightMode = state.effectiveLightMode || LocalLightMode.current
-        val waveBackdropActive = !state.player.fullscreenOpen &&
+        val isExitingOrUnderlay = LocalRouteScrollReadOnly.current || LocalIsSwipeBackUnderlay.current
+        val waveBackdropActive = !isExitingOrUnderlay &&
+            !state.player.fullscreenOpen &&
             !state.showOnboarding &&
             state.activeModal == null &&
             !state.trailerSheet.open &&
             !LocalSplashVisible.current
+        val effectiveClipVisibleAlpha = if (isExitingOrUnderlay) 0f else clipVisibleAlpha
         val hasClipMedia = !lightMode && state.waveVideoClips && (jvmClipFrameReady || nativeClipReady)
         val showCover = state.waveTrackCover && coverUrl != null
         val showMediaBeatAura = !lightMode && state.waveAuraPulse && (hasClipMedia || showCover)
@@ -3846,7 +3851,7 @@ private fun WaveBackgroundLayers(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = stageStartDp)
-                    .graphicsLayer { alpha = if (clipVisibleAlpha >= 0.995f) 0f else 1f },
+                    .graphicsLayer { alpha = if (effectiveClipVisibleAlpha >= 0.995f) 0f else 1f },
             ) {
                 AsyncImage(
                     model = coverRequest,
@@ -3888,7 +3893,7 @@ private fun WaveBackgroundLayers(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (clipVisibleAlpha >= 0.995f) 0f else 1f },
+                    .graphicsLayer { alpha = if (effectiveClipVisibleAlpha >= 0.995f) 0f else 1f },
             ) {
                 OriginalWaveVibeCanvas(
                     accentRgb = accentRgb,
@@ -3898,7 +3903,7 @@ private fun WaveBackgroundLayers(
                     beatReactive = state.waveAuraPulse && !lightMode,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
-                    active = waveBackdropActive && clipVisibleAlpha < 0.995f,
+                    active = waveBackdropActive && effectiveClipVisibleAlpha < 0.995f,
                     paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
                     lightMode = lightMode,
                     targetFps = state.waveFps,
@@ -3935,7 +3940,7 @@ private fun WaveBackgroundLayers(
             WaveBackgroundClipLayer(
                 videoUrl = clipVideoUrl,
                 playing = clipPlaying,
-                clipVisibleAlpha = clipVisibleAlpha,
+                clipVisibleAlpha = effectiveClipVisibleAlpha,
                 stageStartDp = stageStartDp,
                 stageStartFraction = stageStartFraction,
                 fadeWidthDp = fadeWidthDp,
@@ -3949,7 +3954,7 @@ private fun WaveBackgroundLayers(
         }
 
         // 3. Native video clip overlay (kept mounted so player stays warm across pause/resume)
-        if (!lightMode && state.waveVideoClips && !jvmClipFrameReady && !clipVideoUrl.isNullOrBlank()) {
+        if (!isExitingOrUnderlay && !lightMode && state.waveVideoClips && !jvmClipFrameReady && !clipVideoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -3960,13 +3965,13 @@ private fun WaveBackgroundLayers(
                     playing = state.player.isPlaying && waveBackdropActive,
                     modifier = Modifier.fillMaxSize(),
                     onReadyChanged = onNativeClipReadyChanged,
-                    alpha = clipVisibleAlpha,
+                    alpha = effectiveClipVisibleAlpha,
                 )
-                if (renderedNatively && nativeClipReady && clipVisibleAlpha > 0.005f) {
+                if (renderedNatively && nativeClipReady && effectiveClipVisibleAlpha > 0.005f) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = clipVisibleAlpha },
+                            .graphicsLayer { alpha = effectiveClipVisibleAlpha },
                     ) {
                         if (mobileTopFadeHeight > 0.dp) {
                             Box(

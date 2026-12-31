@@ -27,6 +27,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +61,7 @@ import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.delay
 
 internal val MOBILE_TOP_BAR_HEIGHT = 52.dp
 
@@ -167,7 +169,11 @@ fun MobileTopBar(
     val activeSearch = controller.searchConfig
     LaunchedEffect(interactive, controller.searchExpanded, activeSearch != null) {
         if (interactive && controller.searchExpanded && activeSearch != null) {
-            runCatching { searchFocusRequester.requestFocus() }
+            withFrameNanos { }
+            delay(180L)
+            if (interactive && controller.searchExpanded && controller.searchConfig != null) {
+                runCatching { searchFocusRequester.requestFocus() }
+            }
         }
     }
 

@@ -697,14 +697,16 @@ fun AppShell(
                         val routeBlurSnapTracker = remember {
                             object {
                                 var lastEntryId: Long = state.routeEntryId
+                                var lastIsWave: Boolean = isWave
                                 var snapEpoch: Int = 0
                             }
                         }
                         if (state.routeEntryId != routeBlurSnapTracker.lastEntryId) {
-                            if (state.skipNextRouteAnimation) {
+                            if (state.skipNextRouteAnimation || routeBlurSnapTracker.lastIsWave != isWave) {
                                 routeBlurSnapTracker.snapEpoch++
                             }
                             routeBlurSnapTracker.lastEntryId = state.routeEntryId
+                            routeBlurSnapTracker.lastIsWave = isWave
                         }
                         val blurSnapEpoch = routeBlurSnapTracker.snapEpoch
                         val topBarBgFactorState = key(blurSnapEpoch) {
