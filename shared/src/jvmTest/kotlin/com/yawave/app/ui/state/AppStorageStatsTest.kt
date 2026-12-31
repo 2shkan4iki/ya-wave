@@ -43,13 +43,14 @@ class AppStorageStatsTest {
                 audioBytes = 1000L,
                 photoBytes = 1000L,
                 textBytes = 1000L,
+                aiModelBytes = 1000L,
                 otherBytes = 1000L,
                 scanned = true,
             ),
         )
-        assertEquals(4, segments.size)
+        assertEquals(5, segments.size)
         segments.forEach { segment ->
-            assertTrue(abs(segment.fraction - 0.25f) < 1e-4f, "Expected 0.25 for ${segment.category}, got ${segment.fraction}")
+            assertTrue(abs(segment.fraction - 0.20f) < 1e-4f, "Expected 0.20 for ${segment.category}, got ${segment.fraction}")
         }
         val sum = segments.sumOf { it.fraction.toDouble() }.toFloat()
         assertTrue(abs(sum - 1.0f) < 1e-4f)
@@ -108,6 +109,9 @@ class AppStorageStatsTest {
             val configJson = writeSizedFile(File(configRoot, "config.json"), 80)
             val errorsLog = writeSizedFile(File(configRoot, "errors.log"), 90)
 
+            // AI models
+            val aiModelFile = writeSizedFile(File(configRoot, "models/spleeter-2stems/vocals.fp16.onnx"), 600)
+
             // Other
             val updatePkg = writeSizedFile(File(tmpRoot, "yawave-updates/yawave.AppImage"), 700)
 
@@ -120,6 +124,8 @@ class AppStorageStatsTest {
             assertEquals(4, initial.photoFileCount)
             assertEquals(445L, initial.textBytes)
             assertEquals(6, initial.textFileCount)
+            assertEquals(600L, initial.aiModelBytes)
+            assertEquals(1, initial.aiModelFileCount)
             assertEquals(700L, initial.otherBytes)
             assertEquals(1, initial.otherFileCount)
 
@@ -129,6 +135,7 @@ class AppStorageStatsTest {
             assertTrue(offlineTrack.isFile)
             assertTrue(fckTrack.isFile)
             assertTrue(unrelatedTmp.isFile)
+            assertTrue(aiModelFile.isFile)
             assertFalse(syncChunk.exists())
             assertFalse(reservePart.exists())
 
@@ -137,12 +144,14 @@ class AppStorageStatsTest {
             assertEquals(2, afterAudioClear.audioFileCount)
             assertEquals(900L, afterAudioClear.photoBytes)
             assertEquals(445L, afterAudioClear.textBytes)
+            assertEquals(600L, afterAudioClear.aiModelBytes)
             assertEquals(700L, afterAudioClear.otherBytes)
 
             // Clear photo caches -> offline artwork preserved
             val freedPhotos = clearJvmPhotoCaches(cacheRoot, tmpRoot)
             assertEquals(500L, freedPhotos)
             assertTrue(offlineArtwork.isFile)
+            assertTrue(aiModelFile.isFile)
             assertFalse(cachedAsset.exists())
             assertFalse(cacheImage.exists())
             assertFalse(coilDisk.exists())
@@ -152,6 +161,7 @@ class AppStorageStatsTest {
             assertEquals(1, afterPhotoClear.photoFileCount)
             assertEquals(1500L, afterPhotoClear.audioBytes)
             assertEquals(445L, afterPhotoClear.textBytes)
+            assertEquals(600L, afterPhotoClear.aiModelBytes)
             assertEquals(700L, afterPhotoClear.otherBytes)
 
             // Clear text & log caches -> config.json, offline JSON indexes, and pending reactions preserved
@@ -161,6 +171,7 @@ class AppStorageStatsTest {
             assertTrue(indexJson.isFile)
             assertTrue(collectionsJson.isFile)
             assertTrue(pendingReactions.isFile)
+            assertTrue(aiModelFile.isFile)
             assertFalse(waveSnapshot.exists())
             assertFalse(errorsLog.exists())
 
@@ -169,12 +180,28 @@ class AppStorageStatsTest {
             assertEquals(4, afterTextClear.textFileCount)
             assertEquals(1500L, afterTextClear.audioBytes)
             assertEquals(400L, afterTextClear.photoBytes)
+            assertEquals(600L, afterTextClear.aiModelBytes)
             assertEquals(700L, afterTextClear.otherBytes)
 
-            // Clear other caches -> updates deleted, core data preserved
+            // Clear other caches -> updates deleted, core data & AI models preserved
             val freedOther = clearJvmOtherCaches(tmpRoot)
             assertEquals(700L, freedOther)
             assertFalse(updatePkg.exists())
+            assertTrue(configJson.isFile)
+            assertTrue(offlineTrack.isFile)
+            assertTrue(offlineArtwork.isFile)
+            assertTrue(aiModelFile.isFile)
+
+            val afterOtherClear = scanJvmStorageDirectories(configRoot, cacheRoot, tmpRoot)
+            assertEquals(0L, afterOtherClear.otherBytes)
+            assertEquals(0, afterOtherClear.otherFileCount)
+            assertEquals(600L, afterOtherClear.aiModelBytes)
+            assertEquals(1, afterOtherClear.aiModelFileCount)
+
+            // Clear AI model files -> models/ cleared, core data preserved
+            val freedAiModels = clearJvmAiModelFiles(configRoot)
+            assertEquals(600L, freedAiModels)
+            assertFalse(aiModelFile.exists())
             assertTrue(configJson.isFile)
             assertTrue(offlineTrack.isFile)
             assertTrue(offlineArtwork.isFile)
@@ -182,6 +209,8 @@ class AppStorageStatsTest {
             val finalScan = scanJvmStorageDirectories(configRoot, cacheRoot, tmpRoot)
             assertEquals(0L, finalScan.otherBytes)
             assertEquals(0, finalScan.otherFileCount)
+            assertEquals(0L, finalScan.aiModelBytes)
+            assertEquals(0, finalScan.aiModelFileCount)
             assertEquals(1500L, finalScan.audioBytes)
             assertEquals(400L, finalScan.photoBytes)
             assertEquals(235L, finalScan.textBytes)
@@ -206,6 +235,7 @@ class AppStorageStatsTest {
             assertEquals(0L, clearJvmAudioTempCaches(File(missing, "tmp")))
             assertEquals(0L, clearJvmPhotoCaches(File(missing, "cache"), File(missing, "tmp")))
             assertEquals(0L, clearJvmTextAndLogCaches(File(missing, "config")))
+            assertEquals(0L, clearJvmAiModelFiles(File(missing, "config")))
             assertEquals(0L, clearJvmOtherCaches(File(missing, "tmp")))
         } finally {
             root.deleteRecursively()

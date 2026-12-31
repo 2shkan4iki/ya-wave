@@ -704,6 +704,10 @@ object RuStrings : AppStrings {
     override val storageCategoryTextDesc: String = "Тексты, метаданные, снимки Волны и логи"
     override val storageCategoryOther: String = "Прочее"
     override val storageCategoryOtherDesc: String = "Обновления и временные файлы"
+    override val storageCategoryAiModels: String = "ИИ-модели"
+    override val storageCategoryAiModelsDesc: String = "Синхронизация текста, DJ-анализ и караоке"
+    override fun storageAiModelsCount(count: Int): String =
+        "$count ${ruPlural(count, "модель", "модели", "моделей")}"
     override val storageClearCategory: String = "Очистить"
     override val storageClearCache: String = "Очистить кэш"
     override val storageClearCacheDesc: String = "Удалит фото, логи и временные файлы, сохранив скачанные треки"

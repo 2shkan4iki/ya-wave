@@ -769,6 +769,10 @@ internal class SettingsController(
                 }
                 showToast(store.strings.storageCategoryCleared)
             }
+            AppStorageCategory.AiModels -> {
+                store.deleteAllAiModels()
+                showToast(store.strings.storageCategoryCleared)
+            }
             AppStorageCategory.Other -> {
                 store.scope.launch {
                     runSuspendCatching { clearPlatformOtherCaches() }

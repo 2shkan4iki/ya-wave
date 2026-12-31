@@ -76,6 +76,9 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
 import com.yawave.app.PlatformAppIcon
+import com.yawave.app.ai.AiModelId
+import com.yawave.app.ai.AiModelManager
+import com.yawave.app.ai.AiModelState
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.getPlatform
 import coil3.SingletonImageLoader
@@ -715,16 +718,29 @@ internal fun StorageSettingsContent(
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
+    val aiModelStates by store.aiModelStates.collectAsState()
 
-    LaunchedEffect(state.uid, state.offlineSizeBytes, state.downloadedTracks.size) {
+    LaunchedEffect(Unit) {
+        AiModelManager.refreshAll()
+    }
+
+    LaunchedEffect(state.uid, state.offlineSizeBytes, state.downloadedTracks.size, aiModelStates) {
         store.refreshStorageBreakdown()
     }
 
+    val installedModels = remember(aiModelStates) {
+        AiModelId.entries.mapNotNull { id ->
+            val ready = aiModelStates[id] as? AiModelState.Ready
+            if (ready != null && ready.sizeBytes > 0L) id to ready.sizeBytes else null
+        }
+    }
     val breakdown = state.storageBreakdown
-    val effectiveBreakdown = remember(breakdown, state.offlineSizeBytes, state.downloadedTracks.size) {
+    val effectiveAiModelBytes = maxOf(breakdown.aiModelBytes, installedModels.sumOf { it.second })
+    val effectiveBreakdown = remember(breakdown, state.offlineSizeBytes, state.downloadedTracks.size, effectiveAiModelBytes) {
         breakdown.copy(
             audioBytes = maxOf(breakdown.audioBytes, state.offlineSizeBytes),
             audioFileCount = maxOf(breakdown.audioFileCount, state.downloadedTracks.size),
+            aiModelBytes = effectiveAiModelBytes,
         )
     }
     val totalBytes = effectiveBreakdown.totalBytes
@@ -733,12 +749,14 @@ internal fun StorageSettingsContent(
     val audioColor = colors.controlsColorPrimaryDefaultEnabled
     val photosColor = Color(0xFFFF8A3D)
     val textColor = Color(0xFF2ED8C3)
+    val aiModelsColor = Color(0xFF4C8DFF)
     val otherColor = Color(0xFF8E96A4)
 
     fun colorFor(category: AppStorageCategory): Color = when (category) {
         AppStorageCategory.Audio -> audioColor
         AppStorageCategory.Photos -> photosColor
         AppStorageCategory.Text -> textColor
+        AppStorageCategory.AiModels -> aiModelsColor
         AppStorageCategory.Other -> otherColor
     }
 
@@ -885,6 +903,9 @@ internal fun StorageSettingsContent(
             add(AppStorageCategory.Audio)
             add(AppStorageCategory.Photos)
             add(AppStorageCategory.Text)
+            if (AiModelManager.isRuntimeSupported || effectiveBreakdown.aiModelBytes > 0L) {
+                add(AppStorageCategory.AiModels)
+            }
             if (effectiveBreakdown.otherBytes > 0L) {
                 add(AppStorageCategory.Other)
             }
@@ -905,18 +926,22 @@ internal fun StorageSettingsContent(
                     AppStorageCategory.Audio -> strings.storageCategoryAudio
                     AppStorageCategory.Photos -> strings.storageCategoryPhotos
                     AppStorageCategory.Text -> strings.storageCategoryText
+                    AppStorageCategory.AiModels -> strings.storageCategoryAiModels
                     AppStorageCategory.Other -> strings.storageCategoryOther
                 }
                 val baseDesc = when (category) {
                     AppStorageCategory.Audio -> strings.storageCategoryAudioDesc
                     AppStorageCategory.Photos -> strings.storageCategoryPhotosDesc
                     AppStorageCategory.Text -> strings.storageCategoryTextDesc
+                    AppStorageCategory.AiModels -> strings.storageCategoryAiModelsDesc
                     AppStorageCategory.Other -> strings.storageCategoryOtherDesc
                 }
-                val desc = if (category == AppStorageCategory.Audio && state.downloadedTracks.isNotEmpty()) {
-                    "$baseDesc, ${strings.tracksCount(state.downloadedTracks.size)}"
-                } else {
-                    baseDesc
+                val desc = when {
+                    category == AppStorageCategory.Audio && state.downloadedTracks.isNotEmpty() ->
+                        "$baseDesc, ${strings.tracksCount(state.downloadedTracks.size)}"
+                    category == AppStorageCategory.AiModels && installedModels.isNotEmpty() ->
+                        "$baseDesc, ${strings.storageAiModelsCount(installedModels.size)}"
+                    else -> baseDesc
                 }
                 val canClear = when (category) {
                     AppStorageCategory.Audio -> bytes > 0L ||
@@ -925,6 +950,7 @@ internal fun StorageSettingsContent(
                         state.queuedDownloadTrackIds.isNotEmpty()
                     AppStorageCategory.Photos -> bytes > 0L
                     AppStorageCategory.Text -> true
+                    AppStorageCategory.AiModels -> bytes > 0L || installedModels.isNotEmpty()
                     AppStorageCategory.Other -> bytes > 0L
                 }
                 StorageCategoryRow(
@@ -975,6 +1001,55 @@ internal fun StorageSettingsContent(
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
+        }
+    }
+
+    if (installedModels.isNotEmpty()) {
+        SettingSectionGroup(title = strings.storageCategoryAiModels) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                installedModels.forEachIndexed { index, (id, sizeBytes) ->
+                    if (index > 0) {
+                        YaDivider(color = colors.outlineColorPrimaryDisabled)
+                    }
+                    val modelTitle = when (id) {
+                        AiModelId.LyricsSync -> strings.lyricsSyncModelTitle
+                        AiModelId.DjMixAi -> strings.aiDjModelTitle
+                        AiModelId.Karaoke -> strings.aiKaraokeModelTitle
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = modelTitle,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatStorageSizeBytes(sizeBytes),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        YaPillButton(
+                            text = strings.aiModelDelete,
+                            onClick = { store.deleteAiModel(id) },
+                            destructive = true,
+                            height = 34.dp,
+                            horizontalPadding = 12.dp,
+                        )
+                    }
+                }
+            }
         }
     }
 

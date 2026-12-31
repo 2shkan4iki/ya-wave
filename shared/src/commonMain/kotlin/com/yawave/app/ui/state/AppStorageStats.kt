@@ -6,6 +6,7 @@ enum class AppStorageCategory {
     Audio,
     Photos,
     Text,
+    AiModels,
     Other,
 }
 
@@ -21,17 +22,21 @@ data class AppStorageBreakdown(
     val otherFileCount: Int = 0,
     val scanned: Boolean = false,
     val loading: Boolean = false,
+    val aiModelBytes: Long = 0L,
+    val aiModelFileCount: Int = 0,
 ) {
     val totalBytes: Long
         get() = (audioBytes.coerceAtLeast(0L) +
             photoBytes.coerceAtLeast(0L) +
             textBytes.coerceAtLeast(0L) +
+            aiModelBytes.coerceAtLeast(0L) +
             otherBytes.coerceAtLeast(0L))
 
     fun bytesFor(category: AppStorageCategory): Long = when (category) {
         AppStorageCategory.Audio -> audioBytes.coerceAtLeast(0L)
         AppStorageCategory.Photos -> photoBytes.coerceAtLeast(0L)
         AppStorageCategory.Text -> textBytes.coerceAtLeast(0L)
+        AppStorageCategory.AiModels -> aiModelBytes.coerceAtLeast(0L)
         AppStorageCategory.Other -> otherBytes.coerceAtLeast(0L)
     }
 }
@@ -84,3 +89,5 @@ expect suspend fun clearPlatformPhotoCaches(): Long
 expect suspend fun clearPlatformTextAndLogCaches(): Long
 
 expect suspend fun clearPlatformOtherCaches(): Long
+
+expect suspend fun clearPlatformAiModelFiles(): Long

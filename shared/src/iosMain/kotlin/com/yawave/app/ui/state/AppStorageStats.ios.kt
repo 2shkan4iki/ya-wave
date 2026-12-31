@@ -141,6 +141,7 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
         var audio = IosStorageMeasure()
         var photos = IosStorageMeasure()
         var text = IosStorageMeasure()
+        var aiModels = IosStorageMeasure()
 
         if (docs != null) {
             val offlineBase = "$docs/ya-wave/offline"
@@ -160,6 +161,7 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
 
         if (appSupport != null) {
             text += measureDirectory("$appSupport/ya-wave/offline-wave")
+            aiModels += measureDirectory("$appSupport/ya-wave/models")
         }
 
         if (tmp.isNotEmpty()) {
@@ -179,6 +181,8 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
             otherFileCount = 0,
             scanned = true,
             loading = false,
+            aiModelBytes = aiModels.bytes,
+            aiModelFileCount = aiModels.files,
         )
     }
 
@@ -235,3 +239,9 @@ actual suspend fun clearPlatformTextAndLogCaches(): Long =
     }
 
 actual suspend fun clearPlatformOtherCaches(): Long = 0L
+
+actual suspend fun clearPlatformAiModelFiles(): Long =
+    withContext(Dispatchers.IO) {
+        val appSupport = iosSearchDir(NSApplicationSupportDirectory) ?: return@withContext 0L
+        clearDirectoryContents("$appSupport/ya-wave/models")
+    }

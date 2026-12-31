@@ -115,7 +115,8 @@ private fun clearDirectoryContents(
 }.getOrDefault(0L)
 
 private fun isSkippedForPhotoCache(child: File): Boolean =
-    (child.isDirectory && child.name == "sfnt") || isAndroidReservePartFile(child)
+    (child.isDirectory && (child.name == "sfnt" || child.name == "ai-cache" || child.name == "lyrics-sync-cache")) ||
+        isAndroidReservePartFile(child)
 
 actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakdown =
     withContext(Dispatchers.IO) {
@@ -141,6 +142,8 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
             measureDirectory(File(configRoot, "offline-wave")) +
             measureFile(File(configRoot, "config.json"))
 
+        val aiModels = measureDirectory(File(configRoot, "models"))
+
         val other = measureDirectory(File(cacheRoot, "updates"))
 
         AppStorageBreakdown(
@@ -154,6 +157,8 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
             otherFileCount = other.files,
             scanned = true,
             loading = false,
+            aiModelBytes = aiModels.bytes,
+            aiModelFileCount = aiModels.files,
         )
     }
 
@@ -195,4 +200,11 @@ actual suspend fun clearPlatformOtherCaches(): Long =
     withContext(Dispatchers.IO) {
         val ctx = PlatformAssetStorage.contextOrNull() ?: return@withContext 0L
         clearDirectoryContents(File(ctx.cacheDir, "updates"))
+    }
+
+actual suspend fun clearPlatformAiModelFiles(): Long =
+    withContext(Dispatchers.IO) {
+        val ctx = PlatformAssetStorage.contextOrNull() ?: return@withContext 0L
+        val configRoot = File(ctx.filesDir, "ya-wave")
+        clearDirectoryContents(File(configRoot, "models"))
     }

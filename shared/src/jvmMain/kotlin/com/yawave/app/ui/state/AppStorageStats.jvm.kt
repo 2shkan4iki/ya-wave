@@ -142,6 +142,8 @@ internal fun scanJvmStorageDirectories(
         measureFile(File(configRoot, "config.json")) +
         measureFile(File(configRoot, "errors.log"))
 
+    val aiModels = measureDirectory(File(configRoot, "models"))
+
     val other = measureDirectory(File(tmpRoot, "yawave-updates"))
 
     return AppStorageBreakdown(
@@ -155,6 +157,8 @@ internal fun scanJvmStorageDirectories(
         otherFileCount = other.files,
         scanned = true,
         loading = false,
+        aiModelBytes = aiModels.bytes,
+        aiModelFileCount = aiModels.files,
     )
 }
 
@@ -176,6 +180,9 @@ internal fun clearJvmTextAndLogCaches(configRoot: File): Long =
 
 internal fun clearJvmOtherCaches(tmpRoot: File): Long =
     clearDirectoryContents(File(tmpRoot, "yawave-updates"))
+
+internal fun clearJvmAiModelFiles(configRoot: File): Long =
+    clearDirectoryContents(File(configRoot, "models"))
 
 actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakdown =
     withContext(Dispatchers.IO) {
@@ -209,4 +216,9 @@ actual suspend fun clearPlatformTextAndLogCaches(): Long =
 actual suspend fun clearPlatformOtherCaches(): Long =
     withContext(Dispatchers.IO) {
         clearJvmOtherCaches(defaultJvmTmpRoot())
+    }
+
+actual suspend fun clearPlatformAiModelFiles(): Long =
+    withContext(Dispatchers.IO) {
+        clearJvmAiModelFiles(defaultJvmConfigRoot())
     }

@@ -1480,6 +1480,8 @@ class SettingsPageRenderTest {
                                 photoFileCount = 80,
                                 textBytes = 4L * 1024L * 1024L,
                                 textFileCount = 24,
+                                aiModelBytes = 71L * 1024L * 1024L,
+                                aiModelFileCount = 3,
                                 otherBytes = 2L * 1024L * 1024L,
                                 otherFileCount = 3,
                                 scanned = true,
@@ -1499,6 +1501,7 @@ class SettingsPageRenderTest {
             assertTrue(ruStrings.storageCategoryAudio in storageTexts)
             assertTrue(ruStrings.storageCategoryPhotos in storageTexts)
             assertTrue(ruStrings.storageCategoryText in storageTexts)
+            assertTrue(ruStrings.storageCategoryAiModels in storageTexts)
             assertTrue(ruStrings.storageCategoryOther in storageTexts)
             assertTrue(ruStrings.storageClearCache in storageTexts)
             assertTrue(ruStrings.settingsAutoDownloadListened in storageTexts)

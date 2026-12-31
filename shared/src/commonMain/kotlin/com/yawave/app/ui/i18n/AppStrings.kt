@@ -573,6 +573,9 @@ interface AppStrings {
     val storageCategoryTextDesc: String
     val storageCategoryOther: String
     val storageCategoryOtherDesc: String
+    val storageCategoryAiModels: String
+    val storageCategoryAiModelsDesc: String
+    fun storageAiModelsCount(count: Int): String
     val storageClearCategory: String
     val storageClearCache: String
     val storageClearCacheDesc: String

@@ -2260,6 +2260,44 @@ class AppStore(
         }
     }
 
+    internal fun deleteAllAiModels(onDone: (() -> Unit)? = null) {
+        lyricsAlignJob?.cancel()
+        lyricsAlignJob = null
+        lyricsAlignTrackId = null
+        karaokeSeparateJob?.cancel()
+        karaokeSeparateJob = null
+        karaokeSeparateTrackId = null
+        AiDjTrackAnalyzer.releaseSessions()
+        KaraokeStemSeparator.releaseSessions()
+        audioPlayer?.setKaraokeStem(null, 1f)
+        scope.launch {
+            for (id in AiModelId.entries) {
+                runSuspendCatching { AiModelManager.deleteModel(id) }
+            }
+            runSuspendCatching { clearPlatformAiModelFiles() }
+            _state.update { st ->
+                st.copy(
+                    autoSyncLyrics = false,
+                    karaokeActive = false,
+                    karaokeVocalLevel = 1f,
+                    karaokeSeparating = false,
+                    karaokeProgress = 0f,
+                    karaokeError = null,
+                    karaokeReadyTrackId = null,
+                    player = st.player.copy(
+                        lyricsAligning = false,
+                        lyricsAlignProgress = 0f,
+                        lyricsAlignError = null,
+                    ),
+                )
+            }
+            persistSettingsNow()
+            AiModelManager.refreshAll()
+            refreshStorageBreakdown()
+            onDone?.invoke()
+        }
+    }
+
     fun clearAiCache() {
         scope.launch {
             withContext(ioDispatcher) {
