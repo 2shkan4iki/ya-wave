@@ -117,10 +117,15 @@ class AccountProtectionStateTest {
         durationMs = 180_000L,
     )
 
-    private fun fakeMp3Bytes(): ByteArray = byteArrayOf(
-        0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    )
+    private fun fakeMp3Bytes(size: Int = 550_000): ByteArray = ByteArray(size) { idx ->
+        when (idx) {
+            0 -> 0x49
+            1 -> 0x44
+            2 -> 0x33
+            3 -> 0x03
+            else -> 0x00
+        }
+    }
 
     @Test
     fun freeAndUnknownSkipRemotePreloadButStillPreloadLocalFiles() = runTest {

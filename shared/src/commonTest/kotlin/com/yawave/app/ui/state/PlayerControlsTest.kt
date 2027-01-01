@@ -462,6 +462,7 @@ class PlayerControlsTest {
         // Prev at position <= 3s goes back along the exact shuffle order
         val expectedPrev = visited[2]
         store.prevTrack()
+        testScheduler.advanceTimeBy(150L)
         runCurrent()
         assertEquals(expectedPrev, store.state.value.player.index)
 
@@ -634,9 +635,14 @@ class PlayerControlsTest {
         val engine = MockEngine { req ->
             val path = req.url.encodedPath
             when {
-                path.endsWith("/get-file-info") -> respond(
+                path.endsWith("/get-file-info") && req.url.parameters["quality"] == "lossless" -> respond(
                     content = """{"result":{"downloadInfo":{"trackId":"77","codec":"flac-mp4","url":"https://cdn.example/fake-77.mp4"}}}""",
                     status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/get-file-info") -> respond(
+                    content = """{"result":{}}""",
+                    status = HttpStatusCode.NotFound,
                     headers = headersOf(HttpHeaders.ContentType, "application/json"),
                 )
                 path.endsWith("/tracks/77/download-info") -> respond(
@@ -778,6 +784,7 @@ class PlayerControlsTest {
 
         // When a single-track queue reaches PlaybackStatus.Ended, clicking it restarts from 0f
         store.playQueue(listOf(t2), 0, "Трек")
+        testScheduler.advanceTimeBy(150L)
         runCurrent()
         waitForCondition { fake.loadedUrls.size == 2 }
         runCurrent()
@@ -971,5 +978,67 @@ class PlayerControlsTest {
 
         store.release()
         api.close()
+    }
+
+    @Test
+    fun nonCrossfadeSwitchWithoutPreloadPausesOldAudioImmediately() = runTest {
+        val track2Gate = CompletableDeferred<Unit>()
+        val track2Requested = CompletableDeferred<Unit>()
+        var streamRequests = 0
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler)) {
+            streamRequests++
+            if (streamRequests == 2) {
+                track2Requested.complete(Unit)
+                track2Gate.await()
+            }
+        }
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        try {
+            val queue = listOf(sampleTrack("601"), sampleTrack("602"))
+            store.playQueue(queue, 0)
+            runCurrent()
+            assertEquals(PlaybackStatus.Playing, fake.state.value.status)
+            val pausesBefore = fake.pauseCalls
+            val stopsBefore = fake.stopCalls
+
+            store.nextTrack()
+            // Old track is silenced immediately via non-blocking pause(), not blocking stop().
+            assertEquals(pausesBefore + 1, fake.pauseCalls)
+            assertEquals(stopsBefore, fake.stopCalls)
+            assertEquals(PlaybackStatus.Paused, fake.state.value.status)
+
+            testScheduler.advanceTimeBy(150L)
+            runCurrent()
+            assertTrue(track2Requested.isCompleted)
+            track2Gate.complete(Unit)
+            runCurrent()
+            assertEquals(2, fake.loadedUrls.size)
+            assertEquals("https://cdn.example/track-602.flac", fake.loadedUrls.last())
+        } finally {
+            track2Gate.complete(Unit)
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun plausibleOfflineAudioSizeRejectsTruncatedLongTracks() = runTest {
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
+        val store = AppStore(api = api, scope = backgroundScope)
+        try {
+            assertFalse(store.isPlausibleOfflineAudioSize(sizeBytes = 0L, durationMs = 30_000L))
+            // < 15s clips accept any positive byte size
+            assertTrue(store.isPlausibleOfflineAudioSize(sizeBytes = 10_000L, durationMs = 10_000L))
+            // 15-59s tracks require >= 32_768 bytes (unified with OfflineMusicStore.isPlausibleAudioFileSize)
+            assertFalse(store.isPlausibleOfflineAudioSize(sizeBytes = 10_000L, durationMs = 30_000L))
+            assertTrue(store.isPlausibleOfflineAudioSize(sizeBytes = 32_768L, durationMs = 30_000L))
+            // 3-minute track requires >= 180 * 3_000 = 540_000 bytes (~24 kbps minimum)
+            assertFalse(store.isPlausibleOfflineAudioSize(sizeBytes = 360_000L, durationMs = 180_000L))
+            assertTrue(store.isPlausibleOfflineAudioSize(sizeBytes = 540_000L, durationMs = 180_000L))
+        } finally {
+            store.release()
+            api.close()
+        }
     }
 }

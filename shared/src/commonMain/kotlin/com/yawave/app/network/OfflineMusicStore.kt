@@ -1287,6 +1287,15 @@ object OfflineMusicStore {
         true
     }
 
+    fun isPlausibleAudioFileSize(bytes: Long, durationMs: Long): Boolean {
+        if (bytes <= 0L) return false
+        return when {
+            durationMs >= 60_000L -> bytes >= (durationMs / 1_000L) * 3_000L
+            durationMs >= 15_000L -> bytes >= 32_768L
+            else -> true
+        }
+    }
+
     fun totalSizeBytes(): Long = loadIndex().sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
     fun totalSizeBytes(accountUid: String): Long = loadIndex(accountUid).sumOf { it.sizeBytes.coerceAtLeast(0L) }

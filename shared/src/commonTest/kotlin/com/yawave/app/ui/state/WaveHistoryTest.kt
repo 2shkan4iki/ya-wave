@@ -187,4 +187,86 @@ class WaveHistoryTest {
             api.close()
         }
     }
+
+    @Test
+    fun manualNavigationClearsPendingWaveAdvanceSoInFlightRefillDoesNotYankPlayer() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val releaseBatch = CompletableDeferred<Unit>()
+        val api = waveApi(StandardTestDispatcher(testScheduler)) {
+            requested.complete(Unit)
+            releaseBatch.await()
+        }
+        val store = AppStore(api = api, scope = backgroundScope)
+        val queue = historyTracks()
+        store.seedWave(queue, index = 99)
+        try {
+            store.nextTrack()
+            assertTrue(store.pendingWaveAdvance)
+            runCurrent()
+            requested.await()
+
+            store.selectQueueIndex(20)
+            assertFalse(store.pendingWaveAdvance)
+
+            releaseBatch.complete(Unit)
+            val after = store.state.first { it.player.queue.last().id == "new-1-3" }
+
+            assertEquals("old-20", after.player.currentTrack?.id)
+            assertEquals(20, after.player.index)
+            assertFalse(store.pendingWaveAdvance)
+        } finally {
+            releaseBatch.complete(Unit)
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun playbackUnavailableSkipsTransientOnlineErrorsBeforeOfflineFallback() = runTest {
+        val api = waveApi(StandardTestDispatcher(testScheduler))
+        val store = AppStore(api = api, scope = backgroundScope)
+        val queue = List(5) { Track(id = "online-$it", title = "Online $it", durationMs = 180_000L) }
+        store.activeWaveStation = "user:onyourwave"
+        store.activeWaveSessionId = "history-session"
+        store._state.value = store._state.value.copy(
+            uid = "42",
+            offlineMode = false,
+            networkAvailable = true,
+            wave = WaveUiState(
+                playbackMode = WavePlaybackMode.Online,
+                tracks = queue,
+                sessionId = "history-session",
+                activeStation = "user:onyourwave",
+            ),
+            player = PlayerUiState(
+                queue = queue,
+                index = 0,
+                isWaveQueue = true,
+                isPlaying = true,
+            ),
+        )
+        try {
+            // 1st transient error -> stays Online and skips to index 1
+            assertTrue(store.waveController.playbackUnavailable(queue[0], IllegalStateException("transient 1")))
+            assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            assertEquals(1, store.state.value.player.index)
+            assertEquals(queue.size, store.state.value.player.queue.size)
+
+            // 2nd consecutive transient error -> still stays Online and skips to index 2
+            assertTrue(store.waveController.playbackUnavailable(queue[1], IllegalStateException("transient 2")))
+            assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            assertEquals(2, store.state.value.player.index)
+
+            // Playback succeeds -> resets consecutive failure counter
+            store.waveController.onOfflineWaveTrackPlaying()
+
+            // Next single transient error -> stays Online again and skips to index 3
+            assertTrue(store.waveController.playbackUnavailable(queue[2], IllegalStateException("transient 3")))
+            assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            assertEquals(3, store.state.value.player.index)
+        } finally {
+            store.release()
+            api.close()
+        }
+    }
 }

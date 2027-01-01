@@ -7,6 +7,7 @@ import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.LocalAudioReplacements
+import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.SubscriptionTier
@@ -504,6 +505,41 @@ class OfflineReserveTransferTest {
             )
             assertTrue(result.meta.fileName.endsWith(".mp3"))
             assertTrue(requestedCodecs.none { "flac" in it.lowercase() }, "Must not request FLAC on Free tier: $requestedCodecs")
+        } finally {
+            staging.delete()
+            api.client.close()
+        }
+    }
+
+    @Test
+    fun rejectsImplausiblySmallAudioForTrackDurationAndDeletesStaging() = runTest {
+        assertFalse(OfflineMusicStore.isPlausibleAudioFileSize(0L, 0L))
+        assertTrue(OfflineMusicStore.isPlausibleAudioFileSize(1_024L, 0L))
+        assertTrue(OfflineMusicStore.isPlausibleAudioFileSize(1_024L, 10_000L))
+        assertFalse(OfflineMusicStore.isPlausibleAudioFileSize(10_000L, 30_000L))
+        assertTrue(OfflineMusicStore.isPlausibleAudioFileSize(32_768L, 30_000L))
+        assertFalse(OfflineMusicStore.isPlausibleAudioFileSize(300_000L, 180_000L))
+        assertTrue(OfflineMusicStore.isPlausibleAudioFileSize(540_000L, 180_000L))
+
+        val jingleBytes = ByteArray(300_000) { (it % 127).toByte() }.also { "fLaC".encodeToByteArray().copyInto(it) }
+        val api = api(jingleBytes)
+        val staging = Staging()
+        try {
+            assertFailsWith<IllegalStateException> {
+                downloadOfflineReserveTrack(
+                    api,
+                    "42",
+                    Track(id = "one", title = "Full Song", durationMs = 180_000L),
+                    OfflineTrackOwner.AutoWave,
+                    { 0 },
+                    DownloadSpeedLimiter(),
+                    {},
+                    { staging },
+                    uncensoredTracks = false,
+                )
+            }
+            assertTrue(staging.deleted)
+            assertTrue(staging.closed)
         } finally {
             staging.delete()
             api.client.close()

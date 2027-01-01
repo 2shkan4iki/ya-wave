@@ -6,6 +6,8 @@ import io.ktor.http.Headers
 import kotlin.concurrent.Volatile
 import kotlin.math.ceil
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,7 +90,13 @@ class ApiProtectionGuard(
             )
         }
 
-        val waitMs = pacerMutex.withLock {
+        var waitMs = 0L
+        var spacingMs = 0L
+        var reservedMs = 0L
+        var prevSlotMs: Long? = null
+        var reservationResetSignal = 0L
+
+        pacerMutex.withLock {
             val currentReset = resetSignal.value
             if (currentReset != observedResetSignal) {
                 observedResetSignal = currentReset
@@ -96,6 +105,7 @@ class ApiProtectionGuard(
                 pacerTier = null
                 lastClassSlotMs.clear()
             }
+            reservationResetSignal = observedResetSignal
 
             val reserveNow = nowMs()
             val tier = _state.value.tier
@@ -124,24 +134,44 @@ class ApiProtectionGuard(
             } else {
                 reserveNow + ceil((1.0 - tokens) * profile.refillIntervalMs).toLong()
             }
-            val spacingMs = profile.minSpacingMs(requestClass)
+            spacingMs = profile.minSpacingMs(requestClass)
             val classReadyMs = if (spacingMs > 0L) {
                 val prev = lastClassSlotMs[requestClass]
+                prevSlotMs = prev
                 if (prev != null) prev + spacingMs else reserveNow
             } else {
                 reserveNow
             }
 
-            val reservedMs = maxOf(reserveNow, tokenReadyMs, classReadyMs)
+            reservedMs = maxOf(reserveNow, tokenReadyMs, classReadyMs)
             tokens -= 1.0
             if (spacingMs > 0L) {
                 lastClassSlotMs[requestClass] = reservedMs
             }
-            (reservedMs - reserveNow).coerceAtLeast(0L)
+            waitMs = (reservedMs - reserveNow).coerceAtLeast(0L)
         }
 
         if (waitMs > 0L) {
-            sleepMs(waitMs)
+            try {
+                sleepMs(waitMs)
+            } catch (ce: CancellationException) {
+                withContext(NonCancellable) {
+                    pacerMutex.withLock {
+                        if (resetSignal.value == observedResetSignal && reservationResetSignal == observedResetSignal) {
+                            val profile = pacingProfile(_state.value.tier)
+                            tokens = minOf(profile.burst, tokens + 1.0)
+                            if (spacingMs > 0L && lastClassSlotMs[requestClass] == reservedMs) {
+                                if (prevSlotMs != null) {
+                                    lastClassSlotMs[requestClass] = prevSlotMs
+                                } else {
+                                    lastClassSlotMs.remove(requestClass)
+                                }
+                            }
+                        }
+                    }
+                }
+                throw ce
+            }
             val afterNow = nowMs()
             val afterState = _state.value
             if (afterState.isBlockedAt(afterNow, requestClass)) {

@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val WAVE_HISTORY_LIMIT = 64
+private const val MAX_ONLINE_TRANSIENT_FAILURES = 2
 private const val WHEEL_REFRESH_DEBOUNCE_MS = 200L
 private const val WHEEL_SAME_CONTEXT_COOLDOWN_MS = 15_000L
 
@@ -90,11 +91,17 @@ internal class WaveController(
     private var wheelDirty: Boolean = false
     private var lastWheelContextKey: String? = null
     private var lastWheelRefreshMs: Long = 0L
+    private var consecutiveOnlineFailures: Int = 0
     internal var pendingRemoteWaveRecommended: Track? = null
+
+    internal fun clearPendingAdvance() {
+        store.pendingWaveAdvance = false
+    }
 
     internal fun clearSavedOnlineWave() {
         savedOnlineWave = null
         pendingRemoteWaveRecommended = null
+        consecutiveOnlineFailures = 0
     }
 
     internal fun nextRecommendedTrackForSync(): Track? {
@@ -119,6 +126,7 @@ internal class WaveController(
         store.activeWaveStation = effectiveStation
         pendingRemoteWaveRecommended = recommendedNext
         store.pendingWaveAdvance = false
+        consecutiveOnlineFailures = 0
         store.pendingWaveFeedbacks.clear()
         savedOnlineWave = null
         store._state.update { st ->
@@ -487,6 +495,7 @@ internal class WaveController(
         val reqGen = ++store.waveGeneration
         val requestUid = store._state.value.uid
         store.pendingWaveAdvance = false
+        consecutiveOnlineFailures = 0
         store.pendingWaveFeedbacks.clear()
         store.wavePlayJob = store.scope.launch {
             val result = withTimeoutOrNull(10_000L) { store.api.waveSession(station = stationKey, session = sessionMode) }
@@ -630,7 +639,7 @@ internal class WaveController(
                 store.cloudSyncController.onLocalWaveQueueExtended()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
-                    store.selectQueueIndex(appendedIndex)
+                    store.selectQueueIndexInternal(appendedIndex, recordFeedback = false)
                 }
                 return
             }
@@ -703,7 +712,7 @@ internal class WaveController(
                 store.cloudSyncController.onLocalWaveQueueExtended()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
-                    store.selectQueueIndex(firstFreshIndex)
+                    store.selectQueueIndexInternal(firstFreshIndex, recordFeedback = false)
                 }
             }.onFailure { err ->
                 if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
@@ -755,8 +764,27 @@ internal class WaveController(
         if (!state.player.isPlaying || !state.player.isWaveQueue || store.activeWaveStation != WAVE || state.uid.isBlank() || track == null) return false
         if (state.wave.playbackMode == WavePlaybackMode.Offline) {
             offline.failed(track.id)
+        } else if (state.networkAvailable && !state.offlineMode) {
+            consecutiveOnlineFailures++
+            if (consecutiveOnlineFailures <= MAX_ONLINE_TRANSIENT_FAILURES) {
+                val nextIdx = store.computeNextIndex(
+                    state.player.copy(repeatMode = RepeatMode.Off),
+                    reshuffleOnWrap = false,
+                )
+                if (nextIdx != null && nextIdx != state.player.index) {
+                    store.selectQueueIndexInternal(nextIdx, recordFeedback = false)
+                } else {
+                    maybeFetchMoreWaveTracks(advanceOnArrival = true)
+                }
+            } else {
+                consecutiveOnlineFailures = 0
+                val local = store.hasPlausibleOfflineTrack(track, state.uid)
+                offline.start(WAVE, keepCurrent = true, advance = !local)
+                if (local) store.startTrackPlayback(track, startPositionSec = store.playbackPositionSec.value)
+            }
         } else {
-            val local = OfflineMusicStore.localFilePath(track.id, state.uid) != null
+            consecutiveOnlineFailures = 0
+            val local = store.hasPlausibleOfflineTrack(track, state.uid)
             offline.start(WAVE, keepCurrent = true, advance = !local)
             if (local) store.startTrackPlayback(track, startPositionSec = store.playbackPositionSec.value)
         }
@@ -786,7 +814,7 @@ internal class WaveController(
         val currentTrack = state.player.currentTrack
         if (!state.player.isPlaying && currentTrack == null) return false
         val isCurrentLocal = currentTrack?.let {
-            OfflineMusicStore.localFilePath(it.id, state.uid) != null
+            store.hasPlausibleOfflineTrack(it, state.uid)
         } == true
         val isAudioActive = store.audioPlayer?.state?.value?.let {
             it.status == PlaybackStatus.Playing && !it.buffering
@@ -797,7 +825,10 @@ internal class WaveController(
         return true
     }
 
-    fun onOfflineWaveTrackPlaying() = offline.resetConsecutiveFailures()
+    fun onOfflineWaveTrackPlaying() {
+        consecutiveOnlineFailures = 0
+        offline.resetConsecutiveFailures()
+    }
 
     /** Publish a fresh tail only after a usable online batch arrives. */
     fun reconnect() {
@@ -827,6 +858,7 @@ internal class WaveController(
             captureOnlineBatch(batch, targetStation, requestUid, onlineGeneration)
             val shouldAdvance = store.pendingWaveAdvance && store._state.value.player.isPlaying
             store.pendingWaveAdvance = false
+            consecutiveOnlineFailures = 0
             store.activeWaveSessionId = batch.session
             store.activeWaveStation = targetStation
             savedOnlineWave = null
@@ -864,7 +896,7 @@ internal class WaveController(
                 seeds = wheelSeeds,
                 contextKey = "wave:${wheelSeeds.joinToString(",")}",
             )
-            if (shouldAdvance) store.selectQueueIndex(store._state.value.player.index + 1)
+            if (shouldAdvance) store.selectQueueIndexInternal(store._state.value.player.index + 1, recordFeedback = false)
         }
     }
 

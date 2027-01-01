@@ -6,6 +6,7 @@ import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineIndexCodec
+import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.RequestClass
@@ -315,6 +316,10 @@ internal suspend fun downloadOfflineReserveTrack(
         }
         if (!completed) {
             throw lastError ?: IllegalStateException("Incomplete audio download")
+        }
+
+        if (!OfflineMusicStore.isPlausibleAudioFileSize(size, track.durationMs)) {
+            error("Audio file too small for track duration: $size bytes for ${track.durationMs} ms")
         }
 
         file.close()

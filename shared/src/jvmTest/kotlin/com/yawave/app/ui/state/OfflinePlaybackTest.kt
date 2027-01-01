@@ -142,7 +142,15 @@ class OfflinePlaybackTest {
         val tracks = List(5) {
             Track(id = "auto-${UUID.randomUUID()}", title = "Track $it", artists = "Artist", durationMs = 100_000L)
         }
-        val audioBytes = byteArrayOf(0x49, 0x44, 0x33, 0x01)
+        val audioBytes = ByteArray(310_000) { idx ->
+            when (idx) {
+                0 -> 0x49
+                1 -> 0x44
+                2 -> 0x33
+                3 -> 0x01
+                else -> 0x00
+            }
+        }
         val requestedAudio = mutableListOf<String>()
         val engine = MockEngine.create {
             dispatcher = StandardTestDispatcher(testScheduler)

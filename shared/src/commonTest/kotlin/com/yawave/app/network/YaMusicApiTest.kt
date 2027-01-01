@@ -379,10 +379,17 @@ class YaMusicApiTest {
         assertEquals("https://cdn.yandex.net/track.flac", flac.url)
         assertTrue(flac.expectsFlac())
 
-        // Without Plus (and on Unknown): skips lossless get-file-info and uses download-info -> XML -> get-mp3
+        // Without Plus (and on Unknown): skips lossless get-file-info, calls non-lossless get-file-info first,
+        // and falls back to download-info -> XML -> get-mp3 when get-file-info fails with a non-protection error.
         for (tier in listOf(SubscriptionTier.Unknown, SubscriptionTier.Free)) {
+            val fileInfoQualities = mutableListOf<String?>()
             val apiNoPlus = mockApi { req ->
                 when {
+                    req.url.encodedPath == "/get-file-info" -> {
+                        fileInfoQualities.add(req.url.parameters["quality"])
+                        assertFalse(req.url.parameters["codecs"].orEmpty().contains("flac"))
+                        respondJson("{}", HttpStatusCode.NotFound)
+                    }
                     req.url.encodedPath == "/tracks/200/download-info" -> respondJson(
                         """{"result":[{"codec":"mp3","bitrateInKbps":320,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/info/200"}]}""",
                     )
@@ -399,6 +406,8 @@ class YaMusicApiTest {
             assertTrue(mp3.url.startsWith("https://s1.yandex.net/get-mp3/"))
             assertTrue(mp3.url.endsWith("/999/a/200.mp3"))
             assertFalse(mp3.expectsFlac())
+            assertTrue(fileInfoQualities.isNotEmpty())
+            assertTrue(fileInfoQualities.none { it == "lossless" })
         }
     }
 

@@ -137,6 +137,7 @@ class YaMusicApi(
         private const val MAX_PREALLOCATED_DOWNLOAD_BYTES: Long = 64L * 1024L * 1024L
         private const val MAX_INLINE_503_RETRY_AFTER_MS: Long = 10_000L
         private val PROTECTION_HTTP_STATUSES = setOf(401, 403, 429, 451)
+        private val DOWNLOAD_INFO_TRACK_ID_REGEX = Regex("""/download-info/(\d+)(?::\d+)?(?:/|\?|$)""")
 
         internal fun generateDeviceId(): String = SessionTokenValidator.generateToken(16)
 
@@ -937,25 +938,22 @@ class YaMusicApi(
         mp3Url(trackId, quality).getOrThrow()
     }
 
-    /** Resolve direct MP3/AAC URL and format label via download-info and get-file-info. */
+    /** Resolve direct MP3/AAC URL and format label via get-file-info first, falling back to download-info. */
     suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runSuspendCatching {
-        val legacy = runSuspendCatching { streamUrlLegacy(trackId, quality) }
-        legacy.getOrElse { e1 ->
-            if (e1 is CancellationException || e1 is ApiProtectionException) throw e1
-
-            val preferredQuality = when (quality) {
-                0 -> "hq"
-                1 -> "nq"
-                else -> "lq"
-            }
-            val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
+        val preferredQuality = when (quality) {
+            0 -> "hq"
+            1 -> "nq"
+            else -> "lq"
+        }
+        val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
+        val fileInfoResult = runSuspendCatching {
             val primary = runSuspendCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
             val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse { ePrimary ->
                 if (ePrimary is CancellationException || ePrimary is ApiProtectionException) throw ePrimary
                 val fallback = runSuspendCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
                 "nq" to fallback.getOrElse { e2 ->
                     if (e2 is CancellationException || e2 is ApiProtectionException) throw e2
-                    error("download-info: ${e1.message}; get-file-info: ${e2.message}")
+                    throw e2
                 }
             }
             val (codec, url) = pair
@@ -970,6 +968,14 @@ class YaMusicApi(
                 again = StreamAgain.File(quality = usedQuality, codec = codec),
             )
         }
+        fileInfoResult.getOrElse { eFileInfo ->
+            if (eFileInfo is CancellationException || eFileInfo is ApiProtectionException) throw eFileInfo
+            val legacy = runSuspendCatching { streamUrlLegacy(trackId, quality) }
+            legacy.getOrElse { eLegacy ->
+                if (eLegacy is CancellationException || eLegacy is ApiProtectionException) throw eLegacy
+                error("get-file-info: ${eFileInfo.message}; download-info: ${eLegacy.message}")
+            }
+        }
     }
 
     /** Refresh signature for an existing stream link. */
@@ -981,6 +987,7 @@ class YaMusicApi(
                 val pick = arr.firstOrNull { variantKey(it) == again }
                     ?: error("вариант файла больше не отдаётся")
                 val infoUrl = pick.asObj()?.get("downloadInfoUrl").asStr() ?: error("нет downloadInfoUrl")
+                verifyDownloadInfoTrackId(trackId, infoUrl)
                 mp3FromInfo(infoUrl)
             }
             is StreamAgain.File -> {
@@ -1008,22 +1015,32 @@ class YaMusicApi(
         preview = x.asObj()?.get("preview").asBool() ?: false,
     )
 
-    private fun pickVariant(arr: List<JsonElement>, quality: Int): JsonElement? {
+    internal fun pickVariant(arr: List<JsonElement>, quality: Int): JsonElement? {
         fun isFull(x: JsonElement): Boolean = !(x.asObj()?.get("preview").asBool() ?: false)
         fun bitrate(x: JsonElement): Long = x.asObj()?.get("bitrateInKbps").asLong() ?: 0L
         fun isMp3(x: JsonElement): Boolean = x.asObj()?.get("codec").asStr() == "mp3"
-        val rankComparator = compareBy<JsonElement>({ isFull(it) }, { bitrate(it) })
 
-        val mp3List = arr.filter(::isMp3)
+        val fullVariants = arr.filter(::isFull)
+        if (fullVariants.isEmpty()) return null
+        val mp3List = fullVariants.filter(::isMp3)
 
         val picked = when (quality) {
-            2 -> mp3List.filter(::isFull).minByOrNull(::bitrate)
-            1 -> mp3List.filter { isFull(it) && bitrate(it) <= 192L }.maxByOrNull(::bitrate)
+            2 -> mp3List.minByOrNull(::bitrate)
+            1 -> mp3List.filter { bitrate(it) <= 192L }.maxByOrNull(::bitrate)
             else -> null
         }
         return picked
-            ?: mp3List.maxWithOrNull(rankComparator)
-            ?: arr.maxWithOrNull(rankComparator)
+            ?: mp3List.maxByOrNull(::bitrate)
+            ?: fullVariants.maxByOrNull(::bitrate)
+    }
+
+    private fun verifyDownloadInfoTrackId(trackId: String, downloadInfoUrl: String) {
+        val match = DOWNLOAD_INFO_TRACK_ID_REGEX.find(downloadInfoUrl) ?: return
+        val gotId = match.groupValues[1]
+        val expectedId = trackId.substringBefore(':')
+        if (gotId.isNotEmpty() && gotId != expectedId) {
+            throw ApiProtectionException.AdSubstituted(trackId, gotId)
+        }
     }
 
     private suspend fun streamUrlLegacy(trackId: String, quality: Int): StreamUrl {
@@ -1034,6 +1051,7 @@ class YaMusicApi(
         val codec = key.codec.uppercase()
         val format = if (key.bitrate == 0L) codec else "$codec ${key.bitrate}"
         val infoUrl = pick.asObj()?.get("downloadInfoUrl").asStr() ?: error("нет downloadInfoUrl")
+        verifyDownloadInfoTrackId(trackId, infoUrl)
         return StreamUrl(url = mp3FromInfo(infoUrl), format = format, again = key)
     }
 
@@ -1079,8 +1097,11 @@ class YaMusicApi(
         )
         val di = v.asObj()?.get("downloadInfo") ?: error("нет downloadInfo")
         val gotId = s(di.asObj()?.get("trackId"))
-        if (!gotId.isNullOrEmpty() && gotId != trackId) {
+        if (!gotId.isNullOrEmpty() && gotId.substringBefore(':') != trackId.substringBefore(':')) {
             throw ApiProtectionException.AdSubstituted(trackId, gotId)
+        }
+        if (di.asObj()?.get("preview").asBool() == true) {
+            throw ApiProtectionException.AdSubstituted(trackId, gotId.orEmpty().ifEmpty { "preview" })
         }
         val url = di.asObj()?.get("url").asStr()
             ?: di.pointer("/urls/0").asStr()

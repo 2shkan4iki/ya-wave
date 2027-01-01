@@ -131,7 +131,7 @@ class PreloadAndAutoDownloadTest {
         durationMs = 180_000L,
     )
 
-    private fun fakeMp3Bytes(size: Int = 256): ByteArray = ByteArray(size) { idx ->
+    private fun fakeMp3Bytes(size: Int = 550_000): ByteArray = ByteArray(size) { idx ->
         when (idx) {
             0 -> 0x49
             1 -> 0x44

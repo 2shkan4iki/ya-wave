@@ -281,9 +281,17 @@ class TinyMlWavePlaybackTest {
     }
 
     private fun saveDownloads(tracks: List<Track>) {
+        val payload = ByteArray(550_000) { idx ->
+            when (idx) {
+                0 -> 73
+                1 -> 68
+                2 -> 51
+                else -> 0
+            }
+        }
         tracks.forEach { track ->
-            val meta = OfflineTrackMeta.fromTrack(track, "${track.id}.mp3", "MP3", 3L, 1L).copy(accountUid = UID)
-            OfflineMusicStore.saveTrack(meta, byteArrayOf(73, 68, 51)).getOrThrow()
+            val meta = OfflineTrackMeta.fromTrack(track, "${track.id}.mp3", "MP3", payload.size.toLong(), 1L).copy(accountUid = UID)
+            OfflineMusicStore.saveTrack(meta, payload).getOrThrow()
         }
     }
 

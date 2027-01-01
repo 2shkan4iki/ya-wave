@@ -16,11 +16,18 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 class YaMusicApiDefensiveTest {
@@ -77,6 +84,16 @@ class YaMusicApiDefensiveTest {
         assertEquals("track-1", err.requestedTrackId)
         assertEquals("ad-999", err.returnedTrackId)
         assertEquals(1, calls)
+
+        // Composite trackId:albumId returned by /get-file-info must match bare requested trackId
+        val compositeApi = mockApi { _ ->
+            respondJson(
+                """{"result":{"downloadInfo":{"trackId":"12345:67890","codec":"mp3","url":"https://cdn.yandex.net/ok.mp3"}}}""",
+            )
+        }
+        val (codec, url) = compositeApi.fileInfo("12345", "nq", "mp3")
+        assertEquals("mp3", codec)
+        assertEquals("https://cdn.yandex.net/ok.mp3", url)
     }
 
     @Test
@@ -113,17 +130,132 @@ class YaMusicApiDefensiveTest {
             }
             val err = api.mp3Url("123", quality = 1).exceptionOrNull()
             assertTrue(case.expectedType(err), "Unexpected error for ${case.name}: $err")
-            assertEquals(listOf("/tracks/123/download-info"), paths, "Cascaded on ${case.name}: $paths")
+            assertEquals(listOf("/get-file-info"), paths, "Cascaded on ${case.name}: $paths")
+        }
+    }
+
+    @Test
+    fun mp3UrlCallsGetFileInfoFirstAndPropagatesAdSubstitutedWithoutLegacyFallback() = runTest {
+        val paths = mutableListOf<String>()
+        val api = mockApi { req ->
+            paths.add(req.url.encodedPath)
+            when (req.url.encodedPath) {
+                "/get-file-info" -> respondJson(
+                    """{"result":{"downloadInfo":{"trackId":"ad-999","codec":"mp3","url":"https://cdn.yandex.net/ad.mp3"}}}""",
+                )
+                else -> error("must not fall back to ${req.url}")
+            }
+        }
+        val err = api.mp3Url("12345", quality = 0).exceptionOrNull()
+        assertIs<ApiProtectionException.AdSubstituted>(err)
+        assertEquals("12345", err.requestedTrackId)
+        assertEquals("ad-999", err.returnedTrackId)
+        assertEquals(listOf("/get-file-info"), paths)
+
+        // Also reject preview=true from /get-file-info without falling back to legacy download-info.
+        val previewPaths = mutableListOf<String>()
+        val previewApi = mockApi { req ->
+            previewPaths.add(req.url.encodedPath)
+            respondJson(
+                """{"result":{"downloadInfo":{"trackId":"12345","codec":"mp3","preview":true,"url":"https://cdn.yandex.net/preview.mp3"}}}""",
+            )
+        }
+        val previewErr = previewApi.mp3Url("12345", quality = 0).exceptionOrNull()
+        assertIs<ApiProtectionException.AdSubstituted>(previewErr)
+        assertEquals(listOf("/get-file-info"), previewPaths)
+    }
+
+    @Test
+    fun streamUrlLegacyThrowsAdSubstitutedOnDownloadInfoUrlTrackIdMismatch() = runTest {
+        val paths = mutableListOf<String>()
+        val api = mockApi { req ->
+            paths.add(req.url.encodedPath)
+            when (req.url.encodedPath) {
+                "/get-file-info" -> respondJson("{}", HttpStatusCode.NotFound)
+                "/tracks/12345/download-info" -> respondJson(
+                    """{"result":[{"codec":"mp3","bitrateInKbps":320,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/99999/2?s=abc"}]}""",
+                )
+                else -> error("must not fetch mismatched storage url: ${req.url}")
+            }
+        }
+        val err = api.mp3Url("12345", quality = 0).exceptionOrNull()
+        assertIs<ApiProtectionException.AdSubstituted>(err)
+        assertEquals("12345", err.requestedTrackId)
+        assertEquals("99999", err.returnedTrackId)
+        assertTrue(paths.none { it.startsWith("/download-info/") })
+
+        // Composite trackId:albumId must match the trackId segment before ':' and reject mismatches.
+        val compositeApi = mockApi { req ->
+            when {
+                req.url.encodedPath == "/get-file-info" -> respondJson("{}", HttpStatusCode.NotFound)
+                req.url.encodedPath == "/tracks/12345:67890/download-info" -> respondJson(
+                    """{"result":[{"codec":"mp3","bitrateInKbps":192,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/12345/2?s=ok"}]}""",
+                )
+                req.url.toString() == "https://storage.mds.yandex.net/download-info/12345/2?s=ok" -> respond(
+                    "<download-info><host>s1.yandex.net</host><path>/a/12345.mp3</path><ts>1</ts><s>sig</s></download-info>",
+                    HttpStatusCode.OK,
+                )
+                else -> error("unexpected request: ${req.url}")
+            }
+        }
+        val ok = compositeApi.mp3Url("12345:67890", quality = 1).getOrThrow()
+        assertTrue(ok.url.endsWith("/1/a/12345.mp3"))
+
+        // Composite /download-info/<trackId>:<albumId>/... must also reject mismatched trackId.
+        val compositeUrlMismatchApi = mockApi { req ->
+            when (req.url.encodedPath) {
+                "/get-file-info" -> respondJson("{}", HttpStatusCode.NotFound)
+                "/tracks/12345/download-info" -> respondJson(
+                    """{"result":[{"codec":"mp3","bitrateInKbps":192,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/99999:67890/2?s=bad"}]}""",
+                )
+                else -> error("must not fetch mismatched composite storage url: ${req.url}")
+            }
+        }
+        val compositeErr = compositeUrlMismatchApi.mp3Url("12345", quality = 1).exceptionOrNull()
+        assertIs<ApiProtectionException.AdSubstituted>(compositeErr)
+        assertEquals("12345", compositeErr.requestedTrackId)
+        assertEquals("99999", compositeErr.returnedTrackId)
+    }
+
+    @Test
+    fun pickVariantRejectsPreviewVariants() {
+        val api = mockApi { respondJson("{}") }
+        val onlyPreview = Json.parseToJsonElement(
+            """[
+                {"codec":"mp3","bitrateInKbps":320,"preview":true,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/1/1"},
+                {"codec":"aac","bitrateInKbps":192,"preview":true,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/1/2"}
+            ]""",
+        ).jsonArray
+        for (q in 0..2) {
+            assertNull(api.pickVariant(onlyPreview, q), "Must reject preview-only variants for quality=$q")
+        }
+
+        val mixed = Json.parseToJsonElement(
+            """[
+                {"codec":"mp3","bitrateInKbps":320,"preview":true,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/1/1"},
+                {"codec":"mp3","bitrateInKbps":128,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/download-info/1/2"}
+            ]""",
+        ).jsonArray
+        for (q in 0..2) {
+            val picked = api.pickVariant(mixed, q)
+            assertNotNull(picked)
+            assertEquals("128", picked.jsonObject["bitrateInKbps"]?.jsonPrimitive?.content)
+            assertFalse(picked.jsonObject["preview"]?.jsonPrimitive?.content == "true")
         }
     }
 
     @Test
     fun streamUrlDoesNotProbeLosslessOnUnknownOrFree() = runTest {
         for (tier in listOf(SubscriptionTier.Unknown, SubscriptionTier.Free)) {
-            val paths = mutableListOf<String>()
+            val requestedQualities = mutableListOf<String?>()
+            val requestedCodecs = mutableListOf<String?>()
             val api = mockApi { req ->
-                paths.add(req.url.encodedPath)
                 when {
+                    req.url.encodedPath == "/get-file-info" -> {
+                        requestedQualities.add(req.url.parameters["quality"])
+                        requestedCodecs.add(req.url.parameters["codecs"])
+                        respondJson("{}", HttpStatusCode.NotFound)
+                    }
                     req.url.encodedPath == "/tracks/100/download-info" -> respondJson(
                         """{"result":[{"codec":"mp3","bitrateInKbps":192,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/info/100"}]}""",
                     )
@@ -136,7 +268,8 @@ class YaMusicApiDefensiveTest {
             }
             api.setSubscriptionTier(tier)
             assertTrue(api.streamUrl("100", quality = 0).isSuccess)
-            assertTrue(paths.none { it == "/get-file-info" }, "Probed lossless for $tier: $paths")
+            assertTrue(requestedQualities.none { it == "lossless" }, "Probed lossless for $tier: $requestedQualities")
+            assertTrue(requestedCodecs.none { it?.contains("flac") == true }, "Probed flac for $tier: $requestedCodecs")
             assertTrue(api.flacUrl("100").getOrNull() == null)
         }
     }

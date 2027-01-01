@@ -17,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 class ApiProtectionGuardTest {
@@ -473,5 +474,48 @@ class ApiProtectionGuardTest {
         assertEquals(globalUntil, guard.state.value.blockedUntilEpochMs)
         assertEquals("https://music.yandex.ru/captcha", guard.state.value.captchaUrl)
         assertEquals(1, events.size, "onCooldownChanged must not fire for WaveShadowbanned while GlobalApi is active")
+    }
+
+    @Test
+    fun acquireRollsBackTokensAndClassSlotOnCancellation() = runTest {
+        var now = 1_700_000_000_000L
+        var cancelNextSleep = false
+        val sleeps = mutableListOf<Long>()
+        val guard = ApiProtectionGuard(
+            nowMs = { now },
+            sleepMs = { ms ->
+                if (cancelNextSleep) {
+                    throw CancellationException("skip cancelled")
+                }
+                sleeps += ms
+                now += ms
+            },
+            jitterMs = { 0L },
+        )
+        guard.setSubscriptionTier(SubscriptionTier.Free) // burst=3, refill=650ms, StreamResolve spacing=1200ms
+
+        // First StreamResolve uses 1 of 3 burst tokens and sets lastClassSlotMs = now.
+        guard.acquire(RequestClass.StreamResolve)
+        assertTrue(sleeps.isEmpty())
+
+        // Simulate 5 rapid skips that get cancelled while waiting in sleepMs.
+        cancelNextSleep = true
+        repeat(5) {
+            assertFailsWith<CancellationException> {
+                guard.acquire(RequestClass.StreamResolve)
+            }
+        }
+        cancelNextSleep = false
+
+        // Burst tokens must not have been leaked: 2 Catalog calls should still succeed without sleeping.
+        guard.acquire(RequestClass.Catalog)
+        guard.acquire(RequestClass.Catalog)
+        assertTrue(sleeps.isEmpty(), "Cancelled acquires leaked burst tokens: $sleeps")
+
+        // Advance past the original 1200ms spacing window: next StreamResolve must not sleep
+        // (proving lastClassSlotMs was rolled back rather than pushed forward by cancelled acquires).
+        now += 1_200L
+        guard.acquire(RequestClass.StreamResolve)
+        assertTrue(sleeps.isEmpty(), "Cancelled acquires left lastClassSlotMs pushed forward: $sleeps")
     }
 }

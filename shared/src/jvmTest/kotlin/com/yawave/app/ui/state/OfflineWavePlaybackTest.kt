@@ -96,10 +96,18 @@ class OfflineWavePlaybackTest {
     )
 
     private fun saveDownloads(tracks: List<Track>) {
+        val payload = ByteArray(550_000) { idx ->
+            when (idx) {
+                0 -> 73
+                1 -> 68
+                2 -> 51
+                else -> 0
+            }
+        }
         tracks.forEach { track ->
-            val meta = OfflineTrackMeta.fromTrack(track, "${track.id}.mp3", "MP3", 3L, 1L)
+            val meta = OfflineTrackMeta.fromTrack(track, "${track.id}.mp3", "MP3", payload.size.toLong(), 1L)
                 .copy(accountUid = "4141")
-            OfflineMusicStore.saveTrack(meta, byteArrayOf(73, 68, 51)).getOrThrow()
+            OfflineMusicStore.saveTrack(meta, payload).getOrThrow()
         }
     }
 
@@ -149,7 +157,20 @@ class OfflineWavePlaybackTest {
             advanceTimeBy(9_999L)
             runCurrent()
             assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            // 1st transient timeout skips to next online track instead of immediately degrading to Offline
             advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            assertEquals(online[1].id, store.state.value.player.currentTrack?.id)
+
+            // 2nd consecutive timeout skips to 3rd online track
+            advanceTimeBy(10_000L)
+            runCurrent()
+            assertEquals(WavePlaybackMode.Online, store.state.value.wave.playbackMode)
+            assertEquals(online[2].id, store.state.value.player.currentTrack?.id)
+
+            // 3rd consecutive timeout degrades to Offline Wave
+            advanceTimeBy(10_000L)
             runCurrent()
 
             assertEquals(WavePlaybackMode.Offline, store.state.value.wave.playbackMode)
@@ -273,18 +294,23 @@ class OfflineWavePlaybackTest {
         val online = (1..4).map { track("Online $it") }
         val downloaded = track("Downloaded")
         val storage = GatedOfflineWaveStore()
+        var failOnlineStreams = false
         val engine = MockEngine.create {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { request ->
-                val body = when {
-                    request.url.encodedPath.endsWith("/rotor/session/new") -> batch(online)
-                    request.url.encodedPath.endsWith("/download-info") -> "{\"result\":[]}"
-                    request.url.encodedPath == "/get-file-info" -> """
-                        {"result":{"downloadInfo":{"trackId":"${request.url.parameters["trackId"]}","codec":"mp3","url":"https://audio.example/online.mp3"}}}
-                    """.trimIndent()
-                    else -> "{\"result\":{}}"
+                if (failOnlineStreams && (request.url.encodedPath == "/get-file-info" || request.url.encodedPath.endsWith("/download-info"))) {
+                    respond("{\"result\":{}}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                } else {
+                    val body = when {
+                        request.url.encodedPath.endsWith("/rotor/session/new") -> batch(online)
+                        request.url.encodedPath.endsWith("/download-info") -> "{\"result\":[]}"
+                        request.url.encodedPath == "/get-file-info" -> """
+                            {"result":{"downloadInfo":{"trackId":"${request.url.parameters["trackId"]}","codec":"mp3","url":"https://audio.example/online.mp3"}}}
+                        """.trimIndent()
+                        else -> "{\"result\":{}}"
+                    }
+                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
-                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
         val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
@@ -299,17 +325,18 @@ class OfflineWavePlaybackTest {
             saveDownloads(listOf(downloaded))
             store.playWave(listOf("user:onyourwave"))
             runCurrent()
-            val before = store.state.value.player
-            val loadCount = player.urls.size
-            assertEquals(online.first().id, before.currentTrack?.id)
-            assertTrue(before.isPlaying)
-            assertEquals(1, loadCount)
+            assertEquals(online.first().id, store.state.value.player.currentTrack?.id)
+            assertTrue(store.state.value.player.isPlaying)
+            assertEquals(1, player.urls.size)
 
+            failOnlineStreams = true
             gate = storage.blockNextUpdate()
             player.state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = "Unavailable online audio")
             runCurrent()
             assertTrue(gate.entered.isCompleted)
             assertEquals(WavePlaybackMode.Offline, store.state.value.wave.playbackMode)
+            val before = store.state.value.player
+            val loadCount = player.urls.size
             store.pause()
             runCurrent()
             assertFalse(store.state.value.player.isPlaying)
