@@ -5,6 +5,14 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.4.2]
+
+### Bug Fixes
+
+- **Ad stream substitution detection**: Prioritize `/get-file-info` over legacy `download-info`, reject preview/mismatched-ID streams, and guard offline cache against poisoned short ad files.
+- **Rapid track skipping & audio desync**: Immediately pause outgoing audio on non-crossfade track switches without preload hits, debounce rapid skips/metadata fetches, and rollback cancelled rate-limit slots in `ApiProtectionGuard`.
+- **Wave queue stability**: Clear pending wave auto-advance on manual navigation and skip transient single-track failures in online My Vibe before degrading to offline wave.
+
 ## [1.0.0-beta.4.1]
 
 ### Bug Fixes
