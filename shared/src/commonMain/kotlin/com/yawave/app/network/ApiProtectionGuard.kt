@@ -447,7 +447,7 @@ class ApiProtectionGuard(
     }
 
     fun maxConcurrentRequests(): Int =
-        if (_state.value.tier == SubscriptionTier.Plus) 2 else 1
+        if (_state.value.tier == SubscriptionTier.Plus) 4 else 2
 
     fun maxConcurrentDownloads(configured: Int): Int {
         val normalized = (if (configured <= 0) 2 else configured).coerceIn(1, 4)
@@ -547,21 +547,21 @@ class ApiProtectionGuard(
         private const val MAX_RETRY_AFTER_MS = 3_600_000L
 
         private val PLUS_PROFILE = PacingProfile(
-            burst = 8.0,
-            refillIntervalMs = 166L,
-            streamResolveSpacingMs = 200L,
-            waveSpacingMs = 500L,
-            manualDownloadSpacingMs = 300L,
-            backgroundAutoSpacingMs = 300L,
+            burst = 16.0,
+            refillIntervalMs = 80L,
+            streamResolveSpacingMs = 100L,
+            waveSpacingMs = 250L,
+            manualDownloadSpacingMs = 150L,
+            backgroundAutoSpacingMs = 150L,
         )
 
         private val RESTRICTED_PROFILE = PacingProfile(
-            burst = 3.0,
-            refillIntervalMs = 650L,
-            streamResolveSpacingMs = 1_200L,
-            waveSpacingMs = 2_000L,
-            manualDownloadSpacingMs = 1_500L,
-            backgroundAutoSpacingMs = 2_500L,
+            burst = 8.0,
+            refillIntervalMs = 250L,
+            streamResolveSpacingMs = 400L,
+            waveSpacingMs = 800L,
+            manualDownloadSpacingMs = 500L,
+            backgroundAutoSpacingMs = 1_000L,
         )
 
         private val SUBSCRIPTION_KEYWORDS = listOf(

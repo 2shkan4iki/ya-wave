@@ -41,67 +41,67 @@ class ApiProtectionGuardTest {
 
     @Test
     fun pacingBurstAndRefillForPlusFreeAndUnknown() = runTest {
-        // Plus: burst 8, refill 166ms
+        // Plus: burst 16, refill 80ms
         val plusClock = FakeClock()
         val plusGuard = plusClock.guard().apply { setSubscriptionTier(SubscriptionTier.Plus) }
-        repeat(8) { plusGuard.acquire(RequestClass.Catalog) }
-        assertTrue(plusClock.sleeps.isEmpty(), "Plus should allow burst of 8 without sleep")
+        repeat(16) { plusGuard.acquire(RequestClass.Catalog) }
+        assertTrue(plusClock.sleeps.isEmpty(), "Plus should allow burst of 16 without sleep")
         plusGuard.acquire(RequestClass.Catalog)
-        assertEquals(listOf(166L), plusClock.sleeps)
+        assertEquals(listOf(80L), plusClock.sleeps)
 
-        // Plus StreamResolve min spacing 200ms
+        // Plus StreamResolve min spacing 100ms
         val plusStreamClock = FakeClock()
         val plusStreamGuard = plusStreamClock.guard().apply { setSubscriptionTier(SubscriptionTier.Plus) }
         plusStreamGuard.acquire(RequestClass.StreamResolve)
         plusStreamGuard.acquire(RequestClass.StreamResolve)
-        assertEquals(listOf(200L), plusStreamClock.sleeps)
+        assertEquals(listOf(100L), plusStreamClock.sleeps)
 
-        // Plus Wave min spacing 500ms, ManualDownload min spacing 300ms
+        // Plus Wave min spacing 250ms, ManualDownload min spacing 150ms
         val plusWaveClock = FakeClock()
         val plusWaveGuard = plusWaveClock.guard().apply { setSubscriptionTier(SubscriptionTier.Plus) }
         plusWaveGuard.acquire(RequestClass.Wave)
         plusWaveGuard.acquire(RequestClass.Wave)
-        assertEquals(listOf(500L), plusWaveClock.sleeps)
+        assertEquals(listOf(250L), plusWaveClock.sleeps)
 
         val plusDlClock = FakeClock()
         val plusDlGuard = plusDlClock.guard().apply { setSubscriptionTier(SubscriptionTier.Plus) }
         plusDlGuard.acquire(RequestClass.ManualDownload)
         plusDlGuard.acquire(RequestClass.ManualDownload)
-        assertEquals(listOf(300L), plusDlClock.sleeps)
+        assertEquals(listOf(150L), plusDlClock.sleeps)
 
-        // Free: burst 3, refill 650ms
+        // Free: burst 8, refill 250ms
         val freeClock = FakeClock()
         val freeGuard = freeClock.guard().apply { setSubscriptionTier(SubscriptionTier.Free) }
-        repeat(3) { freeGuard.acquire(RequestClass.Catalog) }
-        assertTrue(freeClock.sleeps.isEmpty(), "Free should allow burst of 3 without sleep")
+        repeat(8) { freeGuard.acquire(RequestClass.Catalog) }
+        assertTrue(freeClock.sleeps.isEmpty(), "Free should allow burst of 8 without sleep")
         freeGuard.acquire(RequestClass.Catalog)
-        assertEquals(listOf(650L), freeClock.sleeps)
+        assertEquals(listOf(250L), freeClock.sleeps)
 
         // Unknown: restricted same as Free
         val unknownClock = FakeClock()
         val unknownGuard = unknownClock.guard()
         assertEquals(SubscriptionTier.Unknown, unknownGuard.state.value.tier)
-        repeat(3) { unknownGuard.acquire(RequestClass.Catalog) }
+        repeat(8) { unknownGuard.acquire(RequestClass.Catalog) }
         assertTrue(unknownClock.sleeps.isEmpty())
         unknownGuard.acquire(RequestClass.Catalog)
-        assertEquals(listOf(650L), unknownClock.sleeps)
+        assertEquals(listOf(250L), unknownClock.sleeps)
 
-        // Free Wave min spacing 2000ms, StreamResolve 1200ms, ManualDownload 1500ms
+        // Free Wave min spacing 800ms, StreamResolve 400ms, ManualDownload 500ms
         val freeSpacingClock = FakeClock()
         val freeSpacingGuard = freeSpacingClock.guard().apply { setSubscriptionTier(SubscriptionTier.Free) }
         freeSpacingGuard.acquire(RequestClass.Wave)
         freeSpacingGuard.acquire(RequestClass.Wave)
-        assertEquals(listOf(2_000L), freeSpacingClock.sleeps)
+        assertEquals(listOf(800L), freeSpacingClock.sleeps)
 
         freeSpacingClock.sleeps.clear()
         freeSpacingGuard.acquire(RequestClass.StreamResolve)
         freeSpacingGuard.acquire(RequestClass.StreamResolve)
-        assertEquals(listOf(1_200L), freeSpacingClock.sleeps)
+        assertEquals(listOf(400L), freeSpacingClock.sleeps)
 
         freeSpacingClock.sleeps.clear()
         freeSpacingGuard.acquire(RequestClass.ManualDownload)
         freeSpacingGuard.acquire(RequestClass.ManualDownload)
-        assertEquals(listOf(1_500L), freeSpacingClock.sleeps)
+        assertEquals(listOf(500L), freeSpacingClock.sleeps)
     }
 
     @Test
@@ -110,14 +110,14 @@ class ApiProtectionGuardTest {
         val unknownGuard = unknownClock.guard()
         unknownGuard.acquire(RequestClass.BackgroundAuto)
         unknownGuard.acquire(RequestClass.BackgroundAuto)
-        assertEquals(listOf(2_500L), unknownClock.sleeps)
+        assertEquals(listOf(1_000L), unknownClock.sleeps)
 
         val freeClock = FakeClock()
         val freeGuard = freeClock.guard()
         freeGuard.setSubscriptionTier(SubscriptionTier.Free)
         freeGuard.acquire(RequestClass.BackgroundAuto)
         freeGuard.acquire(RequestClass.BackgroundAuto)
-        assertEquals(listOf(2_500L), freeClock.sleeps)
+        assertEquals(listOf(1_000L), freeClock.sleeps)
 
         // GlobalApi breaker still blocks BackgroundAuto immediately
         freeGuard.classifyAndRecordHttpFailure(429, headersOf(HttpHeaders.RetryAfter, "60"), "", null)
@@ -131,7 +131,7 @@ class ApiProtectionGuardTest {
         plusGuard.setSubscriptionTier(SubscriptionTier.Plus)
         plusGuard.acquire(RequestClass.BackgroundAuto)
         plusGuard.acquire(RequestClass.BackgroundAuto)
-        assertEquals(listOf(300L), plusClock.sleeps)
+        assertEquals(listOf(150L), plusClock.sleeps)
     }
 
     @Test
@@ -383,7 +383,7 @@ class ApiProtectionGuardTest {
         val guard = FakeClock().guard()
 
         // Unknown
-        assertEquals(1, guard.maxConcurrentRequests())
+        assertEquals(2, guard.maxConcurrentRequests())
         assertEquals(2, guard.maxConcurrentDownloads(0))
         assertEquals(1, guard.maxConcurrentDownloads(1))
         assertEquals(2, guard.maxConcurrentDownloads(2))
@@ -391,7 +391,7 @@ class ApiProtectionGuardTest {
 
         // Free
         guard.setSubscriptionTier(SubscriptionTier.Free)
-        assertEquals(1, guard.maxConcurrentRequests())
+        assertEquals(2, guard.maxConcurrentRequests())
         assertEquals(2, guard.maxConcurrentDownloads(0))
         assertEquals(1, guard.maxConcurrentDownloads(1))
         assertEquals(2, guard.maxConcurrentDownloads(2))
@@ -399,7 +399,7 @@ class ApiProtectionGuardTest {
 
         // Plus
         guard.setSubscriptionTier(SubscriptionTier.Plus)
-        assertEquals(2, guard.maxConcurrentRequests())
+        assertEquals(4, guard.maxConcurrentRequests())
         assertEquals(2, guard.maxConcurrentDownloads(0))
         assertEquals(1, guard.maxConcurrentDownloads(1))
         assertEquals(2, guard.maxConcurrentDownloads(2))
@@ -492,9 +492,9 @@ class ApiProtectionGuardTest {
             },
             jitterMs = { 0L },
         )
-        guard.setSubscriptionTier(SubscriptionTier.Free) // burst=3, refill=650ms, StreamResolve spacing=1200ms
+        guard.setSubscriptionTier(SubscriptionTier.Free) // burst=8, refill=250ms, StreamResolve spacing=400ms
 
-        // First StreamResolve uses 1 of 3 burst tokens and sets lastClassSlotMs = now.
+        // First StreamResolve uses 1 of 8 burst tokens and sets lastClassSlotMs = now.
         guard.acquire(RequestClass.StreamResolve)
         assertTrue(sleeps.isEmpty())
 
@@ -507,14 +507,13 @@ class ApiProtectionGuardTest {
         }
         cancelNextSleep = false
 
-        // Burst tokens must not have been leaked: 2 Catalog calls should still succeed without sleeping.
-        guard.acquire(RequestClass.Catalog)
-        guard.acquire(RequestClass.Catalog)
+        // Burst tokens must not have been leaked: 7 Catalog calls should still succeed without sleeping.
+        repeat(7) { guard.acquire(RequestClass.Catalog) }
         assertTrue(sleeps.isEmpty(), "Cancelled acquires leaked burst tokens: $sleeps")
 
-        // Advance past the original 1200ms spacing window: next StreamResolve must not sleep
+        // Advance past the original 400ms spacing window: next StreamResolve must not sleep
         // (proving lastClassSlotMs was rolled back rather than pushed forward by cancelled acquires).
-        now += 1_200L
+        now += 400L
         guard.acquire(RequestClass.StreamResolve)
         assertTrue(sleeps.isEmpty(), "Cancelled acquires left lastClassSlotMs pushed forward: $sleeps")
     }
