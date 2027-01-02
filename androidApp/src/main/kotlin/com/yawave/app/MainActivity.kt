@@ -215,7 +215,7 @@ class MainActivity : AppCompatActivity() {
             ThemeMode.Light -> false
             ThemeMode.System -> systemDark
         }
-        val initialWinter = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+        val initialWinter = initialSettings.devForceNewYearTheme ?: (isNewYearSeasonNow() && initialSettings.newYearThemeEnabled)
         window.decorView.setBackgroundColor(
             when {
                 initialWinter && initialDark -> 0xFF050B14.toInt()

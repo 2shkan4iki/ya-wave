@@ -350,4 +350,112 @@ class SeasonalThemeTest {
 
         api.close()
     }
+
+    @Test
+    fun disablingNewYearThemeResetsExplicitWinterIconAndDevForce() = runTest {
+        var persisted = PersistedSettings()
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = persisted
+            override fun save(settings: PersistedSettings) {
+                persisted = settings
+            }
+        }
+        val engine = MockEngine {
+            respond(
+                content = """{"result":{}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val api = YaMusicApi(HttpClient(engine))
+
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            settingsStorage = storage,
+            initialIsNewYearSeason = true,
+        )
+
+        // Explicitly select Winter icon and enable devForceNewYearTheme
+        store.setDevForceNewYearTheme(true)
+        store.setAppIcon(AppIconVariant.Winter)
+        assertEquals(AppIconVariant.Winter, store.state.value.appIcon)
+        assertTrue(store.state.value.appIconUserSelected)
+        assertEquals(AppIconVariant.Winter, store.state.value.effectiveAppIcon)
+
+        // Disabling New Year theme clears devForceNewYearTheme=true and resets Winter -> Default
+        store.setNewYearThemeEnabled(false)
+        assertFalse(store.state.value.isNewYearThemeActive)
+        assertEquals(null, store.state.value.devForceNewYearTheme)
+        assertEquals(AppIconVariant.Default, store.state.value.appIcon)
+        assertFalse(store.state.value.appIconUserSelected)
+        assertEquals(AppIconVariant.Default, store.state.value.effectiveAppIcon)
+        assertEquals(AppIconVariant.Default.id, persisted.appIcon)
+        assertFalse(persisted.appIconUserSelected)
+
+        // Forcing New Year theme off via dev toggle also resets Winter -> Default
+        store.setNewYearThemeEnabled(true)
+        store.setAppIcon(AppIconVariant.Winter)
+        assertEquals(AppIconVariant.Winter, store.state.value.appIcon)
+        store.setDevForceNewYearTheme(false)
+        assertFalse(store.state.value.isNewYearThemeActive)
+        assertEquals(AppIconVariant.Default, store.state.value.appIcon)
+        assertFalse(store.state.value.appIconUserSelected)
+        assertEquals(AppIconVariant.Default, store.state.value.effectiveAppIcon)
+
+        api.close()
+    }
+
+    @Test
+    fun afterJan15WinterIconResetsToDefaultEvenWhenUserSelected() = runTest {
+        assertFalse(isNewYearSeason(1, 16))
+        assertEquals(
+            AppIconVariant.Default,
+            resolveEffectiveAppIcon(
+                appIcon = AppIconVariant.Winter,
+                appIconUserSelected = true,
+                isNewYearThemeActive = isNewYearSeason(1, 16),
+            ),
+        )
+
+        var persisted = PersistedSettings(
+            appIcon = AppIconVariant.Winter.id,
+            appIconUserSelected = true,
+            newYearThemeEnabled = true,
+        )
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = persisted
+            override fun save(settings: PersistedSettings) {
+                persisted = settings
+            }
+        }
+        val engine = MockEngine {
+            respond(
+                content = """{"result":{}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val api = YaMusicApi(HttpClient(engine))
+
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            settingsStorage = storage,
+            initialIsNewYearSeason = true,
+        )
+        assertEquals(AppIconVariant.Winter, store.state.value.effectiveAppIcon)
+
+        // Season ends (Jan 16): refreshSeasonalTheme(false) resets persisted Winter icon to Default
+        store.refreshSeasonalTheme(false)
+        assertFalse(store.state.value.isNewYearSeason)
+        assertFalse(store.state.value.isNewYearThemeActive)
+        assertEquals(AppIconVariant.Default, store.state.value.appIcon)
+        assertFalse(store.state.value.appIconUserSelected)
+        assertEquals(AppIconVariant.Default, store.state.value.effectiveAppIcon)
+        assertEquals(AppIconVariant.Default.id, persisted.appIcon)
+        assertFalse(persisted.appIconUserSelected)
+
+        api.close()
+    }
 }

@@ -414,14 +414,41 @@ internal class SettingsController(
     }
 
     fun setNewYearThemeEnabled(enabled: Boolean) {
-        store._state.update { it.copy(newYearThemeEnabled = enabled) }
+        store._state.update { cur ->
+            val resetWinterIcon = !enabled && cur.appIcon == AppIconVariant.Winter
+            cur.copy(
+                newYearThemeEnabled = enabled,
+                devForceNewYearTheme = if (!enabled && cur.devForceNewYearTheme == true) null else cur.devForceNewYearTheme,
+                appIcon = if (resetWinterIcon) AppIconVariant.Default else cur.appIcon,
+                appIconUserSelected = if (resetWinterIcon) false else cur.appIconUserSelected,
+            )
+        }
         store.persistSettingsNow()
         com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
     }
 
     fun refreshSeasonalTheme(isNewYearSeason: Boolean = com.yawave.app.ui.theme.isNewYearSeasonNow()) {
-        if (store._state.value.isNewYearSeason == isNewYearSeason) return
-        store._state.update { it.copy(isNewYearSeason = isNewYearSeason) }
+        var resetWinterIcon = false
+        store._state.update { cur ->
+            val withSeason = if (cur.isNewYearSeason == isNewYearSeason) {
+                cur
+            } else {
+                cur.copy(isNewYearSeason = isNewYearSeason)
+            }
+            val shouldReset = !withSeason.isNewYearThemeActive && withSeason.appIcon == AppIconVariant.Winter
+            resetWinterIcon = shouldReset
+            if (shouldReset) {
+                withSeason.copy(
+                    appIcon = AppIconVariant.Default,
+                    appIconUserSelected = false,
+                )
+            } else {
+                withSeason
+            }
+        }
+        if (resetWinterIcon) {
+            store.persistSettingsNow()
+        }
         com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
     }
 
@@ -1247,8 +1274,19 @@ internal class SettingsController(
     }
 
     fun setDevForceNewYearTheme(value: Boolean?) {
-        store._state.update { it.copy(devForceNewYearTheme = value) }
+        store._state.update { cur ->
+            val updated = cur.copy(devForceNewYearTheme = value)
+            if (!updated.isNewYearThemeActive && updated.appIcon == AppIconVariant.Winter) {
+                updated.copy(
+                    appIcon = AppIconVariant.Default,
+                    appIconUserSelected = false,
+                )
+            } else {
+                updated
+            }
+        }
         store.persistSettingsNow()
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
     }
 
     fun setDevForceHasPlus(override: Boolean?) {

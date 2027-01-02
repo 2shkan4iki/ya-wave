@@ -691,7 +691,7 @@ fun App(
     val initialSettings = remember(settingsStorage) { settingsStorage.load() }
     val initialStrings = remember(initialSettings) { stringsForLang(initialSettings.lang) }
     val initialIsNewYearTheme = remember(initialSettings) {
-        isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+        initialSettings.devForceNewYearTheme ?: (isNewYearSeasonNow() && initialSettings.newYearThemeEnabled)
     }
     val initialIconVariant = remember(initialSettings, initialIsNewYearTheme) {
         resolveEffectiveAppIcon(

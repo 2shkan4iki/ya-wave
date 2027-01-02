@@ -91,7 +91,7 @@ fun main(args: Array<String>) {
     }
 
     val initialSettings = createAppSettingsStorage().load()
-    val initialWinter = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+    val initialWinter = initialSettings.devForceNewYearTheme ?: (isNewYearSeasonNow() && initialSettings.newYearThemeEnabled)
     val initialWindowBg = when (initialSettings.parsedThemeMode()) {
         ThemeMode.Light -> if (initialWinter) AwtColor(0xEE, 0xF6, 0xFC) else AwtColor.WHITE
         ThemeMode.Dark, ThemeMode.System -> if (initialWinter) AwtColor(0x05, 0x0B, 0x14) else AwtColor.BLACK
@@ -208,7 +208,7 @@ fun main(args: Array<String>) {
             resolveEffectiveAppIcon(
                 appIcon = initialSettings.parsedAppIcon(),
                 appIconUserSelected = initialSettings.appIconUserSelected,
-                isNewYearThemeActive = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled,
+                isNewYearThemeActive = initialWinter,
             ).also(PlatformAppIcon::apply)
         }
         val activeIconVariant by PlatformAppIcon.current.collectAsState(initialIconVariant)

@@ -1311,9 +1311,7 @@ internal fun AppearanceSettingsContent(
         SettingSectionGroup(title = strings.settingsAppIcon) {
             AppIconPicker(
                 selected = state.effectiveAppIcon,
-                showWinter = state.isNewYearSeason ||
-                    state.effectiveAppIcon == AppIconVariant.Winter ||
-                    state.appIcon == AppIconVariant.Winter,
+                showWinter = state.isNewYearThemeActive,
                 onSelect = store::setAppIcon,
             )
         }
