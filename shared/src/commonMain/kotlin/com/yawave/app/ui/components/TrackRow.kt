@@ -97,11 +97,12 @@ fun TrackRow(
     val typo = YaWaveTheme.typography
     val menuCallbacks = LocalTrackMenuCallbacks.current
     val menuDynamicState = LocalTrackMenuState.current ?: menuCallbacks?.dynamicState
-    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || getPlatform().isMobile
-    val interaction = remember { MutableInteractionSource() }
-    val interactionHovered by interaction.collectIsHoveredAsState()
+    val isTouchDevice = remember { getPlatform().isMobile }
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || isTouchDevice
+    val interaction = if (isTouchDevice) null else remember { MutableInteractionSource() }
+    val interactionHovered = if (interaction != null) interaction.collectIsHoveredAsState().value else false
     var pointerHovered by remember(track.id) { mutableStateOf(false) }
-    val hovered = interactionHovered || pointerHovered
+    val hovered = if (isTouchDevice) false else (interactionHovered || pointerHovered)
     var menuOpen by remember(track.id) { mutableStateOf(false) }
     var menuMounted by remember(track.id) { mutableStateOf(false) }
     LaunchedEffect(menuOpen) {
@@ -122,32 +123,40 @@ fun TrackRow(
         else -> Color.Transparent
     }
 
-    val bgState = animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-    )
+    val bgState = if (isTouchDevice) {
+        null
+    } else {
+        animateColorAsState(
+            targetValue = targetBg,
+            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        )
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(rowHeight)
             .clip(RoundedCornerShape(sizes.radiusSizeS))
-            .drawBehind { drawRect(bgState.value) }
+            .drawBehind {
+                val bg = bgState?.value ?: targetBg
+                if (bg != Color.Transparent) drawRect(bg)
+            }
             .then(
                 if (!isMobile) {
-                    Modifier.pointerInput(track.id) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                pointerHovered = event.nextHoverState(pointerHovered)
+                    Modifier
+                        .pointerInput(track.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    pointerHovered = event.nextHoverState(pointerHovered)
+                                }
                             }
                         }
-                    }
+                        .pointerHoverIcon(PointerIcon.Hand)
                 } else {
                     Modifier
                 },
             )
-            .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onPlay)
             .padding(horizontal = sizes.spacerSizeXs),
         verticalAlignment = Alignment.CenterVertically,
@@ -195,18 +204,32 @@ fun TrackRow(
                 requestPx = 100,
             )
 
-            val overlayAlphaState = animateFloatAsState(
-                targetValue = if (hovered || isCurrent) 1f else 0f,
-                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                label = "trackRowOverlayAlpha",
-            )
-            val showOverlay by remember { derivedStateOf { overlayAlphaState.value > 0.01f } }
+            val overlayAlphaState = if (isTouchDevice) {
+                null
+            } else {
+                animateFloatAsState(
+                    targetValue = if (hovered || isCurrent) 1f else 0f,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    label = "trackRowOverlayAlpha",
+                )
+            }
+            val showOverlay = if (overlayAlphaState != null) {
+                remember(overlayAlphaState) { derivedStateOf { overlayAlphaState.value > 0.01f } }.value
+            } else {
+                isCurrent
+            }
 
             if (showOverlay) {
                 Box(
                     modifier = Modifier
                         .size(coverSize)
-                        .graphicsLayer { alpha = overlayAlphaState.value }
+                        .then(
+                            if (overlayAlphaState != null) {
+                                Modifier.graphicsLayer { alpha = overlayAlphaState.value }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .clip(RoundedCornerShape(sizes.radiusSizeXs))
                         .background(colors.backgroundColorPrimaryEnabledOverlay),
                     contentAlignment = Alignment.Center,
@@ -278,8 +301,8 @@ fun TrackRow(
                 spacing = 6.dp,
                 title = {
                     val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: menuCallbacks?.onTrackTitleClick)
-                    val titleInteraction = remember { MutableInteractionSource() }
-                    val titleHovered by titleInteraction.collectIsHoveredAsState()
+                    val titleInteraction = if (resolvedTitleClick != null) remember { MutableInteractionSource() } else null
+                    val titleHovered = if (titleInteraction != null) titleInteraction.collectIsHoveredAsState().value else false
 
                     Text(
                         text = track.title,
@@ -290,7 +313,7 @@ fun TrackRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
-                        modifier = if (resolvedTitleClick != null) {
+                        modifier = if (resolvedTitleClick != null && titleInteraction != null) {
                             Modifier
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable(interactionSource = titleInteraction, indication = null) {
@@ -426,12 +449,20 @@ fun TrackRow(
         }
 
         if (onDislike != null && !compact) {
-            val dislikeAlphaState = animateFloatAsState(
-                targetValue = if (hovered || isDisliked) 1f else 0f,
-                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                label = "trackRowDislikeAlpha",
-            )
-            val showDislike by remember { derivedStateOf { dislikeAlphaState.value > 0.01f } }
+            val dislikeAlphaState = if (isTouchDevice) {
+                null
+            } else {
+                animateFloatAsState(
+                    targetValue = if (hovered || isDisliked) 1f else 0f,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    label = "trackRowDislikeAlpha",
+                )
+            }
+            val showDislike = if (dislikeAlphaState != null) {
+                remember(dislikeAlphaState) { derivedStateOf { dislikeAlphaState.value > 0.01f } }.value
+            } else {
+                isDisliked
+            }
             if (showDislike) {
                 YaIconButton(
                     icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
@@ -440,7 +471,11 @@ fun TrackRow(
                     iconSize = 18.dp,
                     tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
                     contentDescription = strings.dislike,
-                    modifier = Modifier.graphicsLayer { alpha = dislikeAlphaState.value },
+                    modifier = if (dislikeAlphaState != null) {
+                        Modifier.graphicsLayer { alpha = dislikeAlphaState.value }
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
@@ -448,17 +483,33 @@ fun TrackRow(
         if (!compact) {
             val showMore = onMore != null && (hovered || menuOpen)
 
-            val moreAlphaState = animateFloatAsState(
-                targetValue = if (showMore) 1f else 0f,
-                animationSpec = tween(durationMillis = 150),
-            )
-            val showMoreBtn by remember { derivedStateOf { moreAlphaState.value > 0.01f } }
+            val moreAlphaState = if (isTouchDevice) {
+                null
+            } else {
+                animateFloatAsState(
+                    targetValue = if (showMore) 1f else 0f,
+                    animationSpec = tween(durationMillis = 150),
+                )
+            }
+            val showMoreBtn = if (moreAlphaState != null) {
+                remember(moreAlphaState) { derivedStateOf { moreAlphaState.value > 0.01f } }.value
+            } else {
+                showMore
+            }
 
-            val durationAlphaState = animateFloatAsState(
-                targetValue = if (showMore) 0f else 1f,
-                animationSpec = tween(durationMillis = 150),
-            )
-            val showDurationText by remember { derivedStateOf { durationAlphaState.value > 0.01f } }
+            val durationAlphaState = if (isTouchDevice) {
+                null
+            } else {
+                animateFloatAsState(
+                    targetValue = if (showMore) 0f else 1f,
+                    animationSpec = tween(durationMillis = 150),
+                )
+            }
+            val showDurationText = if (durationAlphaState != null) {
+                remember(durationAlphaState) { derivedStateOf { durationAlphaState.value > 0.01f } }.value
+            } else {
+                !showMore
+            }
 
             if (track.durationMs > 0L || onMore != null) {
                 Box(
@@ -471,7 +522,11 @@ fun TrackRow(
                             color = colors.controlsColorPrimaryTextEnabled,
                             fontSize = typo.fontSizeLabelS,
                             maxLines = 1,
-                            modifier = Modifier.graphicsLayer { alpha = durationAlphaState.value },
+                            modifier = if (durationAlphaState != null) {
+                                Modifier.graphicsLayer { alpha = durationAlphaState.value }
+                            } else {
+                                Modifier
+                            },
                         )
                     }
 
@@ -489,7 +544,11 @@ fun TrackRow(
                             size = 32.dp,
                             iconSize = 18.dp,
                             contentDescription = strings.more,
-                            modifier = Modifier.graphicsLayer { alpha = moreAlphaState.value },
+                            modifier = if (moreAlphaState != null) {
+                                Modifier.graphicsLayer { alpha = moreAlphaState.value }
+                            } else {
+                                Modifier
+                            },
                         )
                     }
 

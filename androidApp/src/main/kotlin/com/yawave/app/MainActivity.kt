@@ -94,6 +94,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestHighestRefreshRate()
         val appCtx = applicationContext
         val requester: () -> Unit = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -248,6 +249,30 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun requestHighestRefreshRate() {
+        runCatching {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return@runCatching
+            val targetDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return@runCatching
+            val currentMode = targetDisplay.mode
+            val bestMode = targetDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: return@runCatching
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = bestMode.modeId
+                preferredRefreshRate = bestMode.refreshRate
+            }
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

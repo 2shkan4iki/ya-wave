@@ -142,16 +142,16 @@ fun MobileTopBar(
     val isTransparent = isWave || (controller.transparentBackground && !controller.searchExpanded)
     val lightMode = LocalLightMode.current
     val targetBgFactor = if (isTransparent) 0f else 1f
-    val bgFactor = if (animateBackground) {
+    val bgFactorState = if (animateBackground) {
         key(route) {
             animateFloatAsState(
                 targetValue = targetBgFactor,
                 animationSpec = tween(durationMillis = 180),
                 label = "mobileTopBarBgFactor",
-            ).value
+            )
         }
     } else {
-        targetBgFactor
+        null
     }
 
     var moreMenuOpen by remember(route) { mutableStateOf(false) }
@@ -185,6 +185,7 @@ fun MobileTopBar(
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
+                val bgFactor = bgFactorState?.value ?: targetBgFactor
                 if (bgFactor > 0.01f) {
                     val extraBottomPx = if (lightMode) 0f else 20.dp.toPx()
                     val veilHeight = size.height + extraBottomPx

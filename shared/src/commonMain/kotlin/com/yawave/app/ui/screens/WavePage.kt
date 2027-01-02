@@ -78,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import com.yawave.app.getPlatform
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -3777,6 +3778,8 @@ private fun WaveBackgroundLayers(
             )
         }
 
+        val isMobilePlatform = remember { getPlatform().isMobile }
+
         @Composable
         fun MobileMediaEdgeBlurAndScrim(
             blurMedia: Boolean = true,
@@ -3811,7 +3814,7 @@ private fun WaveBackgroundLayers(
                             }
                         },
                 ) {
-                    mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+                    mediaLayer(if (isMobilePlatform) Modifier.fillMaxSize() else Modifier.fillMaxSize().blur(20.dp))
                 }
             }
             if (mobileTopFadeHeight > 0.dp) {
@@ -3859,11 +3862,23 @@ private fun WaveBackgroundLayers(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+                val edgeBlurCoverRequest = if (isMobilePlatform) {
+                    remember(platformContext, coverUrl) {
+                        ImageRequest.Builder(platformContext)
+                            .data(coverUrl)
+                            .size(48, 48)
+                            .precision(Precision.INEXACT)
+                            .build()
+                    }
+                } else {
+                    coverRequest
+                }
                 MobileMediaEdgeBlurAndScrim { m ->
                     AsyncImage(
-                        model = coverRequest,
+                        model = edgeBlurCoverRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         modifier = m,
                     )
                 }

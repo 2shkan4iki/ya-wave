@@ -278,6 +278,9 @@ fun ListPage(
             queryFiltered
         }
     }
+    val hasMultipleDisks = remember(isAlbum, filtered) {
+        isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
+    }
 
     val entityMeta = rememberListPageEntityMeta(
         state = state,
@@ -507,6 +510,7 @@ fun ListPage(
                     page = page,
                     visibleTracks = visibleTracks,
                     filtered = filtered,
+                    hasMultipleDisks = hasMultipleDisks,
                     state = state,
                     store = store,
                     narrow = narrow,
@@ -1799,6 +1803,7 @@ private fun LazyListScope.listPageBodyItems(
     page: ListPageUiState,
     visibleTracks: List<Track>,
     filtered: List<Track>,
+    hasMultipleDisks: Boolean,
     state: AppUiState,
     store: AppStore,
     narrow: Boolean,
@@ -1837,7 +1842,6 @@ private fun LazyListScope.listPageBodyItems(
             }
         }
     } else {
-        val hasMultipleDisks = isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
         val rowPadModifier = if (narrow) Modifier.padding(horizontal = 12.dp) else Modifier
         itemsIndexed(
             items = filtered,

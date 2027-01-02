@@ -614,21 +614,7 @@ fun AppShell(
                                             ),
                                     ) {
                                         Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .progressiveEdgeBlur(
-                                                    topHeight = topOverlayPadding + 24.dp,
-                                                    bottomHeight = if (prevShowMiniPlayer) prevBottomOverlayPadding + 26.dp else 60.dp + safePadding.calculateBottomPadding() + 34.dp,
-                                                    topMaxRadius = 22.dp,
-                                                    bottomMaxRadius = 22.dp,
-                                                    enabled = !state.effectiveLightMode,
-                                                    topStrengthProvider = {
-                                                        if (prevIsWave || (prevTopBarController.transparentBackground && !prevTopBarController.searchExpanded)) 0f else 1f
-                                                    },
-                                                    bottomStrengthProvider = {
-                                                        if (prevShowBottomBar && !prevIsWave) 1f else 0f
-                                                    },
-                                                ),
+                                            modifier = Modifier.fillMaxSize(),
                                         ) {
                                             previousPageContent()
                                         }

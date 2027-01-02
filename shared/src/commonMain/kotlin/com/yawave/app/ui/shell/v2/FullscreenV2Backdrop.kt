@@ -53,6 +53,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import com.yawave.app.getPlatform
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
@@ -359,10 +360,11 @@ fun rememberV2ArtworkState(
         }
         val existing = currentBackdrop
         val cpuBlurFallback = needsCpuBlurFallback()
+        val preferPreBlurredBackdrop = cpuBlurFallback || getPlatform().isMobile
         if (
             existing != null &&
             existing.coverUrl == coverUrl &&
-            (lightMode || (!blurredBg && !cpuBlurFallback) || existing.blurredBackdrop != null) &&
+            (lightMode || (!blurredBg && !preferPreBlurredBackdrop) || existing.blurredBackdrop != null) &&
             (lightMode || !cpuBlurFallback || existing.blurredBottom != null)
         ) {
             return@LaunchedEffect
@@ -388,7 +390,7 @@ fun rememberV2ArtworkState(
 
         if (resolvedBitmap != null) {
             val wasCommittedSwipe = coverUrl == latestSwipeCommittedUrl
-            val shouldComputeBlur = !latestLightMode && (latestBlurredBg || cpuBlurFallback)
+            val shouldComputeBlur = !latestLightMode && (latestBlurredBg || preferPreBlurredBackdrop)
             val processed = withContext(Dispatchers.Default) {
                 val avgColor = extractBottomAverageColor(resolvedBitmap)
                 val aura = extractCoverAuraColors(resolvedBitmap)
@@ -700,8 +702,8 @@ internal fun V2BackdropLayer(
                         isDarkTheme = isDarkTheme,
                     )
                 } else {
-                    val useCpuBlur = remember { needsCpuBlurFallback() }
-                    val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
+                    val usePreBlurred = remember { needsCpuBlurFallback() || getPlatform().isMobile }
+                    val baseAlpha = if (usePreBlurred) 0.58f else 0.62f
                     val driftModifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -718,7 +720,7 @@ internal fun V2BackdropLayer(
                         val curRaw = artworkState.heroBitmap
                         val curCpu = artworkState.blurredBackdrop
 
-                        if (useCpuBlur) {
+                        if (usePreBlurred) {
                             if (prevCpu != null) {
                                 Image(
                                     bitmap = prevCpu,
@@ -1087,8 +1089,15 @@ internal fun V2BackdropLayer(
                         }
                     }
                 }
-                val cinematicBlurHero = artworkState.heroBitmap
+                val isMobilePlatform = remember { getPlatform().isMobile }
+                val preBlurredHero = artworkState.blurredBackdrop
+                val cinematicBlurHero = if (isMobilePlatform && preBlurredHero != null) {
+                    preBlurredHero
+                } else {
+                    artworkState.heroBitmap
+                }
                 if (cinematicLyricsBlurAlpha > 0.01f && cinematicBlurHero != null) {
+                    val usingPreBlurred = isMobilePlatform && preBlurredHero != null
                     Image(
                         bitmap = cinematicBlurHero,
                         contentDescription = null,
@@ -1096,7 +1105,7 @@ internal fun V2BackdropLayer(
                         filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(12.dp)
+                            .then(if (usingPreBlurred) Modifier else Modifier.blur(12.dp))
                             .graphicsLayer { alpha = cinematicLyricsBlurAlpha },
                     )
                 }
@@ -1303,13 +1312,14 @@ private fun V2BackdropVideoClipLayer(
                         )
                     }
                     if (fluidAlpha > 0.005f) {
+                        val clipBlurRadius = remember { if (getPlatform().isMobile) 14.dp else 28.dp }
                         Image(
                             bitmap = effectiveClipFrame,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.Low,
                             modifier = clipScaleModifier
-                                .blur(28.dp)
+                                .blur(clipBlurRadius)
                                 .graphicsLayer {
                                     alpha = if (fluidAlpha >= 0.995f) 1f else fluidAlpha
                                 },

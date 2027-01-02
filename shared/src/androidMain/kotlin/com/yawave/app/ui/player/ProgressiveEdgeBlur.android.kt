@@ -8,7 +8,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,9 +48,9 @@ private class EdgeBlurMaskCache {
     private var cachedBottomHeightPx: Int = -1
     private var cachedTopStrengthMilli: Int = -1
     private var cachedBottomStrengthMilli: Int = -1
-    var midMaskBrush: Brush? = null
+    var topMaskBrush: Brush? = null
         private set
-    var highMaskBrush: Brush? = null
+    var bottomMaskBrush: Brush? = null
         private set
 
     fun resolve(
@@ -59,14 +61,12 @@ private class EdgeBlurMaskCache {
         bottomStrength: Float,
     ) {
         val qHeight = height.roundToInt().coerceAtLeast(1)
-        val qTopH = topHeightPx.roundToInt().coerceAtLeast(0)
-        val qBottomH = bottomHeightPx.roundToInt().coerceAtLeast(0)
+        val qTopH = topHeightPx.roundToInt().coerceIn(0, qHeight)
+        val qBottomH = bottomHeightPx.roundToInt().coerceIn(0, qHeight)
         val qTopS = (topStrength * 32f).roundToInt().coerceIn(0, 32)
         val qBottomS = (bottomStrength * 32f).roundToInt().coerceIn(0, 32)
 
         if (
-            midMaskBrush != null &&
-            highMaskBrush != null &&
             cachedHeightPx == qHeight &&
             cachedTopHeightPx == qTopH &&
             cachedBottomHeightPx == qBottomH &&
@@ -77,27 +77,23 @@ private class EdgeBlurMaskCache {
         }
 
         val h = qHeight.toFloat()
-        val topFrac = (qTopH / h).coerceIn(0f, 1f)
-        val bottomFrac = (qBottomH / h).coerceIn(0f, 1f)
         val topS = qTopS / 32f
         val bottomS = qBottomS / 32f
 
-        midMaskBrush = buildEdgeMaskBrush(
-            topFrac = topFrac,
-            bottomFrac = bottomFrac,
-            topStrength = topS,
-            bottomStrength = bottomS,
-            outerFadeFraction = 1.0f,
-            fullHoldFraction = 0.35f,
-        )
-        highMaskBrush = buildEdgeMaskBrush(
-            topFrac = topFrac,
-            bottomFrac = bottomFrac,
-            topStrength = topS,
-            bottomStrength = bottomS,
-            outerFadeFraction = 0.65f,
-            fullHoldFraction = 0.15f,
-        )
+        topMaskBrush = if (qTopH > 0 && qTopS > 0) {
+            buildTopBandMaskBrush(bandHeightPx = qTopH.toFloat(), strength = topS)
+        } else {
+            null
+        }
+        bottomMaskBrush = if (qBottomH > 0 && qBottomS > 0) {
+            buildBottomBandMaskBrush(
+                startY = (h - qBottomH.toFloat()).coerceAtLeast(0f),
+                endY = h,
+                strength = bottomS,
+            )
+        } else {
+            null
+        }
 
         cachedHeightPx = qHeight
         cachedTopHeightPx = qTopH
@@ -107,69 +103,35 @@ private class EdgeBlurMaskCache {
     }
 }
 
-private fun buildEdgeMaskBrush(
-    topFrac: Float,
-    bottomFrac: Float,
-    topStrength: Float,
-    bottomStrength: Float,
-    outerFadeFraction: Float,
-    fullHoldFraction: Float,
+private fun buildTopBandMaskBrush(
+    bandHeightPx: Float,
+    strength: Float,
 ): Brush {
-    val topEnd = (topFrac * outerFadeFraction).coerceIn(0f, 1f)
-    val topHold = (topFrac * fullHoldFraction).coerceIn(0f, topEnd)
-    val bottomStart = (1f - bottomFrac * outerFadeFraction).coerceIn(0f, 1f)
-    val bottomHold = (1f - bottomFrac * fullHoldFraction).coerceIn(bottomStart, 1f)
+    val s = strength.coerceIn(0f, 1f)
+    return Brush.verticalGradient(
+        0.00f to Color.Black.copy(alpha = s),
+        0.25f to Color.Black.copy(alpha = s),
+        0.62f to Color.Black.copy(alpha = s * 0.5f),
+        1.00f to Color.Transparent,
+        startY = 0f,
+        endY = bandHeightPx,
+    )
+}
 
-    fun evalAlpha(y: Float): Float {
-        val aTop = if (topEnd > 0.0001f && topStrength > 0.001f && y < topEnd) {
-            if (y <= topHold) {
-                topStrength
-            } else {
-                val u = 1f - ((y - topHold) / (topEnd - topHold)).coerceIn(0f, 1f)
-                (u * u * (3f - 2f * u)) * topStrength
-            }
-        } else {
-            0f
-        }
-        val aBottom = if (bottomStart < 0.9999f && bottomStrength > 0.001f && y > bottomStart) {
-            if (y >= bottomHold) {
-                bottomStrength
-            } else {
-                val u = ((y - bottomStart) / (bottomHold - bottomStart)).coerceIn(0f, 1f)
-                (u * u * (3f - 2f * u)) * bottomStrength
-            }
-        } else {
-            0f
-        }
-        return max(aTop, aBottom).coerceIn(0f, 1f)
-    }
-
-    val rawStops = mutableListOf(0f, 1f)
-    if (topEnd > 0.0001f && topStrength > 0.001f) {
-        rawStops.add(topHold)
-        rawStops.add((topHold + topEnd) * 0.5f)
-        rawStops.add(topEnd)
-    }
-    if (bottomStart < 0.9999f && bottomStrength > 0.001f) {
-        rawStops.add(bottomStart)
-        rawStops.add((bottomStart + bottomHold) * 0.5f)
-        rawStops.add(bottomHold)
-    }
-    rawStops.sort()
-
-    val stops = ArrayList<Pair<Float, Color>>(rawStops.size)
-    var lastPos = -1f
-    for (pos in rawStops) {
-        val clamped = pos.coerceIn(0f, 1f)
-        if (clamped - lastPos >= 0.0005f || stops.isEmpty()) {
-            stops.add(clamped to Color.Black.copy(alpha = evalAlpha(clamped)))
-            lastPos = clamped
-        }
-    }
-    if (stops.last().first < 1f) {
-        stops.add(1f to Color.Black.copy(alpha = evalAlpha(1f)))
-    }
-    return Brush.verticalGradient(colorStops = stops.toTypedArray())
+private fun buildBottomBandMaskBrush(
+    startY: Float,
+    endY: Float,
+    strength: Float,
+): Brush {
+    val s = strength.coerceIn(0f, 1f)
+    return Brush.verticalGradient(
+        0.00f to Color.Transparent,
+        0.38f to Color.Black.copy(alpha = s * 0.5f),
+        0.75f to Color.Black.copy(alpha = s),
+        1.00f to Color.Black.copy(alpha = s),
+        startY = startY,
+        endY = endY,
+    )
 }
 
 @RequiresApi(Build.VERSION_CODES.S)
@@ -195,15 +157,8 @@ private fun Modifier.progressiveEdgeBlurApi31(
     val baseBottomStrength = if (effBottomH > 0f) (effBottomR / maxRadius).coerceIn(0f, 1f) else 0f
 
     val sourceLayer = rememberGraphicsLayer()
-    val blurMidLayer = rememberGraphicsLayer()
-    val blurHighLayer = rememberGraphicsLayer()
-    val blurMidEffect = remember(maxRadiusHalfPx) {
-        val r = ((maxRadiusHalfPx / 2f) * 0.45f).coerceAtLeast(1f)
-        RenderEffect
-            .createBlurEffect(r, r, Shader.TileMode.CLAMP)
-            .asComposeRenderEffect()
-    }
-    val blurHighEffect = remember(maxRadiusHalfPx) {
+    val blurLayer = rememberGraphicsLayer()
+    val blurEffect = remember(maxRadiusHalfPx) {
         val r = (maxRadiusHalfPx / 2f).coerceAtLeast(1f)
         RenderEffect
             .createBlurEffect(r, r, Shader.TileMode.CLAMP)
@@ -241,35 +196,54 @@ private fun Modifier.progressiveEdgeBlurApi31(
             topStrength = topStrength,
             bottomStrength = bottomStrength,
         )
-        val midBrush = maskCache.midMaskBrush ?: return@drawWithContent
-        val highBrush = maskCache.highMaskBrush ?: return@drawWithContent
+        val topBrush = maskCache.topMaskBrush
+        val bottomBrush = maskCache.bottomMaskBrush
+        if (topBrush == null && bottomBrush == null) {
+            return@drawWithContent
+        }
 
-        blurMidLayer.renderEffect = blurMidEffect
-        blurMidLayer.record {
+        blurLayer.renderEffect = blurEffect
+        blurLayer.record {
             drawLayer(sourceLayer)
         }
 
-        blurHighLayer.renderEffect = blurHighEffect
-        blurHighLayer.record {
-            drawLayer(sourceLayer)
-        }
-
-        val bounds = Rect(0f, 0f, w, h)
         drawIntoCanvas { canvas ->
-            canvas.saveLayer(bounds, offscreenPaint)
-            try {
-                drawLayer(blurMidLayer)
-                drawRect(brush = midBrush, blendMode = BlendMode.DstIn)
-            } finally {
-                canvas.restore()
+            if (topBrush != null) {
+                val topBandPx = effTopH.coerceAtMost(h)
+                if (topBandPx > 0.5f) {
+                    canvas.saveLayer(Rect(0f, 0f, w, topBandPx), offscreenPaint)
+                    try {
+                        drawLayer(blurLayer)
+                        drawRect(
+                            brush = topBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(w, topBandPx),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    } finally {
+                        canvas.restore()
+                    }
+                }
             }
 
-            canvas.saveLayer(bounds, offscreenPaint)
-            try {
-                drawLayer(blurHighLayer)
-                drawRect(brush = highBrush, blendMode = BlendMode.DstIn)
-            } finally {
-                canvas.restore()
+            if (bottomBrush != null) {
+                val bottomBandPx = effBottomH.coerceAtMost(h)
+                val bottomTop = (h - bottomBandPx).coerceAtLeast(0f)
+                val bottomH = (h - bottomTop).coerceAtLeast(0f)
+                if (bottomH > 0.5f) {
+                    canvas.saveLayer(Rect(0f, bottomTop, w, h), offscreenPaint)
+                    try {
+                        drawLayer(blurLayer)
+                        drawRect(
+                            brush = bottomBrush,
+                            topLeft = Offset(0f, bottomTop),
+                            size = Size(w, bottomH),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    } finally {
+                        canvas.restore()
+                    }
+                }
             }
         }
     }

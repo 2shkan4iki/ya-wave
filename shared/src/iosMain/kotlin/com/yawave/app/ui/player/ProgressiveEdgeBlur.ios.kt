@@ -14,15 +14,46 @@ import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
+private const val IOS_PROGRESSIVE_EDGE_BLUR_SHADER: String = """
+uniform shader content;
+uniform shader blur;
+uniform float2 resolution;
+uniform float topHeight;
+uniform float bottomHeight;
+uniform float topStrength;
+uniform float bottomStrength;
+
+half4 main(float2 fragCoord) {
+    float safeHeight = max(resolution.y, 1.0);
+
+    float tTop = 0.0;
+    if (topHeight > 1.0 && topStrength > 0.001 && fragCoord.y < topHeight) {
+        float u = 1.0 - clamp(fragCoord.y / topHeight, 0.0, 1.0);
+        tTop = smoothstep(0.0, 0.85, u) * topStrength;
+    }
+
+    float tBottom = 0.0;
+    if (bottomHeight > 1.0 && bottomStrength > 0.001 && fragCoord.y > safeHeight - bottomHeight) {
+        float u = clamp((fragCoord.y - (safeHeight - bottomHeight)) / bottomHeight, 0.0, 1.0);
+        tBottom = smoothstep(0.0, 0.85, u) * bottomStrength;
+    }
+
+    float t = clamp(max(tTop, tBottom), 0.0, 1.0);
+    if (t <= 0.001) {
+        return content.eval(fragCoord);
+    }
+
+    return mix(content.eval(fragCoord), blur.eval(fragCoord), half(t));
+}
+"""
+
 private val cachedProgressiveEdgeBlurEffect: RuntimeEffect? by lazy {
-    runCatching { RuntimeEffect.makeForShader(PROGRESSIVE_EDGE_BLUR_PYRAMID_SHADER) }.getOrNull()
+    runCatching { RuntimeEffect.makeForShader(IOS_PROGRESSIVE_EDGE_BLUR_SHADER) }.getOrNull()
 }
 
 private val EDGE_BLUR_SHADER_NAMES: Array<String> = arrayOf(
     "content",
-    "blurLow",
-    "blurMid",
-    "blurHigh",
+    "blur",
 )
 
 private class ProgressiveEdgeBlurCache(
@@ -39,9 +70,7 @@ private class ProgressiveEdgeBlurCache(
     private var cachedTopStrengthStep: Int = -1
     private var cachedBottomStrengthStep: Int = -1
     private var cachedBlurRadiusHalfPx: Int = -1
-    private var cachedBlurLow: ImageFilter? = null
-    private var cachedBlurMid: ImageFilter? = null
-    private var cachedBlurHigh: ImageFilter? = null
+    private var cachedBlur: ImageFilter? = null
     private var cachedRenderEffect: RenderEffect? = null
 
     fun resolve(
@@ -115,20 +144,14 @@ private class ProgressiveEdgeBlurCache(
         }
 
         val next = runCatching {
-            if (cachedBlurRadiusHalfPx != maxRadiusHalfPx || cachedBlurLow == null || cachedBlurMid == null || cachedBlurHigh == null) {
+            if (cachedBlurRadiusHalfPx != maxRadiusHalfPx || cachedBlur == null) {
                 clearBlurFilters()
                 val qMaxRadius = (maxRadiusHalfPx / 2f).coerceAtLeast(0.5f)
                 val maxSigma = (qMaxRadius * 0.55f).coerceAtLeast(0.5f)
-                val sigmaLow = (maxSigma * 0.22f).coerceAtLeast(0.3f)
-                val sigmaMid = (maxSigma * 0.52f).coerceAtLeast(0.5f)
-                cachedBlurLow = ImageFilter.makeBlur(sigmaLow, sigmaLow, FilterTileMode.CLAMP, null, null)
-                cachedBlurMid = ImageFilter.makeBlur(sigmaMid, sigmaMid, FilterTileMode.CLAMP, null, null)
-                cachedBlurHigh = ImageFilter.makeBlur(maxSigma, maxSigma, FilterTileMode.CLAMP, null, null)
+                cachedBlur = ImageFilter.makeBlur(maxSigma, maxSigma, FilterTileMode.CLAMP, null, null)
                 cachedBlurRadiusHalfPx = maxRadiusHalfPx
             }
-            val blurLow = cachedBlurLow ?: return@runCatching null
-            val blurMid = cachedBlurMid ?: return@runCatching null
-            val blurHigh = cachedBlurHigh ?: return@runCatching null
+            val blur = cachedBlur ?: return@runCatching null
 
             builder.uniform("resolution", widthPx.toFloat(), heightPx.toFloat())
             builder.uniform("topHeight", qTopHeight.toFloat())
@@ -140,7 +163,7 @@ private class ProgressiveEdgeBlurCache(
                 .makeRuntimeShader(
                     runtimeShaderBuilder = builder,
                     shaderNames = EDGE_BLUR_SHADER_NAMES,
-                    inputs = arrayOf(null, blurLow, blurMid, blurHigh),
+                    inputs = arrayOf(null, blur),
                 )
                 .asComposeRenderEffect()
         }.getOrNull()
@@ -179,12 +202,8 @@ private class ProgressiveEdgeBlurCache(
 
     private fun clearBlurFilters() {
         cachedBlurRadiusHalfPx = -1
-        cachedBlurLow?.let { runCatching { it.close() } }
-        cachedBlurMid?.let { runCatching { it.close() } }
-        cachedBlurHigh?.let { runCatching { it.close() } }
-        cachedBlurLow = null
-        cachedBlurMid = null
-        cachedBlurHigh = null
+        cachedBlur?.let { runCatching { it.close() } }
+        cachedBlur = null
     }
 }
 

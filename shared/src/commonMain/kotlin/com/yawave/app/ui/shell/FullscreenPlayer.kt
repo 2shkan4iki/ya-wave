@@ -88,6 +88,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.FilterQuality
+import com.yawave.app.getPlatform
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -935,6 +937,7 @@ fun FullscreenPlayer(
                 val auraColors = extractCoverAuraColors(resolvedBitmap)
                 val topLuminance = extractTopRegionLuminance(resolvedBitmap)
                 val useCpuBlur = needsCpuBlurFallback()
+                val usePreBlurredFull = useCpuBlur || getPlatform().isMobile
                 ProcessedArtwork(
                     coverUrl = heroCoverUrl,
                     rawBitmap = resolvedBitmap,
@@ -945,7 +948,7 @@ fun FullscreenPlayer(
                     } else {
                         null
                     },
-                    blurredFull = if (useCpuBlur) {
+                    blurredFull = if (usePreBlurredFull) {
                         createBlurredFullBitmap(resolvedBitmap)
                     } else {
                         null
@@ -1210,6 +1213,8 @@ fun FullscreenPlayer(
         val containerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val cpuBlurFallback = needsCpuBlurFallback()
+        val isMobilePlatform = remember { getPlatform().isMobile }
+        val usePreBlurredAmbient = cpuBlurFallback || isMobilePlatform
 
         if (narrow) {
             if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
@@ -1230,12 +1235,13 @@ fun FullscreenPlayer(
                     ) {
                         if (prevSlot != null && fade < 1f) {
                             val prevAmbientAlpha = ambientAlpha * (1f - fade)
-                            if (cpuBlurFallback) {
+                            if (usePreBlurredAmbient) {
                                 prevSlot.blurredFull?.let { prevBlurred ->
                                     Image(
                                         bitmap = prevBlurred,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
                                         alpha = prevAmbientAlpha,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -1254,12 +1260,13 @@ fun FullscreenPlayer(
                                 }
                             }
                         }
-                        if (cpuBlurFallback) {
+                        if (usePreBlurredAmbient) {
                             currSlot?.blurredFull?.let { currBlurred ->
                                 Image(
                                     bitmap = currBlurred,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
                                     alpha = ambientAlpha * fade,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -1295,7 +1302,7 @@ fun FullscreenPlayer(
                                 alpha = ambientAlpha * clipVisibleAlpha,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .blur(24.dp),
+                                    .blur(if (isMobilePlatform) 14.dp else 24.dp),
                             )
                         }
                     }
@@ -1717,7 +1724,7 @@ fun FullscreenPlayer(
                         translationX = 20f * sin(t * 0.33f)
                         translationY = 14f * sin(t * 0.48f)
                     }
-                val useCpuBlur = needsCpuBlurFallback()
+                val useCpuBlur = needsCpuBlurFallback() || getPlatform().isMobile
                 val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
                 val fade = backdropCrossfade.value.coerceIn(0f, 1f)
                 val prevSlot = previousBackdrop
