@@ -853,9 +853,12 @@ internal expect object OfflineMusicStorePlatform {
     fun writeBytesAtomic(path: String, bytes: ByteArray): Boolean
     fun writeTempBytes(path: String, bytes: ByteArray): Long
     fun copyTempFile(sourcePath: String, destPath: String): Long
+    fun moveOrCopyTempFile(sourcePath: String, destPath: String): Long
     fun moveAtomic(sourcePath: String, targetPath: String): Boolean
     fun uniqueStagingName(meta: OfflineTrackMeta): String
     fun readableFileUri(path: String): String?
+    fun fileUri(path: String): String
+    fun listFileNames(dir: String): Set<String>
 }
 
 /**
@@ -875,6 +878,18 @@ object OfflineMusicStore {
     private var loaded = false
     private var loadedBaseDir: String? = null
     private var cachedIndex: List<OfflineTrackMeta>? = null
+    private var artworkCacheBaseDir: String? = null
+    private var artworkFileNames: MutableSet<String>? = null
+
+    private fun ensureArtworkCacheLocked(base: String): MutableSet<String> {
+        val existing = artworkFileNames
+        if (existing != null && artworkCacheBaseDir == base) return existing
+        val dir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
+        val listed = OfflineMusicStorePlatform.listFileNames(dir).toMutableSet()
+        artworkCacheBaseDir = base
+        artworkFileNames = listed
+        return listed
+    }
 
     private fun ensureLoadedLocked() {
         val base = OfflineMusicStorePlatform.baseDirPath()
@@ -1066,9 +1081,18 @@ object OfflineMusicStore {
     fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String> =
         storeTrack(meta) { temporary -> OfflineMusicStorePlatform.writeTempBytes(temporary, bytes) }
 
-    /** Copies a completed staging file without loading the complete audio into memory. */
-    fun importTrack(meta: OfflineTrackMeta, stagedFilePath: String): Result<String> =
-        storeTrack(meta) { temporary -> OfflineMusicStorePlatform.copyTempFile(stagedFilePath, temporary) }
+    /** Imports a completed staging file without loading the complete audio into memory. */
+    fun importTrack(
+        meta: OfflineTrackMeta,
+        stagedFilePath: String,
+        moveSource: Boolean = false,
+    ): Result<String> = storeTrack(meta) { temporary ->
+        if (moveSource) {
+            OfflineMusicStorePlatform.moveOrCopyTempFile(stagedFilePath, temporary)
+        } else {
+            OfflineMusicStorePlatform.copyTempFile(stagedFilePath, temporary)
+        }
+    }
 
     private fun storeTrack(meta: OfflineTrackMeta, stage: (String) -> Long): Result<String> = runCatching {
         val base = OfflineMusicStorePlatform.baseDirPath()
@@ -1099,14 +1123,17 @@ object OfflineMusicStore {
                 check(OfflineMusicStorePlatform.moveAtomic(temporary, target)) {
                     "Unable to publish offline audio"
                 }
+                val wroteLyricsSidecar = meta.lyrics?.let { writeLyricsSidecarLocked(base, meta.id, it) } == true
                 metaById[key] = meta.preservingOwners(previous).copy(fileName = storedName, sizeBytes = sizeBytes)
                 if (!persistIndexLocked(base)) {
                     if (previous == null) metaById.remove(key) else metaById[key] = previous
                     cachedIndex = null
                     OfflineMusicStorePlatform.deleteFile(target)
+                    if (wroteLyricsSidecar && previous == null) {
+                        deleteLyricsSidecarIfUnusedLocked(base, meta.id)
+                    }
                     error("Не удалось сохранить индекс офлайн-хранилища")
                 }
-                meta.lyrics?.let { writeLyricsSidecarLocked(base, meta.id, it) }
                 if (previous != null && previous.fileName != storedName) {
                     deleteWhenUnusedLocked(OfflineMusicStorePlatform.resolvePath(tDir, previous.fileName))
                 }
@@ -1206,16 +1233,30 @@ object OfflineMusicStore {
         val base = OfflineMusicStorePlatform.baseDirPath() ?: return false
         val dir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
         if (!OfflineMusicStorePlatform.ensureDirectory(dir)) return false
-        val target = OfflineMusicStorePlatform.resolvePath(dir, "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
-        return OfflineMusicStorePlatform.writeBytesAtomic(target, bytes)
+        val fileName = "${OfflineIndexCodec.sanitizeTrackId(key)}.img"
+        val target = OfflineMusicStorePlatform.resolvePath(dir, fileName)
+        val ok = OfflineMusicStorePlatform.writeBytesAtomic(target, bytes)
+        if (ok) {
+            lock.withLock {
+                if (artworkCacheBaseDir == base) {
+                    artworkFileNames?.add(fileName)
+                }
+            }
+        }
+        return ok
     }
 
     fun artworkUri(key: String): String? {
         if (key.isBlank()) return null
         val base = OfflineMusicStorePlatform.baseDirPath() ?: return null
+        val fileName = "${OfflineIndexCodec.sanitizeTrackId(key)}.img"
+        val exists = lock.withLock {
+            fileName in ensureArtworkCacheLocked(base)
+        }
+        if (!exists) return null
         val dir = OfflineMusicStorePlatform.resolvePath(base, ARTWORK_DIR)
-        val path = OfflineMusicStorePlatform.resolvePath(dir, "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
-        return OfflineMusicStorePlatform.readableFileUri(path)
+        val path = OfflineMusicStorePlatform.resolvePath(dir, fileName)
+        return OfflineMusicStorePlatform.fileUri(path)
     }
 
     fun removeTrack(trackId: String): Boolean = lock.withLock {
@@ -1263,6 +1304,8 @@ object OfflineMusicStore {
             OfflineMusicStorePlatform.deleteFile(colFile)
             OfflineMusicStorePlatform.deleteDirRecursively(artDir)
             OfflineMusicStorePlatform.deleteDirRecursively(lyricsDir)
+            artworkFileNames = null
+            artworkCacheBaseDir = null
             hadAny
         } ?: return false
         OfflineCollectionsStore.invalidateCache()

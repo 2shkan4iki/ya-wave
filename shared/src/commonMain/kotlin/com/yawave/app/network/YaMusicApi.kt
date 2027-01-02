@@ -1150,6 +1150,11 @@ class YaMusicApi(
 
     private class NonRetryableDownloadUrlException(message: String) : IllegalStateException(message)
 
+    private fun isYandexApiUrl(url: String): Boolean {
+        val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
+        return host == "api.music.yandex.net" || host == "api.music.yandex.ru"
+    }
+
     /**
      * Streams audio bytes directly into a caller-provided sink with `Range` resume on mid-stream
      * drops and automatic failover across [urls], without buffering the full payload in heap.
@@ -1164,7 +1169,11 @@ class YaMusicApi(
     ): Result<Long> = runSuspendCatching {
         ensureNetworkAllowed()
         require(urls.isNotEmpty()) { "No download URLs provided" }
-        protectionGuard.acquire(requestClass)
+        // Audio bytes are served from CDN/storage mirrors, not Yandex API endpoints,
+        // so only acquire API rate-limit tokens when hitting an actual Yandex API host.
+        if (urls.any(::isYandexApiUrl)) {
+            protectionGuard.acquire(requestClass)
+        }
 
         var expectedTotalLength = -1L
         var totalRead = 0L

@@ -130,28 +130,28 @@ class OfflineDownloadQueueTest {
 
             store.setMaxParallelDownloads(3)
             runCurrent()
-            assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            // Plus caps effective concurrency to 2 even if maxParallelDownloads is 3.
+            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
             // Zero normalizes to 2 (never Int.MAX_VALUE).
             store.setMaxParallelDownloads(0)
             assertEquals(2, store.state.value.maxParallelDownloads)
             runCurrent()
-            // Already-running 3rd job stays active until completion, but no 4th/5th job starts.
-            assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
             store.cancelAllOfflineDownloads()
             runCurrent()
 
-            // Downgrading to Free caps effective concurrency to 2 even if maxParallelDownloads is 4.
+            // Downgrading to Free caps effective concurrency to 1 even if maxParallelDownloads is 4.
             store.updateAccountStatus(AccountStatusResult(account = AccountInfo(uid = 777L), plus = PlusInfo(hasPlus = false)), verified = true)
             store.setMaxParallelDownloads(4)
             assertEquals(4, store.state.value.maxParallelDownloads)
             store.downloadTracks(tracks)
             runCurrent()
-            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            assertEquals(tracks.take(1).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(1).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
             store.cancelAllOfflineDownloads()
             runCurrent()

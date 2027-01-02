@@ -44,6 +44,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -461,10 +462,15 @@ suspend fun YaMusicApi.similarTracks(trackId: String): Result<List<Track>> = run
 }
 
 /** Artist brief info and monthly listener count. */
-suspend fun YaMusicApi.artistBrief(id: String): Result<Pair<Artist, Long?>> = runCatching {
-    val info = getRaw("/artists/$id/brief-info")
+suspend fun YaMusicApi.artistBrief(
+    id: String,
+    requestClass: RequestClass = RequestClass.Catalog,
+): Result<Pair<Artist, Long?>> = runCatching {
+    val info = getRaw("/artists/$id/brief-info", requestClass = requestClass)
     val a = info.asObj()?.get("artist")?.let(::parseArtist) ?: error("нет данных об исполнителе")
     a to info.pointer("/stats/lastMonthListeners").asLong()
+}.onFailure { err ->
+    if (err is CancellationException) throw err
 }
 
 suspend fun YaMusicApi.tracks(
@@ -746,15 +752,18 @@ suspend fun YaMusicApi.clipPlayerId(clipId: String): Result<String?> = runCatchi
 }
 
 /** Fetch track lyrics with LRCLIB fallback. */
-suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
+suspend fun YaMusicApi.lyricsFor(
+    track: Track,
+    requestClass: RequestClass = RequestClass.Catalog,
+): Result<Lyrics> = runCatching {
     if (!isConfirmedPlus) {
         return@runCatching lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
             ?: Lyrics()
     }
     if (!lrclib.enabled) {
-        return@runCatching lyrics(track.id).getOrThrow()
+        return@runCatching lyrics(track.id, requestClass = requestClass).getOrThrow()
     }
-    val yandex = lyrics(track.id)
+    val yandex = lyrics(track.id, requestClass = requestClass)
     yandex.fold(
         onSuccess = { l ->
             if (l.hasMeaningfulSyncedLyrics()) {
@@ -765,13 +774,19 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
             }
         },
         onFailure = { err ->
+            if (err is CancellationException || err is ApiProtectionException) throw err
             lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
                 ?: throw err
         },
     )
+}.onFailure { err ->
+    if (err is CancellationException) throw err
 }
 
-suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
+suspend fun YaMusicApi.lyrics(
+    trackId: String,
+    requestClass: RequestClass = RequestClass.Catalog,
+): Result<Lyrics> = runCatching {
     val effectiveClient = clientHeader
     val ts = currentEpochSeconds().toString()
     val sg = ApiCrypto.signForClient("$trackId$ts", effectiveClient)
@@ -780,9 +795,11 @@ suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
             "/tracks/$trackId/lyrics",
             listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg),
             clientHeader = effectiveClient,
+            requestClass = requestClass,
         )
     }
     val v = vResult.getOrElse { err ->
+        if (err is CancellationException) throw err
         if (err.message?.startsWith("HTTP 404") == true) return@runCatching Lyrics()
         throw err
     }
@@ -803,6 +820,8 @@ suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
     } else {
         Lyrics(synced = synced, writers = writers, source = source)
     }
+}.onFailure { err ->
+    if (err is CancellationException) throw err
 }
 
 /** Track recording credits. */

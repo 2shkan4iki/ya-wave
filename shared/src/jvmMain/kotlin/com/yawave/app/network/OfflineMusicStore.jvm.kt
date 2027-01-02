@@ -103,6 +103,21 @@ internal actual object OfflineMusicStorePlatform {
         return Files.size(destination)
     }
 
+    actual fun moveOrCopyTempFile(sourcePath: String, destPath: String): Long {
+        val source = Paths.get(sourcePath)
+        require(Files.isRegularFile(source) && Files.size(source) > 0L) { "Staging file is missing or empty" }
+        val destination = Paths.get(destPath)
+        val moved = runCatching {
+            moveWithAtomicFallback(source, destination)
+            true
+        }.getOrDefault(false)
+        if (moved && Files.isRegularFile(destination)) {
+            return Files.size(destination)
+        }
+        Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING)
+        return Files.size(destination)
+    }
+
     actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean = runCatching {
         moveWithAtomicFallback(Paths.get(sourcePath), Paths.get(targetPath))
         true
@@ -115,4 +130,9 @@ internal actual object OfflineMusicStorePlatform {
         ?.toAbsolutePath()
         ?.toUri()
         ?.toString()
+
+    actual fun fileUri(path: String): String = Paths.get(path).toAbsolutePath().toUri().toString()
+
+    actual fun listFileNames(dir: String): Set<String> =
+        Paths.get(dir).toFile().list()?.toHashSet() ?: emptySet()
 }

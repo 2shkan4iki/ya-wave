@@ -91,6 +91,17 @@ internal actual object OfflineMusicStorePlatform {
         return destination.length()
     }
 
+    actual fun moveOrCopyTempFile(sourcePath: String, destPath: String): Long {
+        val source = File(sourcePath)
+        require(source.isFile && source.length() > 0L) { "Staging file is missing or empty" }
+        val destination = File(destPath)
+        if (source.renameTo(destination) && destination.isFile) {
+            return destination.length()
+        }
+        source.inputStream().use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
+        return destination.length()
+    }
+
     actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean =
         File(sourcePath).renameTo(File(targetPath))
 
@@ -100,4 +111,9 @@ internal actual object OfflineMusicStorePlatform {
         val file = File(path)
         return if (file.isFile && file.canRead()) Uri.fromFile(file).toString() else null
     }
+
+    actual fun fileUri(path: String): String = Uri.fromFile(File(path)).toString()
+
+    actual fun listFileNames(dir: String): Set<String> =
+        File(dir).list()?.toHashSet() ?: emptySet()
 }

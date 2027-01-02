@@ -116,6 +116,21 @@ internal actual object OfflineMusicStorePlatform {
         return sizeBytes
     }
 
+    actual fun moveOrCopyTempFile(sourcePath: String, destPath: String): Long {
+        val fm = NSFileManager.defaultManager
+        val attributes = fm.attributesOfItemAtPath(sourcePath, error = null)
+        val sizeBytes = (attributes?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
+        require(sizeBytes > 0L) { "Staging file is missing or empty" }
+        if (fm.fileExistsAtPath(destPath)) {
+            fm.removeItemAtPath(destPath, error = null)
+        }
+        if (fm.moveItemAtPath(sourcePath, toPath = destPath, error = null)) {
+            return sizeBytes
+        }
+        check(fm.copyItemAtPath(sourcePath, toPath = destPath, error = null)) { "Unable to copy staging file" }
+        return sizeBytes
+    }
+
     actual fun moveAtomic(sourcePath: String, targetPath: String): Boolean {
         val fm = NSFileManager.defaultManager
         if (fm.fileExistsAtPath(targetPath)) {
@@ -133,4 +148,13 @@ internal actual object OfflineMusicStorePlatform {
         } else {
             null
         }
+
+    actual fun fileUri(path: String): String =
+        NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
+
+    actual fun listFileNames(dir: String): Set<String> =
+        (NSFileManager.defaultManager.contentsOfDirectoryAtPath(dir, error = null) as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.toHashSet()
+            ?: emptySet()
 }
