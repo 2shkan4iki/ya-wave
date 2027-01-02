@@ -86,6 +86,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -133,7 +134,9 @@ import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal enum class MouseNavDirection { Back, Forward }
 
@@ -1643,39 +1646,81 @@ private fun DevPerfOverlayPill(
     modifier: Modifier = Modifier,
 ) {
     var fps by remember { mutableIntStateOf(0) }
+    var maxFrameMs by remember { mutableIntStateOf(0) }
+    var metrics by remember { mutableStateOf(PerfMetricsSnapshot()) }
+
     LaunchedEffect(Unit) {
         var frameCount = 0
         var windowStartNs = 0L
+        var prevFrameNs = 0L
+        var windowMaxDeltaNs = 0L
         while (true) {
             withFrameNanos { frameTimeNs ->
                 if (windowStartNs == 0L) {
                     windowStartNs = frameTimeNs
                 }
+                if (prevFrameNs != 0L) {
+                    val deltaNs = (frameTimeNs - prevFrameNs).coerceAtLeast(0L)
+                    if (deltaNs > windowMaxDeltaNs) {
+                        windowMaxDeltaNs = deltaNs
+                    }
+                }
+                prevFrameNs = frameTimeNs
                 frameCount++
                 val elapsedNs = frameTimeNs - windowStartNs
                 if (elapsedNs >= 500_000_000L) {
                     fps = ((frameCount * 1_000_000_000L) / elapsedNs).toInt().coerceIn(0, 999)
+                    maxFrameMs = (windowMaxDeltaNs / 1_000_000L).toInt().coerceIn(0, 9999)
                     frameCount = 0
                     windowStartNs = frameTimeNs
+                    windowMaxDeltaNs = 0L
                 }
             }
         }
     }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            metrics = withContext(Dispatchers.Default) {
+                PlatformPerfMetrics.sample()
+            }
+            delay(1000L)
+        }
+    }
+
+    val cpuText = metrics.cpuPercent?.let { "$it%" } ?: "--"
+    val gpuText = metrics.gpuLabel ?: "--"
+    val ramText = metrics.ramUsedMb?.let { "${it}M" } ?: "--"
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.68f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
-        Text(
-            text = "${fps} FPS · $routeName · $playbackLabel · $ynisonLabel",
-            color = Color(0xFF9EF7B0),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = "${fps} FPS (${maxFrameMs}ms) · $routeName · $playbackLabel · $ynisonLabel",
+                color = Color(0xFF9EF7B0),
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "CPU $cpuText · GPU $gpuText · RAM $ramText",
+                color = Color(0xFFB8E6FF),
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
