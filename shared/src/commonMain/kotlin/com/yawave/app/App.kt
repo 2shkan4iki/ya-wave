@@ -1437,6 +1437,12 @@ private fun AppStoreLifecycle(
                     throw CancellationException("AppStore creation cancelled")
                 }
                 desktopStore = createdStore
+                com.yawave.app.network.OfflineDownloadBridge.bindCancelHandler {
+                    createdStore.cancelAllOfflineDownloads()
+                }
+                com.yawave.app.network.OfflineDownloadBridge.bindResumeHandler {
+                    createdStore.resumeManualOfflineDownloads()
+                }
                 onActiveStoreSet(createdStore)
                 onStoreChanged(createdStore)
                 createdStore.bootstrap()
@@ -1444,6 +1450,8 @@ private fun AppStoreLifecycle(
             DisposableEffect(desktopStore) {
                 val store = desktopStore ?: return@DisposableEffect onDispose {}
                 onDispose {
+                    com.yawave.app.network.OfflineDownloadBridge.bindCancelHandler(null)
+                    com.yawave.app.network.OfflineDownloadBridge.bindResumeHandler(null)
                     onActiveStoreCleared(store)
                     onStoreChanged(null)
                     store.release()

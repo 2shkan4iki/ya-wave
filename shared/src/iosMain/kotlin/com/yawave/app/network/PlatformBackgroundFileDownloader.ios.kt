@@ -97,13 +97,18 @@ actual object PlatformBackgroundFileDownloader {
                 resumed.store(true)
                 handler.cancel(taskKey)
             }
-            handler.enqueue(
-                taskKey = taskKey,
-                url = url,
-                headers = headers,
-                destinationPath = destinationPath,
-                callback = callback,
-            )
+            if (!resumed.load()) {
+                handler.enqueue(
+                    taskKey = taskKey,
+                    url = url,
+                    headers = headers,
+                    destinationPath = destinationPath,
+                    callback = callback,
+                )
+                if (resumed.load()) {
+                    handler.cancel(taskKey)
+                }
+            }
         }
     }
 

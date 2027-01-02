@@ -161,7 +161,7 @@ final class IosBackgroundDownloadManager: NSObject, URLSessionDownloadDelegate, 
         let isComplete = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
 
         stateLock.lock()
-        if let entry = activeDownloads[taskKey] {
+        if let entry = activeDownloads[taskKey], entry.task === downloadTask {
             let elapsed = now - entry.lastProgressReportUptime
             let delta = (fraction >= 0 && entry.lastReportedFraction >= 0)
                 ? abs(fraction - entry.lastReportedFraction)
@@ -190,12 +190,16 @@ final class IosBackgroundDownloadManager: NSObject, URLSessionDownloadDelegate, 
 
         stateLock.lock()
         let entry = activeDownloads[taskKey]
+        if let entry, entry.task !== downloadTask {
+            stateLock.unlock()
+            return
+        }
         let destinationPath = entry?.destinationPath ?? persistedDestinationLocked(taskKey: taskKey)
         stateLock.unlock()
 
         guard let destinationPath, !destinationPath.isEmpty else {
             stateLock.lock()
-            if let entry = activeDownloads[taskKey] {
+            if let entry = activeDownloads[taskKey], entry.task === downloadTask {
                 entry.httpStatusCode = statusCode
                 entry.fileMovedSuccessfully = false
                 entry.transferErrorMessage = "Missing destination path for background download"
@@ -206,7 +210,7 @@ final class IosBackgroundDownloadManager: NSObject, URLSessionDownloadDelegate, 
 
         if statusCode != 0 && !(200...299).contains(statusCode) {
             stateLock.lock()
-            if let entry = activeDownloads[taskKey] {
+            if let entry = activeDownloads[taskKey], entry.task === downloadTask {
                 entry.httpStatusCode = statusCode
                 entry.fileMovedSuccessfully = false
                 entry.transferErrorMessage = "HTTP \(statusCode)"
@@ -234,7 +238,7 @@ final class IosBackgroundDownloadManager: NSObject, URLSessionDownloadDelegate, 
         }
 
         stateLock.lock()
-        if let entry = activeDownloads[taskKey] {
+        if let entry = activeDownloads[taskKey], entry.task === downloadTask {
             entry.httpStatusCode = statusCode
             entry.fileMovedSuccessfully = moveSucceeded
             entry.transferErrorMessage = moveError
@@ -250,40 +254,47 @@ final class IosBackgroundDownloadManager: NSObject, URLSessionDownloadDelegate, 
         guard let taskKey = task.taskDescription, !taskKey.isEmpty else { return }
 
         stateLock.lock()
-        let entry = activeDownloads.removeValue(forKey: taskKey)
-        removePersistedDestinationLocked(taskKey: taskKey)
-        stateLock.unlock()
+        if let existing = activeDownloads[taskKey] {
+            guard existing.task === task else {
+                stateLock.unlock()
+                return
+            }
+            activeDownloads.removeValue(forKey: taskKey)
+            removePersistedDestinationLocked(taskKey: taskKey)
+            stateLock.unlock()
 
-        guard let entry else { return }
+            let statusCode = existing.httpStatusCode != 0
+                ? existing.httpStatusCode
+                : ((task.response as? HTTPURLResponse)?.statusCode ?? 0)
 
-        let statusCode = entry.httpStatusCode != 0
-            ? entry.httpStatusCode
-            : ((task.response as? HTTPURLResponse)?.statusCode ?? 0)
+            if let error {
+                existing.callback.onComplete(
+                    success: false,
+                    statusCode: Int32(statusCode),
+                    errorMessage: error.localizedDescription
+                )
+                return
+            }
 
-        if let error {
-            entry.callback.onComplete(
-                success: false,
-                statusCode: Int32(statusCode),
-                errorMessage: error.localizedDescription
-            )
+            if existing.fileMovedSuccessfully {
+                existing.callback.onComplete(
+                    success: true,
+                    statusCode: Int32(statusCode),
+                    errorMessage: nil
+                )
+            } else {
+                let message = existing.transferErrorMessage
+                    ?? (statusCode != 0 ? "HTTP \(statusCode)" : "Download completed without moving file")
+                existing.callback.onComplete(
+                    success: false,
+                    statusCode: Int32(statusCode),
+                    errorMessage: message
+                )
+            }
             return
         }
-
-        if entry.fileMovedSuccessfully {
-            entry.callback.onComplete(
-                success: true,
-                statusCode: Int32(statusCode),
-                errorMessage: nil
-            )
-        } else {
-            let message = entry.transferErrorMessage
-                ?? (statusCode != 0 ? "HTTP \(statusCode)" : "Download completed without moving file")
-            entry.callback.onComplete(
-                success: false,
-                statusCode: Int32(statusCode),
-                errorMessage: message
-            )
-        }
+        removePersistedDestinationLocked(taskKey: taskKey)
+        stateLock.unlock()
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

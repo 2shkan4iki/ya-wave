@@ -8902,14 +8902,15 @@ class AppStore(
             offlineBatchHasManualDownloads = true
             offlineBatchTotal += pending.size
         }
-        val shouldUpsert = resolvedPlaylistMeta != null || resolvedAlbumMeta != null || pending.isNotEmpty() || promoted
+        val hasCollectionMeta = resolvedPlaylistMeta != null || resolvedAlbumMeta != null
+        val shouldUpsert = hasCollectionMeta || pending.isNotEmpty() || promoted
         if (shouldUpsert) {
             val uid = _state.value.uid
             val allPending = pendingDownloadRequests()
             val pendingTracks = allPending.map { it.track }
             val autoIds = allPending.filter { it.automatic }.mapTo(HashSet()) { it.track.id }
-            val gen = ++pendingPersistGeneration
             if (isTestScope) {
+                pendingPersistGeneration++
                 pendingQueuePersistJob?.cancel()
                 pendingQueuePersistJob = null
                 OfflineCollectionsStore.upsertCollectionAndPendingTracks(
@@ -8920,24 +8921,31 @@ class AppStore(
                     automaticTrackIds = autoIds,
                 )
             } else {
-                val previousJob = pendingQueuePersistJob
                 val refreshAfterUpsert = pending.isEmpty()
-                pendingQueuePersistJob = scope.launch {
-                    withContext(ioDispatcher) {
-                        previousJob?.cancelAndJoin()
-                        ensureActive()
-                        if (pendingPersistGeneration != gen) return@withContext
-                        OfflineCollectionsStore.upsertCollectionAndPendingTracks(
-                            playlistMeta = resolvedPlaylistMeta,
-                            albumMeta = resolvedAlbumMeta,
-                            accountUid = uid,
-                            tracks = pendingTracks,
-                            automaticTrackIds = autoIds,
-                        )
+                if (hasCollectionMeta) {
+                    // Persist collection metadata independently on a non-cancellable path so
+                    // subsequent pending-queue writes can never cancel or drop playlist/album metadata.
+                    scope.launch {
+                        withContext(NonCancellable + ioDispatcher) {
+                            OfflineCollectionsStore.upsertCollection(
+                                playlistMeta = resolvedPlaylistMeta,
+                                albumMeta = resolvedAlbumMeta,
+                                accountUid = uid,
+                            )
+                        }
+                        if (refreshAfterUpsert && !released && _state.value.uid == uid) {
+                            refreshOfflineDownloads()
+                        }
                     }
-                    if (refreshAfterUpsert && !released && _state.value.uid == uid) {
-                        refreshOfflineDownloads()
-                    }
+                }
+                if (pending.isNotEmpty() || promoted) {
+                    savePendingTracksAsync(
+                        tracks = pendingTracks,
+                        automaticTrackIds = autoIds,
+                    )
+                }
+                if (refreshAfterUpsert && !hasCollectionMeta && !released && _state.value.uid == uid) {
+                    refreshOfflineDownloads()
                 }
             }
         }
@@ -9105,11 +9113,15 @@ class AppStore(
                         automaticTrackIds = autoIds,
                     )
                 } else {
-                    withContext(ioDispatcher) {
-                        OfflineCollectionsStore.upsertArtistWithAlbumsAndPendingTracks(
+                    withContext(NonCancellable + ioDispatcher) {
+                        OfflineCollectionsStore.upsertArtistWithAlbums(
                             artistMeta = artistMeta,
                             albumMetas = albumMetas,
                             accountUid = uid,
+                        )
+                    }
+                    if (allTracks.isEmpty()) {
+                        savePendingTracksAsync(
                             tracks = pendingTracks,
                             automaticTrackIds = autoIds,
                         )

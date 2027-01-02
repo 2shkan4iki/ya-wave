@@ -353,6 +353,34 @@ object OfflineCollectionsStore {
         saveUnlocked(current.copy(artists = updated))
     }
 
+    fun upsertArtistWithAlbums(
+        artistMeta: OfflineArtistMeta,
+        albumMetas: List<OfflineAlbumMeta> = emptyList(),
+        accountUid: String,
+    ) = withLock {
+        val current = loadUnlocked()
+        var updated = current
+        if (artistMeta.id.isNotBlank()) {
+            updated = updated.copy(
+                artists = updated.artists.filterNot { it.id == artistMeta.id && it.accountUid == accountUid } +
+                    artistMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (albumMetas.isNotEmpty()) {
+            val validAlbums = albumMetas.filter { it.id.isNotBlank() }
+            if (validAlbums.isNotEmpty()) {
+                val newAlbumIds = validAlbums.mapTo(HashSet()) { it.id }
+                updated = updated.copy(
+                    albums = updated.albums.filterNot { it.id in newAlbumIds && it.accountUid == accountUid } +
+                        validAlbums.map { it.copy(accountUid = accountUid) },
+                )
+            }
+        }
+        if (updated != current) {
+            saveUnlocked(updated)
+        }
+    }
+
     fun upsertArtistWithAlbumsAndPendingTracks(
         artistMeta: OfflineArtistMeta,
         albumMetas: List<OfflineAlbumMeta> = emptyList(),
@@ -408,6 +436,30 @@ object OfflineCollectionsStore {
             .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
         if (current.pendingTracks == pending) return@withLock
         saveUnlocked(current.copy(pendingTracks = pending))
+    }
+
+    fun upsertCollection(
+        playlistMeta: OfflinePlaylistMeta? = null,
+        albumMeta: OfflineAlbumMeta? = null,
+        accountUid: String,
+    ) = withLock {
+        val current = loadUnlocked()
+        var updated = current
+        if (playlistMeta != null && playlistMeta.target.isNotBlank()) {
+            updated = updated.copy(
+                playlists = updated.playlists.filterNot { it.target == playlistMeta.target && it.accountUid == accountUid } +
+                    playlistMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (albumMeta != null && albumMeta.id.isNotBlank()) {
+            updated = updated.copy(
+                albums = updated.albums.filterNot { it.id == albumMeta.id && it.accountUid == accountUid } +
+                    albumMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (updated != current) {
+            saveUnlocked(updated)
+        }
     }
 
     fun upsertCollectionAndPendingTracks(
