@@ -5,6 +5,26 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.4.4]
+
+### Performance
+
+- **Mobile UI smoothness & 90/120 Hz Android refresh rate**: Unlocked highest supported display refresh rate on Android (`MainActivity`), reduced `progressiveEdgeBlur` GPU cost on Android and iOS (single blur pass, edge-only `saveLayer` bands, removed duplicate swipe-back blur), switched static mobile player/Wave backdrops from live full-screen `.blur()` to pre-blurred/downscaled bitmaps, disabled desktop-only hover animations in `TrackRow` on touch devices, and eliminated unnecessary recompositions in `MobileTopBar` and `ListPage`.
+- **Track download optimization & API rate-limit efficiency**: Offloaded offline queue/collection disk I/O to background dispatchers with debounced queue persistence and catalog refreshes, cached artwork existence checks, eliminated double staging-file copies and duplicate lyrics writes, stopped CDN audio transfers from consuming Yandex API tokens, routed download-time lyrics/artist fetches through download pacing classes with in-flight deduplication and cover/artist caching, and cancelled sibling workers on rate-limit/captcha errors.
+
+### Features
+
+- **Perf overlay telemetry (CPU, GPU, RAM & frame time)**: Added real-time CPU %, GPU usage/memory, RAM usage, and worst frame time (`ms`) across Android, iOS, and Desktop to `DevPerfOverlayPill`.
+
+### Bug Fixes
+
+- **iOS background downloading**: Replaced in-process Ktor downloads and the conflicting silent `AVAudioPlayer` workaround with out-of-process `URLSessionConfiguration.background` transfers, `AppDelegate` `handleEventsForBackgroundURLSession` support, and working `BGProcessingTask` manual queue resumption.
+- **New Year theme icon reset & iOS seasonal expiry**: Disabling the New Year theme (or DevTools override) now resets the Winter icon to Default and hides it in the picker; on iOS, `PlatformAppIcon` reliably reconciles and resets `AppIconWinter` after the seasonal window ends (Jan 15) with retries on active/foreground transitions.
+
+### Maintenance
+
+- Updated copyright year in `LICENSE` to `2026-2027`.
+
 ## [1.0.0-beta.4.3]
 
 ### Performance

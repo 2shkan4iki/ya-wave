@@ -2,8 +2,8 @@
 
 pkgname=ya-wave-bin
 _pkgname=ya-wave
-pkgver=1.0.0beta4.3
-_pkgver=1.0.0-beta.4.3
+pkgver=1.0.0beta4.4
+_pkgver=1.0.0-beta.4.4
 pkgrel=1
 pkgdesc="Cross-platform Yandex Music client"
 arch=('x86_64')
