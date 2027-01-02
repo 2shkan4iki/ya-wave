@@ -124,7 +124,7 @@ private final class OfflineReserveBackgroundManager: NSObject, IosOfflineReserve
         guard registered else { return }
         let request = BGProcessingTaskRequest(identifier: taskIdentifier)
         request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = true
+        request.requiresExternalPower = false
         // This is a lower bound; iOS chooses whether and when to grant a processing window.
         request.earliestBeginDate = Date(timeIntervalSince1970: earliestBeginEpochSeconds)
         do {
@@ -272,6 +272,7 @@ private final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        IosBackgroundDownloadManager.shared.installBridge()
         OfflineReserveBackgroundManager.shared.register()
         NotificationRefreshBackgroundManager.shared.register()
         NotificationCenter.default.addObserver(
@@ -301,6 +302,17 @@ private final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
             DeepLinkBus.shared.emit(url: deepLink)
         }
         completionHandler()
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        IosBackgroundDownloadManager.shared.handleEventsForBackgroundURLSession(
+            identifier: identifier,
+            completionHandler: completionHandler
+        )
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

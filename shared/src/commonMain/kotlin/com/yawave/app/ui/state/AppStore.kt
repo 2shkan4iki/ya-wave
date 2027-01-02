@@ -8751,6 +8751,10 @@ class AppStore(
         pumpOfflineDownloads()
     }
 
+    fun resumeManualOfflineDownloads() {
+        resumePendingOfflineDownloads(persisted = emptyList(), downloadedIds = null)
+    }
+
     fun cancelAllOfflineDownloads() {
         val allIds = (activeDownloadJobs.keys + offlineDownloadQueue.map { it.track.id }).distinct()
         if (allIds.isNotEmpty()) {
@@ -9775,70 +9779,162 @@ class AppStore(
                     val prefixBuf = ByteArray(64)
                     var prefixLen = 0
                     val testChunks = if (isTestScope) ArrayList<ByteArray>() else null
+                    val useBackgroundDownloader = !isTestScope && com.yawave.app.network.PlatformBackgroundFileDownloader.isAvailable
                     if (!isTestScope) {
                         stagingFile = createOfflineReserveStagingFile()
                     }
-                    val downloadedSize = api.fetchStreamToSinkWithFallback(
-                        urls = downloadUrls,
-                        requestClass = if (request.automatic) RequestClass.BackgroundAuto else RequestClass.ManualDownload,
-                        onReset = {
-                            if (testChunks != null) {
-                                testChunks.clear()
+                    val downloadedSize: Long
+                    var completedDownloadUrl: String? = downloadUrls.firstOrNull()
+                    if (useBackgroundDownloader) {
+                        val staging = requireNotNull(stagingFile)
+                        // Release any open FILE* handle before URLSession moves the downloaded file into place.
+                        staging.close()
+                        val downloadRequestClass = if (request.automatic) RequestClass.BackgroundAuto else RequestClass.ManualDownload
+                        val headers = mapOf(
+                            io.ktor.http.HttpHeaders.UserAgent to api.userAgent(),
+                            io.ktor.http.HttpHeaders.AcceptEncoding to "identity",
+                        )
+                        var bgDownloadedSize = -1L
+                        var lastBgError: Throwable? = null
+                        for ((urlIdx, currentUrl) in downloadUrls.withIndex()) {
+                            currentCoroutineContext().ensureActive()
+                            check(!api.offlineMode) { "Offline mode" }
+                            val host = currentUrl.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
+                            if (host == "api.music.yandex.net" || host == "api.music.yandex.ru") {
+                                api.protectionGuard.acquire(downloadRequestClass)
+                            }
+                            val taskKey = "manual-${OfflineIndexCodec.sanitizeTrackId(track.id)}-${currentEpochMillis()}-$urlIdx"
+                            val bgResult = com.yawave.app.network.PlatformBackgroundFileDownloader.downloadToFile(
+                                taskKey = taskKey,
+                                url = currentUrl,
+                                headers = headers,
+                                destinationPath = staging.path,
+                                onProgress = { downloadedBytes, totalBytes ->
+                                    val progress = if (totalBytes > 0L) {
+                                        (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0.1f
+                                    }
+                                    val nowMs = currentEpochMillis()
+                                    val delta = kotlin.math.abs(progress - lastEmittedProgress)
+                                    if (lastEmittedProgress < 0f || delta >= 0.05f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 350L) {
+                                        if (progress != lastEmittedProgress) {
+                                            lastEmittedProgress = progress
+                                            lastProgressEmitMs = nowMs
+                                            if (track.id in _state.value.downloadingTrackIds) {
+                                                _downloadProgress.update { it + (track.id to progress) }
+                                            }
+                                            if (lastBridgeNotifyMs == 0L || nowMs - lastBridgeNotifyMs >= 400L) {
+                                                lastBridgeNotifyMs = nowMs
+                                                scope.launch {
+                                                    if (!released && track.id in activeDownloadJobs) {
+                                                        notifyOfflineDownloadBridge(isActive = true)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                            if (bgResult.success) {
+                                val inspected = com.yawave.app.network.PlatformBackgroundFileDownloader.inspectFile(
+                                    path = staging.path,
+                                    maxPrefixBytes = prefixBuf.size,
+                                )
+                                if (inspected != null && inspected.sizeBytes > 0L) {
+                                    bgDownloadedSize = inspected.sizeBytes
+                                    prefixLen = minOf(inspected.magicPrefix.size, prefixBuf.size)
+                                    inspected.magicPrefix.copyInto(prefixBuf, destinationOffset = 0, startIndex = 0, endIndex = prefixLen)
+                                    completedDownloadUrl = currentUrl
+                                    break
+                                }
+                                lastBgError = IllegalStateException("Empty downloaded file")
                             } else {
-                                withContext(NonCancellable) {
-                                    val previous = stagingFile
-                                    val next = createOfflineReserveStagingFile()
-                                    stagingFile = next
-                                    if (previous != null) {
-                                        runCatching { previous.close() }
-                                        runCatching { previous.delete() }
+                                val code = bgResult.statusCode
+                                if (code == 429 || code == 403 || code == 401) {
+                                    throw api.protectionGuard.classifyAndRecordHttpFailure(
+                                        code,
+                                        io.ktor.http.Headers.Empty,
+                                        bgResult.errorMessage.orEmpty(),
+                                        null,
+                                    )
+                                }
+                                if (currentUrl.startsWith(com.yawave.app.network.FckCensorService.KAJITSY_MIRROR_ORIGIN, ignoreCase = true) && code !in 400..499) {
+                                    com.yawave.app.network.FckCensorService.reportMirrorFailure()
+                                }
+                                lastBgError = IllegalStateException(
+                                    bgResult.errorMessage?.takeIf { it.isNotBlank() }
+                                        ?: if (code != 0) "HTTP $code" else strings.offlineDownloadFailed,
+                                )
+                            }
+                        }
+                        if (bgDownloadedSize <= 0L) {
+                            throw lastBgError ?: IllegalStateException(strings.offlineDownloadFailed)
+                        }
+                        downloadedSize = bgDownloadedSize
+                    } else {
+                        downloadedSize = api.fetchStreamToSinkWithFallback(
+                            urls = downloadUrls,
+                            requestClass = if (request.automatic) RequestClass.BackgroundAuto else RequestClass.ManualDownload,
+                            onReset = {
+                                if (testChunks != null) {
+                                    testChunks.clear()
+                                } else {
+                                    withContext(NonCancellable) {
+                                        val previous = stagingFile
+                                        val next = createOfflineReserveStagingFile()
+                                        stagingFile = next
+                                        if (previous != null) {
+                                            runCatching { previous.close() }
+                                            runCatching { previous.delete() }
+                                        }
                                     }
                                 }
-                            }
-                            prefixLen = 0
-                        },
-                        onWrite = { chunk, length ->
-                            if (prefixLen < prefixBuf.size) {
-                                val toCopy = minOf(length, prefixBuf.size - prefixLen)
-                                chunk.copyInto(prefixBuf, destinationOffset = prefixLen, startIndex = 0, endIndex = toCopy)
-                                prefixLen += toCopy
-                            }
-                            if (testChunks != null) {
-                                testChunks.add(chunk.copyOf(length))
-                            } else {
-                                requireNotNull(stagingFile).append(chunk, length)
-                            }
-                        },
-                        onChunkRead = { chunkBytes, totalRead, contentLength ->
-                            currentCoroutineContext().ensureActive()
-                            downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
-                            currentCoroutineContext().ensureActive()
-                            val progress = if (contentLength > 0L) {
-                                (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
-                            } else {
-                                0.1f
-                            }
-                            val nowMs = currentEpochMillis()
-                            val delta = kotlin.math.abs(progress - lastEmittedProgress)
-                            if (lastEmittedProgress < 0f || delta >= 0.05f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 350L) {
-                                if (progress != lastEmittedProgress) {
-                                    lastEmittedProgress = progress
-                                    lastProgressEmitMs = nowMs
-                                    if (track.id in _state.value.downloadingTrackIds) {
-                                        _downloadProgress.update { it + (track.id to progress) }
-                                    }
-                                    if (lastBridgeNotifyMs == 0L || nowMs - lastBridgeNotifyMs >= 400L) {
-                                        lastBridgeNotifyMs = nowMs
-                                        scope.launch {
-                                            if (!released && track.id in activeDownloadJobs) {
-                                                notifyOfflineDownloadBridge(isActive = true)
+                                prefixLen = 0
+                            },
+                            onWrite = { chunk, length ->
+                                if (prefixLen < prefixBuf.size) {
+                                    val toCopy = minOf(length, prefixBuf.size - prefixLen)
+                                    chunk.copyInto(prefixBuf, destinationOffset = prefixLen, startIndex = 0, endIndex = toCopy)
+                                    prefixLen += toCopy
+                                }
+                                if (testChunks != null) {
+                                    testChunks.add(chunk.copyOf(length))
+                                } else {
+                                    requireNotNull(stagingFile).append(chunk, length)
+                                }
+                            },
+                            onChunkRead = { chunkBytes, totalRead, contentLength ->
+                                currentCoroutineContext().ensureActive()
+                                downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
+                                currentCoroutineContext().ensureActive()
+                                val progress = if (contentLength > 0L) {
+                                    (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0.1f
+                                }
+                                val nowMs = currentEpochMillis()
+                                val delta = kotlin.math.abs(progress - lastEmittedProgress)
+                                if (lastEmittedProgress < 0f || delta >= 0.05f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 350L) {
+                                    if (progress != lastEmittedProgress) {
+                                        lastEmittedProgress = progress
+                                        lastProgressEmitMs = nowMs
+                                        if (track.id in _state.value.downloadingTrackIds) {
+                                            _downloadProgress.update { it + (track.id to progress) }
+                                        }
+                                        if (lastBridgeNotifyMs == 0L || nowMs - lastBridgeNotifyMs >= 400L) {
+                                            lastBridgeNotifyMs = nowMs
+                                            scope.launch {
+                                                if (!released && track.id in activeDownloadJobs) {
+                                                    notifyOfflineDownloadBridge(isActive = true)
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                        },
-                    ).getOrThrow()
+                            },
+                        ).getOrThrow()
+                    }
                     if (downloadedSize <= 0L) error(strings.offlineDownloadFailed)
                     if (!isPlausibleOfflineAudioSize(downloadedSize, track.durationMs)) {
                         error(strings.offlineDownloadFailed)
@@ -9851,13 +9947,13 @@ class AppStore(
                             pos += c.size
                         }
                         inMemoryBytes = combined
-                    } else {
+                    } else if (!useBackgroundDownloader) {
                         requireNotNull(stagingFile).close()
                     }
                     magicPrefix = if (prefixLen == prefixBuf.size) prefixBuf else prefixBuf.copyOf(prefixLen)
                     totalSizeBytes = downloadedSize
                     formatLabel = resolvedLabel
-                    extSourcePath = downloadUrls.firstOrNull()
+                    extSourcePath = completedDownloadUrl ?: downloadUrls.firstOrNull()
                 }
                 val detected = com.yawave.app.audio.detectAudioFormatFromMagic(magicPrefix)
                 val urlPathExt = extSourcePath

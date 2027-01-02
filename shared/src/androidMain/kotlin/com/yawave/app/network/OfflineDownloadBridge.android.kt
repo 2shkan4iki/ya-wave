@@ -38,6 +38,8 @@ actual object OfflineDownloadBridge {
         cancelHandler = handler
     }
 
+    actual fun bindResumeHandler(handler: (() -> Unit)?) = Unit
+
     actual fun updateProgress(
         activeCount: Int,
         completedCount: Int,

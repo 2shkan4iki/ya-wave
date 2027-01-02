@@ -20,8 +20,21 @@ object IosDownloadLiveActivityBridge {
     @Volatile
     private var handler: IosDownloadLiveActivityHandler? = null
 
+    @Volatile
+    private var resumeHandler: (() -> Unit)? = null
+
     fun register(handler: IosDownloadLiveActivityHandler?) {
         this.handler = handler
+    }
+
+    fun bindResumeHandler(handler: (() -> Unit)?) {
+        this.resumeHandler = handler
+    }
+
+    fun requestResumeManualDownloads() {
+        dispatch_async(dispatch_get_main_queue()) {
+            resumeHandler?.invoke()
+        }
     }
 
     internal fun dispatchUpdate(
@@ -57,8 +70,20 @@ actual object OfflineDownloadBridge {
     var isMusicPlaying: Boolean = false
         internal set
 
+    @Volatile
+    var cancelHandler: (() -> Unit)? = null
+        private set
+
     actual fun bindCancelHandler(handler: (() -> Unit)?) {
-        // iOS Live Activity cancel action is not wired to OfflineDownloadBridge yet.
+        cancelHandler = handler
+    }
+
+    actual fun bindResumeHandler(handler: (() -> Unit)?) {
+        IosDownloadLiveActivityBridge.bindResumeHandler(handler)
+    }
+
+    fun invokeCancel() {
+        cancelHandler?.invoke()
     }
 
     actual fun updateProgress(

@@ -396,6 +396,9 @@ private object AndroidProcessRuntime {
         com.yawave.app.network.OfflineDownloadBridge.bindCancelHandler {
             store.cancelAllOfflineDownloads()
         }
+        com.yawave.app.network.OfflineDownloadBridge.bindResumeHandler {
+            store.resumeManualOfflineDownloads()
+        }
         scope.launch { store.bootstrap() }
         return store
     }
