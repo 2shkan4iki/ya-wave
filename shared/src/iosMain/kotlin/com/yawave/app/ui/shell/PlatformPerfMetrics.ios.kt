@@ -20,6 +20,7 @@ import platform.darwin.TH_FLAGS_IDLE
 import platform.darwin.TH_USAGE_SCALE
 import platform.darwin.integer_tVar
 import platform.darwin.mach_msg_type_number_tVar
+import platform.darwin.mach_port_deallocate
 import platform.darwin.mach_task_basic_info_data_t
 import platform.darwin.mach_task_self_
 import platform.darwin.task_info
@@ -76,9 +77,12 @@ actual object PlatformPerfMetrics {
                     .roundToInt()
                     .coerceIn(0, 100)
             } finally {
+                for (i in 0 until count) {
+                    mach_port_deallocate(mach_task_self_, list[i])
+                }
                 vm_deallocate(
                     mach_task_self_,
-                    list.rawValue.toLong().toULong(),
+                    list.toLong().toULong(),
                     count.toULong() * sizeOf<thread_act_tVar>().toULong(),
                 )
             }
